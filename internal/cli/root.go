@@ -66,7 +66,7 @@ func NewRoot(opts *Options) *cobra.Command {
 	root.SetVersionTemplate("istari {{.Version}}\n")
 	root.PersistentFlags().BoolVar(&opts.JSON, "json", false, "print JSON instead of a table")
 	root.PersistentFlags().StringVar(&opts.Config, "config", "", "config file (default ~/.config/istari/config.toml)")
-	root.PersistentFlags().StringVar(&opts.Actor, "actor", defaultActor(), "who acts (default $ISTARI_ACTOR or human:<login>)")
+	root.PersistentFlags().StringVar(&opts.Actor, "actor", "", "who acts (default $ISTARI_ACTOR or human:<tracker login> from `gh api user`)")
 	root.AddCommand(newDaemonCommand(opts), newTaskCommand(opts), newTicketCommand(opts), newTailCommand(opts), newWaitCommand(opts), newScheduleCommand(opts))
 	root.AddCommand(newPauseCommands(opts)...)
 	root.AddCommand(newDoctorCommand(opts), newSyncCommand(opts), newRecoverCommand(opts), newHookCommand(), newInitCommand(opts), newRepoCommand(opts), newCICommand(), newWorkspaceCommand(opts), newRunCommand(opts), newGateCommand(opts))

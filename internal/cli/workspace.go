@@ -36,8 +36,12 @@ func newWorkspaceCommand(opts *Options) *cobra.Command {
 		Short: "Remove worktrees without a ticket or of a finished ticket; unsaved work is kept",
 		Args:  Args(cobra.NoArgs),
 	}, func(cmd *cobra.Command, _ []string, key string) error {
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var pruned []runner.Workspace
-		if err := opts.call(cmd, "workspace.prune", key, api.ActorRequest{Actor: opts.Actor}, &pruned); err != nil {
+		if err := opts.call(cmd, "workspace.prune", key, api.ActorRequest{Actor: actor}, &pruned); err != nil {
 			return err
 		}
 		return render(cmd.OutOrStdout(), opts, pruned, workspaceHeader, workspaceRows(pruned))

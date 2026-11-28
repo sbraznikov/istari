@@ -13,6 +13,9 @@ import (
 
 var binary string
 
+// testLogin is the tracker login the default gh of the tests gives.
+const testLogin = "tester"
+
 func TestMain(m *testing.M) {
 	// An agent's run sets ISTARI_SOCKET and ISTARI_TOKEN; inherited, they send
 	// the binaries the tests start to the real daemon (#154).
@@ -32,6 +35,16 @@ func TestMain(m *testing.M) {
 	build := exec.Command("go", "build", "-tags", "istaritest", "-o", binary, ".")
 	build.Stderr = os.Stderr
 	if err := build.Run(); err != nil {
+		panic(err)
+	}
+	// A human command with no --actor asks gh for the tracker login (#320).
+	// The default gh of the tests gives testLogin and refuses all else, so
+	// that no test reaches the machine's own gh; a test that needs another
+	// gh puts it first on its PATH.
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\n[ \"$1 $2\" = \"api user\" ] && { echo "+testLogin+"; exit 0; }\nexit 1\n"), 0o755); err != nil { //nolint:gosec // an executable script for the tests
+		panic(err)
+	}
+	if err := os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
 		panic(err)
 	}
 	code := m.Run()

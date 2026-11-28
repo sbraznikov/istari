@@ -28,8 +28,12 @@ func newPauseCommands(opts *Options) []*cobra.Command {
 			if all == (project != "") {
 				return usageError{errors.New("pass exactly one of --all and --project")}
 			}
+			actor, err := opts.actor(cmd)
+			if err != nil {
+				return err
+			}
 			var res api.OK
-			if err := opts.call(cmd, c.op, key, api.DispatchRequest{Actor: opts.Actor, Project: project}, &res); err != nil {
+			if err := opts.call(cmd, c.op, key, api.DispatchRequest{Actor: actor, Project: project}, &res); err != nil {
 				return err
 			}
 			scope := "all projects"
@@ -65,8 +69,12 @@ func newScheduleCommand(opts *Options) *cobra.Command {
 		}
 		// The daemon checks the request now, and fills in the actor of the
 		// one who schedules when the request names none.
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var timer scheduler.Timer
-		req := api.TimerScheduleRequest{Actor: opts.Actor, In: in.String(), Op: args[0], Request: raw}
+		req := api.TimerScheduleRequest{Actor: actor, In: in.String(), Op: args[0], Request: raw}
 		if err := opts.call(cmd, "timer.schedule", key, req, &timer); err != nil {
 			return err
 		}

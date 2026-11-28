@@ -2,13 +2,11 @@ package cli
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/spf13/cobra"
 
 	"github.com/sbraznikov/istari/internal/api"
 	"github.com/sbraznikov/istari/internal/core"
-	"github.com/sbraznikov/istari/internal/tickets/github"
 )
 
 var ticketHeader = []string{"TICKET", "STATE", "HOLD", "PROJECT", "UPDATED"}
@@ -29,14 +27,9 @@ func newTicketCommand(opts *Options) *cobra.Command {
 		Short: "Admit a ticket to work (trusted members; the ticket must meet the standard)",
 		Args:  Args(cobra.ExactArgs(1)),
 	}, func(cmd *cobra.Command, args []string, key string) error {
-		actor := opts.Actor
-		if !cmd.Flags().Changed("actor") && os.Getenv("ISTARI_ACTOR") == "" {
-			// Trust is a tracker login, not the local user name.
-			login, err := github.Login(cmd.Context())
-			if err != nil {
-				return err
-			}
-			actor = "human:" + login
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
 		}
 		var ticket core.Ticket
 		if err := opts.call(cmd, "ticket.ready", key, api.TicketReadyRequest{Actor: actor, Ref: args[0]}, &ticket); err != nil {
@@ -72,8 +65,12 @@ func newTicketCommand(opts *Options) *cobra.Command {
 		Short: "Set the ticket's priority (humans only)",
 		Args:  Args(cobra.ExactArgs(2)),
 	}, func(cmd *cobra.Command, args []string, key string) error {
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var ticket core.Ticket
-		if err := opts.call(cmd, "ticket.priority", key, api.TicketPriorityRequest{Actor: opts.Actor, Ref: args[0], Priority: args[1]}, &ticket); err != nil {
+		if err := opts.call(cmd, "ticket.priority", key, api.TicketPriorityRequest{Actor: actor, Ref: args[0], Priority: args[1]}, &ticket); err != nil {
 			return err
 		}
 		return render(cmd.OutOrStdout(), opts, ticket, ticketHeader, ticketRows(ticket))
@@ -99,8 +96,12 @@ func newTicketCommand(opts *Options) *cobra.Command {
 		cmd.AddCommand(writeCommand(opts, &cobra.Command{
 			Use: a.name + " <ref>", Short: a.short, Args: Args(cobra.ExactArgs(1)),
 		}, func(cmd *cobra.Command, args []string, key string) error {
+			actor, err := opts.actor(cmd)
+			if err != nil {
+				return err
+			}
 			var ticket core.Ticket
-			if err := opts.call(cmd, a.op, key, a.req(opts.Actor, args[0]), &ticket); err != nil {
+			if err := opts.call(cmd, a.op, key, a.req(actor, args[0]), &ticket); err != nil {
 				return err
 			}
 			return render(cmd.OutOrStdout(), opts, ticket, ticketHeader, ticketRows(ticket))
@@ -114,6 +115,10 @@ func newTicketCommand(opts *Options) *cobra.Command {
 	reason := retry.Flags().String("reason", "retry by a human", "why a review round is granted, for the journal")
 	cmd.AddCommand(writeCommand(opts, retry, func(cmd *cobra.Command, args []string, key string) error {
 		ref := args[0]
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var ticket core.Ticket
 		if err := opts.call(cmd, "ticket.show", "", api.TicketShowRequest{Ref: ref}, &ticket); err != nil {
 			return err
@@ -131,18 +136,18 @@ func newTicketCommand(opts *Options) *cobra.Command {
 		// a repeat finishes it. Each step has its own key derived from the
 		// command's.
 		var grant api.TicketGrantRoundResponse
-		if err := opts.call(cmd, "ticket.grant_round", subKey(key, "round"), api.TicketGrantRoundRequest{Actor: opts.Actor, Ref: ref, Reason: *reason}, &grant); err != nil {
+		if err := opts.call(cmd, "ticket.grant_round", subKey(key, "round"), api.TicketGrantRoundRequest{Actor: actor, Ref: ref, Reason: *reason}, &grant); err != nil {
 			return err
 		}
 		for _, task := range tasks {
 			if task.Ticket != ref || task.State != core.TaskFailed {
 				continue
 			}
-			if err := opts.call(cmd, "task.retry", subKey(key, task.ID), api.TaskActRequest{Actor: opts.Actor, ID: task.ID}, &api.OK{}); err != nil {
+			if err := opts.call(cmd, "task.retry", subKey(key, task.ID), api.TaskActRequest{Actor: actor, ID: task.ID}, &api.OK{}); err != nil {
 				return err
 			}
 		}
-		req := api.TicketHoldRequest{Actor: opts.Actor, Ref: ref, Reason: "attempts_exhausted"}
+		req := api.TicketHoldRequest{Actor: actor, Ref: ref, Reason: "attempts_exhausted"}
 		if err := opts.call(cmd, "ticket.unhold", subKey(key, "hold"), req, &ticket); err != nil {
 			return err
 		}
@@ -158,8 +163,12 @@ func newTicketCommand(opts *Options) *cobra.Command {
 	}
 	anyway := unhold.Flags().Bool("anyway", false, "lift the hold with the budget still spent")
 	cmd.AddCommand(writeCommand(opts, unhold, func(cmd *cobra.Command, args []string, key string) error {
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var ticket core.Ticket
-		req := api.TicketUnholdBudgetRequest{Actor: opts.Actor, Ref: args[0], Anyway: *anyway}
+		req := api.TicketUnholdBudgetRequest{Actor: actor, Ref: args[0], Anyway: *anyway}
 		if err := opts.call(cmd, "ticket.unhold_budget", key, req, &ticket); err != nil {
 			return err
 		}
@@ -172,8 +181,12 @@ func newTicketCommand(opts *Options) *cobra.Command {
 	}
 	question := answer.Flags().String("question", "", "the id of the question (default: the one the text names, else the oldest open one)")
 	cmd.AddCommand(writeCommand(opts, answer, func(cmd *cobra.Command, args []string, key string) error {
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var ticket core.Ticket
-		req := api.TicketAnswerRequest{Actor: opts.Actor, Ref: args[0], Question: *question, Text: args[1]}
+		req := api.TicketAnswerRequest{Actor: actor, Ref: args[0], Question: *question, Text: args[1]}
 		if err := opts.call(cmd, "ticket.answer", key, req, &ticket); err != nil {
 			return err
 		}

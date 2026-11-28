@@ -53,7 +53,11 @@ func newTaskCommand(opts *Options) *cobra.Command {
 		Short: "Claim a task and print its lease; keep the token for the owner's actions",
 		Args:  Args(cobra.MaximumNArgs(1)),
 	}, func(cmd *cobra.Command, args []string, key string) error {
-		req := api.TaskClaimRequest{Actor: opts.Actor, Role: role}
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
+		req := api.TaskClaimRequest{Actor: actor, Role: role}
 		switch {
 		case len(args) == 1 && !ready && role == "":
 			req.ID = args[0]
@@ -80,8 +84,12 @@ func newTaskCommand(opts *Options) *cobra.Command {
 	cmd.AddCommand(writeCommand(opts, &cobra.Command{
 		Use: "unblock <id>", Short: "Return a blocked task to ready", Args: Args(cobra.ExactArgs(1)),
 	}, func(cmd *cobra.Command, args []string, key string) error {
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var res api.OK
-		if err := opts.call(cmd, "task.unblock", key, api.TaskActRequest{Actor: opts.Actor, ID: args[0]}, &res); err != nil {
+		if err := opts.call(cmd, "task.unblock", key, api.TaskActRequest{Actor: actor, ID: args[0]}, &res); err != nil {
 			return err
 		}
 		return printOK(cmd, opts, res, "unblocked "+args[0])
@@ -102,7 +110,11 @@ func leaseCommand(opts *Options, name, short, extra, op string, returnsLease boo
 		if extra == "kind" && value == "" {
 			return usageError{errors.New("--kind is required")}
 		}
-		req := api.LeaseRequest{Lease: core.Lease{Task: args[0], Owner: opts.Actor, Token: token}}
+		owner, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
+		req := api.LeaseRequest{Lease: core.Lease{Task: args[0], Owner: owner, Token: token}}
 		switch extra {
 		case "reason":
 			req.Reason = value

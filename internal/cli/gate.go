@@ -32,8 +32,12 @@ func newGateCommand(opts *Options) *cobra.Command {
 	cmd.AddCommand(writeCommand(opts, &cobra.Command{
 		Use: "approve <gate>", Short: "Approve a gate (humans only)", Args: Args(cobra.ExactArgs(1)),
 	}, func(cmd *cobra.Command, args []string, key string) error {
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var gate core.Task
-		if err := opts.call(cmd, "gate.approve", key, api.TaskActRequest{Actor: opts.Actor, ID: args[0]}, &gate); err != nil {
+		if err := opts.call(cmd, "gate.approve", key, api.TaskActRequest{Actor: actor, ID: args[0]}, &gate); err != nil {
 			return err
 		}
 		return render(cmd.OutOrStdout(), opts, gate, header, rows(gate))
