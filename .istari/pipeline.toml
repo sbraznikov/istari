@@ -20,6 +20,8 @@ flaky     = { run = "sh scripts/flaky.sh {files}", at = ["checkpoint"] }   # the
 verify_red = true                     # a new test must fail on the code of the previous checkpoint
 
 [merge]
+mode = "auto"                         # spec 4.8: istari merges a PR that meets every condition; other PRs wait for a human (#316)
+method = "merge"                      # keep merge commits on main
 irreversible_paths = ["migrations/**", "api/**", "deploy/**", "go.mod"]
 
 [[stage]]
