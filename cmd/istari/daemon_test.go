@@ -26,8 +26,9 @@ type daemon struct {
 	cmd     *exec.Cmd
 	stderr  *syncBuffer
 	client  *http.Client
-	exited  chan struct{} // closed when the daemon process has ended
-	exitErr error         // what exec.Cmd.Wait returned; read it after exited is closed
+	waiter  sync.WaitGroup // runs the goroutine that calls exec.Cmd.Wait
+	exited  chan struct{}  // closed when the daemon process has ended
+	exitErr error          // what exec.Cmd.Wait returned; read it after exited is closed
 }
 
 // syncBuffer is a buffer the daemon's stderr is copied into while a test
@@ -117,10 +118,10 @@ func launchDaemon(t *testing.T, dataDir, config string, args []string, env ...st
 	if err := d.cmd.Start(); err != nil {
 		return nil, err
 	}
-	go func() {
+	d.waiter.Go(func() {
 		d.exitErr = d.cmd.Wait()
 		close(d.exited)
-	}()
+	})
 	t.Cleanup(func() {
 		d.cmd.Process.Kill() //nolint:errcheck // teardown: the daemon may have exited already
 		d.wait()             //nolint:errcheck // teardown: wait reports the kill
@@ -151,7 +152,7 @@ func launchDaemon(t *testing.T, dataDir, config string, args []string, env ...st
 // wait waits until the daemon process ends and returns what exec.Cmd.Wait
 // returned for it.
 func (d *daemon) wait() error {
-	<-d.exited
+	d.waiter.Wait()
 	return d.exitErr
 }
 
