@@ -26,7 +26,7 @@ func (o *Options) actor(cmd *cobra.Command) (string, error) {
 	}
 	login, err := github.Login(cmd.Context())
 	if err != nil {
-		return "", fmt.Errorf("no tracker login to act as: run `gh auth login`, pass --actor human:<login> or set ISTARI_ACTOR: %w", err)
+		return "", fmt.Errorf("actor: no tracker login to act as; run `gh auth login`, pass --actor human:<login> or set ISTARI_ACTOR: %v", err)
 	}
 	return "human:" + login, nil
 }

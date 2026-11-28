@@ -23,7 +23,7 @@ var Version = "dev"
 type Options struct {
 	JSON   bool   // print machine-readable JSON instead of a table
 	Config string // config file; empty means ~/.config/istari/config.toml
-	Actor  string // who acts: agent:<profile> or human:<login>
+	Actor  string // --actor: agent:<profile> or human:<login>; a command reads it through actor
 }
 
 // call performs one daemon operation for a command.
