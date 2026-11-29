@@ -60,25 +60,6 @@ func (h *fakeHarness) Check(context.Context) error { return nil }
 // ReadHook makes the fake a harness that runs the git guard as a hook.
 func (h *fakeHarness) ReadHook([]byte) (harness.HookCall, error) { return harness.HookCall{}, nil }
 
-// hooklessHarness is a harness that cannot run the git guard: it has no
-// ReadHook. Start records each start on started.
-type hooklessHarness struct {
-	name    string
-	started chan harness.RunSpec
-}
-
-func newHooklessHarness(name string) *hooklessHarness {
-	h := &hooklessHarness{name: name, started: make(chan harness.RunSpec, 8)}
-	harness.Register(h)
-	return h
-}
-
-func (h *hooklessHarness) Name() string                { return h.name }
-func (h *hooklessHarness) Check(context.Context) error { return nil }
-func (h *hooklessHarness) Start(_ context.Context, spec harness.RunSpec) (harness.Session, error) {
-	h.started <- spec
-	return nil, errors.New("the hookless fake runs no session")
-}
 func (h *fakeHarness) Start(_ context.Context, spec harness.RunSpec) (harness.Session, error) {
 	h.mu.Lock()
 	fail := h.fail

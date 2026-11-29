@@ -14,6 +14,7 @@ import (
 
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/harness"
+	"github.com/sbraznikov/istari/internal/harness/harnesstest"
 	"github.com/sbraznikov/istari/internal/runner"
 )
 
@@ -212,10 +213,10 @@ func TestAHarnessThatCannotRunTheGitGuardGetsNoSlots(t *testing.T) {
 	t.Parallel()
 	n := strconv.FormatInt(fakeCount.Add(1), 10)
 	hooked := newFakeHarness("hooked-" + t.Name() + "-" + n)
-	hookless := newHooklessHarness("hookless-" + t.Name() + "-" + n)
+	hookless := harnesstest.RegisterHookless("hookless-" + t.Name() + "-" + n).Name()
 	profiles := map[string]harness.Profile{
 		"implementer": {Harness: hooked.name},
-		"reviewer":    {Harness: hookless.name},
+		"reviewer":    {Harness: hookless},
 	}
 	slots, refused := runner.SlotsOf(context.Background(), profiles, map[string]int{"implementer": 2})
 	want := []runner.Slot{
@@ -226,24 +227,24 @@ func TestAHarnessThatCannotRunTheGitGuardGetsNoSlots(t *testing.T) {
 		t.Fatalf("slots = %+v, want %+v", slots, want)
 	}
 	if len(refused) != 1 {
-		t.Fatalf("refused = %v, want only %s", refused, hookless.name)
+		t.Fatalf("refused = %v, want only %s", refused, hookless)
 	}
-	err := refused[hookless.name]
-	if err == nil || !strings.Contains(err.Error(), hookless.name) || !strings.Contains(err.Error(), "git guard") {
-		t.Fatalf("refused[%s] = %v, want an error that names the harness and the git guard", hookless.name, err)
+	err := refused[hookless]
+	if err == nil || !strings.Contains(err.Error(), hookless) || !strings.Contains(err.Error(), "git guard") {
+		t.Fatalf("refused[%s] = %v, want an error that names the harness and the git guard", hookless, err)
 	}
 }
 
 func TestASlotOnAHarnessThatCannotRunTheGitGuardStartsNoRunAndPauses(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		hookless := newHooklessHarness("hookless-" + t.Name() + "-" + strconv.FormatInt(fakeCount.Add(1), 10))
-		f := newRunner(t, runner.RunnerOptions{Slots: []runner.Slot{{Profile: "implementer-1", Role: "implementer", Harness: harness.Profile{Harness: hookless.name}}}})
+		hookless := harnesstest.RegisterHookless("hookless-" + t.Name() + "-" + strconv.FormatInt(fakeCount.Add(1), 10))
+		f := newRunner(t, runner.RunnerOptions{Slots: []runner.Slot{{Profile: "implementer-1", Role: "implementer", Harness: harness.Profile{Harness: hookless.Name()}}}})
 		_, task := f.readyTask(t, 1)
 		f.start(t)
 		after(time.Second)
 		select {
-		case spec := <-hookless.started:
+		case spec := <-hookless.Started:
 			t.Fatalf("a run started without the git guard: %+v", spec)
 		default:
 		}

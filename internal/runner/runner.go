@@ -618,8 +618,7 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 	}
 	// No run starts without the git guard (spec section 7.3): the task goes
 	// back without spending an attempt, and the slot counts a start failure.
-	if _, ok := h.(harness.HookReader); !ok {
-		err := harness.Usable(bg, h)
+	if err := harness.CheckGuard(h); err != nil {
 		if rerr := r.tasks.Release(bg, lease); rerr != nil {
 			log.Printf("istari: runner %s: release %s: %v", slot.Profile, lease.Task, rerr)
 		}
