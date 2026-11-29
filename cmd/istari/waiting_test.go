@@ -1,0 +1,80 @@
+package main_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
+)
+
+// waitingOf returns what ticket ref waits for (spec section 9), after it
+// checks that the column WAITING of istari ticket list, the line "Waiting
+// for" of istari ticket show and the field waiting of both with --json give
+// the same value.
+func waitingOf(t *testing.T, d *daemon, ref string) string {
+	t.Helper()
+	var shown struct{ Waiting string }
+	d.mustCLI(t, &shown, "ticket", "show", ref)
+	var listed []struct{ Ref, Waiting string }
+	d.mustCLI(t, &listed, "ticket", "list")
+	inList := "(not listed)"
+	for _, tk := range listed {
+		if tk.Ref == ref {
+			inList = tk.Waiting
+		}
+	}
+	if inList != shown.Waiting {
+		t.Fatalf("ticket list --json gives %s the waiting %q, ticket show --json %q", ref, inList, shown.Waiting)
+	}
+	out, stderr, code := d.cli(t, "ticket", "show", ref)
+	if code != 0 {
+		t.Fatalf("ticket show %s: exit %d: %s", ref, code, stderr)
+	}
+	if want := "Waiting for: " + shown.Waiting + "\n"; !strings.Contains(out, want) {
+		t.Fatalf("ticket show %s lacks the line %q:\n%s", ref, want, out)
+	}
+	out, stderr, code = d.cli(t, "ticket", "list")
+	if code != 0 {
+		t.Fatalf("ticket list: exit %d: %s", code, stderr)
+	}
+	lines := strings.Split(out, "\n")
+	column := strings.Index(lines[0], "WAITING")
+	if column < 0 {
+		t.Fatalf("ticket list has no column WAITING:\n%s", out)
+	}
+	for _, line := range lines[1:] {
+		if strings.HasPrefix(line, ref+" ") {
+			if len(line) < column || strings.TrimSpace(line[column:]) != shown.Waiting {
+				t.Fatalf("the column WAITING of ticket list for %s is not %q:\n%s", ref, shown.Waiting, out)
+			}
+			return shown.Waiting
+		}
+	}
+	t.Fatalf("ticket list does not list %s:\n%s", ref, out)
+	return ""
+}
+
+func TestATicketHeldForInputWaitsForItsOldestOpenQuestion(t *testing.T) {
+	t.Parallel()
+	d, _, n, _, _ := specApprovalHeld(t)
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	if got, want := waitingOf(t, d, ref), "hold: needs_input (spec approval: SPEC-TEXT: 4.3 says a feature file exists.)"; got != want {
+		t.Fatalf("the ticket waits for %q, want %q", got, want)
+	}
+}
+
+func TestATicketWaitsForItsOpenNeedsItsHoldAndNothingWhenFinished(t *testing.T) {
+	t.Parallel()
+	n := newNeededTicket(t)
+	if got, want := waitingOf(t, n.d, n.depRef), fmt.Sprintf("hold: waiting_dependency (#%d)", n.need); got != want {
+		t.Fatalf("the dependent ticket waits for %q, want %q", got, want)
+	}
+	if got, want := waitingOf(t, n.d, n.needRef), "hold: paused"; got != want {
+		t.Fatalf("the paused ticket waits for %q, want %q", got, want)
+	}
+	n.d.mustCLI(t, nil, "ticket", "cancel", n.needRef)
+	if got, want := waitingOf(t, n.d, n.needRef), "-"; got != want {
+		t.Fatalf("the canceled ticket waits for %q, want %q", got, want)
+	}
+}
