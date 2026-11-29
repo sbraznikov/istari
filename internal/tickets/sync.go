@@ -310,7 +310,8 @@ func lost(state core.TicketState) bool {
 // the ticket from an earlier recover; the closed tickets it
 // needs come back as done or canceled. A state label counts only when
 // istari itself or a trusted member set it: anyone who can label could set
-// one. The tracker is not changed.
+// one. A ticket skipped for its label gets no journal. The tracker is not
+// changed.
 func (s *Syncer) Recover(ctx context.Context, restore func(context.Context, Ref) error) (SyncReport, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -340,9 +341,13 @@ func (s *Syncer) Recover(ctx context.Context, restore func(context.Context, Ref)
 			// A ticket istari has may lack its journal: an earlier recover
 			// can have failed to restore it, and a restore is safe to repeat.
 			if _, err := s.tickets.Get(ctx, t.Ref.String()); err != nil {
-				if err := s.recoverOne(ctx, repo, t, self, split, &report); err != nil {
+				recovered, err := s.recoverOne(ctx, repo, t, self, split, &report)
+				if err != nil {
 					errs = append(errs, fmt.Errorf("%s: %w", t.Ref, err))
 					continue
+				}
+				if !recovered {
+					continue // skipped: istari does not have the ticket, so it gets no journal
 				}
 			}
 			if err := restore(ctx, t.Ref); err != nil {
@@ -406,20 +411,22 @@ func (s *Syncer) recoverChildren(ctx context.Context, repo SyncRepo, report *Syn
 }
 
 // recoverOne takes one lost ticket back, then the closed tickets it needs.
-func (s *Syncer) recoverOne(ctx context.Context, repo SyncRepo, t Ticket, self string, split map[string]bool, report *SyncReport) error {
+// It tells whether istari took the ticket: false when an untrusted user set
+// its state label.
+func (s *Syncer) recoverOne(ctx context.Context, repo SyncRepo, t Ticket, self string, split map[string]bool, report *SyncReport) (bool, error) {
 	label := "istari:" + string(t.State.State)
 	by, err := s.provider.LastActor(ctx, t.Ref, "labeled", label)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !strings.EqualFold(by, self) {
 		ok, err := s.trusted(ctx, repo, by)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if !ok {
 			report.Skipped = append(report.Skipped, fmt.Sprintf("%s: %s was set by %s, who is not trusted", t.Ref, label, or(by, "nobody")))
-			return nil
+			return false, nil
 		}
 	}
 	nt := core.NewTicket{Ref: t.Ref.String(), Project: repo.Project, Title: t.Title, Author: t.Author, URL: t.URL}
@@ -427,13 +434,13 @@ func (s *Syncer) recoverOne(ctx context.Context, repo SyncRepo, t Ticket, self s
 		nt.BudgetOf = parent // a child of a split inherits its parent's admission (spec 4.5)
 	}
 	if _, err := s.tickets.Recover(ctx, "system", nt, t.State.State, t.State.Hold); err != nil {
-		return err
+		return false, err
 	}
 	report.Recovered++
 	if err := s.reconcile(ctx, repo, t, report); err != nil {
-		return err
+		return true, err
 	}
-	return s.closedNeeds(ctx, t.Ref.String(), report)
+	return true, s.closedNeeds(ctx, t.Ref.String(), report)
 }
 
 // closedNeeds takes in the closed tickets that ticket ref needs and istari

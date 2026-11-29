@@ -773,6 +773,28 @@ func TestRecoverTakesOnlyStateLabelsIstariOrATrustedMemberSet(t *testing.T) {
 	}
 }
 
+func TestRecoverDoesNotRestoreTheJournalOfATicketItSkips(t *testing.T) {
+	t.Parallel()
+	f := newSync(t, "bob")
+	f.gh.SetPermission("mallory", "triage")
+	n := f.gh.Seed("Sneak in", conforming, "mallory", "istari:in_progress")
+	own := f.gh.Seed("Istari's own", conforming, f.gh.TokenUser, "istari:in_progress")
+	var restored []string
+	report, err := f.sync.Recover(ctx, func(_ context.Context, r tickets.Ref) error { restored = append(restored, r.String()); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(restored, []string{ghRef(own)}) {
+		t.Fatalf("journals restored %v, want only %s", restored, ghRef(own))
+	}
+	if len(report.Skipped) != 1 || !strings.Contains(report.Skipped[0], "mallory") {
+		t.Fatalf("report = %+v, want the ticket of mallory skipped", report)
+	}
+	if _, err := f.tickets.Get(ctx, ghRef(n)); err == nil {
+		t.Fatal("a state label set by an untrusted user was recovered")
+	}
+}
+
 func TestRecoverTakesBackTheClosedTicketsARecoveredOneNeeds(t *testing.T) {
 	t.Parallel()
 	f := newSync(t)
