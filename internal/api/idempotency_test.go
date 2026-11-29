@@ -19,14 +19,27 @@ const (
 	human     = "human:alex"
 )
 
-// keyedFixture is a Server over a real store, with a ticket that has the
-// needs_input hold and one open question.
+// keyedFixture is a Server over a real store, with one ticket. wrap, when it
+// is set, puts a store between the Server and the real one.
 type keyedFixture struct {
 	srv     *api.Server
-	store   *store.SQLite
 	journal *journal.Journal
 	tickets *core.Tickets
+	tasks   *core.Tasks
 	ref     tickets.Ref
+}
+
+// newAskedFixture is newKeyedFixture with the needs_input hold and one open
+// question on the ticket.
+func newAskedFixture(t *testing.T, wrap func(store.Store) store.Store) keyedFixture {
+	t.Helper()
+	f := newKeyedFixture(t, wrap)
+	f.do(t, "ticket.hold", "", api.TicketHoldRequest{Actor: human, Ref: ticketRef, Reason: "needs_input"})
+	q := journal.Entry{Kind: journal.Question, Actor: "agent:refiner-1", ID: "r_1-q1", Text: "Which unit is a quota in?"}
+	if err := f.journal.Append(context.Background(), f.ref, q); err != nil {
+		t.Fatal(err)
+	}
+	return f
 }
 
 func newKeyedFixture(t *testing.T, wrap func(store.Store) store.Store) keyedFixture {
@@ -46,20 +59,15 @@ func newKeyedFixture(t *testing.T, wrap func(store.Store) store.Store) keyedFixt
 	}
 	f := keyedFixture{
 		srv:     api.NewServer(under, api.ServerOptions{}),
-		store:   s,
 		journal: journal.New(nil, s, nil),
 		tickets: core.NewTickets(s, core.TicketOptions{}),
+		tasks:   core.NewTasks(s, core.TaskOptions{}),
 	}
 	f.ref, err = tickets.ParseRef(ticketRef)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.do(t, "ticket.create", "", api.TicketCreateRequest{Actor: human, Ref: ticketRef})
-	f.do(t, "ticket.hold", "", api.TicketHoldRequest{Actor: human, Ref: ticketRef, Reason: "needs_input"})
-	q := journal.Entry{Kind: journal.Question, Actor: "agent:refiner-1", ID: "r_1-q1", Text: "Which unit is a quota in?"}
-	if err := f.journal.Append(context.Background(), f.ref, q); err != nil {
-		t.Fatal(err)
-	}
 	return f
 }
 
@@ -103,6 +111,55 @@ func (f keyedFixture) hold(t *testing.T) string {
 	return tk.Hold
 }
 
+func (f keyedFixture) task(t *testing.T, id string) core.Task {
+	t.Helper()
+	task, err := f.tasks.Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task
+}
+
+// pausedWithClaimedTask makes the ticket's task claimed, by a run that is
+// gone, and pauses the ticket.
+func pausedWithClaimedTask(t *testing.T, f keyedFixture) {
+	t.Helper()
+	f.do(t, "task.create", "", api.TaskCreateRequest{Actor: human, NewTask: core.NewTask{ID: "t_1", Ticket: ticketRef, Role: "implementer"}})
+	f.do(t, "task.claim", "", api.TaskClaimRequest{Actor: "agent:implementer-1", ID: "t_1"})
+	f.do(t, "ticket.hold", "", api.TicketHoldRequest{Actor: human, Ref: ticketRef, Reason: "paused"})
+}
+
+func TestAKeyedResumeRevokesTheClaimedTaskAndClearsPaused(t *testing.T) {
+	t.Parallel()
+	f := newKeyedFixture(t, nil)
+	pausedWithClaimedTask(t, f)
+	f.do(t, "ticket.resume", "k1", api.TicketResumeRequest{Actor: human, Ref: ticketRef})
+	if s := f.task(t, "t_1").State; s != core.TaskReady {
+		t.Errorf("after the resume the task is %s, want %s", s, core.TaskReady)
+	}
+	if h := f.hold(t); h != "" {
+		t.Errorf("after the resume the hold is %q, want none", h)
+	}
+}
+
+func TestARepeatOfAKeyedResumeClearsThePausedHoldThatTheFirstCallLeft(t *testing.T) {
+	t.Parallel()
+	fails := 1
+	f := newKeyedFixture(t, failing(core.EventTicketHoldCleared, &fails))
+	pausedWithClaimedTask(t, f)
+	req := api.TicketResumeRequest{Actor: human, Ref: ticketRef}
+	if err := f.call("ticket.resume", "k1", req); !errors.Is(err, errInjected) {
+		t.Fatalf("the resume with the failing hold clear: %v, want %v", err, errInjected)
+	}
+	f.do(t, "ticket.resume", "k1", req)
+	if s := f.task(t, "t_1").State; s != core.TaskReady {
+		t.Errorf("after the repeat the task is %s, want %s", s, core.TaskReady)
+	}
+	if h := f.hold(t); h != "" {
+		t.Errorf("after the repeat the hold is %q, want none", h)
+	}
+}
+
 var errInjected = errors.New("injected append failure")
 
 // failingStore fails each append of one event type while fails is above
@@ -128,7 +185,7 @@ func failing(typ string, fails *int) func(store.Store) store.Store {
 func TestARepeatOfAKeyedAnswerClearsTheHoldThatTheFirstCallLeft(t *testing.T) {
 	t.Parallel()
 	fails := 1
-	f := newKeyedFixture(t, failing(core.EventTicketHoldCleared, &fails))
+	f := newAskedFixture(t,failing(core.EventTicketHoldCleared, &fails))
 	req := api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "Requests per hour."}
 	if err := f.call("ticket.answer", "k1", req); !errors.Is(err, errInjected) {
 		t.Fatalf("the answer with the failing hold clear: %v, want %v", err, errInjected)
@@ -148,7 +205,7 @@ func TestARepeatOfAKeyedAnswerClearsTheHoldThatTheFirstCallLeft(t *testing.T) {
 func TestARepeatOfAKeyedAnswerReportsTheClearThatStillFails(t *testing.T) {
 	t.Parallel()
 	fails := -1
-	f := newKeyedFixture(t, failing(core.EventTicketHoldCleared, &fails))
+	f := newAskedFixture(t,failing(core.EventTicketHoldCleared, &fails))
 	req := api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "Requests per hour."}
 	for i := range 2 {
 		if err := f.call("ticket.answer", "k1", req); !errors.Is(err, errInjected) {
@@ -165,7 +222,7 @@ func TestARepeatOfAKeyedAnswerReportsTheClearThatStillFails(t *testing.T) {
 
 func TestAKeyedAnswerToTheLastQuestionRecordsOneAnswerAndClearsNeedsInput(t *testing.T) {
 	t.Parallel()
-	f := newKeyedFixture(t, nil)
+	f := newAskedFixture(t,nil)
 	f.do(t, "ticket.answer", "k1", api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "Requests per hour."})
 	if n := f.answers(t); n != 1 {
 		t.Errorf("the journal has %d answer entries, want 1", n)
@@ -177,7 +234,7 @@ func TestAKeyedAnswerToTheLastQuestionRecordsOneAnswerAndClearsNeedsInput(t *tes
 
 func TestARepeatOfAKeyedAnswerSucceedsWithoutAnotherAnswerAndAnotherRequestIsRefused(t *testing.T) {
 	t.Parallel()
-	f := newKeyedFixture(t, nil)
+	f := newAskedFixture(t,nil)
 	req := api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "Requests per hour."}
 	f.do(t, "ticket.answer", "k1", req)
 	f.do(t, "ticket.answer", "k1", req)
