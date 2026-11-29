@@ -389,6 +389,10 @@ func (t *Tasks) claim(ctx context.Context, actor string, task Task) (Lease, erro
 		if ticket.State.Finished() {
 			return Lease{}, errorf(CodeInvalidState, "task %s belongs to ticket %s, which is %s", task.ID, task.Ticket, ticket.State)
 		}
+		// A run starts only when there is no hold on the ticket (spec 7.2).
+		if ticket.Hold != "" {
+			return Lease{}, errorf(CodeTicketHeld, "task %s stays ready: ticket %s is on hold (%s)", task.ID, task.Ticket, ticket.Hold)
+		}
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return Lease{}, err
 	}

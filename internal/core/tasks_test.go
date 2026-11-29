@@ -724,3 +724,39 @@ func TestAClaimByCodeNeitherWaitsForNorHoldsBackAnAgentsRun(t *testing.T) {
 		t.Fatalf("human claim while an agent's run holds the ticket: %v", err)
 	}
 }
+
+// heldTask makes ticket gh:acme/web#1 with a ready task t_1 and sets the
+// ticket's hold to reason.
+func (f *fixture) heldTask(t *testing.T, reason string) *core.Tickets {
+	t.Helper()
+	tickets := f.staleTask(t)
+	if _, err := tickets.SetHold(ctx, "system", "gh:acme/web#1", reason); err != nil {
+		t.Fatalf("SetHold %s: %v", reason, err)
+	}
+	return tickets
+}
+
+// assertStillReady fails unless task t_1 is ready with no owner and no lease,
+// and no task.claimed event exists.
+func (f *fixture) assertStillReady(t *testing.T) {
+	t.Helper()
+	task, err := f.tasks.Get(ctx, "t_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.State != core.TaskReady || task.Owner != "" || !task.LeaseUntil.IsZero() {
+		t.Fatalf("t_1 is %s, owner %q, lease until %v; want ready with no owner and no lease", task.State, task.Owner, task.LeaseUntil)
+	}
+	if claimed := f.events(t, store.Filter{TypePrefix: "task.claimed"}); len(claimed) != 0 {
+		t.Fatalf("%d task.claimed events, want none", len(claimed))
+	}
+}
+
+func TestAClaimByIDOfATaskOfAHeldTicketIsRefused(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.heldTask(t, "needs_input")
+	_, err := f.tasks.Claim(ctx, "agent:a", "t_1")
+	assertCode(t, err, core.CodeTicketHeld)
+	f.assertStillReady(t)
+}
