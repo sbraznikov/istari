@@ -9,7 +9,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/harness"
 	"github.com/sbraznikov/istari/internal/runner"
 )
@@ -229,4 +232,31 @@ func TestAHarnessThatCannotRunTheGitGuardGetsNoSlots(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), hookless.name) || !strings.Contains(err.Error(), "git guard") {
 		t.Fatalf("refused[%s] = %v, want an error that names the harness and the git guard", hookless.name, err)
 	}
+}
+
+func TestASlotOnAHarnessThatCannotRunTheGitGuardStartsNoRunAndPauses(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		hookless := newHooklessHarness("hookless-" + t.Name() + "-" + strconv.FormatInt(fakeCount.Add(1), 10))
+		f := newRunner(t, runner.RunnerOptions{Slots: []runner.Slot{{Profile: "implementer-1", Role: "implementer", Harness: harness.Profile{Harness: hookless.name}}}})
+		_, task := f.readyTask(t, 1)
+		f.start(t)
+		after(time.Second)
+		select {
+		case spec := <-hookless.started:
+			t.Fatalf("a run started without the git guard: %+v", spec)
+		default:
+		}
+		if claims := f.events(t, "task.claimed"); len(claims) != 3 {
+			t.Fatalf("%d claims, want 3 before the slot pauses", len(claims))
+		}
+		got, _ := f.tasks.Get(ctx, task.ID)
+		if got.State != core.TaskReady || got.Attempts != 0 {
+			t.Fatalf("task is %s with %d attempts, want ready with 0", got.State, got.Attempts)
+		}
+		paused := f.runner.Paused()
+		if len(paused) != 1 || paused[0].Slot != "implementer-1" || !strings.Contains(paused[0].Error, "git guard") {
+			t.Fatalf("paused = %+v, want implementer-1 paused for the git guard", paused)
+		}
+	})
 }
