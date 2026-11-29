@@ -157,6 +157,39 @@ func TestATicketThatAutoModeRefusedWaitsWithTheFailedConditions(t *testing.T) {
 		events, _, _ := r.d.cli(t, "tail", "--ticket", r.ref.String())
 		t.Fatalf("the refused ticket waits for %q, want %q\nevents:\n%s", got, want, events)
 	}
+	// A new head arrives while the approve task stays open: the refusal was
+	// of h1, so it does not apply to h2 (spec 9, "auto mode refused the head").
+	r.gh.SetHeadSHA(r.pr, "h2")
+	r.gh.SetChecks("h2", githubtest.Check{Name: "test", Status: "in_progress"}) // the watch records a head with checks
+	r.d.step(t, "watch")
+	if got, want := waitingOf(t, r.d, r.ref.String()), "approval: GitHub review"; got != want {
+		t.Fatalf("after a new head the ticket waits for %q, want %q", got, want)
+	}
+}
+
+func TestATicketThatAutoModeRefusedForTwoConditionsWaitsWithBothAndAsksGitHubNothing(t *testing.T) {
+	t.Parallel()
+	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\n", func(gh *githubtest.Server, pr int) {
+		gh.SetHeadSHA(pr, "h1")
+		gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
+		gh.SetFile(".istari/pipeline.toml", "[merge]\nirreversible_paths = [\"feature.txt\"]\n")
+	})
+	// No size label and a diff on an irreversible path: auto mode refuses both.
+	r.d.mustCLI(t, nil, "sync")
+	r.d.step(t, "watch")    // green CI
+	r.d.step(t, "pipeline") // the review task
+	r.d.waitForEvents(t, r.ref.String(), "task.completed", 1)
+	r.d.step(t, "pipeline") // T8
+	r.d.step(t, "pipeline") // auto: refused, the approve task waits for a human
+	before := len(r.gh.Counted())
+	if got, want := waitingOf(t, r.d, r.ref.String()), "approval: auto-merge refused (size, irreversible_paths)"; got != want {
+		events, _, _ := r.d.cli(t, "tail", "--ticket", r.ref.String())
+		t.Fatalf("the refused ticket waits for %q, want %q\nevents:\n%s", got, want, events)
+	}
+	if got := r.gh.Counted()[before:]; len(got) != 0 {
+		t.Fatalf("ticket list and ticket show sent requests to GitHub: %v", got)
+	}
 }
 
 func TestATicketWaitsForTheAgentThatHoldsItsTaskOrForAFreeSlot(t *testing.T) {

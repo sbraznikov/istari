@@ -1095,7 +1095,7 @@ Conventions: `--json` on every command, stable exit codes (0 success, 1 failure 
 | Ticket | WAITING |
 |---|---|
 | `done` or `canceled` | `-` |
-| hold `needs_input` | `hold: needs_input (<the oldest open question>)`; with no open question, `hold: needs_input` |
+| hold `needs_input` | `hold: needs_input (<the first line of the oldest open question>)`; with no open question, `hold: needs_input` |
 | hold `waiting_dependency` | `hold: waiting_dependency (<the open needs>)`, for example `hold: waiting_dependency (#3)` |
 | another hold | `hold: <reason>` |
 | a run holds a task of the ticket | `agent: <profile> (<stage>)`, for example `agent: implementer-1 (implement)` |
