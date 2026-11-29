@@ -36,6 +36,7 @@ var every = []journal.Entry{
 	{Kind: journal.Assumption, Actor: "agent:implementer-1", Text: "Taking the cache size from the current config --> not a marker end <!-- either"},
 	{Kind: journal.Plan, Actor: "agent:planner-1", Plan: &journal.PlanEntry{Summary: "Cache layer, then the race test", Slices: []string{"cache layer", "race test"}, Seams: []string{"Cache.Get"}, Zone: []string{"cache/", "api/handler.go"}}},
 	{Kind: journal.Seams, Actor: "agent:planner-1", Text: "Cache.Get — catches a stale read; misses the eviction order"},
+	{Kind: journal.Size, Actor: "agent:planner-1", Text: "Size XS → S: two modules change"},
 	{Kind: journal.Checkpoint, Actor: "agent:implementer-1", Checkpoint: &journal.CheckpointEntry{
 		Done: "Cache layer rewritten", Next: "The race test", Branch: "istari/123/add-cache", Commit: "a1b2c3d",
 		Checks: map[string]string{"test": "green", "typecheck": "green"}, Files: []string{"cache/cache.go"}, PR: "https://github.com/acme/web/pull/7",
@@ -111,6 +112,7 @@ func TestAnIncompleteEntryIsRefused(t *testing.T) {
 		{Kind: journal.Question, Actor: "agent:a"},   // no text
 		{Kind: journal.Checkpoint, Actor: "agent:a"}, // no checkpoint
 		{Kind: journal.Seams, Actor: "agent:a"},      // no text
+		{Kind: journal.Size, Actor: "agent:a"},       // no text
 		{Kind: journal.Decision, Actor: "agent:a", Decision: &journal.DecisionEntry{Problem: "p", State: "s", Recommendation: "r", Recommended: "A", Status: "proposed", Options: []journal.Option{{Letter: "A", Gist: "g", Consequences: "c", Size: "S", Risks: "r", Changes: "x"}}}}, // one option
 		{Kind: "gossip", Actor: "agent:a", Text: "x"},
 		{Kind: journal.FindingReply, Actor: "agent:a", Reply: &journal.ReplyEntry{Review: "t", Finding: 1}},             // no text
@@ -336,6 +338,36 @@ func TestTheSeamsOfAnOldJournalAreReadAsSeamsButAnAgentsAssumptionIsNot(t *testi
 	} {
 		if got := journal.IsSeams(c.entries, len(c.entries)-1); got != c.want {
 			t.Errorf("%s: IsSeams = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestASizeChangeEntryShowsTheSizesTheReasonAndWhoChangedIt(t *testing.T) {
+	t.Parallel()
+	e := journal.Entry{Kind: journal.Size, Actor: "agent:planner-1", Text: "Size XS → S: one module"}
+	if got, want := journal.Text(e), "**Size** — agent:planner-1\n\nSize XS → S: one module"; got != want {
+		t.Fatalf("text =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestTheSizeChangeOfAnOldJournalIsReadAsASizeChangeButAnAgentsAssumptionIsNot(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		entry journal.Entry
+		want  bool
+	}{
+		{"a size entry", journal.Entry{Kind: journal.Size, Actor: "agent:planner-1", Text: "Size XS → S: r"}, true},
+		{"the old size assumption of the planner", journal.Entry{Kind: journal.Assumption, Actor: "agent:planner-1", Text: "Size XS → S: r"}, true},
+		{"the old size assumption of the refiner", journal.Entry{Kind: journal.Assumption, Actor: "agent:refiner-2", Text: "Size M → S: r"}, true},
+		{"the old size assumption of the refiner on a ticket without a size", journal.Entry{Kind: journal.Assumption, Actor: "agent:refiner-1", Text: "Size none → M: r"}, true},
+		{"the same text from istari assume", journal.Entry{Kind: journal.Assumption, Actor: "agent:implementer-1", Text: "Size XS → S: r"}, false},
+		{"a planner's assumption about a size", journal.Entry{Kind: journal.Assumption, Actor: "agent:planner-1", Text: "Size of the cache stays 10"}, false},
+		{"a size off the scale", journal.Entry{Kind: journal.Assumption, Actor: "agent:planner-1", Text: "Size XS → Q: r"}, false},
+		{"a plan", journal.Entry{Kind: journal.Plan, Actor: "agent:planner-1", Plan: &journal.PlanEntry{Summary: "Size XS → S: r"}}, false},
+	} {
+		if got := journal.IsSizeChange(c.entry); got != c.want {
+			t.Errorf("%s: IsSizeChange = %v, want %v", c.name, got, c.want)
 		}
 	}
 }

@@ -165,6 +165,33 @@ func TestInAutoModeTheSeamsEntryOfThePlannerDoesNotBlockTheMerge(t *testing.T) {
 	}
 }
 
+// sizeChange is the planner's change of the size from XS to S; old gives it
+// as the assumption a journal had before the size change had a kind of its
+// own.
+func sizeChange(old bool) journal.Entry {
+	e := journal.Entry{Kind: journal.Size, Actor: "agent:planner-1", Text: "Size XS → S: the change zone has 4 files"}
+	if old {
+		e.Kind = journal.Assumption
+	}
+	return e
+}
+
+func TestInAutoModeASizeChangeDoesNotBlockTheMerge(t *testing.T) {
+	t.Parallel()
+	for name, old := range map[string]bool{"size entry": false, "journal from before the size entry": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newMergeEngine(t, merging("auto"), nil)
+			f.awaitingApproval(t)
+			appendEntries(t, f, append(plannedWithSeams(false), sizeChange(old))...)
+			f.reconcile(t)
+			if len(f.gh.merges) != 1 || f.state(t, ref) != core.TicketDone {
+				t.Fatalf("merges %v, ticket %s; want merged and done without a human", f.gh.merges, f.state(t, ref))
+			}
+		})
+	}
+}
+
 func TestAfterApprovalAnOwnersApprovalOfTheHeadMergesWithTheMethod(t *testing.T) {
 	t.Parallel()
 	f := newMergeEngine(t, merging("after_approval"), nil)
@@ -196,6 +223,13 @@ func TestInAutoModeEachFailedConditionLeavesThePullRequestToAHumanNamingIt(t *te
 				t.Fatal(err)
 			}
 		}, "the ticket is M, larger than auto_max_size S"},
+		{pipeline.CondSize, func(t *testing.T, f *mergeFixture) {
+			// The planner's size change is no assumption, but its new size still counts.
+			if _, err := f.tickets.SetSize(ctx, "agent:planner-1", ref, "M"); err != nil {
+				t.Fatal(err)
+			}
+			appendEntries(t, f, journal.Entry{Kind: journal.Size, Actor: "agent:planner-1", Text: "Size S → M: the change zone has 11 files"})
+		}, "the ticket is M, larger than auto_max_size S"},
 		{pipeline.CondReview, func(_ *testing.T, f *mergeFixture) { f.gh.findings = 1 }, "the review left open findings (1)"},
 		{pipeline.CondCI, func(_ *testing.T, f *mergeFixture) { f.gh.ci = "failure" }, `CI is "failure", not green`},
 		{pipeline.CondIrreversible, func(_ *testing.T, f *mergeFixture) {
@@ -209,10 +243,13 @@ func TestInAutoModeEachFailedConditionLeavesThePullRequestToAHumanNamingIt(t *te
 		{pipeline.CondLines, func(_ *testing.T, f *mergeFixture) { f.gh.changes.Lines = 201 }, "the diff changes 201 lines, more than the 200 of size S"},
 		{pipeline.CondFiles, func(_ *testing.T, f *mergeFixture) { f.gh.changes.Files = 11 }, "the diff changes 11 files, more than the 10 of size S"},
 		{pipeline.CondAssumptions, func(t *testing.T, f *mergeFixture) {
-			// The seams, new and old form, do not count; the agent's assumption does.
+			// The seams and the size change, new and old form, do not count;
+			// the agent's assumptions do, also one with the text of a size change.
 			appendEntries(t, f, append(append(plannedWithSeams(true), plannedWithSeams(false)...),
+				sizeChange(true), sizeChange(false),
+				journal.Entry{Kind: journal.Assumption, Actor: "agent:implementer-1", Text: "Size XS → S: the agent's own guess"},
 				journal.Entry{Kind: journal.Assumption, Actor: "agent:implementer-1", Text: "the cache keeps an hour"})...)
-		}, "assumptions recorded during the work await a human's verification (1)"},
+		}, "assumptions recorded during the work await a human's verification (2)"},
 	} {
 		t.Run(tc.condition, func(t *testing.T) {
 			t.Parallel()

@@ -30,6 +30,7 @@ const (
 	Assumption Kind = "assumption"
 	Plan       Kind = "plan"
 	Seams      Kind = "seams" // the plan's seams that no human approved, without plan_gate; not an assumption
+	Size       Kind = "size"  // the refiner's or the planner's change of the size; not an assumption
 	Checkpoint Kind = "checkpoint"
 	Review     Kind = "review"
 	Transition Kind = "transition"
@@ -44,8 +45,8 @@ const (
 const FindingReply Kind = "reply"
 
 // Entry is one journal entry. Which fields it uses depends on its kind:
-// question and answer use ID, Text and (answer) Link; assumption and seams
-// use Text;
+// question and answer use ID, Text and (answer) Link; assumption, seams and
+// size use Text;
 // note uses Text and ID, the task it is about; comment uses Text, a trusted
 // member's comment verbatim, and Link; reply uses Text and Reply; the others
 // their own part.
@@ -175,7 +176,7 @@ func (e Entry) validate() error {
 		if e.ID == "" || e.Text == "" {
 			return missing("an id and a text")
 		}
-	case Assumption, Seams, Note, Comment:
+	case Assumption, Seams, Size, Note, Comment:
 		if e.Text == "" {
 			return missing("a text")
 		}
@@ -303,6 +304,8 @@ func Text(e Entry) string {
 		return "**Assumption**" + by + "\n\n" + e.Text
 	case Seams:
 		return "**Seams**" + by + "\n\n" + e.Text
+	case Size:
+		return "**Size**" + by + "\n\n" + e.Text
 	case Note:
 		return "**Note**" + by + "\n\n" + e.Text
 	case Comment:
@@ -461,6 +464,25 @@ func IsSeams(entries []Entry, i int) bool {
 	}
 	prev := entries[i-1]
 	return prev.Kind == Plan && prev.Actor == e.Actor
+}
+
+// oldSize matches the text of a size change in a journal written before the
+// size change had a kind of its own: it was an assumption, "Size <from> →
+// <to>: <reason>". From is "none" on a ticket that had no size.
+var oldSize = regexp.MustCompile(`^Size (` + strings.Join(append(core.Sizes(), "none"), "|") + `) → (` + strings.Join(core.Sizes(), "|") + `):`)
+
+// IsSizeChange reports whether e is a size change of the refiner or the
+// planner (spec 4.6, 4.8): an entry of kind size, or an old size assumption.
+// An old one has the old text and an actor of the refiner or the planner, so
+// that an agent's assumption with the same text is still an assumption.
+func IsSizeChange(e Entry) bool {
+	switch {
+	case e.Kind == Size:
+		return true
+	case e.Kind != Assumption || !oldSize.MatchString(e.Text):
+		return false
+	}
+	return strings.HasPrefix(e.Actor, "agent:refiner-") || strings.HasPrefix(e.Actor, "agent:planner-")
 }
 
 // WorkState is the "Work state" summary (spec section 4.6).

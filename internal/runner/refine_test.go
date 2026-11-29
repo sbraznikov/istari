@@ -222,7 +222,13 @@ func TestARewriteKeepsTheWorkStateAndJournalsASizeChange(t *testing.T) {
 	entries, _ := f.refines.Journal().Stored(ctx, ref)
 	found := false
 	for _, e := range entries {
-		found = found || strings.Contains(e.Text, "M → S")
+		if !strings.Contains(e.Text, "M → S") {
+			continue
+		}
+		if e.Kind != journal.Size || !strings.Contains(e.Text, "one module") {
+			t.Fatalf("the size change is a %s entry %q, want a size entry with the reason", e.Kind, e.Text)
+		}
+		found = true
 	}
 	if !found {
 		t.Fatalf("the size change is not in the journal: %+v", entries)
