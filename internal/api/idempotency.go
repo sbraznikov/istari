@@ -41,8 +41,13 @@ type requestRecord struct {
 
 type requestKeyCtx struct{}
 
+// requestKey is the state of one keyed request. Only the request's first
+// committed append records it: a later append of the same request carries no
+// record, so an operation of more than one append completes all of them.
 type requestKey struct {
 	key, op, body string
+	mu            sync.Mutex
+	recorded      bool
 }
 
 // keyLocks serializes requests that carry the same key; a key's lock lives
@@ -106,15 +111,22 @@ func (s *Server) idempotent(ctx context.Context, key, name string, op operation,
 	case !errors.Is(err, store.ErrNotFound):
 		return nil, err
 	}
-	return op.run(context.WithValue(ctx, requestKeyCtx{}, requestKey{key: key, op: name, body: bodyHash(raw)}), raw)
+	return op.run(context.WithValue(ctx, requestKeyCtx{}, &requestKey{key: key, op: name, body: bodyHash(raw)}), raw)
 }
 
 // recordRequest returns the change that records a keyed write together with
-// its event, or nothing when the request carries no key.
-func recordRequest(ctx context.Context, e store.Event) []store.Change {
-	k, ok := ctx.Value(requestKeyCtx{}).(requestKey)
+// its event, and the function to call when that append commits. It returns
+// no change when the request carries no key, or when an earlier append of
+// the request recorded it.
+func recordRequest(ctx context.Context, e store.Event) ([]store.Change, func()) {
+	k, ok := ctx.Value(requestKeyCtx{}).(*requestKey)
 	if !ok {
-		return nil
+		return nil, func() {}
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.recorded {
+		return nil, func() {}
 	}
 	rec := requestRecord{Op: k.op, Body: k.body, Actor: e.Actor, Task: e.Task, Ticket: e.Ticket}
 	if e.Type == scheduler.EventTimerScheduled {
@@ -123,5 +135,10 @@ func recordRequest(ctx context.Context, e store.Event) []store.Change {
 		rec.Timer = p.Timer
 	}
 	data, _ := json.Marshal(rec)
-	return []store.Change{{Kind: requestKind, ID: k.key, Data: data}}
+	committed := func() {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		k.recorded = true
+	}
+	return []store.Change{{Kind: requestKind, ID: k.key, Data: data}}, committed
 }
