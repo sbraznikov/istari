@@ -1163,7 +1163,7 @@ func TestARedHeadAnsweredUnrelatedIsRerunOnceAndItsNewResultRead(t *testing.T) {
 	}
 	started, err := w.Rerun(ctx, ref.String())
 	if err != nil || started != core.RerunStarted {
-		t.Fatalf("Rerun = %v, %v; want started", started, err)
+		t.Fatalf("Rerun = %v, %v; want started (notes: %q)", started, err, notesOf(t, j, ref))
 	}
 	if again, err := w.Rerun(ctx, ref.String()); err != nil || again != core.RerunNone {
 		t.Fatalf("second Rerun = %v, %v; want none: one rerun per head", again, err)
@@ -1192,7 +1192,7 @@ func TestARerunThatFailsTooGetsItsOwnCIEntry(t *testing.T) {
 		t.Fatalf("Unrelated: %v", err)
 	}
 	if started, err := w.Rerun(ctx, ref.String()); err != nil || started != core.RerunStarted {
-		t.Fatalf("Rerun = %v, %v; want started", started, err)
+		t.Fatalf("Rerun = %v, %v; want started (notes: %q)", started, err, notesOf(t, j, ref))
 	}
 	mustPoll(t, w)
 	mustPoll(t, w) // the same red rerun: no third entry
@@ -1215,7 +1215,7 @@ func TestARerunThatFailsTooGetsItsOwnCIEntry(t *testing.T) {
 
 func TestARedRerunIsReportedAnsweredRedOnce(t *testing.T) {
 	t.Parallel()
-	_, _, w, _, ref := redHead(t, githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure", Rerun: "failure"})
+	_, _, w, j, ref := redHead(t, githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure", Rerun: "failure"})
 	mustPoll(t, w)
 	if got, err := w.Rerun(ctx, ref.String()); err != nil || got != core.RerunNone {
 		t.Fatalf("Rerun of an unanswered red head = %v, %v; want none", got, err)
@@ -1224,7 +1224,7 @@ func TestARedRerunIsReportedAnsweredRedOnce(t *testing.T) {
 		t.Fatalf("Unrelated: %v", err)
 	}
 	if got, err := w.Rerun(ctx, ref.String()); err != nil || got != core.RerunStarted {
-		t.Fatalf("Rerun = %v, %v; want started", got, err)
+		t.Fatalf("Rerun = %v, %v; want started (notes: %q)", got, err, notesOf(t, j, ref))
 	}
 	mustPoll(t, w) // the rerun is red too
 	if got, err := w.Rerun(ctx, ref.String()); err != nil || got != core.RerunRed {
@@ -1274,7 +1274,7 @@ func TestARedHeadIsRerunTwiceAndTheThirdAnswerIsSpentEvenAfterARestart(t *testin
 			t.Fatalf("Unrelated %d: %v", i+1, err)
 		}
 		if got, err := w.Rerun(ctx, ref.String()); err != nil || got != core.RerunStarted {
-			t.Fatalf("Rerun %d = %v, %v; want started", i+1, got, err)
+			t.Fatalf("Rerun %d = %v, %v; want started (notes: %q)", i+1, got, err, notesOf(t, j, ref))
 		}
 		mustPoll(t, w) // the rerun is red again
 		// istari restarts: a new watcher on the same store
