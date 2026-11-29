@@ -444,7 +444,7 @@ func LatestReview(entries []Entry) (r ReviewEntry, ok bool) {
 // before the seams entry had a kind of its own: it was an assumption.
 const oldSeamsPrefix = "Seams agreed by the planner, without a human:"
 
-// IsSeams tells whether entries[i] is the planner's seams entry (spec 4.6,
+// IsSeams reports whether entries[i] is the planner's seams entry (spec 4.6,
 // 4.8): an entry of kind seams, or an old seams assumption. An old one has
 // the old text and comes right after a plan of the same actor, so that an
 // agent's assumption with the same text is still an assumption.

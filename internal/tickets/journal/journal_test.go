@@ -332,7 +332,7 @@ func TestTheSeamsOfAnOldJournalAreReadAsSeamsButAnAgentsAssumptionIsNot(t *testi
 		{"the old text first in the journal", []journal.Entry{old}, false},
 		{"the old text from istari assume after a plan", []journal.Entry{plan, forged}, false},
 		{"an assumption about the scope after a plan", []journal.Entry{plan, scope}, false},
-		{"the plan itself", []journal.Entry{plan, seams}[:1], false},
+		{"the plan itself", []journal.Entry{plan}, false},
 	} {
 		if got := journal.IsSeams(c.entries, len(c.entries)-1); got != c.want {
 			t.Errorf("%s: IsSeams = %v, want %v", c.name, got, c.want)
