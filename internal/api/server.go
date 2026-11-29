@@ -539,6 +539,15 @@ type operation struct {
 	run   func(ctx context.Context, raw json.RawMessage) (any, error)
 	check func(raw json.RawMessage) error
 	again func(ctx context.Context, done requestRecord) (any, error)
+	// rerun makes a repeat run the request again in place of again: the
+	// write converges, so a second run does only what the first one left.
+	rerun bool
+}
+
+// convergent marks a write whose repeat runs the request again.
+func convergent(op operation) operation {
+	op.rerun = true
+	return op
 }
 
 func read[Req any](f func(ctx context.Context, req Req) (any, error)) operation {

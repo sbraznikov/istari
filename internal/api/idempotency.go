@@ -112,6 +112,9 @@ func (s *Server) idempotent(ctx context.Context, key, name string, op operation,
 		if done.Op != name || done.Body != bodyHash(raw) {
 			return nil, &core.Error{Code: CodeIdempotencyMismatch, Message: fmt.Sprintf("idempotency key %q was used for another request (%s)", key, done.Op)}
 		}
+		if op.rerun {
+			return op.run(ctx, raw) // the key has its record: no append records it again
+		}
 		return op.again(ctx, done)
 	case !errors.Is(err, store.ErrNotFound):
 		return nil, err

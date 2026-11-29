@@ -11,6 +11,8 @@ import (
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/github"
+	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
@@ -280,6 +282,44 @@ func TestARepeatOfAKeyedAnswerSucceedsWithoutAnotherAnswerAndAnotherRequestIsRef
 		var ce *core.Error
 		if err := f.call(o.op, "k1", o.req); !errors.As(err, &ce) || ce.Code != api.CodeIdempotencyMismatch {
 			t.Errorf("%s with the used key: %v, want %s", o.op, err, api.CodeIdempotencyMismatch)
+		}
+	}
+}
+
+func TestARepeatOfAKeyedRecoverRecoversTheTicketThatTheFirstCallLeft(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	first := gh.Seed("Add a cache", "## Context\n\nA cache.\n", "alex", "istari:in_progress")
+	second := gh.Seed("Add limits", "## Context\n\nLimits.\n", "alex", "istari:in_progress")
+	s, err := store.Open(filepath.Join(t.TempDir(), "istari.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	fails := 1
+	srv := api.NewServer(failingStore{Store: s, typ: core.EventTicketTransitioned, fails: &fails}, api.ServerOptions{
+		Tracker: github.New(github.Options{BaseURL: gh.URL, Token: gh.Token}),
+		Repos:   []tickets.SyncRepo{{Repo: githubtest.Repo, Project: "web"}},
+	})
+	raw, err := json.Marshal(api.ActorRequest{Actor: human})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Do(context.Background(), "recover", "k1", raw); !errors.Is(err, errInjected) {
+		t.Fatalf("the recover with one failing ticket: %v, want %v", err, errInjected)
+	}
+	if err := srv.Do(context.Background(), "recover", "k1", raw); err != nil {
+		t.Fatalf("the repeat: %v", err)
+	}
+	all := core.NewTickets(s, core.TicketOptions{})
+	for _, n := range []int{first, second} {
+		ref := tickets.Ref{Provider: "gh", Repo: githubtest.Repo, Number: n}.String()
+		if _, err := all.Get(context.Background(), ref); err != nil {
+			t.Errorf("after the repeat %s: %v, want it recovered", ref, err)
 		}
 	}
 }

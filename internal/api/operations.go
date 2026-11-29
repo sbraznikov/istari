@@ -343,9 +343,12 @@ func (s *Server) operations() map[string]operation {
 		"ticket.answer": write(s.answerAgain, func(ctx context.Context, r TicketAnswerRequest) (any, error) {
 			return s.answer(ctx, r)
 		}),
-		"recover": write(okAgain, func(ctx context.Context, r ActorRequest) (any, error) {
+		// A repeat recovers again: recover skips the tickets istari has, so
+		// it recovers only what the first call left, or reports what still
+		// fails.
+		"recover": convergent(write(okAgain, func(ctx context.Context, r ActorRequest) (any, error) {
 			return s.recoverTickets(ctx, r.Actor)
-		}),
+		})),
 		"ticket.hold": write(ticketAgain, func(ctx context.Context, r TicketHoldRequest) (any, error) {
 			return k.SetHold(ctx, r.Actor, r.Ref, r.Reason)
 		}),
