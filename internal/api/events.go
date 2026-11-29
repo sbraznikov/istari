@@ -144,6 +144,9 @@ type notifyingStore struct {
 }
 
 func (s notifyingStore) Append(ctx context.Context, e store.Event, changes ...store.Change) (store.Event, error) {
+	if e.At.IsZero() {
+		e.At = time.Now() // the record of a keyed request names its event by this time
+	}
 	record, committed := recordRequest(ctx, e)
 	e, err := s.Store.Append(ctx, e, append(changes, record...)...)
 	if err == nil {

@@ -316,11 +316,7 @@ func (s *Server) operations() map[string]operation {
 			}
 			return k.Fire(ctx, r.Actor, r.Ref, r.Trigger)
 		}),
-		// A repeat resumes again: resume converges, so it completes what
-		// the first call left, and does nothing more.
-		"ticket.resume": write(func(ctx context.Context, done requestRecord) (any, error) {
-			return s.resume(ctx, done.Actor, done.Ticket)
-		}, func(ctx context.Context, r TicketResumeRequest) (any, error) {
+		"ticket.resume": write(s.resumeAgain, func(ctx context.Context, r TicketResumeRequest) (any, error) {
 			return s.resume(ctx, r.Actor, r.Ref)
 		}),
 		// ticket.grant_round grants a ticket whose review rounds ran out one

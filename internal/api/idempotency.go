@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/scheduler"
@@ -37,6 +38,10 @@ type requestRecord struct {
 	Task   string `json:"task,omitempty"`
 	Ticket string `json:"ticket,omitempty"`
 	Timer  string `json:"timer,omitempty"`
+	// Type and At name the event that the record was written with: the
+	// first write of the request. A repeat finds the later events by them.
+	Type string    `json:"type,omitempty"`
+	At   time.Time `json:"at,omitzero"`
 }
 
 type requestKeyCtx struct{}
@@ -128,7 +133,7 @@ func recordRequest(ctx context.Context, e store.Event) ([]store.Change, func()) 
 	if k.recorded {
 		return nil, func() {}
 	}
-	rec := requestRecord{Op: k.op, Body: k.body, Actor: e.Actor, Task: e.Task, Ticket: e.Ticket}
+	rec := requestRecord{Op: k.op, Body: k.body, Actor: e.Actor, Task: e.Task, Ticket: e.Ticket, Type: e.Type, At: e.At}
 	if e.Type == scheduler.EventTimerScheduled {
 		var p struct{ Timer string }
 		json.Unmarshal(e.Payload, &p) //nolint:errcheck // the payload is the scheduler's own JSON; without a timer name the record keeps none
@@ -141,4 +146,25 @@ func recordRequest(ctx context.Context, e store.Event) ([]store.Change, func()) 
 		k.recorded = true
 	}
 	return []store.Change{{Kind: requestKind, ID: k.key, Data: data}}, committed
+}
+
+// holdChangedSince reports whether a hold event of the ticket follows the
+// first write of the request. When it does, the ticket's hold is a later
+// decision, and a repeat must not change it. A record without that write's
+// event counts as followed: the repeat then changes nothing.
+func (s *Server) holdChangedSince(ctx context.Context, done requestRecord) (bool, error) {
+	events, err := s.store.Read(ctx, "", store.Filter{Ticket: done.Ticket}, 0)
+	if err != nil {
+		return false, err
+	}
+	first := false
+	for _, e := range events {
+		switch {
+		case !first:
+			first = e.Type == done.Type && e.At.Equal(done.At)
+		case e.Type == core.EventTicketHoldSet || e.Type == core.EventTicketHoldCleared:
+			return true, nil
+		}
+	}
+	return !first, nil
 }

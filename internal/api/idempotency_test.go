@@ -283,3 +283,32 @@ func TestARepeatOfAKeyedAnswerSucceedsWithoutAnotherAnswerAndAnotherRequestIsRef
 		}
 	}
 }
+
+func TestARepeatOfAKeyedAnswerLeavesANeedsInputHoldSetAfterTheAnswer(t *testing.T) {
+	t.Parallel()
+	f := newAskedFixture(t, nil)
+	req := api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "Requests per hour."}
+	f.do(t, "ticket.answer", "k1", req)
+	f.do(t, "ticket.hold", "", api.TicketHoldRequest{Actor: human, Ref: ticketRef, Reason: "needs_input"})
+	f.do(t, "ticket.answer", "k1", req)
+	if h := f.hold(t); h != "needs_input" {
+		t.Errorf("after the repeat the hold is %q, want the later needs_input", h)
+	}
+}
+
+func TestARepeatOfAKeyedResumeLeavesAPauseSetAfterTheResume(t *testing.T) {
+	t.Parallel()
+	f := newKeyedFixture(t, nil)
+	pausedWithClaimedTask(t, f)
+	req := api.TicketResumeRequest{Actor: human, Ref: ticketRef}
+	f.do(t, "ticket.resume", "k1", req)
+	f.do(t, "task.claim", "", api.TaskClaimRequest{Actor: "agent:implementer-2", ID: "t_1"})
+	f.do(t, "ticket.hold", "", api.TicketHoldRequest{Actor: human, Ref: ticketRef, Reason: "paused"})
+	f.do(t, "ticket.resume", "k1", req)
+	if h := f.hold(t); h != "paused" {
+		t.Errorf("after the repeat the hold is %q, want the later paused", h)
+	}
+	if s := f.task(t, "t_1").State; s != core.TaskClaimed {
+		t.Errorf("after the repeat the task is %s, want the later claim", s)
+	}
+}
