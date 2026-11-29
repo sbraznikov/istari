@@ -214,8 +214,9 @@ func (r *Refines) size(ctx context.Context, run Run, ref tickets.Ref, t tickets.
 			from = "none"
 		}
 		*notes = append(*notes, fmt.Sprintf("Size %s → %s: %s", from, res.Size, reason))
-		// Every change of the size is in the journal (spec section 4.7).
-		e := journal.Entry{Kind: journal.Assumption, Actor: run.Agent(), Text: fmt.Sprintf("Size %s → %s: %s", from, res.Size, reason)}
+		// Every change of the size is a size entry of the journal (spec
+		// sections 4.6 and 4.7).
+		e := journal.Entry{Kind: journal.Size, Actor: run.Agent(), Text: fmt.Sprintf("Size %s → %s: %s", from, res.Size, reason)}
 		if err := r.journal.Append(ctx, ref, e); err != nil {
 			return err
 		}

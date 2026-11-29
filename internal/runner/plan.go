@@ -298,7 +298,7 @@ func (p *Plans) resize(ctx context.Context, run Run, ref tickets.Ref, res PlanRe
 			return err
 		}
 	}
-	return p.journal.Append(ctx, ref, journal.Entry{Kind: journal.Assumption, Actor: run.Agent(), Text: fmt.Sprintf("Size %s → %s: %s", from, res.Size, res.SizeReason)})
+	return p.journal.Append(ctx, ref, journal.Entry{Kind: journal.Size, Actor: run.Agent(), Text: fmt.Sprintf("Size %s → %s: %s", from, res.Size, res.SizeReason)})
 }
 
 // WithSplit lets the plans split tickets: tasks to end the parent's own,

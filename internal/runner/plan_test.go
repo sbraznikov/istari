@@ -143,6 +143,34 @@ func TestAZoneLargerThanTheSizeRevisesTheSize(t *testing.T) {
 	}
 }
 
+func TestARevisedSizeIsJournaledAsASizeChangeNotAsAnAssumption(t *testing.T) {
+	t.Parallel()
+	f := newPlans(t)
+	if _, err := f.tickets.SetSize(ctx, "agent:refiner-1", f.run.Ticket, "XS"); err != nil {
+		t.Fatal(err)
+	}
+	zone := "zone: [a1.go (new), a2.go (new), a3.go (new), a4.go (new)]\n"
+	res, _ := runner.ParsePlanResult([]byte(strings.Split(goodPlan, "zone:")[0] + zone))
+	res, err := f.plans.Check(ctx, f.run, res, runner.PlanSettings{MaxSize: "L"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.plans.Record(ctx, f.run, res, runner.PlanSettings{MaxSize: "L"}); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := journal.New(nil, f.store, nil).Stored(ctx, f.ref)
+	var kinds []string
+	for _, e := range entries {
+		kinds = append(kinds, string(e.Kind))
+	}
+	if strings.Join(kinds, " ") != "plan seams size" {
+		t.Fatalf("entry kinds = %v, want plan seams size", kinds)
+	}
+	if size := entries[2].Text; !strings.HasPrefix(size, "Size XS → S: ") || !strings.Contains(size, "4 files") {
+		t.Fatalf("size entry = %q, want the old size, the new size and the reason", size)
+	}
+}
+
 func TestATicketAboveMaxSizeMustBeSplit(t *testing.T) {
 	t.Parallel()
 	f := newPlans(t)
