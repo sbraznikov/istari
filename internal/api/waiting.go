@@ -1,0 +1,199 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/pipeline"
+	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
+	"github.com/sbraznikov/istari/internal/vcs"
+)
+
+// TicketView is a ticket as istari ticket list and istari ticket show give
+// it: the ticket and what it waits for (spec section 9).
+type TicketView struct {
+	core.Ticket
+	Waiting string `json:"waiting"`
+}
+
+// noWait is the value of a ticket that waits for nothing.
+const noWait = "-"
+
+// views gives each ticket what it waits for. It reads only what istari
+// stored: no request goes to GitHub or to the tracker (spec section 9).
+func (s *Server) views(ctx context.Context, all []core.Ticket) ([]TicketView, error) {
+	tasks, err := s.tasks.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// A task is open when its needs let it run: a waiting task of a new
+	// round is not, so it does not mask the stage before it.
+	open := map[string][]core.Task{}
+	for _, task := range tasks {
+		if task.State == core.TaskReady || task.State == core.TaskClaimed || task.State == core.TaskBlocked {
+			open[task.Ticket] = append(open[task.Ticket], task)
+		}
+	}
+	out := make([]TicketView, len(all))
+	for i, tk := range all {
+		w, err := s.waiting(ctx, tk, open[tk.Ref])
+		if err != nil {
+			return nil, err
+		}
+		out[i] = TicketView{Ticket: tk, Waiting: w}
+	}
+	return out, nil
+}
+
+// waiting gives the first row of the table in spec section 9 that applies
+// to the ticket with its open tasks.
+func (s *Server) waiting(ctx context.Context, tk core.Ticket, open []core.Task) (string, error) {
+	if tk.State == core.TicketDone || tk.State == core.TicketCanceled {
+		return noWait, nil
+	}
+	switch tk.Hold {
+	case "":
+		return s.waitingForTasks(ctx, tk, open)
+	case "needs_input":
+		return s.waitingForInput(ctx, tk)
+	case "waiting_dependency":
+		return s.waitingForNeeds(ctx, tk), nil
+	default:
+		return "hold: " + tk.Hold, nil
+	}
+}
+
+// waitingForTasks names the agent of a claimed task, else the stage that
+// waits for GitHub or a human, else the stage of a ready task that waits for
+// a free slot.
+func (s *Server) waitingForTasks(ctx context.Context, tk core.Ticket, open []core.Task) (string, error) {
+	for _, task := range open {
+		// Only a run holds a task as an agent; code's own claim is no run.
+		if profile, ok := strings.CutPrefix(task.Owner, "agent:"); ok && task.State == core.TaskClaimed {
+			return fmt.Sprintf("agent: %s (%s)", profile, stageOf(task)), nil
+		}
+	}
+	stages := map[string]core.Task{}
+	for _, task := range open {
+		stages[stageOf(task)] = task
+	}
+	pr, watched, err := s.pullRequestOf(ctx, tk)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := stages[pipeline.StageVerify]; ok {
+		if len(pr.Running) > 0 {
+			return fmt.Sprintf("verify: CI pending (%s)", strings.Join(pr.Running, ", ")), nil
+		}
+		return "verify: CI pending", nil
+	}
+	if task, ok := stages["implement"]; ok && task.State == core.TaskReady && pipeline.RoundOf(task) > 1 && watched && pr.Checks == "failure" {
+		return "verify: CI red, rework round", nil
+	}
+	if task, ok := stages["approve"]; ok {
+		return s.waitingForApproval(ctx, tk, task)
+	}
+	if _, ok := stages[pipeline.StageMerge]; ok {
+		return "merge: queued", nil
+	}
+	for _, task := range open {
+		if task.State == core.TaskReady {
+			return stageOf(task) + ": queued", nil
+		}
+	}
+	return noWait, nil
+}
+
+// waitingForApproval names the conditions of auto mode that the last
+// merge.auto_refused of the approve task's round failed (spec 4.8); without
+// one, the approval is a GitHub review.
+func (s *Server) waitingForApproval(ctx context.Context, tk core.Ticket, approve core.Task) (string, error) {
+	events, err := s.store.Read(ctx, "", store.Filter{Ticket: tk.Ref, TypePrefix: pipeline.EventAutoMergeRefused}, 0)
+	if err != nil {
+		return "", err
+	}
+	if len(events) == 0 || events[len(events)-1].At.Before(approve.CreatedAt) {
+		return "approval: GitHub review", nil // no refusal in this round
+	}
+	var refusal struct {
+		Refused []pipeline.Refusal `json:"refused"`
+	}
+	if err := json.Unmarshal(events[len(events)-1].Payload, &refusal); err != nil {
+		return "", err
+	}
+	if len(refusal.Refused) == 0 {
+		return "approval: auto-merge refused", nil
+	}
+	conditions := make([]string, len(refusal.Refused))
+	for i, r := range refusal.Refused {
+		conditions[i] = r.Condition
+	}
+	return fmt.Sprintf("approval: auto-merge refused (%s)", strings.Join(conditions, ", ")), nil
+}
+
+// pullRequestOf is what the PR watch recorded of the ticket's pull request
+// at its last poll; it asks GitHub nothing. ok is false without one.
+func (s *Server) pullRequestOf(ctx context.Context, tk core.Ticket) (pr vcs.Tracked, ok bool, err error) {
+	if s.watch == nil {
+		return vcs.Tracked{}, false, nil
+	}
+	pr, err = s.watch.PullRequestOf(ctx, tk.Ref)
+	if errors.Is(err, store.ErrNotFound) {
+		return vcs.Tracked{}, false, nil
+	}
+	return pr, err == nil, err
+}
+
+// stageOf is the pipeline stage of a task, or its role for a task the
+// pipeline did not make.
+func stageOf(task core.Task) string {
+	if stage := pipeline.StageOf(task); stage != "" {
+		return stage
+	}
+	return task.Role
+}
+
+// waitingForInput names the oldest open question of a needs_input hold.
+func (s *Server) waitingForInput(ctx context.Context, tk core.Ticket) (string, error) {
+	ref, err := tickets.ParseRef(tk.Ref)
+	if err != nil {
+		return "", err
+	}
+	entries, err := s.journal.Stored(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	if open := journal.Summarize(entries).OpenQuestions; len(open) > 0 {
+		// A table cell has one line: the first line of the question.
+		first, _, _ := strings.Cut(strings.TrimSpace(open[0]), "\n")
+		return fmt.Sprintf("hold: needs_input (%s)", strings.TrimSpace(first)), nil
+	}
+	return "hold: needs_input", nil
+}
+
+// waitingForNeeds names the needs of the ticket that are not done; a need
+// in the ticket's own repository goes by its number alone.
+func (s *Server) waitingForNeeds(ctx context.Context, tk core.Ticket) string {
+	own, _ := tickets.ParseRef(tk.Ref) // a ref that does not parse matches no need: each keeps its full ref
+	var open []string
+	for _, need := range tk.Needs {
+		if n, err := s.tickets.Get(ctx, need); err == nil && n.State == core.TicketDone {
+			continue
+		}
+		name := need
+		if r, err := tickets.ParseRef(need); err == nil && r.Provider == own.Provider && r.Repo != "" && r.Repo == own.Repo {
+			name = fmt.Sprintf("#%d", r.Number)
+		}
+		open = append(open, name)
+	}
+	if len(open) == 0 {
+		return "hold: waiting_dependency"
+	}
+	return fmt.Sprintf("hold: waiting_dependency (%s)", strings.Join(open, ", "))
+}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -15,6 +16,18 @@ func ticketRows(tickets ...core.Ticket) [][]string {
 	rows := make([][]string, len(tickets))
 	for i, t := range tickets {
 		rows[i] = []string{t.Ref, string(t.State), orDash(t.Hold), orDash(t.Project), timeOrDash(t.Updated)}
+	}
+	return rows
+}
+
+// viewHeader is the header of istari ticket list: the ticket's columns and
+// what it waits for (spec section 9), last, as its value has spaces.
+var viewHeader = append(slices.Clone(ticketHeader), "WAITING")
+
+func viewRows(views ...api.TicketView) [][]string {
+	rows := make([][]string, len(views))
+	for i, v := range views {
+		rows[i] = append(ticketRows(v.Ticket)[0], v.Waiting)
 	}
 	return rows
 }
@@ -43,21 +56,25 @@ func newTicketCommand(opts *Options) *cobra.Command {
 	cmd.AddCommand(&cobra.Command{
 		Use: "list", Short: "List tickets", Args: Args(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			var tickets []core.Ticket
-			if err := opts.call(cmd, "ticket.list", "", api.Empty{}, &tickets); err != nil {
+			var views []api.TicketView
+			if err := opts.call(cmd, "ticket.list", "", api.Empty{}, &views); err != nil {
 				return err
 			}
-			return render(cmd.OutOrStdout(), opts, tickets, ticketHeader, ticketRows(tickets...))
+			return render(cmd.OutOrStdout(), opts, views, viewHeader, viewRows(views...))
 		},
 	})
 	cmd.AddCommand(&cobra.Command{
-		Use: "show <ref>", Short: "Show a ticket", Args: Args(cobra.ExactArgs(1)),
+		Use: "show <ref>", Short: "Show a ticket and what it waits for", Args: Args(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var ticket core.Ticket
-			if err := opts.call(cmd, "ticket.show", "", api.TicketShowRequest{Ref: args[0]}, &ticket); err != nil {
+			var view api.TicketView
+			if err := opts.call(cmd, "ticket.show", "", api.TicketShowRequest{Ref: args[0]}, &view); err != nil {
 				return err
 			}
-			return render(cmd.OutOrStdout(), opts, ticket, ticketHeader, ticketRows(ticket))
+			if err := render(cmd.OutOrStdout(), opts, view, ticketHeader, ticketRows(view.Ticket)); err != nil || opts.JSON {
+				return err
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Waiting for: %s\n", view.Waiting)
+			return err
 		},
 	})
 	cmd.AddCommand(writeCommand(opts, &cobra.Command{
