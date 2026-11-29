@@ -347,6 +347,16 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 			return err
 		}
 	}
+	if tk.Hold == "needs_input" {
+		lift, err := e.checksAppeared(ctx, tk, all)
+		if err != nil || !lift {
+			return err
+		}
+		if _, err := e.tickets.ClearHold(ctx, e.opts.Actor, tk.Ref, "needs_input"); err != nil {
+			return err
+		}
+		tk.Hold = ""
+	}
 	if tk.Hold != "" {
 		return nil
 	}
@@ -672,6 +682,28 @@ func exhausted(ref string, all []core.Task) bool {
 	return slices.ContainsFunc(all, func(t core.Task) bool {
 		return t.Ticket == ref && t.State == core.TaskFailed && t.Attempts >= t.MaxAttempts && !strings.HasPrefix(StageOf(t), "refine-")
 	})
+}
+
+// checksAppeared tells whether the ticket's needs_input hold is the hold of a
+// pull request without CI that code clears itself (spec 4.3): the ticket waits
+// in verify, no question is open, and its head now has checks that run or
+// passed. Red checks do not lift the hold: a head whose reruns are used up is
+// held needs_input with red checks too, and that hold waits for a human.
+func (e *Engine) checksAppeared(ctx context.Context, tk core.Ticket, all []core.Task) (bool, error) {
+	if tk.State != core.TicketInProgress || e.opts.Checks == nil || len(tk.Children) > 0 {
+		return false, nil
+	}
+	if v, ok := roundOf(tk.Ref, all).tasks[StageVerify]; !ok || v.State != core.TaskReady {
+		return false, nil
+	}
+	if state, ok := e.opts.Checks(ctx, tk.Ref); !ok || (state != "success" && state != "pending") {
+		return false, nil
+	}
+	entries, err := e.entries(ctx, tk.Ref)
+	if err != nil {
+		return false, err
+	}
+	return len(journal.Summarize(entries).OpenQuestions) == 0, nil
 }
 
 // verify follows CI once the implementer is done (spec 4.3, stage verify):
