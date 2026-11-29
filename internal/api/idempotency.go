@@ -46,7 +46,7 @@ type requestKeyCtx struct{}
 // record, so an operation of more than one append completes all of them.
 type requestKey struct {
 	key, op, body string
-	mu            sync.Mutex
+	mu            sync.Mutex // serializes the read and the set of recorded by the request's appends
 	recorded      bool
 }
 
