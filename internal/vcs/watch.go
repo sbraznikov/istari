@@ -257,10 +257,10 @@ func (w *Watcher) Unrelated(ctx context.Context, ticket, reason string) error {
 // refused rerun, is reported RerunRed once and opens the unrelated round. A
 // server error, a rate limit or a network error that stays after the retries
 // is no refusal: Rerun returns it, and the answer stays for the next Rerun
-// without an attempt. An answer on a head that was rerun or refused MaxReruns times already is
-// spent. The checks istari knew are forgotten when a rerun starts, so the
-// next poll reads its result, and a note in the journal says what was rerun
-// and why, or why not.
+// without an attempt. An answer on a head that was rerun or refused
+// MaxReruns times already is spent. The checks istari knew are forgotten
+// when a rerun starts, so the next poll reads its result, and a note in the
+// journal says what was rerun and why, or why not.
 func (w *Watcher) Rerun(ctx context.Context, ticket string) (core.RerunOutcome, error) {
 	t, err := w.PullRequestOf(ctx, ticket)
 	if errors.Is(err, store.ErrNotFound) {

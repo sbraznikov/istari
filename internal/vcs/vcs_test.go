@@ -1240,8 +1240,8 @@ func TestARedRerunIsReportedAnsweredRedOnce(t *testing.T) {
 // failingReruns answers the first n rerun POSTs with a server error and
 // sends every other request on to GitHub.
 type failingReruns struct {
-	mu sync.Mutex
-	n  int
+	mu sync.Mutex // serializes n: the client may send from several goroutines
+	n  int        // rerun POSTs still to fail
 }
 
 func (f *failingReruns) RoundTrip(r *http.Request) (*http.Response, error) {
