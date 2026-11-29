@@ -87,6 +87,22 @@ func TestALongJournalKeepsEveryDecisionAndAssumptionAndTheLatestPlanUnderTheLimi
 	}
 }
 
+func TestTheSeamsEntryOfThePlannerStaysInALongJournalsBrief(t *testing.T) {
+	t.Parallel()
+	in := briefInput()
+	in.Journal = append([]journal.Entry{{Kind: journal.Seams, Actor: "agent:planner-1", Text: "OLD SEAMS: Cache.Get — catches a stale read; misses the eviction order " + strings.Repeat("s", 1000)}}, in.Journal...)
+	for i := range 400 { // newer notes, each smaller than the seams entry, fill the brief
+		in.Journal = append(in.Journal, journal.Entry{Kind: journal.Note, Actor: "system", ID: "t_1", Text: fmt.Sprintf("NOTE %d ", i) + strings.Repeat("n", 300)})
+	}
+	b := runner.Brief(in)
+	if !strings.Contains(b, "OLD SEAMS") {
+		t.Fatal("the seams entry of the planner is missing")
+	}
+	if strings.Contains(b, "NOTE 0 ") {
+		t.Fatal("want the old notes left out, so that the seams entry stays for itself")
+	}
+}
+
 func TestEveryQuestionAndItsAnswerStayInALongJournalsBrief(t *testing.T) {
 	t.Parallel()
 	in := briefInput()
