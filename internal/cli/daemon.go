@@ -144,8 +144,7 @@ func runnerOf(ctx context.Context, cfg *config.Config) runner.RunnerOptions {
 	opts.StopCheckpoint = cfg.Daemon.StopCheckpoint()
 	opts.Guard = "'" + strings.ReplaceAll(exe, "'", `'\''`) + "' hook git-guard"
 	slots, refused := runner.SlotsOf(ctx, harness.Defaults(), cfg.Defaults.MaxConcurrentRunsByRole)
-	names := slices.Sorted(maps.Keys(refused))
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(refused)) {
 		log.Printf("istari: runner: harness %s cannot run here, its roles get no slots: %v", name, refused[name])
 	}
 	opts.Slots = slots
