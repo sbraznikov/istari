@@ -785,6 +785,13 @@ func TestPendingChecksLiftTheNoCIHoldAndVerifyWaits(t *testing.T) {
 	if hold := f.hold(t, ref); hold != "needs_input" {
 		t.Fatalf("with still no checks the hold is %q, want needs_input", hold)
 	}
+	if _, err := f.tickets.ClearHold(ctx, "human:alex", ref, "needs_input"); err != nil { // istari ticket unhold
+		t.Fatal(err)
+	}
+	f.reconcile(t)
+	if hold := f.hold(t, ref); hold != "needs_input" {
+		t.Fatalf("a hold cleared with still no checks is %q after a reconcile, want needs_input again", hold)
+	}
 	ci = "pending"
 	f.reconcile(t)
 	if tk, _ := f.tickets.Get(ctx, ref); tk.State != core.TicketInProgress || tk.Hold != "" {

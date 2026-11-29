@@ -96,6 +96,12 @@ func TestAnswersInACommentAndFromTheCLILiftNeedsInputAndReachTheNextRefinersBrie
 	if h := hold(); h != "needs_input" {
 		t.Fatalf("after one answer of two the hold is %q, want needs_input", h)
 	}
+	if _, stderr, code := d.cli(t, "ticket", "unhold", ref); code != 1 || !strings.Contains(stderr, "invalid_state") || !strings.Contains(stderr, "istari ticket answer") {
+		t.Fatalf("unhold with a question open: exit %d, %s; want invalid_state naming istari ticket answer", code, stderr)
+	}
+	if h := hold(); h != "needs_input" {
+		t.Fatalf("after the refused unhold the hold is %q, want needs_input", h)
+	}
 	if _, stderr, code := d.cli(t, "ticket", "answer", "--actor", "agent:refiner-1", ref, "--question", second, "AGENT: requests."); code == 0 || !strings.Contains(stderr, "human_only") {
 		t.Fatalf("an agent's answer: exit %d, %s; want human_only", code, stderr)
 	}
