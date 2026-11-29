@@ -140,12 +140,13 @@ func (n *notifier) notify() {
 // notifies the event streams after every successful append.
 type notifyingStore struct {
 	store.Store
-	n *notifier
+	n     *notifier
+	clock func() time.Time
 }
 
 func (s notifyingStore) Append(ctx context.Context, e store.Event, changes ...store.Change) (store.Event, error) {
 	if e.At.IsZero() {
-		e.At = time.Now() // the record of a keyed request names its event by this time
+		e.At = s.clock() // the record of a keyed request names its event by this time
 	}
 	record, committed := recordRequest(ctx, e)
 	e, err := s.Store.Append(ctx, e, append(changes, record...)...)

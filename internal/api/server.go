@@ -113,7 +113,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		opts.Clock = time.Now
 	}
 	n := newNotifier()
-	ns := notifyingStore{Store: s, n: n}
+	ns := notifyingStore{Store: s, n: n, clock: opts.Clock}
 	srv := &Server{
 		store:    ns,
 		tasks:    core.NewTasks(ns, core.TaskOptions{Clock: opts.Clock, Limits: opts.Limits, DefaultPriority: opts.Priority}),
