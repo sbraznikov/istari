@@ -75,6 +75,17 @@ func TestRecoverRebuildsTheLostDatabaseFromTheTracker(t *testing.T) {
 	if tracked := d.eventTypes(t, ref.String(), "vcs.tracked"); len(tracked) != 1 {
 		t.Fatalf("the pull request of the journal is not watched again: %v", tracked)
 	}
+	var again struct{ Recovered int }
+	d.mustCLI(t, &again, "recover") // a rerun restores the journals again: it adds nothing the log has
+	if again.Recovered != 0 {
+		t.Fatalf("the second recover report = %+v, want 0 recovered", again)
+	}
+	if journaled := d.eventTypes(t, ref.String(), "journal."); len(journaled) != 2 {
+		t.Fatalf("after the second recover the journal in istari's log = %v", journaled)
+	}
+	if tracked := d.eventTypes(t, ref.String(), "vcs.tracked"); len(tracked) != 1 {
+		t.Fatalf("the second recover tracked the pull request again: %v", tracked)
+	}
 	d.step(t, "pipeline") // the tasks of the recovered states
 	var tasks []struct{ Ticket, Role, State string }
 	d.mustCLI(t, &tasks, "task", "list")

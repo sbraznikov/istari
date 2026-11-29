@@ -8,6 +8,7 @@ import (
 
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/runner"
+	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/vcs"
@@ -124,7 +125,9 @@ func (s *Server) answer(ctx context.Context, r TicketAnswerRequest) (core.Ticket
 // recoverTickets rebuilds what istari lost with its database from the
 // tracker (spec section 4.6, istari recover): the tickets istari worked on,
 // with their state, hold and journal, and the pull requests their journals
-// name, which are watched again.
+// name, which are watched again. A rerun completes what an earlier run
+// failed to: it restores the journals again and tracks only a pull request
+// that the watch does not track yet.
 func (s *Server) recoverTickets(ctx context.Context, actor string) (tickets.SyncReport, error) {
 	if err := requireHuman(actor, "istari recover is run"); err != nil {
 		return tickets.SyncReport{}, err
@@ -151,6 +154,12 @@ func (s *Server) recoverTickets(ctx context.Context, actor string) (tickets.Sync
 		pr, ok := vcs.PullRequestAt(journal.Summarize(entries).PR)
 		if !ok {
 			return nil // no pull request yet
+		}
+		switch _, err := s.watch.PullRequestOf(ctx, ref.String()); {
+		case err == nil:
+			return nil // an earlier recover tracks it
+		case !errors.Is(err, store.ErrNotFound):
+			return err
 		}
 		return s.watch.Track(ctx, ref.String(), ref.Repo, pr)
 	})
