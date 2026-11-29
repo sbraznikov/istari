@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -131,7 +132,8 @@ func TestCheckAndReviewStateSurfaceAsEvents(t *testing.T) {
 		}
 		got = append(got, change{e.Type, p.Checks, p.Review})
 	}
-	want := []change{{"vcs.checks", "pending", ""}, {"vcs.checks", "success", ""}, {"vcs.review", "", "approved"}}
+	// vcs.running_checks says that test runs, then that no check runs.
+	want := []change{{"vcs.checks", "pending", ""}, {"vcs.running_checks", "", ""}, {"vcs.checks", "success", ""}, {"vcs.running_checks", "", ""}, {"vcs.review", "", "approved"}}
 	if len(got) != len(want) {
 		t.Fatalf("events = %+v, want %+v", got, want)
 	}
@@ -1527,5 +1529,38 @@ func TestAPushForgetsTheConflictAndAMovedBaseIsANewOne(t *testing.T) {
 	mustPoll(t, w)
 	if got := conflicts(t, s, ticket); len(got) != 2 || got[1] != "h2@m2:dirty" {
 		t.Fatalf("conflicts = %v, want h1@m1, then h2@m2", got)
+	}
+}
+
+func TestThePRWatchRecordsTheNamesOfTheChecksThatStillRun(t *testing.T) {
+	t.Parallel()
+	gh, s, w, ticket, _ := watchFixture(t)
+	ref, err := tickets.ParseRef(ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := func() []string {
+		t.Helper()
+		tr, err := w.PullRequestOf(ctx, ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tr.Running
+	}
+	gh.SetChecks("h1",
+		githubtest.Check{Name: "lint", Status: "completed", Conclusion: "success"},
+		githubtest.Check{Name: "race", Status: "in_progress"},
+	)
+	mustPoll(t, w)
+	if got := running(); !slices.Equal(got, []string{"race"}) {
+		t.Fatalf("while race runs and lint has finished, the running checks are %v, want [race]", got)
+	}
+	gh.SetCheck("h1", "race", "completed", "success")
+	mustPoll(t, w)
+	if got := running(); len(got) != 0 {
+		t.Fatalf("after race finished, the running checks are %v, want none", got)
+	}
+	if got := checkEvents(t, s, ref); !slices.Equal(got, []string{"pending@h1", "success@h1"}) {
+		t.Fatalf("vcs.checks events = %v, want pending, then success", got)
 	}
 }

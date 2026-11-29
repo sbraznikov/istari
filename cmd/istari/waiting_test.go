@@ -78,3 +78,20 @@ func TestATicketWaitsForItsOpenNeedsItsHoldAndNothingWhenFinished(t *testing.T) 
 		t.Fatalf("the canceled ticket waits for %q, want %q", got, want)
 	}
 }
+
+func TestATicketWaitsForTheAgentThatHoldsItsTaskOrForAFreeSlot(t *testing.T) {
+	t.Parallel()
+	d := startDaemon(t, newDataDir(t)) //nolint:forbidigo // no project and no due timer: no loop pass decides the outcome
+	ref := "gh:acme/web#1"
+	createTicket(t, d, ref)
+	// The IDs have the form of the pipeline's tasks: s_<hash>_r<round>_<stage>.
+	d.createTaskOf(t, ref, "s_0123456789_r1_review", "reviewer")
+	if got, want := waitingOf(t, d, ref), "review: queued"; got != want {
+		t.Fatalf("with a ready review task the ticket waits for %q, want %q", got, want)
+	}
+	d.createTaskOf(t, ref, "s_0123456789_r1_implement", "implementer")
+	d.mustCLI(t, nil, "task", "claim", "s_0123456789_r1_implement", "--actor", "agent:implementer-1")
+	if got, want := waitingOf(t, d, ref), "agent: implementer-1 (implement)"; got != want {
+		t.Fatalf("with a claimed implement task the ticket waits for %q, want %q", got, want)
+	}
+}

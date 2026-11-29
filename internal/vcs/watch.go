@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +30,9 @@ const (
 	EventConflict = "vcs.conflicted"
 	// EventMergeable: GitHub reported the pull request free of conflicts.
 	EventMergeable = "vcs.mergeable_read"
+	// EventRunning: the names of the checks that still run on the head
+	// changed (spec section 9). Its prefix is not the one of EventChecks.
+	EventRunning = "vcs.running_checks"
 )
 
 const prKind = "pull_request"
@@ -54,6 +58,10 @@ type Tracked struct {
 	Replaced string `json:"replaced,omitempty"`
 	Checks   string `json:"checks,omitempty"` // as Status.Checks, or ChecksNone
 	SHA      string `json:"sha,omitempty"`    // the head commit the checks are of
+	// Running names the checks that still ran on the head SHA at the last
+	// poll; empty when none ran or when GitHub had not caught up with
+	// istari's push (spec section 9).
+	Running []string `json:"running,omitempty"`
 	// Pushed is when istari last pushed to the pull request (Track or
 	// Pushed): the no-CI window runs from here. Zero: tracked before the
 	// window existed; the next poll starts the window at its own time.
@@ -430,6 +438,10 @@ func (w *Watcher) poll(ctx context.Context, t Tracked) error {
 			failed = w.recordFailure(ctx, t)
 		}
 	}
+	if running := runningOf(s, stale); !slices.Equal(running, t.Running) {
+		t.Running = running
+		changes = append(changes, change{EventRunning, map[string]any{"number": t.Number, "running": running, "sha": s.HeadSHA}})
+	}
 	if s.Review != t.Review && (t.Review != "" || s.Review != ReviewNone) {
 		t.Review = s.Review
 		changes = append(changes, change{EventReview, map[string]any{"number": t.Number, "review": s.Review, "by": s.By}})
@@ -458,6 +470,15 @@ func (w *Watcher) poll(ctx context.Context, t Tracked) error {
 		}
 	}
 	return failed
+}
+
+// runningOf gives the names of the checks that still run on the head, none
+// for a head that istari's push replaced.
+func runningOf(s Status, stale bool) []string {
+	if stale || len(s.Running) == 0 {
+		return nil
+	}
+	return slices.Sorted(slices.Values(s.Running))
 }
 
 // recordFailure appends a CI failure entry for the tracked head, once per

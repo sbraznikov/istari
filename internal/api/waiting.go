@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
@@ -23,9 +24,19 @@ const noWait = "-"
 // views gives each ticket what it waits for. It reads only what istari
 // stored: no request goes to GitHub or to the tracker (spec section 9).
 func (s *Server) views(ctx context.Context, all []core.Ticket) ([]TicketView, error) {
+	tasks, err := s.tasks.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	open := map[string][]core.Task{}
+	for _, task := range tasks {
+		if task.State != core.TaskCompleted && task.State != core.TaskFailed && task.State != core.TaskCanceled {
+			open[task.Ticket] = append(open[task.Ticket], task)
+		}
+	}
 	out := make([]TicketView, len(all))
 	for i, tk := range all {
-		w, err := s.waiting(ctx, tk)
+		w, err := s.waiting(ctx, tk, open[tk.Ref])
 		if err != nil {
 			return nil, err
 		}
@@ -35,14 +46,14 @@ func (s *Server) views(ctx context.Context, all []core.Ticket) ([]TicketView, er
 }
 
 // waiting gives the first row of the table in spec section 9 that applies
-// to the ticket.
-func (s *Server) waiting(ctx context.Context, tk core.Ticket) (string, error) {
+// to the ticket, whose tasks that are not finished are open.
+func (s *Server) waiting(ctx context.Context, tk core.Ticket, open []core.Task) (string, error) {
 	if tk.State == core.TicketDone || tk.State == core.TicketCanceled {
 		return noWait, nil
 	}
 	switch tk.Hold {
 	case "":
-		return noWait, nil
+		return waitingForTasks(open), nil
 	case "needs_input":
 		return s.waitingForInput(ctx, tk)
 	case "waiting_dependency":
@@ -50,6 +61,31 @@ func (s *Server) waiting(ctx context.Context, tk core.Ticket) (string, error) {
 	default:
 		return "hold: " + tk.Hold, nil
 	}
+}
+
+// waitingForTasks names the agent of a claimed task, else the stage of a
+// ready task that waits for a free slot.
+func waitingForTasks(open []core.Task) string {
+	for _, task := range open {
+		if task.State == core.TaskClaimed {
+			return fmt.Sprintf("agent: %s (%s)", strings.TrimPrefix(task.Owner, "agent:"), stageOf(task))
+		}
+	}
+	for _, task := range open {
+		if task.State == core.TaskReady {
+			return stageOf(task) + ": queued"
+		}
+	}
+	return noWait
+}
+
+// stageOf is the pipeline stage of a task, or its role for a task the
+// pipeline did not make.
+func stageOf(task core.Task) string {
+	if stage := pipeline.StageOf(task); stage != "" {
+		return stage
+	}
+	return task.Role
 }
 
 // waitingForInput names the oldest open question of a needs_input hold.
