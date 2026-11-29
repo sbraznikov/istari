@@ -34,6 +34,11 @@ silently. When the fix is a document change that stands as a ticket of its
 own, file it with `istari ticket create` in the format of istari's ticket
 standard (spec section 4.5) and say in your question that this ticket needs it.
 
+A ticket that requires the owner's spec approval before the code gets it in
+the plan stage, not in your run: your brief lists the question "spec
+approval" with the owner's answer. Write the spec change as approved and
+follow the approved text. Do not stop in your run to wait for an approval.
+
 ## Test-driven development
 
 - **Test behaviour through public interfaces**, not implementation details. A good test reads like a specification and survives a refactoring.

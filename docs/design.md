@@ -214,7 +214,7 @@ A hold set on a ticket with a running run stops the run with a checkpoint, as a 
 
 | Reason | When it is set | Who clears it |
 |---|---|---|
-| `needs_input` | an agent asked a question and stopped; or code found at `istari pr open` that the main branch fails the full suite too (section 7.7); or the ticket's PR has no CI checks 10 minutes after istari's last push to it (section 4.3) | human, by replying in the thread |
+| `needs_input` | an agent asked a question and stopped; or code found at `istari pr open` that the main branch fails the full suite too (section 7.7); or the ticket's PR has no CI checks 10 minutes after istari's last push to it (section 4.3); or the plan has a spec change that the owner must approve before the code (question "spec approval", section 4.3) | human, by replying in the thread |
 | `attempts_exhausted` | a task failed `max_attempts` times or the review rounds are exhausted | human, with the `retry` command; on exhausted review rounds it grants one more round |
 | `budget_exceeded` | the ticket budget is exceeded | human, by raising the size, then the `unhold` command (section 7.5) |
 | `paused` | a human paused the ticket | human, with the `resume` command |
@@ -267,6 +267,7 @@ canceled — from any open state
 Rules:
 
 - An implement task is done only when its ticket has a tracked pull request: `istari complete` from an implementer whose ticket has none is refused and names `istari pr open`. The run then ends without a result, and the task is released, not completed, so verify never waits for a pull request that does not exist.
+- Spec approval before the code. When a ticket requires that the owner approves a spec change before the code, the approval happens in the plan stage, not in the implement stage. The planner puts the spec change into the plan (`spec_change`, section 7.6). When `istari plan submit` records a plan with a `spec_change`, code adds the question "spec approval: <spec change>" to the journal and holds the ticket `needs_input` in `planning`. The plan task is completed, and no attempt is spent. A human approves with `istari ticket answer` or a trusted comment; the answer is the approval text. The answer to the last open question lifts the hold, and the implement task is handed out (T4). The brief of the implementer lists the question with its answer (section 4.6), so the implementer writes the code by the approved text. The code comes only after the approval, so no pull request, and thus no merge in `auto` mode, exists while the spec approval is open. A plan without `spec_change` adds no question and no hold.
 - Reviewer and implementer are always different profiles, and different models where possible. An agent does not review its own code.
 - Review comments or red CI create a new `implement` task with `needs` on the original one; the iteration counter is limited (`max_review_rounds`, 3 by default). A ticket that used them up is held `attempts_exhausted`. A human's `istari ticket retry <ref> [--reason "<text>"]` on it grants one more review round: the limit becomes `max_review_rounds` plus the rounds humans granted the ticket, the next review round opens instead of the hold being set again, and findings in that round hold the ticket again. Each grant is the event `ticket.round_granted`, with the actor, the reason (default "retry by a human") and the round it opens, and a journal note by that human ("granted review round N: <reason>"); `retry` answers with the granted round, which is the next one. Only a human grants a round (`human_only`). A ticket held because a task used up its attempts, or whose rounds are not used up, gets no round from `retry`.
 - A PR without CI: when the PR's head commit still has no checks (no check runs, no commit statuses) 10 minutes after istari's last push to it, the repository is read as having no CI, and the ticket gets the hold `needs_input` in `in_progress` instead of waiting silently. The full suite that `istari pr open` runs is not taken as the CI result: auto-merge (section 4.8) is tied to CI. A human adds CI (checks that appear later replace "no checks", and verify goes on once the hold is cleared), merges by hand (T11), or cancels; a hold cleared while there are still no checks is set again.
@@ -879,6 +880,8 @@ The working rules of these two roles are written in istari's built-in instructio
 
 Code writes the table at the end of each body (type, size, the parent's priority, the repository) and checks every child against the standard before it creates any (section 4.3).
 
+**Planner: the spec change.** When the ticket requires that the owner approves a spec change before the code, the planner writes that change into the plan as `spec_change`: the text or the diff of the documents that the change sets. Code holds the ticket for the owner's approval (section 4.3). An empty `spec_change` is the same as none. The implementer does not stop for a spec approval in its run: the approval and its text are in its brief, and the implementer follows the approved text.
+
 **Implementer: order of work** (after `implement`).
 
 1. Read the ticket, the plan and the journal; name the ticket and what will be done.
@@ -1067,7 +1070,7 @@ istari ticket deps [ref]             # dependency graph and zone overlaps
 istari task list|show|claim|renew|release|complete|fail|block|unblock
 istari run list|show|logs [-f]|attach|stop
 istari gate list|approve|reject
-istari plan submit --file plan.yaml  # plan: slices, seams, change zone
+istari plan submit --file plan.yaml  # plan: slices, seams, change zone; spec_change for the owner's spec approval (section 4.3)
 istari review submit --file r.yaml   # review report: findings on two axes
 istari review reply --finding <n> "<why>"  # implementer: reply to a finding of the latest review
 istari report                        # report: PRs in review, holds, spend

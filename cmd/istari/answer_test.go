@@ -44,6 +44,32 @@ fi
 echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
 `
 
+func TestTheSpecApprovalLiftsTheHoldAndReachesTheImplementersBrief(t *testing.T) {
+	t.Parallel()
+	d, _, n, log, _ := specApprovalHeld(t)
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	var answered struct{ State, Hold string }
+	d.mustCLI(t, &answered, "ticket", "answer", ref, "APPROVED-TEXT: approved as written.")
+	if answered.Hold != "" {
+		t.Fatalf("after the spec approval the hold is %q, want none", answered.Hold)
+	}
+	d.step(t, "pipeline") // the approved plan moves the ticket on
+	var tk struct{ State string }
+	d.mustCLI(t, &tk, "ticket", "show", ref)
+	if tk.State != "in_progress" {
+		t.Fatalf("after the spec approval the ticket is %s, want in_progress", tk.State)
+	}
+	endedRuns(t, d, log, "implementer", 1)
+	out, _ := os.ReadFile(log)
+	briefs := strings.Split(string(out), "BRIEF START")
+	brief := briefs[len(briefs)-1]
+	for _, want := range []string{"spec approval", "SPEC-TEXT: 4.3 says a feature file exists.", "APPROVED-TEXT: approved as written."} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("the implementer's brief lacks %q:\n%s", want, brief)
+		}
+	}
+}
+
 func TestAnswersInACommentAndFromTheCLILiftNeedsInputAndReachTheNextRefinersBrief(t *testing.T) {
 	t.Parallel()
 	gh := githubtest.New(t)

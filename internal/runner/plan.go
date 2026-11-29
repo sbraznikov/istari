@@ -38,6 +38,9 @@ type PlanResult struct {
 	Size       string        `yaml:"size" json:"size,omitempty"`
 	SizeReason string        `yaml:"size_reason" json:"size_reason,omitempty"`
 	Split      *tickets.Plan `yaml:"split" json:"split,omitempty"`
+	// SpecChange is a spec change the owner approves before the code (spec
+	// 4.3); blank text is none.
+	SpecChange string `yaml:"spec_change" json:"spec_change,omitempty"`
 }
 
 // ParsePlanResult reads and validates a plan against its schema.
@@ -47,6 +50,9 @@ func ParsePlanResult(data []byte) (PlanResult, error) {
 	dec.KnownFields(true)
 	if err := dec.Decode(&r); err != nil {
 		return PlanResult{}, yamlError("plan", data, err)
+	}
+	if strings.TrimSpace(r.SpecChange) == "" {
+		r.SpecChange = ""
 	}
 	bad := func(format string, args ...any) error { return fmt.Errorf("plan: "+format, args...) }
 	switch {
@@ -226,7 +232,8 @@ func withTable(pt tickets.PlanTicket, priority, repo string) string {
 }
 
 // Record writes a checked plan: the plan entry, its seams as a seams entry
-// when no human approves them (spec 7.6), and a revised size.
+// when no human approves them (spec 7.6), a revised size, and for a spec
+// change the question "spec approval" with the hold needs_input (spec 4.3).
 func (p *Plans) Record(ctx context.Context, run Run, res PlanResult, s PlanSettings) error {
 	ref, err := tickets.ParseRef(run.Ticket)
 	if err != nil {
@@ -236,7 +243,7 @@ func (p *Plans) Record(ctx context.Context, run Run, res PlanResult, s PlanSetti
 	for _, sm := range res.Seams {
 		seams = append(seams, fmt.Sprintf("%s — catches %s; misses %s", sm.Name, sm.Catches, sm.Misses))
 	}
-	plan := journal.Entry{Kind: journal.Plan, Actor: run.Agent(), Plan: &journal.PlanEntry{Summary: res.Summary, Slices: res.Slices, Seams: seams, Zone: res.Zone}}
+	plan := journal.Entry{Kind: journal.Plan, Actor: run.Agent(), Plan: &journal.PlanEntry{Summary: res.Summary, Slices: res.Slices, Seams: seams, Zone: res.Zone, SpecChange: res.SpecChange}}
 	if err := p.journal.Append(ctx, ref, plan); err != nil {
 		return err
 	}
@@ -246,6 +253,32 @@ func (p *Plans) Record(ctx context.Context, run Run, res PlanResult, s PlanSetti
 			return err
 		}
 	}
+	if err := p.resize(ctx, run, ref, res); err != nil {
+		return err
+	}
+	if res.SpecChange == "" {
+		return nil
+	}
+	return p.askSpecApproval(ctx, run, ref, res.SpecChange)
+}
+
+// askSpecApproval raises the question "spec approval" for the owner and
+// holds the ticket needs_input until a human answers it (spec 4.3).
+func (p *Plans) askSpecApproval(ctx context.Context, run Run, ref tickets.Ref, change string) error {
+	q := journal.Entry{Kind: journal.Question, Actor: run.Agent(), ID: run.ID + "-spec", Text: "spec approval: " + change}
+	if err := p.journal.Append(ctx, ref, q); err != nil {
+		return err
+	}
+	_, err := p.tickets.SetHold(ctx, run.Agent(), run.Ticket, "needs_input")
+	var ce *core.Error
+	if errors.As(err, &ce) && ce.Code == core.CodeTicketHeld {
+		return nil
+	}
+	return err
+}
+
+// resize records the plan's revised size, when it differs from the ticket's.
+func (p *Plans) resize(ctx context.Context, run Run, ref tickets.Ref, res PlanResult) error {
 	tk, err := p.tickets.Get(ctx, run.Ticket)
 	if err != nil {
 		return err
