@@ -1280,6 +1280,48 @@ func TestARerunThatMeetsOneServerErrorIsTriedAgainAndStarts(t *testing.T) {
 	}
 }
 
+func TestARerunThatMeetsServerErrorsOnEveryTryIsAnErrorAndUsesUpNoAttempt(t *testing.T) {
+	t.Parallel()
+	gh, s, _, j, ref := redHead(t, githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure", Rerun: "success"})
+	w := rerunWatcher(gh, s, j, 3) // the first try and both retries
+	mustPoll(t, w)
+	if err := w.Unrelated(ctx, ref.String(), "flaky"); err != nil {
+		t.Fatalf("Unrelated: %v", err)
+	}
+	if got, err := w.Rerun(ctx, ref.String()); err == nil {
+		t.Fatalf("Rerun = %v, nil; want an error while GitHub answers 500 (notes: %q)", got, notesOf(t, j, ref))
+	}
+	if got, err := w.Rerun(ctx, ref.String()); err != nil || got != core.RerunStarted {
+		t.Fatalf("Rerun once GitHub answers = %v, %v; want started (notes: %q)", got, err, notesOf(t, j, ref))
+	}
+	if gh.Reruns() != 1 {
+		t.Fatalf("the fake saw %d reruns, want 1", gh.Reruns())
+	}
+	notes := notesOf(t, j, ref)
+	if len(notes) != 1 || !strings.Contains(notes[0], "(1 of 2)") {
+		t.Fatalf("notes = %q, want one note of the first rerun attempt", notes)
+	}
+}
+
+func TestARerunWhoseFailedChecksCannotBeReadIsAnErrorAndUsesUpNoAttempt(t *testing.T) {
+	t.Parallel()
+	gh, _, w, j, ref := redHead(t, githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure", Rerun: "success"})
+	mustPoll(t, w)
+	if err := w.Unrelated(ctx, ref.String(), "flaky"); err != nil {
+		t.Fatalf("Unrelated: %v", err)
+	}
+	gh.FailNext(1) // the read of the check runs
+	if got, err := w.Rerun(ctx, ref.String()); err == nil {
+		t.Fatalf("Rerun = %v, nil; want an error while GitHub answers 500 (notes: %q)", got, notesOf(t, j, ref))
+	}
+	if got, err := w.Rerun(ctx, ref.String()); err != nil || got != core.RerunStarted {
+		t.Fatalf("Rerun once GitHub answers = %v, %v; want started (notes: %q)", got, err, notesOf(t, j, ref))
+	}
+	if notes := notesOf(t, j, ref); len(notes) != 1 || !strings.Contains(notes[0], "(1 of 2)") {
+		t.Fatalf("notes = %q, want one note of the first rerun attempt", notes)
+	}
+}
+
 func TestAThirdUnrelatedAnswerOnARedHeadGitHubWouldNotRerunIsSpent(t *testing.T) {
 	t.Parallel()
 	gh, _, w, j, ref := redHead(t, githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure"}) // no Rerun: GitHub refuses

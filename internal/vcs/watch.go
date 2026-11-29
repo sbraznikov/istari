@@ -254,8 +254,10 @@ func (w *Watcher) Unrelated(ctx context.Context, ticket, reason string) error {
 // Rerun reruns the failed jobs of the pull request's red head, when an
 // implementer answered it as unrelated (spec 4.3), at most MaxReruns times
 // per head. The answer is used up by the attempt: a rerun's red result, or a
-// refused rerun, is reported RerunRed once and opens the unrelated round. An
-// answer on a head that was rerun or refused MaxReruns times already is
+// refused rerun, is reported RerunRed once and opens the unrelated round. A
+// server error, a rate limit or a network error that stays after the retries
+// is no refusal: Rerun returns it, and the answer stays for the next Rerun
+// without an attempt. An answer on a head that was rerun or refused MaxReruns times already is
 // spent. The checks istari knew are forgotten when a rerun starts, so the
 // next poll reads its result, and a note in the journal says what was rerun
 // and why, or why not.
@@ -281,6 +283,9 @@ func (w *Watcher) Rerun(ctx context.Context, ticket string) (core.RerunOutcome, 
 	}
 	jobs, rerr := w.client.RerunFailed(ctx, t.Repo, head)
 	started := len(jobs) > 0
+	if !started && errors.Is(rerr, errTransient) {
+		return core.RerunNone, rerr // GitHub's passing trouble is no refusal: the answer stays and uses up no attempt
+	}
 	n := t.rerunsOf(head) + 1
 	if err := w.record(ctx, t, "vcs.rerun", map[string]any{"number": t.Number, "sha": head, "jobs": jobs, "started": started, "reruns": n}, func(t *Tracked) {
 		if t.Rerun != head {
