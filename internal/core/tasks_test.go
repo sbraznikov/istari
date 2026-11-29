@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sbraznikov/istari/internal/core"
@@ -722,5 +723,115 @@ func TestAClaimByCodeNeitherWaitsForNorHoldsBackAnAgentsRun(t *testing.T) {
 	}
 	if _, err := f.tasks.Claim(ctx, "human:alex", "t_review"); err != nil {
 		t.Fatalf("human claim while an agent's run holds the ticket: %v", err)
+	}
+}
+
+// heldTask makes ticket gh:acme/web#1 with a ready task t_1 and sets the
+// ticket's hold to reason.
+func (f *fixture) heldTask(t *testing.T, reason string) *core.Tickets {
+	t.Helper()
+	tickets := f.staleTask(t)
+	if _, err := tickets.SetHold(ctx, "system", "gh:acme/web#1", reason); err != nil {
+		t.Fatalf("SetHold %s: %v", reason, err)
+	}
+	return tickets
+}
+
+// assertStillReady fails unless task t_1 is ready with no owner and no lease,
+// and no task.claimed event exists.
+func (f *fixture) assertStillReady(t *testing.T) {
+	t.Helper()
+	task, err := f.tasks.Get(ctx, "t_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.State != core.TaskReady || task.Owner != "" || !task.LeaseUntil.IsZero() {
+		t.Fatalf("t_1 is %s, owner %q, lease until %v; want ready with no owner and no lease", task.State, task.Owner, task.LeaseUntil)
+	}
+	if claimed := f.events(t, store.Filter{TypePrefix: "task.claimed"}); len(claimed) != 0 {
+		t.Fatalf("%d task.claimed events, want none", len(claimed))
+	}
+}
+
+func TestAClaimByIDOfATaskOfAHeldTicketIsRefused(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.heldTask(t, "needs_input")
+	_, err := f.tasks.Claim(ctx, "agent:a", "t_1")
+	assertCode(t, err, core.CodeTicketHeld)
+	f.assertStillReady(t)
+}
+
+// TestAHoldSetDuringAClaimIsNotOutrun sets a hold while a claim is between
+// its hold check and its commit: the claim's clock sleeps in that window, and
+// SetHold runs during the sleep. In the synctest bubble this order is fixed.
+func TestAHoldSetDuringAClaimIsNotOutrun(t *testing.T) {
+	t.Parallel()
+	paths := map[string]struct {
+		claim func(*core.Tasks) error
+		code  string
+	}{
+		"claim by ID": {func(tasks *core.Tasks) error {
+			_, err := tasks.Claim(ctx, "agent:a", "t_1")
+			return err
+		}, core.CodeTicketHeld},
+		"claim ready": {func(tasks *core.Tasks) error {
+			_, err := tasks.ClaimReady(ctx, "agent:a", "implementer")
+			return err
+		}, core.CodeNoReadyTask},
+	}
+	for name, path := range paths {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t)
+				tickets := f.staleTask(t)
+				slow := func() time.Time {
+					time.Sleep(20 * time.Millisecond)
+					return f.clock.Now()
+				}
+				tasks := core.NewTasks(f.store, core.TaskOptions{Clock: slow, Lease: time.Hour})
+				var claimErr error
+				var wg sync.WaitGroup
+				wg.Go(func() { claimErr = path.claim(tasks) })
+				wg.Go(func() {
+					time.Sleep(5 * time.Millisecond)
+					if _, err := tickets.SetHold(ctx, "system", "gh:acme/web#1", "paused"); err != nil {
+						t.Errorf("SetHold: %v", err)
+					}
+				})
+				wg.Wait()
+				assertCode(t, claimErr, path.code)
+				f.assertStillReady(t)
+			})
+		})
+	}
+}
+
+func TestEveryHoldKeepsTheTaskFromBothClaimPathsUntilItIsCleared(t *testing.T) {
+	t.Parallel()
+	for _, reason := range core.HoldReasons() {
+		t.Run(reason, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			tickets := f.heldTask(t, reason)
+			_, err := f.tasks.Claim(ctx, "agent:a", "t_1")
+			assertCode(t, err, core.CodeTicketHeld)
+			_, err = f.tasks.ClaimReady(ctx, "agent:a", "implementer")
+			assertCode(t, err, core.CodeNoReadyTask)
+			_, err = f.tasks.ClaimReadyIn(ctx, "agent:a", "", []string{"web"})
+			assertCode(t, err, core.CodeNoReadyTask)
+			f.assertStillReady(t)
+			if _, err := tickets.ClearHold(ctx, "human:alex", "gh:acme/web#1", ""); err != nil {
+				t.Fatal(err)
+			}
+			lease, err := f.tasks.Claim(ctx, "agent:a", "t_1")
+			if err != nil {
+				t.Fatalf("Claim after ClearHold: %v", err)
+			}
+			if lease.Task != "t_1" || lease.Token == "" {
+				t.Fatalf("lease = %+v, want a lease on t_1", lease)
+			}
+		})
 	}
 }
