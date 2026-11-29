@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -98,10 +99,15 @@ func TestAnswersInACommentAndFromTheCLILiftNeedsInputAndReachTheNextRefinersBrie
 	if _, stderr, code := d.cli(t, "ticket", "answer", "--actor", "agent:refiner-1", ref, "--question", second, "AGENT: requests."); code == 0 || !strings.Contains(stderr, "human_only") {
 		t.Fatalf("an agent's answer: exit %d, %s; want human_only", code, stderr)
 	}
+	before := len(actors(t, d, ref))
 	var answered struct{ Hold string }
 	d.mustCLI(t, &answered, "ticket", "answer", ref, "--question", second, "ANSWER-TWO: requests per minute.")
 	if answered.Hold != "" {
 		t.Fatalf("after both answers the hold is %q, want none", answered.Hold)
+	}
+	// With no --actor, the answer is the tracker login's, the login gh gives.
+	if got := actors(t, d, ref)[before:]; !slices.Contains(got, "human:"+testLogin) {
+		t.Fatalf("the actors of the answer's events = %v, want human:%s", got, testLogin)
 	}
 	d.step(t, "pipeline") // the check is repeated: a second refine
 	endedRuns(t, d, log, "refiner", 2)

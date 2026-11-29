@@ -82,8 +82,12 @@ func newRunCommand(opts *Options) *cobra.Command {
 	cmd.AddCommand(writeCommand(opts, &cobra.Command{
 		Use: "stop <run>", Short: "Stop a run; its task fails with who stopped it", Args: Args(cobra.ExactArgs(1)),
 	}, func(cmd *cobra.Command, args []string, key string) error {
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var res api.OK
-		if err := opts.call(cmd, "run.stop", key, api.RunActRequest{Actor: opts.Actor, ID: args[0]}, &res); err != nil {
+		if err := opts.call(cmd, "run.stop", key, api.RunActRequest{Actor: actor, ID: args[0]}, &res); err != nil {
 			return err
 		}
 		return render(cmd.OutOrStdout(), opts, res, []string{"OK"}, [][]string{{"stopping " + args[0]}})
@@ -137,7 +141,11 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 	complete := writeCommand(opts, &cobra.Command{
 		Use: "complete [message]", Short: "For an agent: say the work of the task is done", Args: Args(cobra.MaximumNArgs(1)),
 	}, func(cmd *cobra.Command, args []string, key string) error {
-		req := api.RunCompleteRequest{Actor: opts.Actor, CIUnrelated: ciUnrelated}
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
+		req := api.RunCompleteRequest{Actor: actor, CIUnrelated: ciUnrelated}
 		switch {
 		case len(args) == 1:
 			req.Message = args[0]
@@ -156,8 +164,12 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 		Short: "For the implementer: commit, run the checks, push and record the step in the ticket",
 		Args:  Args(cobra.ExactArgs(1)),
 	}, func(cmd *cobra.Command, args []string, key string) error {
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var cp journal.CheckpointEntry
-		if err := opts.call(cmd, "checkpoint", key, api.CheckpointRequest{Actor: opts.Actor, Message: args[0]}, &cp); err != nil {
+		if err := opts.call(cmd, "checkpoint", key, api.CheckpointRequest{Actor: actor, Message: args[0]}, &cp); err != nil {
 			return err
 		}
 		state := "green"
@@ -179,8 +191,12 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 		if err != nil {
 			return err
 		}
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var ok api.OK // istari parses and judges it; a malformed result fails the run unless it is corrected
-		if err := opts.call(cmd, "refine.submit", key, api.RefineSubmitRequest{Actor: opts.Actor, Result: string(data)}, &ok); err != nil {
+		if err := opts.call(cmd, "refine.submit", key, api.RefineSubmitRequest{Actor: actor, Result: string(data)}, &ok); err != nil {
 			return err
 		}
 		return render(cmd.OutOrStdout(), opts, ok, []string{"OK"}, [][]string{{"refine result applied"}})
@@ -196,8 +212,12 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 		if err != nil {
 			return err
 		}
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var answer api.PlanAnswer // istari parses and checks it; a rejected plan fails the run unless it is corrected
-		if err := opts.call(cmd, "plan.submit", key, api.PlanSubmitRequest{Actor: opts.Actor, Plan: string(data)}, &answer); err != nil {
+		if err := opts.call(cmd, "plan.submit", key, api.PlanSubmitRequest{Actor: actor, Plan: string(data)}, &answer); err != nil {
 			return err
 		}
 		rows := [][]string{{"size", orDash(answer.Size)}}
@@ -217,8 +237,12 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 		if err != nil {
 			return err
 		}
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var answer api.ReviewAnswer // istari checks every finding; the verdict is code's
-		if err := opts.call(cmd, "review.submit", key, api.ReviewSubmitRequest{Actor: opts.Actor, Report: string(data)}, &answer); err != nil {
+		if err := opts.call(cmd, "review.submit", key, api.ReviewSubmitRequest{Actor: actor, Report: string(data)}, &answer); err != nil {
 			return err
 		}
 		rows := [][]string{{"accepted", strconv.Itoa(answer.Accepted)}, {"dropped", strconv.Itoa(answer.Dropped)}}
@@ -229,8 +253,12 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 	reviewReply := writeCommand(opts, &cobra.Command{
 		Use: "reply --finding <n> \"<why>\"", Short: "For the implementer: reply why finding n of the latest review is not a flaw here", Args: Args(cobra.ExactArgs(1)),
 	}, func(cmd *cobra.Command, args []string, key string) error {
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var ok api.OK // the next reviewer reads the reply next to the finding
-		if err := opts.call(cmd, "review.reply", key, api.ReviewReplyRequest{Actor: opts.Actor, Finding: finding, Text: args[0]}, &ok); err != nil {
+		if err := opts.call(cmd, "review.reply", key, api.ReviewReplyRequest{Actor: actor, Finding: finding, Text: args[0]}, &ok); err != nil {
 			return err
 		}
 		return render(cmd.OutOrStdout(), opts, ok, []string{"OK"}, [][]string{{"reply recorded in the ticket journal"}})
@@ -246,8 +274,12 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 		if err != nil {
 			return err
 		}
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var opened vcs.Opened
-		if err := opts.call(cmd, "pr.open", key, api.PROpenRequest{Actor: opts.Actor, Title: prTitle, Body: string(body)}, &opened); err != nil {
+		if err := opts.call(cmd, "pr.open", key, api.PROpenRequest{Actor: actor, Title: prTitle, Body: string(body)}, &opened); err != nil {
 			return err
 		}
 		return render(cmd.OutOrStdout(), opts, opened, []string{"PR", "URL"}, [][]string{{fmt.Sprint(opened.Number), opened.URL}})

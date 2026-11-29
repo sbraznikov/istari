@@ -83,10 +83,14 @@ func newDaemonCommand(opts *Options) *cobra.Command {
 			daemonOpts.Defaults = cfg.Defaults
 			daemonOpts.Stepped = stepped
 			if paused {
-				if opts.Actor == "" {
+				actor, err := opts.actor(cmd)
+				if err != nil {
+					return err
+				}
+				if actor == "" {
 					return usageError{errors.New("--paused records the pause in the name of --actor: pass a non-empty --actor")}
 				}
-				daemonOpts.PausedBy = opts.Actor
+				daemonOpts.PausedBy = actor
 			}
 			return api.RunDaemon(ctx, daemonOpts)
 		},
