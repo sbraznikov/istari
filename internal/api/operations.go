@@ -287,8 +287,24 @@ func (s *Server) operations() map[string]operation {
 		"task.cancel":   write(okAgain, func(ctx context.Context, r TaskActRequest) (any, error) { return ok(t.Cancel(ctx, r.Actor, r.ID)) }),
 		"task.retry":    write(okAgain, func(ctx context.Context, r TaskActRequest) (any, error) { return ok(t.Retry(ctx, r.Actor, r.ID)) }),
 
-		"ticket.list": read(func(ctx context.Context, _ Empty) (any, error) { return k.List(ctx) }),
-		"ticket.show": read(func(ctx context.Context, r TicketShowRequest) (any, error) { return k.Get(ctx, r.Ref) }),
+		"ticket.list": read(func(ctx context.Context, _ Empty) (any, error) {
+			all, err := k.List(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return s.views(ctx, all)
+		}),
+		"ticket.show": read(func(ctx context.Context, r TicketShowRequest) (any, error) {
+			tk, err := k.Get(ctx, r.Ref)
+			if err != nil {
+				return nil, err
+			}
+			views, err := s.views(ctx, []core.Ticket{tk})
+			if err != nil {
+				return nil, err
+			}
+			return views[0], nil
+		}),
 		"ticket.create": write(ticketAgain, func(ctx context.Context, r TicketCreateRequest) (any, error) {
 			return k.Create(ctx, r.Actor, r.Ref, r.Project)
 		}),

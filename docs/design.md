@@ -1090,6 +1090,23 @@ istari theme list|check              # TUI themes
 
 Conventions: `--json` on every command, stable exit codes (0 success, 1 failure or timeout, 2 usage error), `--idempotency-key` on writing commands. The CLI talks to the daemon over a unix socket locally or over HTTPS with a token remotely.
 
+**What a ticket waits for.** `istari ticket list` has the column `WAITING`. `istari ticket show` has the line "Waiting for: <value>". With `--json` both give the same value in the field `waiting`. The value comes from the tasks of the current round, the hold, the journal that istari stored, the state that the PR watch recorded at its last poll, and the last `merge.auto_refused` event. The commands send no request to GitHub or to the tracker. The first row that applies gives the value:
+
+| Ticket | WAITING |
+|---|---|
+| `done` or `canceled` | `-` |
+| hold `needs_input` | `hold: needs_input (<the oldest open question>)`; with no open question, `hold: needs_input` |
+| hold `waiting_dependency` | `hold: waiting_dependency (<the open needs>)`, for example `hold: waiting_dependency (#3)` |
+| another hold | `hold: <reason>` |
+| a run holds a task of the ticket | `agent: <profile> (<stage>)`, for example `agent: implementer-1 (implement)` |
+| the verify task is open | `verify: CI pending (<the names of the checks that still run on the head>)`; when the PR watch does not know the names, `verify: CI pending` |
+| an implement task of a rework round is ready and the head is red | `verify: CI red, rework round` |
+| the approve task is open and auto mode refused the head | `approval: auto-merge refused (<the conditions of the last merge.auto_refused>)`, for example `approval: auto-merge refused (size, assumptions)` |
+| the approve task is open | `approval: GitHub review` |
+| the merge task is open | `merge: queued` |
+| a task is ready and no run holds it | `<stage>: queued`, for example `review: queued` |
+| none of the above | `-` |
+
 ---
 
 ## 10. TUI (`istari top`)
