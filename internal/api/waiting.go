@@ -198,6 +198,7 @@ func (s *Server) waitingForNeeds(ctx context.Context, tk core.Ticket) (string, e
 		var coreErr *core.Error
 		switch {
 		case errors.As(err, &coreErr) && coreErr.Code == core.CodeNotFound:
+			// istari does not have the need: it is open.
 		case err != nil:
 			return "", err
 		case n.State == core.TicketDone:
