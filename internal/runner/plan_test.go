@@ -66,6 +66,24 @@ func TestAPlanWithoutSeamsOrZoneIsRejected(t *testing.T) {
 	}
 }
 
+func TestAPlanCarriesItsSpecChangeAndAnEmptyOneIsNone(t *testing.T) {
+	t.Parallel()
+	res, err := runner.ParsePlanResult([]byte(goodPlan + "spec_change: |\n  4.3: a cache sits in front of the store.\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.SpecChange != "4.3: a cache sits in front of the store.\n" {
+		t.Fatalf("spec change = %q, want the planner's text", res.SpecChange)
+	}
+	res, err = runner.ParsePlanResult([]byte(goodPlan + "spec_change: \"  \\n\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.SpecChange != "" {
+		t.Fatalf("spec change = %q, want none for blank text", res.SpecChange)
+	}
+}
+
 func TestAPlanWithAnUnquotedColonIsRefusedWithItsLineAndTheFix(t *testing.T) {
 	t.Parallel()
 	plan := "slices: [a]\nsummary: A cache: in front of the store\n"

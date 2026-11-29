@@ -38,6 +38,9 @@ type PlanResult struct {
 	Size       string        `yaml:"size" json:"size,omitempty"`
 	SizeReason string        `yaml:"size_reason" json:"size_reason,omitempty"`
 	Split      *tickets.Plan `yaml:"split" json:"split,omitempty"`
+	// SpecChange is a spec change the owner approves before the code (spec
+	// 4.3); blank text is none.
+	SpecChange string `yaml:"spec_change" json:"spec_change,omitempty"`
 }
 
 // ParsePlanResult reads and validates a plan against its schema.
@@ -47,6 +50,9 @@ func ParsePlanResult(data []byte) (PlanResult, error) {
 	dec.KnownFields(true)
 	if err := dec.Decode(&r); err != nil {
 		return PlanResult{}, yamlError("plan", data, err)
+	}
+	if strings.TrimSpace(r.SpecChange) == "" {
+		r.SpecChange = ""
 	}
 	bad := func(format string, args ...any) error { return fmt.Errorf("plan: "+format, args...) }
 	switch {
