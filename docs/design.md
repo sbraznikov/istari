@@ -777,7 +777,7 @@ type Session interface {
 }
 ```
 
-The first adapter is Claude Code in headless mode, followed by Codex and others. The requirement for a harness is minimal: start without a TTY and be able to execute shell commands.
+The first adapter is Claude Code in headless mode, followed by Codex and others. The requirements for a harness are minimal: start without a TTY, be able to execute shell commands, and run istari's git guard as a hook before each shell command and file write of the agent (section 7.7). A harness that cannot run the guard gets no Runner slots, and the Runner starts no run on it. The daemon log and `istari doctor` name the harness and the reason. Container isolation (section 7.2) can later be a second way to enforce the prohibitions; it is not one now.
 
 **What "starting the harness" means.** A harness is an ordinary command-line program. The Runner starts it as a child process of the operating system, the same way a human would start it in a terminal, only without a window and without keyboard input. For Claude Code the start looks like this:
 
@@ -1021,7 +1021,7 @@ Code sets the boundaries and checks the result:
 | State check | at a checkpoint and before opening a PR: the branch is the right one; there are no uncommitted changes; the branch is based on the current main branch; the changes are compared against the zone |
 | Prohibitions | a short list of what goes beyond the ticket: other worktrees and the main working copy, changing the remote repository address and credentials, pushing around `istari` |
 
-The prohibitions are enforced by a harness hook and by the token's permissions, not by a request in the role instruction.
+The prohibitions are enforced by a harness hook and by the token's permissions, not by a request in the role instruction. A harness that cannot run the hook gets no runs (section 7.3).
 
 **What the model is forbidden to decide.** Move a ticket to another state, lift a hold, merge a PR, change priority, budget or permissions, declare checks passed, declare a change safe for auto-merge, push changes to the remote repository around `istari`.
 
