@@ -232,7 +232,8 @@ func withTable(pt tickets.PlanTicket, priority, repo string) string {
 }
 
 // Record writes a checked plan: the plan entry, its seams as an assumption
-// when no human approves them (spec 7.6), and a revised size.
+// when no human approves them (spec 7.6), a revised size, and for a spec
+// change the question "spec approval" with the hold needs_input (spec 4.3).
 func (p *Plans) Record(ctx context.Context, run Run, res PlanResult, s PlanSettings) error {
 	ref, err := tickets.ParseRef(run.Ticket)
 	if err != nil {
