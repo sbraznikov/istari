@@ -121,6 +121,29 @@ func (s *Server) answer(ctx context.Context, r TicketAnswerRequest) (core.Ticket
 	return s.tickets.Get(ctx, r.Ref)
 }
 
+// answerAgain answers a repeated ticket.answer. The answer entry is the
+// first write, and the key records it; when the hold clear after it failed,
+// the ticket keeps needs_input without an open question, and the repeat
+// clears the hold. When that clear fails again, the repeat reports it.
+func (s *Server) answerAgain(ctx context.Context, done requestRecord) (any, error) {
+	tk, err := s.tickets.Get(ctx, done.Ticket)
+	if err != nil || tk.Hold != "needs_input" {
+		return tk, err
+	}
+	ref, err := tickets.ParseRef(done.Ticket)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := s.journal.Stored(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if len(journal.Summarize(entries).OpenQuestions) > 0 {
+		return tk, nil // the answer was not to the last question
+	}
+	return s.tickets.ClearHold(ctx, done.Actor, done.Ticket, "needs_input")
+}
+
 // recoverTickets rebuilds what istari lost with its database from the
 // tracker (spec section 4.6, istari recover): the tickets istari worked on,
 // with their state, hold and journal, and the pull requests their journals

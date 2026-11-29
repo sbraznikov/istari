@@ -324,7 +324,7 @@ func (s *Server) operations() map[string]operation {
 		"ticket.unhold_budget": write(ticketAgain, func(ctx context.Context, r TicketUnholdBudgetRequest) (any, error) {
 			return s.unhold(ctx, r.Actor, r.Ref, r.Anyway)
 		}),
-		"ticket.answer": write(ticketAgain, func(ctx context.Context, r TicketAnswerRequest) (any, error) {
+		"ticket.answer": write(s.answerAgain, func(ctx context.Context, r TicketAnswerRequest) (any, error) {
 			return s.answer(ctx, r)
 		}),
 		"recover": write(okAgain, func(ctx context.Context, r ActorRequest) (any, error) {

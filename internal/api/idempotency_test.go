@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -102,6 +103,66 @@ func (f keyedFixture) hold(t *testing.T) string {
 	return tk.Hold
 }
 
+var errInjected = errors.New("injected append failure")
+
+// failingStore fails each append of one event type while fails is above
+// zero; a negative fails fails every one.
+type failingStore struct {
+	store.Store
+	typ   string
+	fails *int
+}
+
+func (s failingStore) Append(ctx context.Context, e store.Event, changes ...store.Change) (store.Event, error) {
+	if e.Type == s.typ && *s.fails != 0 {
+		*s.fails--
+		return store.Event{}, errInjected
+	}
+	return s.Store.Append(ctx, e, changes...)
+}
+
+func failing(typ string, fails *int) func(store.Store) store.Store {
+	return func(s store.Store) store.Store { return failingStore{Store: s, typ: typ, fails: fails} }
+}
+
+func TestARepeatOfAKeyedAnswerClearsTheHoldThatTheFirstCallLeft(t *testing.T) {
+	t.Parallel()
+	fails := 1
+	f := newKeyedFixture(t, failing(core.EventTicketHoldCleared, &fails))
+	req := api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "Requests per hour."}
+	if err := f.call("ticket.answer", "k1", req); !errors.Is(err, errInjected) {
+		t.Fatalf("the answer with the failing hold clear: %v, want %v", err, errInjected)
+	}
+	if h := f.hold(t); h != "needs_input" {
+		t.Fatalf("after the failed clear the hold is %q, want needs_input", h)
+	}
+	f.do(t, "ticket.answer", "k1", req)
+	if n := f.answers(t); n != 1 {
+		t.Errorf("after the repeat the journal has %d answer entries, want 1", n)
+	}
+	if h := f.hold(t); h != "" {
+		t.Errorf("after the repeat the hold is %q, want none", h)
+	}
+}
+
+func TestARepeatOfAKeyedAnswerReportsTheClearThatStillFails(t *testing.T) {
+	t.Parallel()
+	fails := -1
+	f := newKeyedFixture(t, failing(core.EventTicketHoldCleared, &fails))
+	req := api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "Requests per hour."}
+	for i := range 2 {
+		if err := f.call("ticket.answer", "k1", req); !errors.Is(err, errInjected) {
+			t.Errorf("call %d with the clear failing: %v, want %v", i+1, err, errInjected)
+		}
+	}
+	if n := f.answers(t); n != 1 {
+		t.Errorf("the journal has %d answer entries, want 1", n)
+	}
+	if h := f.hold(t); h != "needs_input" {
+		t.Errorf("the hold is %q, want needs_input", h)
+	}
+}
+
 func TestAKeyedAnswerToTheLastQuestionRecordsOneAnswerAndClearsNeedsInput(t *testing.T) {
 	t.Parallel()
 	f := newKeyedFixture(t, nil)
@@ -111,5 +172,32 @@ func TestAKeyedAnswerToTheLastQuestionRecordsOneAnswerAndClearsNeedsInput(t *tes
 	}
 	if h := f.hold(t); h != "" {
 		t.Errorf("the hold is %q after the answer, want none", h)
+	}
+}
+
+func TestARepeatOfAKeyedAnswerSucceedsWithoutAnotherAnswerAndAnotherRequestIsRefused(t *testing.T) {
+	t.Parallel()
+	f := newKeyedFixture(t, nil)
+	req := api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "Requests per hour."}
+	f.do(t, "ticket.answer", "k1", req)
+	f.do(t, "ticket.answer", "k1", req)
+	if n := f.answers(t); n != 1 {
+		t.Errorf("after the repeat the journal has %d answer entries, want 1", n)
+	}
+	if h := f.hold(t); h != "" {
+		t.Errorf("after the repeat the hold is %q, want none", h)
+	}
+	other := []struct {
+		op  string
+		req any
+	}{
+		{"ticket.answer", api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "Requests per day."}},
+		{"ticket.hold", api.TicketHoldRequest{Actor: human, Ref: ticketRef, Reason: "paused"}},
+	}
+	for _, o := range other {
+		var ce *core.Error
+		if err := f.call(o.op, "k1", o.req); !errors.As(err, &ce) || ce.Code != api.CodeIdempotencyMismatch {
+			t.Errorf("%s with the used key: %v, want %s", o.op, err, api.CodeIdempotencyMismatch)
+		}
 	}
 }
