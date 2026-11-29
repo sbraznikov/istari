@@ -102,11 +102,7 @@ func permissionArgs(p harness.Permissions) []string {
 	}
 	tools = append(tools, "Grep", "Glob")
 	for _, c := range p.Commands {
-		if c.Exact {
-			tools = append(tools, "Bash("+c.Words+")")
-		} else {
-			tools = append(tools, "Bash("+c.Words+" *)")
-		}
+		tools = append(tools, "Bash("+c.Pattern()+")")
 	}
 	for _, path := range p.Files {
 		// An absolute path gives the rule //<path>: Claude Code reads one

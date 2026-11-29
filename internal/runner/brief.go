@@ -241,8 +241,8 @@ func workState(w journal.WorkState) string {
 		line("Open questions", strings.Join(w.OpenQuestions, "; "))
 }
 
-// commandsSection lists the shell commands of the run's permission set: a
-// prefix command as "<words> *", an exact one as its words (spec 7.3). The
+// commandsSection lists the shell commands of the run's permission set, each
+// as its harness.Command pattern (spec 7.3). The
 // harness's note on how it refuses a command follows. Without commands it
 // is empty.
 func commandsSection(cmds []harness.Command, note string) string {
@@ -252,11 +252,7 @@ func commandsSection(cmds []harness.Command, note string) string {
 	var b strings.Builder
 	b.WriteString("## Commands you may run\n\nThe shell runs only these commands; any other is denied:\n\n")
 	for _, c := range cmds {
-		if c.Exact {
-			b.WriteString("- `" + c.Words + "`\n")
-		} else {
-			b.WriteString("- `" + c.Words + " *`\n")
-		}
+		b.WriteString("- `" + c.Pattern() + "`\n")
 	}
 	b.WriteString("\n")
 	if note != "" {

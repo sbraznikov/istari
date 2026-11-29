@@ -154,6 +154,15 @@ type Command struct {
 	Exact bool   // whether the command must be these words with no arguments
 }
 
+// Pattern gives the command as a shell pattern: its words for an exact
+// command, "<words> *" for a prefix command.
+func (c Command) Pattern() string {
+	if c.Exact {
+		return c.Words
+	}
+	return c.Words + " *"
+}
+
 // Clone returns a copy of p that shares no slice with it.
 func (p Permissions) Clone() Permissions {
 	p.Files = slices.Clone(p.Files)
