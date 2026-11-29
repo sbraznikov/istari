@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -96,8 +97,8 @@ func (s *Server) waitingForTasks(ctx context.Context, tk core.Ticket, open []cor
 	if task, ok := stages["implement"]; ok && task.State == core.TaskReady && pipeline.RoundOf(task) > 1 && watched && pr.Checks == "failure" {
 		return "verify: CI red, rework round", nil
 	}
-	if task, ok := stages["approve"]; ok {
-		return s.waitingForApproval(ctx, tk, task)
+	if _, ok := stages["approve"]; ok {
+		return s.waitingForApproval(ctx, tk, cmp.Or(pr.SHA, pr.Head))
 	}
 	if _, ok := stages[pipeline.StageMerge]; ok {
 		return "merge: queued", nil
@@ -111,21 +112,29 @@ func (s *Server) waitingForTasks(ctx context.Context, tk core.Ticket, open []cor
 }
 
 // waitingForApproval names the conditions of auto mode that the last
-// merge.auto_refused of the approve task's round failed (spec 4.8); without
-// one, the approval is a GitHub review.
-func (s *Server) waitingForApproval(ctx context.Context, tk core.Ticket, approve core.Task) (string, error) {
+// merge.auto_refused failed when it refused head, the current head of the
+// pull request (spec 4.8); without one, the approval is a GitHub review.
+func (s *Server) waitingForApproval(ctx context.Context, tk core.Ticket, head string) (string, error) {
+	const review = "approval: GitHub review"
+	if head == "" {
+		return review, nil // no watched head: no refusal can be of it
+	}
 	events, err := s.store.Read(ctx, "", store.Filter{Ticket: tk.Ref, TypePrefix: pipeline.EventAutoMergeRefused}, 0)
 	if err != nil {
 		return "", err
 	}
-	if len(events) == 0 || events[len(events)-1].At.Before(approve.CreatedAt) {
-		return "approval: GitHub review", nil // no refusal in this round
+	if len(events) == 0 {
+		return review, nil
 	}
 	var refusal struct {
+		Head    string             `json:"head"`
 		Refused []pipeline.Refusal `json:"refused"`
 	}
 	if err := json.Unmarshal(events[len(events)-1].Payload, &refusal); err != nil {
 		return "", err
+	}
+	if refusal.Head != head {
+		return review, nil // the refusal is of an older head
 	}
 	if len(refusal.Refused) == 0 {
 		return "approval: auto-merge refused", nil

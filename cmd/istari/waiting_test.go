@@ -157,6 +157,14 @@ func TestATicketThatAutoModeRefusedWaitsWithTheFailedConditions(t *testing.T) {
 		events, _, _ := r.d.cli(t, "tail", "--ticket", r.ref.String())
 		t.Fatalf("the refused ticket waits for %q, want %q\nevents:\n%s", got, want, events)
 	}
+	// A new head arrives while the approve task stays open: the refusal was
+	// of h1, so it does not apply to h2 (spec 9, "auto mode refused the head").
+	r.gh.SetHeadSHA(r.pr, "h2")
+	r.gh.SetChecks("h2", githubtest.Check{Name: "test", Status: "in_progress"}) // the watch records a head with checks
+	r.d.step(t, "watch")
+	if got, want := waitingOf(t, r.d, r.ref.String()), "approval: GitHub review"; got != want {
+		t.Fatalf("after a new head the ticket waits for %q, want %q", got, want)
+	}
 }
 
 func TestATicketWaitsForTheAgentThatHoldsItsTaskOrForAFreeSlot(t *testing.T) {
