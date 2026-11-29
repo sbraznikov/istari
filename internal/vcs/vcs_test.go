@@ -132,8 +132,8 @@ func TestCheckAndReviewStateSurfaceAsEvents(t *testing.T) {
 		}
 		got = append(got, change{e.Type, p.Checks, p.Review})
 	}
-	// vcs.running_checks says that test runs, then that no check runs.
-	want := []change{{"vcs.checks", "pending", ""}, {"vcs.running_checks", "", ""}, {"vcs.checks", "success", ""}, {"vcs.running_checks", "", ""}, {"vcs.review", "", "approved"}}
+	// vcs.running_read says that test runs, then that no check runs.
+	want := []change{{"vcs.checks", "pending", ""}, {"vcs.running_read", "", ""}, {"vcs.checks", "success", ""}, {"vcs.running_read", "", ""}, {"vcs.review", "", "approved"}}
 	if len(got) != len(want) {
 		t.Fatalf("events = %+v, want %+v", got, want)
 	}

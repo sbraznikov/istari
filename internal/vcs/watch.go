@@ -32,7 +32,7 @@ const (
 	EventMergeable = "vcs.mergeable_read"
 	// EventRunning: the names of the checks that still run on the head
 	// changed (spec section 9). Its prefix is not the one of EventChecks.
-	EventRunning = "vcs.running_checks"
+	EventRunning = "vcs.running_read"
 )
 
 const prKind = "pull_request"

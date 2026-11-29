@@ -122,6 +122,43 @@ func TestATicketWithARedHeadWaitsForItsReworkRound(t *testing.T) {
 	}
 }
 
+func TestATicketWaitsForTheGitHubReviewOrItsMerge(t *testing.T) {
+	t.Parallel()
+	d := startDaemon(t, newDataDir(t)) //nolint:forbidigo // no project and no due timer: no loop pass decides the outcome
+	approving, merging := "gh:acme/web#1", "gh:acme/web#2"
+	createTicket(t, d, approving)
+	createTicket(t, d, merging)
+	d.createTaskOf(t, approving, "s_0123456789_r1_approve", "human")
+	d.createTaskOf(t, merging, "s_9876543210_r1_merge", "merge")
+	if got, want := waitingOf(t, d, approving), "approval: GitHub review"; got != want {
+		t.Fatalf("with an open approve task the ticket waits for %q, want %q", got, want)
+	}
+	d.mustCLI(t, nil, "task", "claim", "s_9876543210_r1_merge", "--actor", "system")
+	if got, want := waitingOf(t, d, merging), "merge: queued"; got != want {
+		t.Fatalf("with an open merge task the ticket waits for %q, want %q", got, want)
+	}
+}
+
+func TestATicketThatAutoModeRefusedWaitsWithTheFailedConditions(t *testing.T) {
+	t.Parallel()
+	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\n", func(gh *githubtest.Server, pr int) {
+		gh.SetHeadSHA(pr, "h1")
+		gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
+	})
+	// No size label: auto mode refuses the size.
+	r.d.mustCLI(t, nil, "sync")
+	r.d.step(t, "watch")    // green CI
+	r.d.step(t, "pipeline") // the review task
+	r.d.waitForEvents(t, r.ref.String(), "task.completed", 1)
+	r.d.step(t, "pipeline") // T8
+	r.d.step(t, "pipeline") // auto: refused, the approve task waits for a human
+	if got, want := waitingOf(t, r.d, r.ref.String()), "approval: auto-merge refused (size)"; got != want {
+		events, _, _ := r.d.cli(t, "tail", "--ticket", r.ref.String())
+		t.Fatalf("the refused ticket waits for %q, want %q\nevents:\n%s", got, want, events)
+	}
+}
+
 func TestATicketWaitsForTheAgentThatHoldsItsTaskOrForAFreeSlot(t *testing.T) {
 	t.Parallel()
 	d := startDaemon(t, newDataDir(t)) //nolint:forbidigo // no project and no due timer: no loop pass decides the outcome

@@ -120,10 +120,10 @@ func linked(p NewPullRequest, ref tickets.Ref) string {
 // Status is what a pull request's checks and reviews say.
 type Status struct {
 	HeadSHA string
-	Checks  string // "", pending, success or failure; pending while any check runs
+	Checks  string   // "", pending, success or failure; pending while any check runs
 	Running []string // the names of the checks that still run on the head
 	Review  string   // none, approved or changes_requested
-	By      string // who gave the deciding review
+	By      string   // who gave the deciding review
 	Merged  bool
 	Closed  bool
 	BaseSHA string
