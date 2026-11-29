@@ -760,3 +760,31 @@ func TestAClaimByIDOfATaskOfAHeldTicketIsRefused(t *testing.T) {
 	assertCode(t, err, core.CodeTicketHeld)
 	f.assertStillReady(t)
 }
+
+func TestEveryHoldKeepsTheTaskFromBothClaimPathsUntilItIsCleared(t *testing.T) {
+	t.Parallel()
+	for _, reason := range core.HoldReasons() {
+		t.Run(reason, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			tickets := f.heldTask(t, reason)
+			_, err := f.tasks.Claim(ctx, "agent:a", "t_1")
+			assertCode(t, err, core.CodeTicketHeld)
+			_, err = f.tasks.ClaimReady(ctx, "agent:a", "implementer")
+			assertCode(t, err, core.CodeNoReadyTask)
+			_, err = f.tasks.ClaimReadyIn(ctx, "agent:a", "", []string{"web"})
+			assertCode(t, err, core.CodeNoReadyTask)
+			f.assertStillReady(t)
+			if _, err := tickets.ClearHold(ctx, "human:alex", "gh:acme/web#1", ""); err != nil {
+				t.Fatal(err)
+			}
+			lease, err := f.tasks.Claim(ctx, "agent:a", "t_1")
+			if err != nil {
+				t.Fatalf("Claim after ClearHold: %v", err)
+			}
+			if lease.Task != "t_1" || lease.Token == "" {
+				t.Fatalf("lease = %+v, want a lease on t_1", lease)
+			}
+		})
+	}
+}
