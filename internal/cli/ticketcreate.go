@@ -48,8 +48,12 @@ func newTicketCreateCommand(opts *Options) *cobra.Command {
 		if repo != "" {
 			plan.Repo = repo
 		}
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var refs map[string]string
-		if err := opts.call(cmd, "ticket.plan", key, api.TicketPlanRequest{Actor: opts.Actor, Plan: plan}, &refs); err != nil {
+		if err := opts.call(cmd, "ticket.plan", key, api.TicketPlanRequest{Actor: actor, Plan: plan}, &refs); err != nil {
 			return err
 		}
 		var rows [][]string

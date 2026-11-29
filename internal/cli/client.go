@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/user"
 	"path/filepath"
 	"strings"
 
@@ -163,15 +162,4 @@ func (c *client) stream(ctx context.Context, after store.Cursor, f store.Filter,
 		return err
 	}
 	return fmt.Errorf("the event stream ended")
-}
-
-// defaultActor is ISTARI_ACTOR, or human:<login>.
-func defaultActor() string {
-	if a := os.Getenv("ISTARI_ACTOR"); a != "" {
-		return a
-	}
-	if u, err := user.Current(); err == nil {
-		return "human:" + u.Username
-	}
-	return "human:unknown"
 }

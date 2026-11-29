@@ -38,8 +38,12 @@ func newRecoverCommand(opts *Options) *cobra.Command {
 		Short: "Restore lost tickets, their states, holds and journals from the tracker",
 		Args:  Args(cobra.NoArgs),
 	}, func(cmd *cobra.Command, _ []string, key string) error {
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
 		var r tickets.SyncReport
-		if err := opts.call(cmd, "recover", key, api.ActorRequest{Actor: opts.Actor}, &r); err != nil {
+		if err := opts.call(cmd, "recover", key, api.ActorRequest{Actor: actor}, &r); err != nil {
 			return err
 		}
 		rows := [][]string{{"recovered", strconv.Itoa(r.Recovered)}}
