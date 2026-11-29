@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -206,8 +207,9 @@ func TestTheAgentsGitAndGhSeeNoneOfTheUsersCredentials(t *testing.T) {
 
 func TestAHarnessThatCannotRunTheGitGuardGetsNoSlots(t *testing.T) {
 	t.Parallel()
-	hooked := newFakeHarness("hooked-" + t.Name())
-	hookless := newHooklessHarness("hookless-" + t.Name())
+	n := strconv.FormatInt(fakeCount.Add(1), 10)
+	hooked := newFakeHarness("hooked-" + t.Name() + "-" + n)
+	hookless := newHooklessHarness("hookless-" + t.Name() + "-" + n)
 	profiles := map[string]harness.Profile{
 		"implementer": {Harness: hooked.name},
 		"reviewer":    {Harness: hookless.name},
