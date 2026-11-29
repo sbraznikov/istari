@@ -84,14 +84,85 @@ func (f fake) spec(t *testing.T, mode string, extra map[string]string) harness.R
 		env[k] = v
 	}
 	return harness.RunSpec{
-		Workdir:        t.TempDir(),
-		Brief:          "Implement gh:acme/web#1.",
-		Instructions:   "You are the implementer.",
-		Env:            env,
-		Model:          "claude-opus-5-5",
-		PermissionMode: "acceptEdits",
-		AllowedTools:   []string{"Read", "Edit", "Bash(istari *)"},
-		MaxBudgetUSD:   5,
+		Workdir:      t.TempDir(),
+		Brief:        "Implement gh:acme/web#1.",
+		Instructions: "You are the implementer.",
+		Env:          env,
+		Model:        "claude-opus-5-5",
+		Permissions:  harness.Permissions{WriteWorktree: true, Commands: []harness.Command{{Words: "istari"}}},
+		MaxBudgetUSD: 5,
+	}
+}
+
+// startArgs starts the adapter on spec and returns the claude command line.
+func (f fake) startArgs(t *testing.T, spec harness.RunSpec) []string {
+	t.Helper()
+	s, err := claudecode.New(claudecode.Options{Binary: f.bin}).Start(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	collect(t, s)
+	if _, err := s.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(f.read(t, "args")), "\n")
+}
+
+// TestEachRolesClaudeCommandLineIsTheOneOfSpec73 writes out by hand the
+// command line each role had when its profile held Claude Code rules: the
+// neutral permission set must give the same line (spec 7.3, Claude Code
+// mapping).
+func TestEachRolesClaudeCommandLineIsTheOneOfSpec73(t *testing.T) {
+	t.Parallel()
+	head := []string{"--print", "--output-format", "stream-json", "--verbose", "--append-system-prompt", "You are it.", "--model", "claude-opus-5-5"}
+	tail := []string{"--max-budget-usd", "5", "--", "Do it."}
+	readOnly := []string{"--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob", "Bash(istari *)", "Bash(git log *)", "Bash(git diff *)", "Bash(git show *)"}
+	result := []string{"Write(//r/result.yaml)", "Edit(//r/result.yaml)"}
+	for role, want := range map[string][]string{
+		"refiner":     slices.Concat(readOnly, result),
+		"planner":     slices.Concat(readOnly, result),
+		"reviewer":    slices.Concat(readOnly, []string{"Bash(git fetch origin main)"}, result),
+		"implementer": {"--permission-mode", "acceptEdits", "--allowedTools", "Read", "Edit", "Write", "Grep", "Glob", "Bash(istari *)", "Bash(git *)", "Bash(go test *)"},
+	} {
+		t.Run(role, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			base := f.spec(t, "stream", nil)
+			spec := claudecode.DefaultProfiles()[role].Apply(harness.RunSpec{Workdir: base.Workdir, Env: base.Env, Brief: "Do it.", Instructions: "You are it.", MaxBudgetUSD: 5})
+			// What the Runner adds: the result file, or the check commands.
+			if role == "implementer" {
+				spec.Permissions.Commands = append(spec.Permissions.Commands, harness.Command{Words: "go test"})
+			} else {
+				spec.Permissions.Files = append(spec.Permissions.Files, "/r/result.yaml")
+			}
+			if got, want := f.startArgs(t, spec), slices.Concat(head, want, tail); !slices.Equal(got, want) {
+				t.Errorf("claude command line =\n%q\nwant\n%q", got, want)
+			}
+		})
+	}
+}
+
+func TestTheRefusalNoteSaysAChainIsDeniedWholeAndTheResultCommandsStillWork(t *testing.T) {
+	t.Parallel()
+	var h harness.Harness = claudecode.New(claudecode.Options{})
+	n, ok := h.(harness.RefusalNoter)
+	if !ok {
+		t.Fatal("the adapter gives no refusal note")
+	}
+	want := "Run each `istari` command on its own, not chained with other commands by `;`, `&&` or `|`: a chain is denied whole when one of its parts is. " +
+		"A denied command denies only that command: the others, and the `istari` commands that submit your result and `istari complete` above all, still work."
+	if got := n.RefusalNote(); got != want {
+		t.Fatalf("RefusalNote() =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestAReadOnlyRunWithNoCommandsMayStillReadTheWorktree(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	spec := f.spec(t, "stream", nil)
+	spec.Permissions = harness.Permissions{}
+	if args := f.startArgs(t, spec); !containsRun(args, []string{"--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob", "--max-budget-usd"}) {
+		t.Errorf("arguments %q: want dontAsk and only the reading tools", args)
 	}
 }
 
@@ -151,7 +222,7 @@ func TestTheAdapterStartsClaudeHeadlessAndYieldsEveryKindOfEventInOrder(t *testi
 		{"--output-format", "stream-json"},
 		{"--model", "claude-opus-5-5"},
 		{"--permission-mode", "acceptEdits"},
-		{"--allowedTools", "Read", "Edit", "Bash(istari *)"},
+		{"--allowedTools", "Read", "Edit", "Write", "Grep", "Glob", "Bash(istari *)"},
 		{"--max-budget-usd", "5"},
 	} {
 		if !containsRun(args, w) {
@@ -609,39 +680,48 @@ func TestARunThatFailsForAnotherReasonHasNotSpentItsBudget(t *testing.T) {
 	}
 }
 
-func TestTheRolesDefaultsUseModesTheHarnessAccepts(t *testing.T) {
+func TestTheRolesDefaultsNameTheHarnessAndAModel(t *testing.T) {
 	t.Parallel()
-	// The modes of claude --permission-mode (Claude Code 2.1).
-	valid := []string{"acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"}
 	profiles := claudecode.DefaultProfiles()
 	for _, role := range []string{"refiner", "planner", "implementer", "reviewer"} {
 		p, ok := profiles[role]
 		if !ok {
 			t.Fatalf("no profile for %s", role)
 		}
-		if !slices.Contains(valid, p.PermissionMode) || p.Model == "" || p.Harness != claudecode.Name {
+		if p.Model == "" || p.Harness != claudecode.Name {
 			t.Errorf("%s profile = %+v", role, p)
 		}
 		spec := p.Apply(harness.RunSpec{Brief: "b"})
-		if spec.PermissionMode != p.PermissionMode || spec.Model != p.Model || !slices.Equal(spec.AllowedTools, p.AllowedTools) || spec.Brief != "b" {
+		if spec.Model != p.Model || spec.Permissions.WriteWorktree != p.Permissions.WriteWorktree || !slices.Equal(spec.Permissions.Commands, p.Permissions.Commands) || spec.Brief != "b" {
 			t.Errorf("Apply(%s) = %+v", role, spec)
 		}
 	}
-	if slices.Contains(profiles["reviewer"].AllowedTools, "Edit") {
-		t.Error("the reviewer may edit files")
+	if profiles["reviewer"].Permissions.WriteWorktree {
+		t.Error("the reviewer may write the worktree")
+	}
+}
+
+func TestApplyGivesTheSpecItsOwnCopyOfTheProfilesCommands(t *testing.T) {
+	t.Parallel()
+	p := claudecode.DefaultProfiles()["planner"]
+	spec := p.Apply(harness.RunSpec{})
+	spec.Permissions.Commands[0] = harness.Command{Words: "curl"}
+	if p.Permissions.Commands[0].Words != "istari" {
+		t.Fatalf("changing the spec changed the profile: %+v", p.Permissions.Commands)
 	}
 }
 
 func TestOnlyTheReviewerAmongTheReadOnlyRolesMayFetchTheMainBranch(t *testing.T) {
 	t.Parallel()
 	profiles := claudecode.DefaultProfiles()
-	if !slices.Contains(profiles["reviewer"].AllowedTools, "Bash(git fetch origin main)") {
-		t.Errorf("reviewer tools = %q, want git fetch origin main", profiles["reviewer"].AllowedTools)
+	fetch := harness.Command{Words: "git fetch origin main", Exact: true}
+	if !slices.Contains(profiles["reviewer"].Permissions.Commands, fetch) {
+		t.Errorf("reviewer commands = %+v, want git fetch origin main", profiles["reviewer"].Permissions.Commands)
 	}
 	for _, role := range []string{"refiner", "planner"} {
-		for _, tool := range profiles[role].AllowedTools {
-			if strings.Contains(tool, "git fetch") {
-				t.Errorf("the %s may run %s", role, tool)
+		for _, c := range profiles[role].Permissions.Commands {
+			if strings.Contains(c.Words, "git fetch") {
+				t.Errorf("the %s may run %s", role, c.Words)
 			}
 		}
 	}

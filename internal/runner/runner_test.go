@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,6 +54,11 @@ func newFakeHarness(name string, events ...harness.Event) *fakeHarness {
 	harness.Register(h)
 	return h
 }
+
+// fakeRefusalNote is how the fake harness says it refuses a command.
+const fakeRefusalNote = "The fake harness refuses a command no rule allows."
+
+func (h *fakeHarness) RefusalNote() string { return fakeRefusalNote }
 
 func (h *fakeHarness) Name() string                { return h.name }
 func (h *fakeHarness) Check(context.Context) error { return nil }
@@ -1001,14 +1007,16 @@ func TestTheImplementerMayRunTheCheckCommandsOfTheMainBranch(t *testing.T) {
 	}
 	gitIn(t, w.Dir, "commit", "-q", "-am", "my own checks")
 	f.start(t)
-	got := f.session(t).spec.AllowedTools
-	for _, want := range []string{"Bash(go test *)", "Bash(go vet *)"} {
+	got := f.session(t).spec.Permissions.Commands
+	for _, want := range []harness.Command{{Words: "go test"}, {Words: "go vet"}} {
 		if !slices.Contains(got, want) {
-			t.Errorf("allowed tools = %q, want %q among them", got, want)
+			t.Errorf("commands = %+v, want %+v among them", got, want)
 		}
 	}
-	if slices.Contains(got, "Bash(curl *)") {
-		t.Errorf("allowed tools = %q, want no command from the ticket's branch", got)
+	for _, c := range got {
+		if c.Words == "curl" {
+			t.Errorf("commands = %+v, want no command from the ticket's branch", got)
+		}
 	}
 }
 
@@ -1018,10 +1026,10 @@ func TestTheImplementerMayRunTheProjectsOwnNamedChecks(t *testing.T) {
 	seedMain(t, f, ".istari/pipeline.toml", "[checks]\ntest = \"go test -short {dirs}\"\nformat = \"gofmt -l .\"\nlint = { run = \"cargo clippy -- -D warnings\", at = [\"pr\"] }\nunit = \"npx vitest run {files}\"\n")
 	f.readyTask(t, 16)
 	f.start(t)
-	got := f.session(t).spec.AllowedTools
-	for _, want := range []string{"Bash(go test *)", "Bash(gofmt *)", "Bash(cargo clippy *)", "Bash(npx vitest run *)"} {
+	got := f.session(t).spec.Permissions.Commands
+	for _, want := range []harness.Command{{Words: "go test"}, {Words: "gofmt"}, {Words: "cargo clippy"}, {Words: "npx vitest run"}} {
 		if !slices.Contains(got, want) {
-			t.Errorf("allowed tools = %q, want %q among them", got, want)
+			t.Errorf("commands = %+v, want %+v among them", got, want)
 		}
 	}
 }
@@ -1046,22 +1054,27 @@ func TestEveryRolesBriefListsEveryCommandItsHarnessAllows(t *testing.T) {
 			}
 			f.start(t)
 			s := f.session(t)
-			commands := 0
-			for _, tool := range s.spec.AllowedTools {
-				cmd, ok := strings.CutPrefix(tool, "Bash(")
-				if !ok {
-					continue
-				}
-				commands++
-				if want := "- `" + strings.TrimSuffix(cmd, ")") + "`\n"; !strings.Contains(s.spec.Brief, want) {
-					t.Errorf("the brief does not list %s, which the harness allows", tool)
-				}
+			if len(s.spec.Permissions.Commands) == 0 {
+				t.Fatalf("permissions = %+v, want shell commands to check", s.spec.Permissions)
 			}
-			if commands == 0 {
-				t.Fatalf("allowed tools = %q, want shell commands to check", s.spec.AllowedTools)
+			for _, c := range s.spec.Permissions.Commands {
+				want := "- `" + c.Words + " *`\n"
+				if c.Exact {
+					want = "- `" + c.Words + "`\n"
+				}
+				if !strings.Contains(s.spec.Brief, want) {
+					t.Errorf("the brief does not list %+v, which the permission set allows", c)
+				}
 			}
 			if role == "implementer" && !strings.Contains(s.spec.Brief, "- `go test *`\n") {
 				t.Error("the implementer's brief does not list the check command go test")
+			}
+			if !strings.Contains(s.spec.Brief, fakeRefusalNote) {
+				t.Error("the brief lacks the harness's refusal note")
+			}
+			// The harness gets the neutral set, not Claude Code rules.
+			if set := fmt.Sprintf("%+v", s.spec.Permissions); strings.Contains(set, "Bash(") || strings.Contains(set, "Write(") || strings.Contains(set, "Edit(") {
+				t.Errorf("permissions = %s, want no Claude Code rule", set)
 			}
 		})
 	}
@@ -1073,7 +1086,7 @@ func TestAPlannerMayWriteItsResultFileInsideItsRunDirectoryAndNoOtherFile(t *tes
 	ws := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
 	f.runner = runner.New(f.store, f.tasks, f.tickets, ws, runner.RunnerOptions{
 		DataDir: f.data, Projects: []string{"web"},
-		Slots: []runner.Slot{{Profile: "planner-1", Role: "planner", Harness: harness.Profile{Harness: f.h.name, AllowedTools: []string{"Read", "Bash(istari *)"}}}},
+		Slots: []runner.Slot{{Profile: "planner-1", Role: "planner", Harness: harness.Profile{Harness: f.h.name, Permissions: harness.Permissions{Commands: []harness.Command{{Words: "istari"}}}}}},
 	})
 	tk := f.ticket(t, 17, "Plan me")
 	f.fire(t, tk.Ref, "accept", "start")
@@ -1086,9 +1099,9 @@ func TestAPlannerMayWriteItsResultFileInsideItsRunDirectoryAndNoOtherFile(t *tes
 	if want := filepath.Join(f.data, "runs", spec.Env["ISTARI_RUN"], "result.yaml"); result != want {
 		t.Fatalf("ISTARI_RESULT = %q, want %q in the run's directory", result, want)
 	}
-	want := []string{"Read", "Bash(istari *)", "Write(/" + result + ")", "Edit(/" + result + ")"}
-	if !slices.Equal(spec.AllowedTools, want) {
-		t.Fatalf("a planner's allowed tools = %q, want %q: its profile and the result file", spec.AllowedTools, want)
+	got := spec.Permissions
+	if got.WriteWorktree || !slices.Equal(got.Commands, []harness.Command{{Words: "istari"}}) || !slices.Equal(got.Files, []string{result}) {
+		t.Fatalf("a planner's permissions = %+v, want its profile's commands and the one file %s", got, result)
 	}
 }
 
@@ -1101,10 +1114,8 @@ func TestTheImplementerGetsNoResultFile(t *testing.T) {
 	if v, ok := spec.Env["ISTARI_RESULT"]; ok {
 		t.Fatalf("the implementer's ISTARI_RESULT = %q, want none", v)
 	}
-	for _, tool := range spec.AllowedTools {
-		if strings.HasPrefix(tool, "Write(") || strings.HasPrefix(tool, "Edit(") {
-			t.Fatalf("the implementer's allowed tools = %q, want no rule for a single file", spec.AllowedTools)
-		}
+	if len(spec.Permissions.Files) > 0 {
+		t.Fatalf("the implementer's permissions = %+v, want no single file", spec.Permissions)
 	}
 }
 
@@ -1123,7 +1134,7 @@ func TestOtherRolesDoNotGetTheCheckCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.start(t)
-	if got := f.session(t).spec.AllowedTools; slices.Contains(got, "Bash(go test *)") {
-		t.Fatalf("a planner's allowed tools = %q, want no check command", got)
+	if got := f.session(t).spec.Permissions.Commands; slices.Contains(got, harness.Command{Words: "go test"}) {
+		t.Fatalf("a planner's commands = %+v, want no check command", got)
 	}
 }

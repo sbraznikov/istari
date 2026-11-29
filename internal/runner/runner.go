@@ -693,9 +693,7 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 	}
 	spec := slot.Harness.Apply(harness.RunSpec{Workdir: run.Dir, Instructions: instructions, Env: env, MaxBudgetUSD: run.BudgetUSD, Guard: r.opts.Guard})
 	if result, ok := env["ISTARI_RESULT"]; ok {
-		// "//" starts an absolute path in a rule; Edit's rule covers every
-		// file tool, Write's the tool by name.
-		spec.AllowedTools = append(spec.AllowedTools, "Write(/"+result+")", "Edit(/"+result+")")
+		spec.Permissions.Files = append(spec.Permissions.Files, result)
 	}
 	if slot.Role == "implementer" {
 		// The implementer may run the repository's checks itself (spec 7.3):
@@ -705,12 +703,16 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 			if err != nil {
 				log.Printf("istari: run %s: reading the checks: %v", run.ID, err)
 			}
-			spec.AllowedTools = append(spec.AllowedTools, checkTools(checks)...)
+			spec.Permissions.Commands = append(spec.Permissions.Commands, checkCommands(checks)...)
 		}
 	}
-	// The brief lists the commands the harness allows (spec 7.3), from the
-	// same list, so the two cannot drift apart.
-	spec.Brief = r.brief(bg, task, tk, run.Dir, conflicts, spec.AllowedTools)
+	// The brief lists the commands of the permission set (spec 7.3), from
+	// the same list, so the two cannot drift apart.
+	var note string
+	if n, ok := h.(harness.RefusalNoter); ok {
+		note = n.RefusalNote()
+	}
+	spec.Brief = r.brief(bg, task, tk, run.Dir, conflicts, spec.Permissions.Commands, note)
 	// The run starts with a whole lease, or not at all.
 	renewed, err := started()
 	if err != nil {
@@ -983,8 +985,8 @@ func (r *Runner) end(ctx context.Context, run Run, res harness.Result, usage har
 }
 
 // brief assembles the run's brief from the ticket and its journal.
-func (r *Runner) brief(ctx context.Context, task core.Task, tk core.Ticket, dir string, conflicts, tools []string) string {
-	in := BriefInput{Role: task.Role, Task: task.ID, Ref: tk.Ref, Title: tk.Title, SelfReview: true, Conflicts: conflicts, AllowedTools: tools}
+func (r *Runner) brief(ctx context.Context, task core.Task, tk core.Ticket, dir string, conflicts []string, cmds []harness.Command, note string) string {
+	in := BriefInput{Role: task.Role, Task: task.ID, Ref: tk.Ref, Title: tk.Title, SelfReview: true, Conflicts: conflicts, Commands: cmds, RefusalNote: note}
 	ref, err := tickets.ParseRef(tk.Ref)
 	if err != nil {
 		return Brief(in)
@@ -1062,14 +1064,14 @@ func installSkill(ctx context.Context, dir, skill string) error {
 // file for it, ISTARI_RESULT (spec section 7.6).
 var resultRoles = []string{"refiner", "planner", "reviewer"}
 
-// checkTools are the tool rules that let an agent run the check commands:
-// each command's program and subcommand with any arguments, so that
-// "go test ./... -short" allows "Bash(go test *)". The leading words end at
-// the first argument, a word that starts with "-", ".", "/" or "{" (the
-// placeholders {files} and {dirs}). Sorted, one
-// rule per program and subcommand.
-func checkTools(checks pipeline.Checks) []string {
-	var rules []string
+// checkCommands are the commands that let an agent run the checks: each
+// check's program and subcommand with any arguments, so that
+// "go test ./... -short" allows "go test". The leading words end at the
+// first argument, a word that starts with "-", ".", "/" or "{" (the
+// placeholders {files} and {dirs}). Sorted, one command per program and
+// subcommand.
+func checkCommands(checks pipeline.Checks) []harness.Command {
+	var words []string
 	for _, c := range checks.List {
 		var lead []string
 		for _, w := range strings.Fields(c.Run) {
@@ -1081,8 +1083,12 @@ func checkTools(checks pipeline.Checks) []string {
 		if len(lead) == 0 {
 			continue
 		}
-		rules = append(rules, "Bash("+strings.Join(lead, " ")+" *)")
+		words = append(words, strings.Join(lead, " "))
 	}
-	slices.Sort(rules)
-	return slices.Compact(rules)
+	slices.Sort(words)
+	var cmds []harness.Command
+	for _, w := range slices.Compact(words) {
+		cmds = append(cmds, harness.Command{Words: w})
+	}
+	return cmds
 }

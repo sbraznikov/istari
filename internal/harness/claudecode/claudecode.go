@@ -52,7 +52,8 @@ type Harness struct {
 
 var (
 	_ harness.Harness = (*Harness)(nil)
-	_ harness.Resumer = (*Harness)(nil)
+	_ harness.Resumer      = (*Harness)(nil)
+	_ harness.RefusalNoter = (*Harness)(nil)
 )
 
 func init() {
@@ -77,16 +78,49 @@ func (h *Harness) Name() string { return Name }
 // DefaultProfiles are the roles' settings until the pipeline config sets
 // them (spec sections 7.1 and 7.3).
 func DefaultProfiles() map[string]harness.Profile {
-	readOnly := []string{"Read", "Grep", "Glob", "Bash(istari *)", "Bash(git log *)", "Bash(git diff *)", "Bash(git show *)"}
-	return map[string]harness.Profile{
-		// dontAsk: a tool that is not allowed is refused, nobody is asked.
-		"refiner": {Harness: Name, Model: "claude-opus-5-5", PermissionMode: "dontAsk", AllowedTools: readOnly},
-		"planner": {Harness: Name, Model: "claude-opus-5-5", PermissionMode: "dontAsk", AllowedTools: readOnly},
-		// The reviewer may see what the main branch has now (spec 7.3).
-		"reviewer": {Harness: Name, Model: "claude-opus-5-5", PermissionMode: "dontAsk", AllowedTools: slices.Concat(readOnly, []string{"Bash(git fetch origin main)"})},
-		"implementer": {Harness: Name, Model: "claude-opus-5-5", PermissionMode: "acceptEdits",
-			AllowedTools: []string{"Read", "Edit", "Write", "Grep", "Glob", "Bash(istari *)", "Bash(git *)"}},
+	readOnly := []harness.Command{{Words: "istari"}, {Words: "git log"}, {Words: "git diff"}, {Words: "git show"}}
+	profile := func(p harness.Permissions) harness.Profile {
+		return harness.Profile{Harness: Name, Model: "claude-opus-5-5", Permissions: p}
 	}
+	return map[string]harness.Profile{
+		"refiner": profile(harness.Permissions{Commands: slices.Clone(readOnly)}),
+		"planner": profile(harness.Permissions{Commands: slices.Clone(readOnly)}),
+		// The reviewer may see what the main branch has now (spec 7.3).
+		"reviewer":    profile(harness.Permissions{Commands: slices.Concat(readOnly, []harness.Command{{Words: "git fetch origin main", Exact: true}})}),
+		"implementer": profile(harness.Permissions{WriteWorktree: true, Commands: []harness.Command{{Words: "istari"}, {Words: "git"}}}),
+	}
+}
+
+// permissionArgs translates the permission set into --permission-mode and
+// --allowedTools (spec 7.3, Claude Code mapping). In dontAsk mode a tool
+// that no rule allows is refused and nobody is asked.
+func permissionArgs(p harness.Permissions) []string {
+	mode, tools := "dontAsk", []string{"Read"}
+	if p.WriteWorktree {
+		mode = "acceptEdits"
+		tools = append(tools, "Edit", "Write")
+	}
+	tools = append(tools, "Grep", "Glob")
+	for _, c := range p.Commands {
+		if c.Exact {
+			tools = append(tools, "Bash("+c.Words+")")
+		} else {
+			tools = append(tools, "Bash("+c.Words+" *)")
+		}
+	}
+	for _, path := range p.Files {
+		// An absolute path gives the rule //<path>: Claude Code reads one
+		// leading slash as relative to the settings file.
+		tools = append(tools, "Write(/"+path+")", "Edit(/"+path+")")
+	}
+	return append([]string{"--permission-mode", mode, "--allowedTools"}, tools...)
+}
+
+// RefusalNote implements harness.RefusalNoter: how Claude Code in dontAsk
+// mode refuses a command (spec 7.3, Claude Code mapping).
+func (h *Harness) RefusalNote() string {
+	return "Run each `istari` command on its own, not chained with other commands by `;`, `&&` or `|`: a chain is denied whole when one of its parts is. " +
+		"A denied command denies only that command: the others, and the `istari` commands that submit your result and `istari complete` above all, still work."
 }
 
 // Check implements harness.Harness: the binary must exist and run.
@@ -132,13 +166,7 @@ func args(spec harness.RunSpec, resume string) []string {
 	if spec.Model != "" {
 		a = append(a, "--model", spec.Model)
 	}
-	if spec.PermissionMode != "" {
-		a = append(a, "--permission-mode", spec.PermissionMode)
-	}
-	if len(spec.AllowedTools) > 0 {
-		a = append(a, "--allowedTools")
-		a = append(a, spec.AllowedTools...)
-	}
+	a = append(a, permissionArgs(spec.Permissions)...)
 	if spec.MaxBudgetUSD > 0 {
 		a = append(a, "--max-budget-usd", strconv.FormatFloat(spec.MaxBudgetUSD, 'f', -1, 64))
 	}
