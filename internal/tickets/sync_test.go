@@ -3,6 +3,7 @@ package tickets_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -712,6 +713,42 @@ func TestRecoverTakesTheTicketsStateHoldAndJournalFromTheTracker(t *testing.T) {
 	}
 	if got := istariLabels(f.gh.Issue(n).Labels); !slices.Equal(got, []string{"istari:in_progress", "istari:hold:needs_input"}) {
 		t.Fatalf("labels = %v", got)
+	}
+}
+
+func TestASecondRecoverRestoresTheJournalAFirstRecoverFailedToRestore(t *testing.T) {
+	t.Parallel()
+	f := newSync(t)
+	n := f.gh.Seed("Add a cache", conforming, "alex", "istari:in_progress")
+	_, err := f.sync.Recover(ctx, func(context.Context, tickets.Ref) error { return errors.New("comments unavailable") })
+	if err == nil || !strings.Contains(err.Error(), ghRef(n)) || !strings.Contains(err.Error(), "the journal") {
+		t.Fatalf("first Recover = %v, want the journal error of %s", err, ghRef(n))
+	}
+	if tk := f.ticket(t, n); tk.State != core.TicketInProgress {
+		t.Fatalf("after the failed journal restore the ticket is %s", tk.State)
+	}
+	var restored []string
+	report, err := f.sync.Recover(ctx, func(_ context.Context, r tickets.Ref) error { restored = append(restored, r.String()); return nil })
+	if err != nil {
+		t.Fatalf("second Recover: %v", err)
+	}
+	if report.Recovered != 0 || !slices.Equal(restored, []string{ghRef(n)}) {
+		t.Fatalf("second Recover: report %+v, journals restored %v", report, restored)
+	}
+}
+
+func TestASecondRecoverReturnsTheJournalErrorWhenTheRestoreFailsAgain(t *testing.T) {
+	t.Parallel()
+	f := newSync(t)
+	n := f.gh.Seed("Add a cache", conforming, "alex", "istari:in_progress")
+	unavailable := errors.New("comments unavailable")
+	failing := func(context.Context, tickets.Ref) error { return unavailable }
+	if _, err := f.sync.Recover(ctx, failing); err == nil {
+		t.Fatal("first Recover returned no error")
+	}
+	_, err := f.sync.Recover(ctx, failing)
+	if !errors.Is(err, unavailable) || !strings.Contains(err.Error(), ghRef(n)) {
+		t.Fatalf("second Recover = %v, want the journal error of %s", err, ghRef(n))
 	}
 }
 
