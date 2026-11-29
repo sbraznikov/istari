@@ -51,7 +51,13 @@ func newSync(t *testing.T, trusted ...string) *syncFixture {
 	})
 	clock := func() time.Time { return time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC) }
 	k := core.NewTickets(s, core.TicketOptions{Clock: clock})
-	adapter := github.New(github.Options{BaseURL: gh.URL, Token: gh.Token})
+	// An own transport: the Close of a parallel test's server closes the idle
+	// connections of http.DefaultTransport, and a sync that reuses one of
+	// them fails with "CloseIdleConnections called".
+	base := http.DefaultTransport.(*http.Transport).Clone()
+	t.Cleanup(base.CloseIdleConnections)
+	client := &http.Client{Timeout: 30 * time.Second, Transport: ratelimit.New(ratelimit.Options{Base: base})}
+	adapter := github.New(github.Options{BaseURL: gh.URL, Token: gh.Token, HTTPClient: client})
 	j := journal.New(adapter, s, clock)
 	note := func(ctx context.Context, ref tickets.Ref, text string) error {
 		return j.Append(ctx, ref, journal.Entry{Kind: journal.Note, Actor: "system", Text: text})
