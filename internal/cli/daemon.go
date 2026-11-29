@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
@@ -118,10 +119,9 @@ func syncRepos(cfg *config.Config) []tickets.SyncRepo {
 	return repos
 }
 
-// runnerOf returns the runner's slots: per role of the harnesses' default
-// profiles, as many as the role's max_concurrent_runs_by_role, else one,
-// named <role>-<n> (spec section 7.2). A harness that cannot run here gets no
-// slots; with none, or no project, the runner is off.
+// runnerOf returns the runner's options with the slots of the harnesses'
+// default profiles (runner.SlotsOf). The log names each harness that cannot
+// run here, with the reason; with no slot, or no project, the runner is off.
 func runnerOf(ctx context.Context, cfg *config.Config) runner.RunnerOptions {
 	var opts runner.RunnerOptions
 	for _, p := range cfg.Projects {
@@ -143,35 +143,12 @@ func runnerOf(ctx context.Context, cfg *config.Config) runner.RunnerOptions {
 	opts.Budgets = cfg.Defaults.BudgetUSD // every run is capped by its ticket's budget
 	opts.StopCheckpoint = cfg.Daemon.StopCheckpoint()
 	opts.Guard = "'" + strings.ReplaceAll(exe, "'", `'\''`) + "' hook git-guard"
-	defaults := harness.Defaults()
-	roles := make([]string, 0, len(defaults))
-	for role := range defaults {
-		roles = append(roles, role)
+	slots, refused := runner.SlotsOf(ctx, harness.Defaults(), cfg.Defaults.MaxConcurrentRunsByRole)
+	names := slices.Sorted(maps.Keys(refused))
+	for _, name := range names {
+		log.Printf("istari: runner: harness %s cannot run here, its roles get no slots: %v", name, refused[name])
 	}
-	slices.Sort(roles)
-	usable := map[string]bool{}
-	for _, role := range roles {
-		profile := defaults[role]
-		ok, checked := usable[profile.Harness]
-		if !checked {
-			h, err := harness.Get(profile.Harness)
-			if err == nil {
-				err = h.Check(ctx)
-			}
-			if err != nil {
-				log.Printf("istari: runner: harness %s cannot run here, its roles get no slots: %v", profile.Harness, err)
-			}
-			ok = err == nil
-			usable[profile.Harness] = ok
-		}
-		if !ok {
-			continue
-		}
-		n := max(cfg.Defaults.MaxConcurrentRunsByRole[role], 1)
-		for i := 1; i <= n; i++ {
-			opts.Slots = append(opts.Slots, runner.Slot{Profile: fmt.Sprintf("%s-%d", role, i), Role: role, Harness: profile})
-		}
-	}
+	opts.Slots = slots
 	return opts
 }
 

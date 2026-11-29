@@ -42,6 +42,42 @@ type Slot struct {
 	Harness harness.Profile
 }
 
+// SlotsOf returns the slots of the roles' profiles: per role, as many as
+// byRole names, else one, named <role>-<n> (spec section 7.2), ordered by
+// role. A harness that cannot run here with the git guard gets no slots:
+// refused holds it, by name, with the reason (spec section 7.3).
+func SlotsOf(ctx context.Context, profiles map[string]harness.Profile, byRole map[string]int) (slots []Slot, refused map[string]error) {
+	roles := make([]string, 0, len(profiles))
+	for role := range profiles {
+		roles = append(roles, role)
+	}
+	slices.Sort(roles)
+	refused = map[string]error{}
+	usable := map[string]bool{}
+	for _, role := range roles {
+		profile := profiles[role]
+		ok, checked := usable[profile.Harness]
+		if !checked {
+			h, err := harness.Get(profile.Harness)
+			if err == nil {
+				err = harness.Usable(ctx, h)
+			}
+			if err != nil {
+				refused[profile.Harness] = err
+			}
+			ok = err == nil
+			usable[profile.Harness] = ok
+		}
+		if !ok {
+			continue
+		}
+		for i := 1; i <= max(byRole[role], 1); i++ {
+			slots = append(slots, Slot{Profile: fmt.Sprintf("%s-%d", role, i), Role: role, Harness: profile})
+		}
+	}
+	return slots, refused
+}
+
 // RunnerOptions configures a Runner.
 type RunnerOptions struct {
 	DataDir  string

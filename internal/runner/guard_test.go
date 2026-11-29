@@ -1,12 +1,15 @@
 package runner_test
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/sbraznikov/istari/internal/harness"
 	"github.com/sbraznikov/istari/internal/runner"
 )
 
@@ -198,5 +201,30 @@ func TestTheAgentsGitAndGhSeeNoneOfTheUsersCredentials(t *testing.T) {
 	cmd.Dir, cmd.Env = s.spec.Workdir, env
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("the agent cannot commit without the user's identity: %v %s", err, out)
+	}
+}
+
+func TestAHarnessThatCannotRunTheGitGuardGetsNoSlots(t *testing.T) {
+	t.Parallel()
+	hooked := newFakeHarness("hooked-" + t.Name())
+	hookless := newHooklessHarness("hookless-" + t.Name())
+	profiles := map[string]harness.Profile{
+		"implementer": {Harness: hooked.name},
+		"reviewer":    {Harness: hookless.name},
+	}
+	slots, refused := runner.SlotsOf(context.Background(), profiles, map[string]int{"implementer": 2})
+	want := []runner.Slot{
+		{Profile: "implementer-1", Role: "implementer", Harness: harness.Profile{Harness: hooked.name}},
+		{Profile: "implementer-2", Role: "implementer", Harness: harness.Profile{Harness: hooked.name}},
+	}
+	if !reflect.DeepEqual(slots, want) {
+		t.Fatalf("slots = %+v, want %+v", slots, want)
+	}
+	if len(refused) != 1 {
+		t.Fatalf("refused = %v, want only %s", refused, hookless.name)
+	}
+	err := refused[hookless.name]
+	if err == nil || !strings.Contains(err.Error(), hookless.name) || !strings.Contains(err.Error(), "git guard") {
+		t.Fatalf("refused[%s] = %v, want an error that names the harness and the git guard", hookless.name, err)
 	}
 }

@@ -129,6 +129,16 @@ type HookReader interface {
 	ReadHook(raw []byte) (HookCall, error)
 }
 
+// Usable tells whether h can run here with the git guard: h.Check's error,
+// or an error that names h when it is not a HookReader. A harness that cannot
+// run the guard gets no runs (spec sections 7.3 and 7.7).
+func Usable(ctx context.Context, h Harness) error {
+	if _, ok := h.(HookReader); !ok {
+		return fmt.Errorf("harness %s cannot run the git guard as a hook (spec section 7.7)", h.Name())
+	}
+	return h.Check(ctx)
+}
+
 // Resumer is a harness that can continue an earlier session. It speeds up
 // continuation but is not required (spec section 7.3).
 type Resumer interface {
