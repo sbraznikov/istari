@@ -1069,7 +1069,7 @@ istari ticket deps [ref]             # dependency graph and zone overlaps
 istari task list|show|claim|renew|release|complete|fail|block|unblock
 istari run list|show|logs [-f]|attach|stop
 istari gate list|approve|reject
-istari plan submit --file plan.yaml  # plan: slices, seams, change zone
+istari plan submit --file plan.yaml  # plan: slices, seams, change zone; spec_change for the owner's spec approval (section 4.3)
 istari review submit --file r.yaml   # review report: findings on two axes
 istari review reply --finding <n> "<why>"  # implementer: reply to a finding of the latest review
 istari report                        # report: PRs in review, holds, spend
