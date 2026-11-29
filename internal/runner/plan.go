@@ -225,7 +225,7 @@ func withTable(pt tickets.PlanTicket, priority, repo string) string {
 		fmt.Sprintf("| %s | %s | %s | `%s` |\n", pt.Type, pt.Size, priority, repo)
 }
 
-// Record writes a checked plan: the plan entry, its seams as an assumption
+// Record writes a checked plan: the plan entry, its seams as a seams entry
 // when no human approves them (spec 7.6), and a revised size.
 func (p *Plans) Record(ctx context.Context, run Run, res PlanResult, s PlanSettings) error {
 	ref, err := tickets.ParseRef(run.Ticket)
@@ -241,7 +241,7 @@ func (p *Plans) Record(ctx context.Context, run Run, res PlanResult, s PlanSetti
 		return err
 	}
 	if !s.Gate {
-		e := journal.Entry{Kind: journal.Assumption, Actor: run.Agent(), Text: "Seams agreed by the planner, without a human: " + strings.Join(seams, "; ")}
+		e := journal.Entry{Kind: journal.Seams, Actor: run.Agent(), Text: "Seams agreed by the planner, without a human: " + strings.Join(seams, "; ")}
 		if err := p.journal.Append(ctx, ref, e); err != nil {
 			return err
 		}

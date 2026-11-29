@@ -127,6 +127,44 @@ func TestInAutoModeAPullRequestThatMeetsEveryConditionMergesWithoutAHuman(t *tes
 	}
 }
 
+// plannedWithSeams is the planner's plan and its seams entry without
+// plan_gate; old gives the seams as the assumption a journal had before the
+// seams entry had a kind of its own.
+func plannedWithSeams(old bool) []journal.Entry {
+	plan := journal.Entry{Kind: journal.Plan, Actor: "agent:planner-1", Plan: &journal.PlanEntry{Summary: "Cache layer", Seams: []string{"Cache.Get — catches a stale read; misses the eviction order"}}}
+	seams := journal.Entry{Kind: journal.Seams, Actor: "agent:planner-1", Text: "Seams agreed by the planner, without a human: Cache.Get — catches a stale read; misses the eviction order"}
+	if old {
+		seams.Kind = journal.Assumption
+	}
+	return []journal.Entry{plan, seams}
+}
+
+func appendEntries(t *testing.T, f *mergeFixture, entries ...journal.Entry) {
+	t.Helper()
+	r, _ := tickets.ParseRef(ref)
+	for _, e := range entries {
+		if err := f.journal.Append(ctx, r, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestInAutoModeTheSeamsEntryOfThePlannerDoesNotBlockTheMerge(t *testing.T) {
+	t.Parallel()
+	for name, old := range map[string]bool{"seams entry": false, "journal from before the seams entry": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newMergeEngine(t, merging("auto"), nil)
+			f.awaitingApproval(t)
+			appendEntries(t, f, plannedWithSeams(old)...)
+			f.reconcile(t)
+			if len(f.gh.merges) != 1 || f.state(t, ref) != core.TicketDone {
+				t.Fatalf("merges %v, ticket %s; want merged and done without a human", f.gh.merges, f.state(t, ref))
+			}
+		})
+	}
+}
+
 func TestAfterApprovalAnOwnersApprovalOfTheHeadMergesWithTheMethod(t *testing.T) {
 	t.Parallel()
 	f := newMergeEngine(t, merging("after_approval"), nil)
@@ -171,10 +209,9 @@ func TestInAutoModeEachFailedConditionLeavesThePullRequestToAHumanNamingIt(t *te
 		{pipeline.CondLines, func(_ *testing.T, f *mergeFixture) { f.gh.changes.Lines = 201 }, "the diff changes 201 lines, more than the 200 of size S"},
 		{pipeline.CondFiles, func(_ *testing.T, f *mergeFixture) { f.gh.changes.Files = 11 }, "the diff changes 11 files, more than the 10 of size S"},
 		{pipeline.CondAssumptions, func(t *testing.T, f *mergeFixture) {
-			r, _ := tickets.ParseRef(ref)
-			if err := f.journal.Append(ctx, r, journal.Entry{Kind: journal.Assumption, Actor: "agent:implementer-1", Text: "the cache keeps an hour"}); err != nil {
-				t.Fatal(err)
-			}
+			// The seams, new and old form, do not count; the agent's assumption does.
+			appendEntries(t, f, append(append(plannedWithSeams(true), plannedWithSeams(false)...),
+				journal.Entry{Kind: journal.Assumption, Actor: "agent:implementer-1", Text: "the cache keeps an hour"})...)
 		}, "assumptions recorded during the work await a human's verification (1)"},
 	} {
 		t.Run(tc.condition, func(t *testing.T) {
