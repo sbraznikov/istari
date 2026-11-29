@@ -79,6 +79,49 @@ func TestATicketWaitsForItsOpenNeedsItsHoldAndNothingWhenFinished(t *testing.T) 
 	}
 }
 
+func TestATicketInVerifyWaitsForTheChecksThatStillRunAndTicketListAsksGitHubNothing(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log := implementFixture(t, "test -f feature.txt", implementerOpens)
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	waitFor(t, d, log, "verify task after the pull request", func() bool { return taskState(t, d, ref, "verify") == "ready" })
+	endedRuns(t, d, log, "implementer", 1)
+	if got, want := waitingOf(t, d, ref), "verify: CI pending"; got != want {
+		t.Fatalf("before the PR watch knows the checks the ticket waits for %q, want %q", got, want)
+	}
+	pr := findPull(gh)
+	gh.SetHeadSHA(pr, "h1")
+	gh.SetChecks("h1",
+		githubtest.Check{Name: "lint", Status: "completed", Conclusion: "success"},
+		githubtest.Check{Name: "race", Status: "in_progress"},
+	)
+	d.step(t, "watch")
+	before := len(gh.Counted())
+	if got, want := waitingOf(t, d, ref), "verify: CI pending (race)"; got != want {
+		t.Fatalf("while race runs the ticket waits for %q, want %q", got, want)
+	}
+	if got := gh.Counted()[before:]; len(got) != 0 {
+		t.Fatalf("ticket list and ticket show sent requests to GitHub: %v", got)
+	}
+}
+
+func TestATicketWithARedHeadWaitsForItsReworkRound(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log := implementFixture(t, "test -f feature.txt", implementerOpens)
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	waitFor(t, d, log, "verify task after the pull request", func() bool { return taskState(t, d, ref, "verify") == "ready" })
+	endedRuns(t, d, log, "implementer", 1)
+	d.mustCLI(t, nil, "pause", "--all") // no run claims the rework task
+	pr := findPull(gh)
+	gh.SetHeadSHA(pr, "h1")
+	gh.SetChecks("h1", githubtest.Check{Name: "race", Status: "completed", Conclusion: "failure", Log: "--- FAIL: TestRace"})
+	d.step(t, "watch")
+	d.step(t, "pipeline") // the red head starts a rework round
+	waitFor(t, d, log, "ready implement task of the rework round", func() bool { return taskState(t, d, ref, "implementer") == "ready" })
+	if got, want := waitingOf(t, d, ref), "verify: CI red, rework round"; got != want {
+		t.Fatalf("after a red head the ticket waits for %q, want %q", got, want)
+	}
+}
+
 func TestATicketWaitsForTheAgentThatHoldsItsTaskOrForAFreeSlot(t *testing.T) {
 	t.Parallel()
 	d := startDaemon(t, newDataDir(t)) //nolint:forbidigo // no project and no due timer: no loop pass decides the outcome

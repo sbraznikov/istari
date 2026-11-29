@@ -9,6 +9,7 @@ import (
 	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
+	"github.com/sbraznikov/istari/internal/vcs"
 )
 
 // TicketView is a ticket as istari ticket list and istari ticket show give
@@ -28,9 +29,11 @@ func (s *Server) views(ctx context.Context, all []core.Ticket) ([]TicketView, er
 	if err != nil {
 		return nil, err
 	}
+	// A task is open when its needs let it run: a waiting task of a new
+	// round is not, so it does not mask the stage before it.
 	open := map[string][]core.Task{}
 	for _, task := range tasks {
-		if task.State != core.TaskCompleted && task.State != core.TaskFailed && task.State != core.TaskCanceled {
+		if task.State == core.TaskReady || task.State == core.TaskClaimed || task.State == core.TaskBlocked {
 			open[task.Ticket] = append(open[task.Ticket], task)
 		}
 	}
@@ -53,7 +56,7 @@ func (s *Server) waiting(ctx context.Context, tk core.Ticket, open []core.Task) 
 	}
 	switch tk.Hold {
 	case "":
-		return waitingForTasks(open), nil
+		return s.waitingForTasks(ctx, tk, open), nil
 	case "needs_input":
 		return s.waitingForInput(ctx, tk)
 	case "waiting_dependency":
@@ -63,13 +66,28 @@ func (s *Server) waiting(ctx context.Context, tk core.Ticket, open []core.Task) 
 	}
 }
 
-// waitingForTasks names the agent of a claimed task, else the stage of a
-// ready task that waits for a free slot.
-func waitingForTasks(open []core.Task) string {
+// waitingForTasks names the agent of a claimed task, else the stage that
+// waits for GitHub or a human, else the stage of a ready task that waits for
+// a free slot.
+func (s *Server) waitingForTasks(ctx context.Context, tk core.Ticket, open []core.Task) string {
 	for _, task := range open {
 		if task.State == core.TaskClaimed {
 			return fmt.Sprintf("agent: %s (%s)", strings.TrimPrefix(task.Owner, "agent:"), stageOf(task))
 		}
+	}
+	stages := map[string]core.Task{}
+	for _, task := range open {
+		stages[stageOf(task)] = task
+	}
+	pr, watched := s.pullRequestOf(ctx, tk)
+	if _, ok := stages["verify"]; ok {
+		if len(pr.Running) > 0 {
+			return fmt.Sprintf("verify: CI pending (%s)", strings.Join(pr.Running, ", "))
+		}
+		return "verify: CI pending"
+	}
+	if task, ok := stages["implement"]; ok && task.State == core.TaskReady && pipeline.RoundOf(task) > 1 && watched && pr.Checks == "failure" {
+		return "verify: CI red, rework round"
 	}
 	for _, task := range open {
 		if task.State == core.TaskReady {
@@ -77,6 +95,16 @@ func waitingForTasks(open []core.Task) string {
 		}
 	}
 	return noWait
+}
+
+// pullRequestOf is what the PR watch recorded of the ticket's pull request
+// at its last poll; it asks GitHub nothing. ok is false without one.
+func (s *Server) pullRequestOf(ctx context.Context, tk core.Ticket) (pr vcs.Tracked, ok bool) {
+	if s.watch == nil {
+		return vcs.Tracked{}, false
+	}
+	pr, err := s.watch.PullRequestOf(ctx, tk.Ref)
+	return pr, err == nil
 }
 
 // stageOf is the pipeline stage of a task, or its role for a task the
