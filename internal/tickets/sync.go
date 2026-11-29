@@ -306,7 +306,8 @@ func lost(state core.TicketState) bool {
 // Recover takes back the tickets istari lost with its database (spec
 // section 4.6, istari recover): every open ticket labelled past ready that
 // istari does not have gets the state and hold of its labels, and its
-// journal is restored from its comments by restore; the closed tickets it
+// journal is restored from its comments by restore, also when istari has
+// the ticket from an earlier recover; the closed tickets it
 // needs come back as done or canceled. A state label counts only when
 // istari itself or a trusted member set it: anyone who can label could set
 // one. The tracker is not changed.
@@ -336,12 +337,13 @@ func (s *Syncer) Recover(ctx context.Context, restore func(context.Context, Ref)
 			if !lost(t.State.State) {
 				continue
 			}
-			if _, err := s.tickets.Get(ctx, t.Ref.String()); err == nil {
-				continue // istari has it
-			}
-			if err := s.recoverOne(ctx, repo, t, self, split, &report); err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", t.Ref, err))
-				continue
+			// A ticket istari has may lack its journal: an earlier recover
+			// can have failed to restore it, and a restore is safe to repeat.
+			if _, err := s.tickets.Get(ctx, t.Ref.String()); err != nil {
+				if err := s.recoverOne(ctx, repo, t, self, split, &report); err != nil {
+					errs = append(errs, fmt.Errorf("%s: %w", t.Ref, err))
+					continue
+				}
 			}
 			if err := restore(ctx, t.Ref); err != nil {
 				errs = append(errs, fmt.Errorf("%s: the journal: %w", t.Ref, err))
