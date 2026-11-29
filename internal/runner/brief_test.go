@@ -103,6 +103,22 @@ func TestTheSeamsEntryOfThePlannerStaysInALongJournalsBrief(t *testing.T) {
 	}
 }
 
+func TestTheSizeChangeStaysInALongJournalsBrief(t *testing.T) {
+	t.Parallel()
+	in := briefInput()
+	in.Journal = append([]journal.Entry{{Kind: journal.Size, Actor: "agent:planner-1", Text: "Size XS → S: OLD SIZE CHANGE " + strings.Repeat("s", 1000)}}, in.Journal...)
+	for i := range 400 { // newer notes, each smaller than the size change, fill the brief
+		in.Journal = append(in.Journal, journal.Entry{Kind: journal.Note, Actor: "system", ID: "t_1", Text: fmt.Sprintf("NOTE %d ", i) + strings.Repeat("n", 300)})
+	}
+	b := runner.Brief(in)
+	if !strings.Contains(b, "OLD SIZE CHANGE") {
+		t.Fatal("the size change is missing")
+	}
+	if strings.Contains(b, "NOTE 0 ") {
+		t.Fatal("want the old notes left out, so that the size change stays for itself")
+	}
+}
+
 func TestEveryQuestionAndItsAnswerStayInALongJournalsBrief(t *testing.T) {
 	t.Parallel()
 	in := briefInput()

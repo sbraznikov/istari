@@ -189,8 +189,8 @@ func newestFailure(entries []journal.Entry) int {
 }
 
 // selectEntries marks the entries a brief always keeps: every decision,
-// assumption, seams entry, question and answer, the latest plan and review and the
-// replies to its findings, the latest checkpoints, and the comments newer
+// assumption, seams entry, size change, question and answer, the latest plan
+// and review and the replies to its findings, the latest checkpoints, and the comments newer
 // than the latest checkpoint.
 func selectEntries(entries []journal.Entry) []bool {
 	keep := make([]bool, len(entries))
@@ -200,7 +200,7 @@ func selectEntries(entries []journal.Entry) []bool {
 		switch entries[i].Kind {
 		case journal.FindingReply:
 			keep[i] = entries[i].Reply.Review == latest.Task
-		case journal.Decision, journal.Assumption, journal.Seams, journal.Question, journal.Answer:
+		case journal.Decision, journal.Assumption, journal.Seams, journal.Size, journal.Question, journal.Answer:
 			keep[i] = true
 		case journal.Comment:
 			keep[i] = checkpoints == 0
