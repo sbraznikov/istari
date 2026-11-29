@@ -760,12 +760,128 @@ func TestAPullRequestWithoutCIHoldsTheTicketUntilChecksAreGreen(t *testing.T) {
 		t.Fatalf("verify is %s, want still ready", v.State)
 	}
 	ci = "success" // a human added CI
-	if _, err := f.tickets.ClearHold(ctx, "human:alex", ref, "needs_input"); err != nil {
+	f.reconcile(t)
+	if tk, _ := f.tickets.Get(ctx, ref); tk.State != core.TicketInReview || tk.Hold != "" {
+		t.Fatalf("with CI green the ticket is %s, hold %q; want in_review (T6) with no hold and no human command", tk.State, tk.Hold)
+	}
+	if v := f.stage(t, ref, "verify"); v.State != core.TaskCompleted {
+		t.Fatalf("verify is %s, want completed in the same reconcile", v.State)
+	}
+}
+
+func TestPendingChecksLiftTheNoCIHoldAndVerifyWaits(t *testing.T) {
+	t.Parallel()
+	ci := "none"
+	checks := func(context.Context, string) (string, bool) { return ci, true }
+	f := newEngine(t, config.Defaults{}, nil)
+	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{Checks: checks})
+	f.readyTicket(t, ref)
+	f.reconcile(t)
+	f.finish(t, ref, "plan", "agent:planner-1")
+	f.reconcile(t)
+	f.finish(t, ref, "implement", "agent:implementer-1")
+	f.reconcile(t)
+	f.reconcile(t) // still no checks
+	if hold := f.hold(t, ref); hold != "needs_input" {
+		t.Fatalf("with still no checks the hold is %q, want needs_input", hold)
+	}
+	if _, err := f.tickets.ClearHold(ctx, "human:alex", ref, "needs_input"); err != nil { // istari ticket unhold
 		t.Fatal(err)
 	}
 	f.reconcile(t)
-	if st := f.state(t, ref); st != core.TicketInReview {
-		t.Fatalf("with CI green and the hold cleared the ticket is %s, want in_review (T6)", st)
+	if hold := f.hold(t, ref); hold != "needs_input" {
+		t.Fatalf("a hold cleared with still no checks is %q after a reconcile, want needs_input again", hold)
+	}
+	ci = "pending"
+	f.reconcile(t)
+	if tk, _ := f.tickets.Get(ctx, ref); tk.State != core.TicketInProgress || tk.Hold != "" {
+		t.Fatalf("with checks pending the ticket is %s, hold %q; want in_progress with no hold", tk.State, tk.Hold)
+	}
+	if v := f.stage(t, ref, "verify"); v.State != core.TaskReady {
+		t.Fatalf("verify is %s, want still ready: it waits for the checks", v.State)
+	}
+}
+
+func TestRedChecksAsTheFirstChecksLiftTheNoCIHoldAndStartARound(t *testing.T) {
+	t.Parallel()
+	ci := "none"
+	checks := func(context.Context, string) (string, bool) { return ci, true }
+	rerun := func(context.Context, string) (core.RerunOutcome, error) { return core.RerunNone, nil }
+	spent := func(context.Context, string) (bool, error) { return false, nil }
+	f := newEngine(t, config.Defaults{}, nil)
+	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{Checks: checks, Rerun: rerun, Spent: spent})
+	f.readyTicket(t, ref)
+	f.reconcile(t)
+	f.finish(t, ref, "plan", "agent:planner-1")
+	f.reconcile(t)
+	f.finish(t, ref, "implement", "agent:implementer-1")
+	f.reconcile(t)
+	if hold := f.hold(t, ref); hold != "needs_input" {
+		t.Fatalf("with no checks the hold is %q, want needs_input", hold)
+	}
+	ci = "failure" // a human added CI, and its first run is red before a poll saw it pending
+	f.reconcile(t)
+	if hold := f.hold(t, ref); hold != "" {
+		t.Fatalf("with red checks on the head the hold is %q, want none and no human command", hold)
+	}
+	if impl := f.stage(t, ref, "implement"); pipeline.RoundOf(impl) != 2 {
+		t.Fatalf("red checks started round %d, want the rework round 2", pipeline.RoundOf(impl))
+	}
+}
+
+func TestARedHeadWhoseRerunsAreSpentStaysHeld(t *testing.T) {
+	t.Parallel()
+	ci := "failure"
+	checks := func(context.Context, string) (string, bool) { return ci, true }
+	outcome := core.RerunSpent
+	rerun := func(context.Context, string) (core.RerunOutcome, error) {
+		o := outcome
+		outcome = core.RerunNone // the watch reports a spent answer once
+		return o, nil
+	}
+	spent := func(context.Context, string) (bool, error) { return true, nil }
+	f := newEngine(t, config.Defaults{}, nil)
+	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{Checks: checks, Rerun: rerun, Spent: spent})
+	f.readyTicket(t, ref)
+	f.reconcile(t)
+	f.finish(t, ref, "plan", "agent:planner-1")
+	f.reconcile(t)
+	f.finish(t, ref, "implement", "agent:implementer-1")
+	f.reconcile(t)
+	f.reconcile(t)
+	if hold := f.hold(t, ref); hold != "needs_input" {
+		t.Fatalf("a red head whose reruns are spent: hold %q, want needs_input kept for a human", hold)
+	}
+	if impl := f.stage(t, ref, "implement"); pipeline.RoundOf(impl) != 1 {
+		t.Fatalf("the spent head started round %d, want none", pipeline.RoundOf(impl))
+	}
+}
+
+func TestANeedsInputHoldWithAnOpenQuestionStaysHeldOnGreenChecks(t *testing.T) {
+	t.Parallel()
+	ci := "none"
+	checks := func(context.Context, string) (string, bool) { return ci, true }
+	f := newEngine(t, config.Defaults{}, nil)
+	j := journal.New(nil, f.store, nil)
+	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{Checks: checks, Journal: j})
+	f.readyTicket(t, ref)
+	f.reconcile(t)
+	f.finish(t, ref, "plan", "agent:planner-1")
+	f.reconcile(t)
+	f.finish(t, ref, "implement", "agent:implementer-1")
+	f.reconcile(t)
+	r, err := tickets.ParseRef(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := journal.Entry{Kind: journal.Question, ID: "q1", Actor: "agent:implementer-1", Text: "Which CI do we add?"}
+	if err := j.Append(ctx, r, q); err != nil {
+		t.Fatal(err)
+	}
+	ci = "success"
+	f.reconcile(t)
+	if tk, _ := f.tickets.Get(ctx, ref); tk.State != core.TicketInProgress || tk.Hold != "needs_input" {
+		t.Fatalf("with a question open the ticket is %s, hold %q; want in_progress on needs_input: an answer clears it", tk.State, tk.Hold)
 	}
 }
 
@@ -942,7 +1058,7 @@ func newWatchedPR(t *testing.T, defaults config.Defaults, checks ...githubtest.C
 		pr, err := w.PullRequestOf(ctx, ref)
 		return pr.Checks, err == nil && pr.Checks != ""
 	}
-	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{Defaults: defaults, Checks: state, Rerun: w.Rerun})
+	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{Defaults: defaults, Checks: state, Rerun: w.Rerun, Spent: w.Spent})
 	return &watchedPR{engineFixture: f, gh: gh, watch: w, journal: j, number: pr.Number}
 }
 

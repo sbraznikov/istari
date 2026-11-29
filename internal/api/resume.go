@@ -54,18 +54,44 @@ func (s *Server) resume(ctx context.Context, actor, ref string) (core.Ticket, er
 	return tk, nil
 }
 
-// unholdBudget is a human's decision on an exceeded budget (spec section 7.5,
-// istari ticket unhold). With the runner off no budget is configured here, so
-// nothing counts as spent.
-func (s *Server) unholdBudget(ctx context.Context, actor, ref string, anyway bool) (core.Ticket, error) {
-	if err := requireHuman(actor, "a budget hold is lifted"); err != nil {
+// unhold is a human's decision on an exceeded budget (spec section 7.5,
+// istari ticket unhold), or on a needs_input hold that no answer lifts,
+// because it has no open question (spec section 4.3). With the runner off no
+// budget is configured here, so nothing counts as spent.
+func (s *Server) unhold(ctx context.Context, actor, ref string, anyway bool) (core.Ticket, error) {
+	if err := requireHuman(actor, "a hold is lifted"); err != nil {
 		return core.Ticket{}, err
+	}
+	tk, err := s.tickets.Get(ctx, ref)
+	if err != nil {
+		return core.Ticket{}, err
+	}
+	if tk.Hold == "needs_input" {
+		return s.unholdUnasked(ctx, actor, ref)
 	}
 	r := s.runner
 	if r == nil {
 		r = runner.New(s.store, s.tasks, s.tickets, s.spaces, runner.RunnerOptions{})
 	}
 	return r.LiftBudgetHold(ctx, actor, ref, anyway)
+}
+
+// unholdUnasked clears a needs_input hold that has no open question; while a
+// question is open, only answers lift the hold.
+func (s *Server) unholdUnasked(ctx context.Context, actor, refText string) (core.Ticket, error) {
+	ref, err := tickets.ParseRef(refText)
+	if err != nil {
+		return core.Ticket{}, &core.Error{Code: core.CodeInvalidTicket, Message: err.Error()}
+	}
+	entries, err := s.journal.Stored(ctx, ref)
+	if err != nil {
+		return core.Ticket{}, err
+	}
+	if open := journal.Summarize(entries).OpenQuestions; len(open) > 0 {
+		msg := fmt.Sprintf("ticket %s is on hold for needs_input with %d open question(s): answer them with istari ticket answer or a comment on the ticket: %s", refText, len(open), strings.Join(open, "; "))
+		return core.Ticket{}, &core.Error{Code: core.CodeInvalidState, Message: msg}
+	}
+	return s.tickets.ClearHold(ctx, actor, refText, "needs_input")
 }
 
 // answer records a human's answer to an open question of the ticket (spec
@@ -87,7 +113,7 @@ func (s *Server) answer(ctx context.Context, r TicketAnswerRequest) (core.Ticket
 	}
 	_, err = s.journal.Answer(ctx, s.tickets, ref, journal.Reply{Question: r.Question, Actor: r.Actor, Text: r.Text})
 	if errors.Is(err, journal.ErrNoOpenQuestion) {
-		return core.Ticket{}, &core.Error{Code: core.CodeInvalidState, Message: fmt.Sprintf("ticket %s has no open question", r.Ref)}
+		return core.Ticket{}, &core.Error{Code: core.CodeInvalidState, Message: fmt.Sprintf("ticket %s has no open question: istari ticket unhold lifts a needs_input hold without one", r.Ref)}
 	}
 	if err != nil {
 		return core.Ticket{}, err

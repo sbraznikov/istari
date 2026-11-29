@@ -225,9 +225,11 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	var ready func(ctx context.Context, ref string) error
 	var conflict func(ctx context.Context, ref string) (pipeline.PRConflict, bool, error)
 	var rerun func(ctx context.Context, ref string) (core.RerunOutcome, error)
+	var spent func(ctx context.Context, ref string) (bool, error)
 	if srv.watch != nil {
 		merged = srv.watch.SeenMerged
 		rerun = srv.watch.Rerun // red CI an implementer answered as unrelated (spec 4.3)
+		spent = srv.watch.Spent
 		conflict = func(ctx context.Context, ref string) (pipeline.PRConflict, bool, error) {
 			pr, err := srv.watch.PullRequestOf(ctx, ref)
 			if errors.Is(err, store.ErrNotFound) {
@@ -252,7 +254,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		}
 	}
 	// The engine's notes go to the ticket when the tracker takes comments.
-	eo := pipeline.EngineOptions{Defaults: opts.Defaults, Files: files, Clock: opts.Clock, NeedsRefine: needsRefine, HasPlan: hasPlan, Checks: checks, Rerun: rerun, Ready: ready, Review: srv.reviewOf, Merged: merged, Conflict: conflict, Journal: j, Log: ns}
+	eo := pipeline.EngineOptions{Defaults: opts.Defaults, Files: files, Clock: opts.Clock, NeedsRefine: needsRefine, HasPlan: hasPlan, Checks: checks, Rerun: rerun, Spent: spent, Ready: ready, Review: srv.reviewOf, Merged: merged, Conflict: conflict, Journal: j, Log: ns}
 	if srv.watch != nil {
 		eo.Approval, eo.Changes, eo.Merge = srv.mergeHooks()
 	}

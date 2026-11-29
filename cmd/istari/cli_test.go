@@ -220,6 +220,32 @@ func TestUnholdLiftsOnlyABudgetHold(t *testing.T) {
 	}
 }
 
+func TestUnholdLiftsANeedsInputHoldWithoutAnOpenQuestion(t *testing.T) {
+	t.Parallel()
+	d := startDaemon(t, newDataDir(t)) //nolint:forbidigo // no project and no due timer: no loop pass decides the outcome
+	ref := "gh:acme/web#1"
+	createTicket(t, d, ref)
+	hold := func() string {
+		var tk struct{ Hold string }
+		d.mustCLI(t, &tk, "ticket", "show", ref)
+		return tk.Hold
+	}
+	d.call(t, "ticket.hold", map[string]any{"actor": "system", "ref": ref, "reason": "needs_input"}, nil) // as a pull request without CI is held
+	if _, stderr, code := d.cli(t, "ticket", "answer", ref, "CI is added."); code != 1 || !strings.Contains(stderr, "istari ticket unhold") {
+		t.Fatalf("an answer with no open question: exit %d %q, want a refusal naming istari ticket unhold", code, stderr)
+	}
+	if _, stderr, code := d.cli(t, "ticket", "unhold", ref, "--actor", "agent:a"); code != 1 || !strings.Contains(stderr, "human_only") {
+		t.Fatalf("unhold by an agent: exit %d %q, want human_only", code, stderr)
+	}
+	if h := hold(); h != "needs_input" {
+		t.Fatalf("after the refused unhold the hold is %q, want needs_input", h)
+	}
+	d.mustCLI(t, nil, "ticket", "unhold", ref)
+	if h := hold(); h != "" {
+		t.Fatalf("after unhold the hold is %q, want none", h)
+	}
+}
+
 func TestRetryRestartsTheExhaustedTasksAndLiftsTheHold(t *testing.T) {
 	t.Parallel()
 	d := startDaemon(t, newDataDir(t)) //nolint:forbidigo // no project and no due timer: no loop pass decides the outcome

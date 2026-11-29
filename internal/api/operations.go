@@ -322,7 +322,7 @@ func (s *Server) operations() map[string]operation {
 			return TicketGrantRoundResponse{Granted: true, Round: round}, nil
 		}),
 		"ticket.unhold_budget": write(ticketAgain, func(ctx context.Context, r TicketUnholdBudgetRequest) (any, error) {
-			return s.unholdBudget(ctx, r.Actor, r.Ref, r.Anyway)
+			return s.unhold(ctx, r.Actor, r.Ref, r.Anyway)
 		}),
 		"ticket.answer": write(ticketAgain, func(ctx context.Context, r TicketAnswerRequest) (any, error) {
 			return s.answer(ctx, r)

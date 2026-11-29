@@ -158,7 +158,7 @@ func newTicketCommand(opts *Options) *cobra.Command {
 	}))
 	unhold := &cobra.Command{
 		Use:   "unhold <ref>",
-		Short: "Lift the ticket's budget_exceeded hold after raising its size (--anyway: without raising it)",
+		Short: "Lift the ticket's budget_exceeded hold after raising its size (--anyway: without raising it), or its needs_input hold without an open question",
 		Args:  Args(cobra.ExactArgs(1)),
 	}
 	anyway := unhold.Flags().Bool("anyway", false, "lift the hold with the budget still spent")

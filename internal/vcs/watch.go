@@ -314,6 +314,17 @@ func (w *Watcher) Rerun(ctx context.Context, ticket string) (core.RerunOutcome, 
 	return core.RerunStarted, w.note(ctx, ticket, text)
 }
 
+// Spent tells whether the pull request's head was rerun, or tried, MaxReruns
+// times already (spec 4.3). It reads only what the watch recorded and changes
+// nothing; false without a tracked pull request.
+func (w *Watcher) Spent(ctx context.Context, ticket string) (bool, error) {
+	t, err := w.PullRequestOf(ctx, ticket)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && t.SHA != "" && t.rerunsOf(t.SHA) >= MaxReruns, err
+}
+
 // spend records that the unrelated answer on the tracked red head finds its
 // reruns used up, and notes the head and its failed checks for the human who
 // decides how to go on.
