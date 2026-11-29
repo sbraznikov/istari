@@ -210,14 +210,16 @@ func TestAReviewTheCodeHostCannotTakeCostsNoAttemptAndIsRedone(t *testing.T) {
 
 func TestARefusalOfTheTrackerStillRefusesTheRefineResult(t *testing.T) {
 	t.Parallel()
-	d, _, _, log := refineDuringOutage(t, 1, http.StatusUnprocessableEntity)
-	// The task is handed out again after the rejection and the retry is
-	// taken, and run list orders runs by their random ids: the rejected run
-	// need not come first.
+	d, _, issue, log := refineDuringOutage(t, 1, http.StatusUnprocessableEntity)
+	// The task is handed out again after the rejection and a retry run starts,
+	// and run list orders runs by their random ids: the rejected run need not
+	// come first. The first ended run is enough for this check.
 	runs := endedRuns(t, d, log, "refiner", 1)
 	out, _ := os.ReadFile(log)
 	rejected := slices.ContainsFunc(runs, func(r agentRun) bool { return strings.HasPrefix(r.Reason, "rejected: ") })
 	if !rejected || !strings.Contains(string(out), "422") {
 		t.Fatalf("the refiner runs ended %+v, want one rejected with the 422\nagent log:\n%s", runs, out)
 	}
+	// The retry run writes into the temp dirs until its task ends.
+	d.waitForEvents(t, fmt.Sprintf("gh:%s#%d", githubtest.Repo, issue), "task.completed", 1)
 }
