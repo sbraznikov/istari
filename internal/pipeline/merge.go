@@ -229,15 +229,16 @@ func (e *Engine) autoRefusals(ctx context.Context, tk core.Ticket, r round, s Me
 }
 
 // assumptions counts the assumptions in the ticket's journal: none is
-// verified by a human yet, so each blocks auto-merge (spec 7.7).
+// verified by a human yet, so each blocks auto-merge (spec 7.7). The
+// planner's seams entry, also in an old journal's form, is not one (spec 4.8).
 func (e *Engine) assumptions(ctx context.Context, refText string) (int, error) {
 	entries, err := e.entries(ctx, refText)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
-	for _, en := range entries {
-		if en.Kind == journal.Assumption {
+	for i, en := range entries {
+		if en.Kind == journal.Assumption && !journal.IsSeams(entries, i) {
 			n++
 		}
 	}

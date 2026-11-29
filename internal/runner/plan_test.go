@@ -103,7 +103,7 @@ func TestAZonePathThatDoesNotExistAndIsNotNewIsRejected(t *testing.T) {
 	}
 }
 
-func TestAPlanIsJournaledWithItsSeamsAsAnAssumptionWithoutTheGate(t *testing.T) {
+func TestAPlanIsJournaledWithItsSeamsAsASeamsEntryWithoutTheGate(t *testing.T) {
 	t.Parallel()
 	f := newPlans(t)
 	res, err := runner.ParsePlanResult([]byte(goodPlan))
@@ -121,8 +121,8 @@ func TestAPlanIsJournaledWithItsSeamsAsAnAssumptionWithoutTheGate(t *testing.T) 
 	for _, e := range entries {
 		kinds = append(kinds, string(e.Kind))
 	}
-	if strings.Join(kinds, " ") != "plan assumption" || !strings.Contains(entries[1].Text, "Cache.Get") {
-		t.Fatalf("entries = %+v, want the plan and its seams as an assumption", entries)
+	if strings.Join(kinds, " ") != "plan seams" || !strings.Contains(entries[1].Text, "Cache.Get") {
+		t.Fatalf("entries = %+v, want the plan and its seams as a seams entry", entries)
 	}
 	if w := journal.Summarize(entries); w.Next != "the cache layer" {
 		t.Fatalf("next step = %q, want the first slice", w.Next)

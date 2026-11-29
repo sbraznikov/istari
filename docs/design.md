@@ -397,6 +397,7 @@ Work on a ticket can be interrupted at any moment and for any reason. Another ag
 | Decision | a choice between options is needed | the agent prepares a decision card, a human chooses an option; or a human does it directly — with a 📌 reaction on a message or `/istari decide` |
 | Assumption | the agent decided on its own in `decide` mode | the agent — `istari assume` |
 | Plan | the plan stage is complete | planner |
+| Seams | the plan is recorded and `plan_gate` is off: the seams of the plan, which no human approved (section 7.6) | istari, from the planner's plan. It is not an assumption: it does not count for `max_assumptions` and does not block auto-merge (section 4.8) |
 | Checkpoint | a meaningful step of work is complete | implementer — `istari checkpoint`: what is done and what is next. The commit, check results and the list of changed files are added by code |
 | Review result | the review stage is complete | reviewer; details stay in the PR |
 | Reply | the implementer answers a finding of the latest review: why it is not a flaw in this place (section 7.6) | implementer — `istari review reply --finding <n> "<why>"`; code adds the review task, and refuses a number that is not a finding of the latest review |
@@ -495,7 +496,7 @@ The merge mode is set in the config (`[defaults.merge]`, overridden in the repos
 - the reviewer left no findings, CI is green;
 - the change does not touch paths from the `irreversible_paths` list in the config (migrations, data schemas, public interfaces, infrastructure). Code checks this against the diff; the Merge Danger section written by the agent can only tighten the conclusion, not relax it;
 - the number of changed lines (additions plus deletions) and files fits within the limits for the ticket size, `[defaults.merge.auto_max_lines]` and `[defaults.merge.auto_max_files]` (section 12); a table in the config overrides only the sizes it names;
-- during the work the agents recorded no assumptions awaiting human verification.
+- during the work the agents recorded no assumptions awaiting human verification. The seams entry of the planner (section 4.6) is not such an assumption: the reviewer checks the tests at the seams, and the seams do not change the scope of the ticket. A journal written before the seams entry had its own kind keeps it as an assumption with the text "Seams agreed by the planner, without a human:" right after the plan of the same planner; istari reads that entry as the seams entry too.
 
 A PR that fails at least one condition waits for a human as in `after_approval` mode; the journal and an event name each failed condition. The reason is shown in the ticket card in Slack and on the Decisions tab.
 
@@ -928,7 +929,7 @@ Review rules:
 
 | In the reference | In istari |
 |---|---|
-| the user confirms the seams before the first test | the planner proposes the seams in the plan and records them in the ticket as an assumption; the implementer starts right away. If `plan_gate` is enabled in the config, the implementer waits until a human approves the plan together with the seams |
+| the user confirms the seams before the first test | the planner proposes the seams in the plan, and istari records them in the ticket as a seams entry (section 4.6), not as an assumption; the implementer starts right away. If `plan_gate` is enabled in the config, the implementer waits until a human approves the plan together with the seams |
 | when something is unclear, the agent asks the user | `istari ask` or a decision card |
 | a slice is just a step of the cycle | every green slice is a checkpoint: commit, push, journal entry |
 | the review at the end of the work is the whole review | review twice: the implementer checks itself before opening the PR, then the reviewer reads the diff afresh in a separate run |
@@ -974,7 +975,7 @@ The principle: less model, more deterministic code. The model is non-determinist
 | The implementer opens a PR | — | the full set of checks has passed; the description sections are in place; the link to the ticket and the trailer in the commits are set by code |
 | The reviewer looks for findings along two axes | computes the diff, collects the sources of standards, marks files outside the zone | report schema; the file and line of each finding are in the diff; the quote is present verbatim in its source: the ticket or, for the Spec axis, any file of the repository at the main branch, the pull request's base; the standard; the baseline set. A finding that fails the check, or names a file the main branch does not have, is discarded and noted in the journal |
 | An agent prepares a decision card | — | schema; at least two options; the recommendation refers to an existing option; sizes are from the scale |
-| An agent makes an assumption | — | the assumption counter and the `max_assumptions` limit; assumptions block auto-merge |
+| An agent makes an assumption | — | the assumption counter and the `max_assumptions` limit; assumptions block auto-merge. The seams entry of the planner is not an assumption: it does not count for the limit and does not block auto-merge (section 4.8) |
 | An agent finds a document wrong or in conflict (section 4.5) | — | the question holds the ticket `needs_input`; a document-fix ticket it files goes through the standard like any other |
 
 Which documents are a repository's sources of truth is the repository's knowledge, not code's: the instructions file names them and the ticket links them. Code does not index or list them; it only checks that a Spec quote is verbatim in the file it names.

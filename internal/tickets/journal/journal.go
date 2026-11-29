@@ -29,6 +29,7 @@ const (
 	Decision   Kind = "decision"
 	Assumption Kind = "assumption"
 	Plan       Kind = "plan"
+	Seams      Kind = "seams" // the plan's seams that no human approved, without plan_gate; not an assumption
 	Checkpoint Kind = "checkpoint"
 	Review     Kind = "review"
 	Transition Kind = "transition"
@@ -43,7 +44,8 @@ const (
 const FindingReply Kind = "reply"
 
 // Entry is one journal entry. Which fields it uses depends on its kind:
-// question and answer use ID, Text and (answer) Link; assumption uses Text;
+// question and answer use ID, Text and (answer) Link; assumption and seams
+// use Text;
 // note uses Text and ID, the task it is about; comment uses Text, a trusted
 // member's comment verbatim, and Link; reply uses Text and Reply; the others
 // their own part.
@@ -173,7 +175,7 @@ func (e Entry) validate() error {
 		if e.ID == "" || e.Text == "" {
 			return missing("an id and a text")
 		}
-	case Assumption, Note, Comment:
+	case Assumption, Seams, Note, Comment:
 		if e.Text == "" {
 			return missing("a text")
 		}
@@ -299,6 +301,8 @@ func Text(e Entry) string {
 		return "**Answer** to " + e.ID + by + "\n\n" + e.Text + linkLine(e.Link)
 	case Assumption:
 		return "**Assumption**" + by + "\n\n" + e.Text
+	case Seams:
+		return "**Seams**" + by + "\n\n" + e.Text
 	case Note:
 		return "**Note**" + by + "\n\n" + e.Text
 	case Comment:
@@ -437,6 +441,26 @@ func LatestReview(entries []Entry) (r ReviewEntry, ok bool) {
 		}
 	}
 	return ReviewEntry{}, false
+}
+
+// oldSeamsPrefix begins the text of the seams entry in a journal written
+// before the seams entry had a kind of its own: it was an assumption.
+const oldSeamsPrefix = "Seams agreed by the planner, without a human:"
+
+// IsSeams reports whether entries[i] is the planner's seams entry (spec 4.6,
+// 4.8): an entry of kind seams, or an old seams assumption. An old one has
+// the old text and comes right after a plan of the same actor, so that an
+// agent's assumption with the same text is still an assumption.
+func IsSeams(entries []Entry, i int) bool {
+	e := entries[i]
+	switch {
+	case e.Kind == Seams:
+		return true
+	case e.Kind != Assumption || !strings.HasPrefix(e.Text, oldSeamsPrefix) || i == 0:
+		return false
+	}
+	prev := entries[i-1]
+	return prev.Kind == Plan && prev.Actor == e.Actor
 }
 
 // WorkState is the "Work state" summary (spec section 4.6).

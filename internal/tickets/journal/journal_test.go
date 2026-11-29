@@ -35,6 +35,7 @@ var every = []journal.Entry{
 	}},
 	{Kind: journal.Assumption, Actor: "agent:implementer-1", Text: "Taking the cache size from the current config --> not a marker end <!-- either"},
 	{Kind: journal.Plan, Actor: "agent:planner-1", Plan: &journal.PlanEntry{Summary: "Cache layer, then the race test", Slices: []string{"cache layer", "race test"}, Seams: []string{"Cache.Get"}, Zone: []string{"cache/", "api/handler.go"}}},
+	{Kind: journal.Seams, Actor: "agent:planner-1", Text: "Cache.Get — catches a stale read; misses the eviction order"},
 	{Kind: journal.Checkpoint, Actor: "agent:implementer-1", Checkpoint: &journal.CheckpointEntry{
 		Done: "Cache layer rewritten", Next: "The race test", Branch: "istari/123/add-cache", Commit: "a1b2c3d",
 		Checks: map[string]string{"test": "green", "typecheck": "green"}, Files: []string{"cache/cache.go"}, PR: "https://github.com/acme/web/pull/7",
@@ -109,6 +110,7 @@ func TestAnIncompleteEntryIsRefused(t *testing.T) {
 	for _, e := range []journal.Entry{
 		{Kind: journal.Question, Actor: "agent:a"},   // no text
 		{Kind: journal.Checkpoint, Actor: "agent:a"}, // no checkpoint
+		{Kind: journal.Seams, Actor: "agent:a"},      // no text
 		{Kind: journal.Decision, Actor: "agent:a", Decision: &journal.DecisionEntry{Problem: "p", State: "s", Recommendation: "r", Recommended: "A", Status: "proposed", Options: []journal.Option{{Letter: "A", Gist: "g", Consequences: "c", Size: "S", Risks: "r", Changes: "x"}}}}, // one option
 		{Kind: "gossip", Actor: "agent:a", Text: "x"},
 		{Kind: journal.FindingReply, Actor: "agent:a", Reply: &journal.ReplyEntry{Review: "t", Finding: 1}},             // no text
@@ -298,6 +300,43 @@ func TestAStrayMarkerAboveTheBlockDoesNotSwallowTheTextBetween(t *testing.T) {
 	}
 	if strings.Count(body, "<!-- istari:work-state:start -->") != 1 || strings.Count(body, "<!-- istari:work-state:end -->") != 1 {
 		t.Fatalf("want one block and no stray marker:\n%s", body)
+	}
+}
+
+func TestASeamsEntryShowsItsSeamsAndThePlanner(t *testing.T) {
+	t.Parallel()
+	e := journal.Entry{Kind: journal.Seams, Actor: "agent:planner-1", Text: "Cache.Get — catches a stale read; misses the eviction order"}
+	if got, want := journal.Text(e), "**Seams** — agent:planner-1\n\nCache.Get — catches a stale read; misses the eviction order"; got != want {
+		t.Fatalf("text =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestTheSeamsOfAnOldJournalAreReadAsSeamsButAnAgentsAssumptionIsNot(t *testing.T) {
+	t.Parallel()
+	plan := journal.Entry{Kind: journal.Plan, Actor: "agent:planner-1", Plan: &journal.PlanEntry{Summary: "Cache layer", Seams: []string{"Cache.Get"}}}
+	old := journal.Entry{Kind: journal.Assumption, Actor: "agent:planner-1", Text: "Seams agreed by the planner, without a human: Cache.Get — catches a stale read; misses the eviction order"}
+	seams := journal.Entry{Kind: journal.Seams, Actor: "agent:planner-1", Text: "Cache.Get — catches a stale read; misses the eviction order"}
+	forged := journal.Entry{Kind: journal.Assumption, Actor: "agent:implementer-1", Text: "Seams agreed by the planner, without a human: none"}
+	scope := journal.Entry{Kind: journal.Assumption, Actor: "agent:planner-1", Text: "Taking the cache size from the current config"}
+	other := journal.Entry{Kind: journal.Plan, Actor: "agent:planner-2", Plan: &journal.PlanEntry{Summary: "Cache layer"}}
+	cp := journal.Entry{Kind: journal.Checkpoint, Actor: "agent:implementer-1", Checkpoint: &journal.CheckpointEntry{Done: "cache"}}
+	for _, c := range []struct {
+		name    string
+		entries []journal.Entry
+		want    bool
+	}{
+		{"a seams entry", []journal.Entry{plan, seams}, true},
+		{"the old seams assumption right after its plan", []journal.Entry{plan, old}, true},
+		{"the old text after another planner's plan", []journal.Entry{other, old}, false},
+		{"the old text after a checkpoint", []journal.Entry{plan, cp, old}, false},
+		{"the old text first in the journal", []journal.Entry{old}, false},
+		{"the old text from istari assume after a plan", []journal.Entry{plan, forged}, false},
+		{"an assumption about the scope after a plan", []journal.Entry{plan, scope}, false},
+		{"the plan itself", []journal.Entry{plan}, false},
+	} {
+		if got := journal.IsSeams(c.entries, len(c.entries)-1); got != c.want {
+			t.Errorf("%s: IsSeams = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 
