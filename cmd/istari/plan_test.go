@@ -226,6 +226,83 @@ func TestAPlanCorrectedInTheSameRunCompletesThePlanTask(t *testing.T) {
 	}
 }
 
+// specPlanner plans a spec change the owner must approve; its implementer
+// logs its brief and ends.
+const specPlanner = `#!/bin/sh
+[ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }
+istari=%[1]q
+log=%[2]q
+case "$ISTARI_ROLE" in
+planner)
+  "$istari" plan submit --file - >> "$log" 2>&1 <<'PLAN'
+summary: Write the feature file
+slices: [the feature file]
+seams: [{name: feature.txt, catches: its presence, misses: its content}]
+zone: [feature.txt (new)]
+spec_change: |
+  SPEC-TEXT: 4.3 says a feature file exists.
+PLAN
+  "$istari" complete "planned" >> "$log" 2>&1
+  ;;
+implementer)
+  printf 'BRIEF START\n%%s\nBRIEF END\n' "$*" >> "$log"
+  ;;
+esac
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+`
+
+const planImplementPipeline = `[checks]
+typecheck = "true"
+test = "true"
+full = "true"
+verify_red = false
+
+[[stage]]
+name = "plan"
+role = "planner"
+
+[[stage]]
+name = "implement"
+role = "implementer"
+needs = ["plan"]
+isolation = "worktree"
+`
+
+// specApprovalHeld starts a daemon whose planner plans a spec change and
+// returns once the plan task is completed and a pipeline pass has run.
+func specApprovalHeld(t *testing.T) (d *daemon, gh *githubtest.Server, n int, log string, plan agentRun) {
+	t.Helper()
+	d, gh, n, log = pipelineDaemon(t, planImplementPipeline, func(log string) string { return fmt.Sprintf(specPlanner, binary, log) })
+	plan = endedRuns(t, d, log, "planner", 1)[0]
+	d.waitForEvents(t, fmt.Sprintf("gh:%s#%d", githubtest.Repo, n), "task.completed", 1)
+	d.step(t, "pipeline") // a plan without the hold would move the ticket on
+	return d, gh, n, log, plan
+}
+
+func TestAPlanWithASpecChangeHoldsTheTicketForTheSpecApprovalWithoutALostAttempt(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log, plan := specApprovalHeld(t)
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	out, _ := os.ReadFile(log)
+	var tk struct{ State, Hold string }
+	d.mustCLI(t, &tk, "ticket", "show", ref)
+	if tk.State != "planning" || tk.Hold != "needs_input" {
+		t.Fatalf("the ticket is %s, hold %q; want planning, held needs_input\nagent log:\n%s", tk.State, tk.Hold, out)
+	}
+	if task := showTask(t, d, plan.Task); task.State != "completed" || task.Attempts != 0 {
+		t.Fatalf("the plan task is %+v, want it completed with no failed attempt", task)
+	}
+	var question string
+	for _, c := range gh.Issue(n).Comments {
+		if strings.Contains(c.Body, "**Question**") {
+			question = c.Body
+		}
+	}
+	if !strings.Contains(question, "spec approval") || !strings.Contains(question, "SPEC-TEXT: 4.3 says a feature file exists.") {
+		t.Fatalf("the question in the ticket = %q, want the spec approval with the spec change\ncomments: %+v", question, gh.Issue(n).Comments)
+	}
+}
+
 // filingPlanner files a ticket with istari ticket create, then ends its run.
 const filingPlanner = `#!/bin/sh
 [ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }

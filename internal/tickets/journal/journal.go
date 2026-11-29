@@ -105,6 +105,9 @@ type PlanEntry struct {
 	Slices  []string `json:"slices,omitempty"`
 	Seams   []string `json:"seams,omitempty"`
 	Zone    []string `json:"zone,omitempty"`
+	// SpecChange is the spec change the owner approves before the code
+	// (spec 4.3).
+	SpecChange string `json:"spec_change,omitempty"`
 }
 
 // CheckpointEntry is a meaningful step of work: what the agent says is done
