@@ -779,44 +779,31 @@ type Session interface {
 
 The first adapter is Claude Code in headless mode, followed by Codex and others. The requirement for a harness is minimal: start without a TTY and be able to execute shell commands.
 
-**What "starting the harness" means.** A harness is an ordinary command-line program. The Runner starts it as a child process of the operating system, the same way a human would start it in a terminal, only without a window and without keyboard input. For Claude Code the start looks like this:
+**What "starting the harness" means.** A harness is an ordinary command-line program. The Runner starts it as a child process of the operating system, the same way a human would start it in a terminal, only without a window and without keyboard input. The start directory is the worktree of the ticket, so the agent sees only the worktree of its own ticket. The environment variables give the agent's identity and the token for `istari` commands. The brief arrives as the first message, the role instruction as the system prompt, and the process exits when the agent is done. The harness prints every message and tool call as a stream; the Runner reads this stream, writes it to the event log and shows it in the TUI. Section "Claude Code mapping" below shows the command of the first adapter.
 
-```
-cd ~/.local/share/istari/workspaces/web/gh-123        # worktree on the ticket branch
+**The permission set of a run.** There is nobody to ask, so the Runner tells the harness before the start what the agent may do. It gives the permission set in `RunSpec`, in a form that does not depend on a harness:
 
-ISTARI_PROFILE=implementer-2 ISTARI_ROLE=implementer \
-ISTARI_TICKET=gh:acme/web#123 ISTARI_TASK=t_91 ISTARI_TOKEN=… \
-claude --print "$(cat brief.md)" \
-  --append-system-prompt "$(cat .istari/roles/implementer.md)" \
-  --output-format stream-json \
-  --model claude-opus-5-5 \
-  --permission-mode acceptEdits \
-  --allowedTools "Read" "Edit" "Bash(istari *)" "Bash(git *)" "Bash(go test *)" \
-  --max-budget-usd 5
-```
-
-| Part of the command | Purpose |
+| Item | Who gets it |
 |---|---|
-| start directory | the agent sees only the worktree of its own ticket |
-| environment variables | the agent's identity and the token for `istari` commands |
-| `--print` with the brief | mode without a terminal: the brief arrives as the first message, and the process exits when the agent is done |
-| `--append-system-prompt` | the role instruction |
-| `--output-format stream-json` | the harness prints every message and tool call line by line; the Runner reads this stream, writes it to the event log and shows it in the TUI |
-| `--permission-mode`, `--allowedTools` | what the agent is allowed to do without confirmation: there is nobody to ask. The implementer also gets the program and subcommand of each command in `[checks]` (`go test ./... -short` → `Bash(go test *)`), read from the main branch, so it can run one test while it writes it |
-| `--max-budget-usd` | the spending cap of the run on the harness side, in addition to the istari budget |
+| read the worktree | every role |
+| write the worktree | the implementer only |
+| write one named file | the refiner, the planner and the reviewer: the run's result file |
+| run a command whose words start with a given prefix (`istari`, `git log`), with any arguments after it | every role, from its profile |
+| run one exact command (`git fetch origin main`), with no other arguments | the roles whose profile names it |
 
-**What the brief says about allowed tools.** In a mode where nobody is asked (`dontAsk`), a command that no rule allows is denied, and a compound command (`a; b | c`) is denied whole when one of its parts is. So the brief has a section "Commands you may run" that lists every shell rule of the run's `--allowedTools` (`istari *`, `git log *`, …). The list is taken from the same allowed tools the harness gets, after the profile and the implementer's check rules are applied, so it cannot drift from the rules. The section also says:
+The set allows nothing else. The harness refuses each tool that the set does not allow, and nobody is asked. Each adapter translates the set into the permission syntax of its harness. No code outside the adapter knows that syntax.
 
-- run each `istari` command on its own, not chained with other commands;
-- a denied command denies only that command: the others, and the `istari` commands that submit the result (`istari review submit`, …) and `istari complete` above all, still work.
+The implementer also gets a prefix command for each command in `[checks]`, read from the main branch: its program and its subcommand (`go test ./... -short` → `go test`). Thus it can run one test while it writes it.
+
+**What the brief says about allowed commands.** The brief has a section "Commands you may run". It lists every command of the run's permission set: a prefix command as `<words> *` (`istari *`, `git log *`, …), an exact command as its words (`git fetch origin main`). The list is taken from the same permission set the harness gets, after the profile and the implementer's check commands are applied, so it cannot drift from the set. The adapter supplies the text that follows the list: how its harness refuses a command. For Claude Code, see the mapping below.
 
 The read-only roles (refiner, planner, reviewer) may run `git log`, `git diff`, `git show` and `istari`; the reviewer may also run `git fetch origin main`, so it can see what the main branch has.
 
-**Allowed tools of the roles.** The refiner, the planner and the reviewer change nothing in the repository: they get the reading tools (`Read`, `Grep`, `Glob`), `Bash(istari *)` and git's reading commands, and, as their one write, the run's result file. The Runner gives each of their runs the path `ISTARI_RESULT` (`<data_dir>/runs/<run>/result.yaml`, inside the run's own directory) and allows writing that one path (`Write(//<path>)`, `Edit(//<path>)`). The guard hook refuses a file tool of these roles on any other path, so a settings file in the repository cannot widen it. The implementer keeps its tools and gets no result file.
+**The permission sets of the roles.** The refiner, the planner and the reviewer change nothing in the repository: they may read the worktree, run `istari` and git's reading commands, and, as their one write, write the run's result file. The Runner gives each of their runs the path `ISTARI_RESULT` (`<data_dir>/runs/<run>/result.yaml`, inside the run's own directory) and adds this path to the permission set as the one named file. The guard hook refuses a file tool of these roles on any other path, so a settings file in the repository cannot widen it. The implementer keeps its permission set and gets no result file.
 
-The result file exists because a heredoc does not carry a long result. Claude Code's shell parser gives up on a long command ("Parser aborted (timeout, resource limit, or over-length)"), and then `Bash(istari *)` is not matched and the command is refused. Measured on 2026-11-25: a heredoc `istari` command of 9,014 and of 9,335 characters was allowed; one of 9,999, 10,000, 10,125 and 13,842 characters was refused, whatever the lines and characters in it.
+The result file exists because a heredoc does not carry a long result: a harness can refuse a long shell command. Section "Claude Code mapping" gives the measured limit of Claude Code.
 
-After that the Runner watches the process: while it is alive, it extends the lease; based on the exit code and on whether the agent called `istari complete`, it marks the task as completed or failed; when the timeout or the budget is exceeded, it stops the process.
+After the start the Runner watches the process: while it is alive, it extends the lease; based on the exit code and on whether the agent called `istari complete`, it marks the task as completed or failed; when the timeout or the budget is exceeded, it stops the process.
 
 **When the harness does not start.** If `Start` returns an error (the program is missing, cannot be executed, or exits before the session begins), no agent has run. The Runner does not fail the task: it waits a few seconds and releases it to `ready` without spending an attempt (section 4.2). Each Runner slot counts its start failures in a row; a successful start resets the count. After three in a row the slot stops claiming tasks for a minute, so it does not hand the same tasks round in a loop, and the daemon log says so with the slot and the error:
 
@@ -828,7 +815,52 @@ While a slot is paused, `istari doctor` shows a failing `runner slots` row with 
 
 **When the harness hits its usage limit.** The adapter recognises the harness's usage-limit message and its reset time, if it names one; Claude Code names a time of day and a zone, which is the next such time. The run costs no attempt (section 4.2). The harness has one account (several accounts are not supported), so every slot of that harness stops claiming tasks: until the reset time, or, when the message names none, for 15 minutes, doubled on each further hit in a row up to 2 hours; a run that does not hit the limit ends the doubling. The pause is recorded as a `harness.limited` event with the harness, the run, the message and the time it ends, and the daemon log says so. While it lasts, `istari doctor` shows a failing `runner slots` row for each slot of the harness with the usage limit, the message and the reset time. The pause is kept in memory: after a restart of the daemon the next run meets the limit again, costs no attempt, and pauses the harness again.
 
-For another harness only the command and the parsing of its output change. That is what an adapter is: it knows which command starts a specific harness without a terminal, how to pass it the brief and the instruction, and how to read its event stream.
+For another harness only the command, the translation of the permission set and the parsing of its output change. That is what an adapter is: it knows which command starts a specific harness without a terminal, how to pass it the brief and the instruction, how to give it the permission set in its own syntax, and how to read its event stream.
+
+#### Claude Code mapping
+
+Claude Code is the first adapter. This sub-section is its example of how an adapter starts its harness and translates the permission set. For Claude Code the start looks like this:
+
+```
+cd ~/.local/share/istari/workspaces/web/gh-123        # worktree on the ticket branch
+
+ISTARI_PROFILE=implementer-2 ISTARI_ROLE=implementer \
+ISTARI_TICKET=gh:acme/web#123 ISTARI_TASK=t_91 ISTARI_TOKEN=… \
+claude --print "$(cat brief.md)" \
+  --append-system-prompt "$(cat .istari/roles/implementer.md)" \
+  --output-format stream-json \
+  --model claude-opus-5-5 \
+  --permission-mode acceptEdits \
+  --allowedTools "Read" "Edit" "Write" "Grep" "Glob" "Bash(istari *)" "Bash(git *)" "Bash(go test *)" \
+  --max-budget-usd 5
+```
+
+| Part of the command | Purpose |
+|---|---|
+| start directory | the agent sees only the worktree of its own ticket |
+| environment variables | the agent's identity and the token for `istari` commands |
+| `--print` with the brief | mode without a terminal: the brief arrives as the first message, and the process exits when the agent is done |
+| `--append-system-prompt` | the role instruction |
+| `--output-format stream-json` | the harness prints every message and tool call line by line; the Runner reads this stream, writes it to the event log and shows it in the TUI |
+| `--permission-mode`, `--allowedTools` | the permission set of the run, translated as the table below shows |
+| `--max-budget-usd` | the spending cap of the run on the harness side, in addition to the istari budget |
+
+The adapter translates the permission set of the run in this way, in this order:
+
+| Item of the permission set | Claude Code |
+|---|---|
+| write the worktree | `--permission-mode acceptEdits`; without it, `--permission-mode dontAsk` |
+| read the worktree | `Read`, then `Edit` and `Write` if the run may write the worktree, then `Grep`, `Glob` |
+| a prefix command (`go test`) | `Bash(go test *)` |
+| an exact command (`git fetch origin main`) | `Bash(git fetch origin main)` |
+| one named file `<path>` | `Write(/<path>)`, `Edit(/<path>)`: an absolute path gives the rule `//<path>` |
+
+**How Claude Code refuses.** In a mode where nobody is asked (`dontAsk`), a command that no rule allows is denied, and a compound command (`a; b | c`) is denied whole when one of its parts is. So the adapter's text after the list in the brief section "Commands you may run" says:
+
+- run each `istari` command on its own, not chained with other commands;
+- a denied command denies only that command: the others, and the `istari` commands that submit the result (`istari review submit`, …) and `istari complete` above all, still work.
+
+**The limit of a long command.** Claude Code's shell parser gives up on a long command ("Parser aborted (timeout, resource limit, or over-length)"), and then `Bash(istari *)` is not matched and the command is refused. Measured on 2026-11-25: a heredoc `istari` command of 9,014 and of 9,335 characters was allowed; one of 9,999, 10,000, 10,125 and 13,842 characters was refused, whatever the lines and characters in it.
 
 ### 7.4 How the agent talks to istari
 
