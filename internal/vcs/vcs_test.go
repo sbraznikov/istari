@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1163,7 +1165,7 @@ func TestARedHeadAnsweredUnrelatedIsRerunOnceAndItsNewResultRead(t *testing.T) {
 	}
 	started, err := w.Rerun(ctx, ref.String())
 	if err != nil || started != core.RerunStarted {
-		t.Fatalf("Rerun = %v, %v; want started", started, err)
+		t.Fatalf("Rerun = %v, %v; want started (notes: %q)", started, err, notesOf(t, j, ref))
 	}
 	if again, err := w.Rerun(ctx, ref.String()); err != nil || again != core.RerunNone {
 		t.Fatalf("second Rerun = %v, %v; want none: one rerun per head", again, err)
@@ -1192,7 +1194,7 @@ func TestARerunThatFailsTooGetsItsOwnCIEntry(t *testing.T) {
 		t.Fatalf("Unrelated: %v", err)
 	}
 	if started, err := w.Rerun(ctx, ref.String()); err != nil || started != core.RerunStarted {
-		t.Fatalf("Rerun = %v, %v; want started", started, err)
+		t.Fatalf("Rerun = %v, %v; want started (notes: %q)", started, err, notesOf(t, j, ref))
 	}
 	mustPoll(t, w)
 	mustPoll(t, w) // the same red rerun: no third entry
@@ -1215,7 +1217,7 @@ func TestARerunThatFailsTooGetsItsOwnCIEntry(t *testing.T) {
 
 func TestARedRerunIsReportedAnsweredRedOnce(t *testing.T) {
 	t.Parallel()
-	_, _, w, _, ref := redHead(t, githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure", Rerun: "failure"})
+	_, _, w, j, ref := redHead(t, githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure", Rerun: "failure"})
 	mustPoll(t, w)
 	if got, err := w.Rerun(ctx, ref.String()); err != nil || got != core.RerunNone {
 		t.Fatalf("Rerun of an unanswered red head = %v, %v; want none", got, err)
@@ -1224,7 +1226,7 @@ func TestARedRerunIsReportedAnsweredRedOnce(t *testing.T) {
 		t.Fatalf("Unrelated: %v", err)
 	}
 	if got, err := w.Rerun(ctx, ref.String()); err != nil || got != core.RerunStarted {
-		t.Fatalf("Rerun = %v, %v; want started", got, err)
+		t.Fatalf("Rerun = %v, %v; want started (notes: %q)", got, err, notesOf(t, j, ref))
 	}
 	mustPoll(t, w) // the rerun is red too
 	if got, err := w.Rerun(ctx, ref.String()); err != nil || got != core.RerunRed {
@@ -1232,6 +1234,91 @@ func TestARedRerunIsReportedAnsweredRedOnce(t *testing.T) {
 	}
 	if got, err := w.Rerun(ctx, ref.String()); err != nil || got != core.RerunNone {
 		t.Fatalf("Rerun again without a new answer = %v, %v; want none", got, err)
+	}
+}
+
+// failingReruns answers the first n rerun POSTs with a server error and
+// sends every other request on to GitHub.
+type failingReruns struct {
+	mu sync.Mutex // serializes n: the client may send from several goroutines
+	n  int        // rerun POSTs still to fail
+}
+
+func (f *failingReruns) RoundTrip(r *http.Request) (*http.Response, error) {
+	f.mu.Lock()
+	fail := r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/rerun") && f.n > 0
+	if fail {
+		f.n--
+	}
+	f.mu.Unlock()
+	if fail {
+		return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader(`{"message":"Internal Server Error"}`)), Header: http.Header{}, Request: r}, nil
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// rerunWatcher is a watcher of the red head whose client meets a server
+// error on the first n rerun POSTs.
+func rerunWatcher(gh *githubtest.Server, s store.Store, j *journal.Journal, n int) *vcs.Watcher {
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token)).WithTransport(&failingReruns{n: n}).WithBackoff([]time.Duration{time.Millisecond, time.Millisecond})
+	return vcs.NewWatcher(c, s, vcs.WatcherOptions{Journal: j})
+}
+
+func TestARerunThatMeetsOneServerErrorIsTriedAgainAndStarts(t *testing.T) {
+	t.Parallel()
+	gh, s, _, j, ref := redHead(t, githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure", Rerun: "success"})
+	w := rerunWatcher(gh, s, j, 1)
+	mustPoll(t, w)
+	if err := w.Unrelated(ctx, ref.String(), "flaky"); err != nil {
+		t.Fatalf("Unrelated: %v", err)
+	}
+	if got, err := w.Rerun(ctx, ref.String()); err != nil || got != core.RerunStarted {
+		t.Fatalf("Rerun = %v, %v; want started (notes: %q)", got, err, notesOf(t, j, ref))
+	}
+	if gh.Reruns() != 1 {
+		t.Fatalf("the fake saw %d reruns, want 1", gh.Reruns())
+	}
+}
+
+func TestARerunThatMeetsServerErrorsOnEveryTryIsAnErrorAndUsesUpNoAttempt(t *testing.T) {
+	t.Parallel()
+	gh, s, _, j, ref := redHead(t, githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure", Rerun: "success"})
+	w := rerunWatcher(gh, s, j, 3) // the first try and both retries
+	mustPoll(t, w)
+	if err := w.Unrelated(ctx, ref.String(), "flaky"); err != nil {
+		t.Fatalf("Unrelated: %v", err)
+	}
+	if got, err := w.Rerun(ctx, ref.String()); err == nil {
+		t.Fatalf("Rerun = %v, nil; want an error while GitHub answers 500 (notes: %q)", got, notesOf(t, j, ref))
+	}
+	if got, err := w.Rerun(ctx, ref.String()); err != nil || got != core.RerunStarted {
+		t.Fatalf("Rerun once GitHub answers = %v, %v; want started (notes: %q)", got, err, notesOf(t, j, ref))
+	}
+	if gh.Reruns() != 1 {
+		t.Fatalf("the fake saw %d reruns, want 1", gh.Reruns())
+	}
+	notes := notesOf(t, j, ref)
+	if len(notes) != 1 || !strings.Contains(notes[0], "(1 of 2)") {
+		t.Fatalf("notes = %q, want one note of the first rerun attempt", notes)
+	}
+}
+
+func TestARerunWhoseFailedChecksCannotBeReadIsAnErrorAndUsesUpNoAttempt(t *testing.T) {
+	t.Parallel()
+	gh, _, w, j, ref := redHead(t, githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure", Rerun: "success"})
+	mustPoll(t, w)
+	if err := w.Unrelated(ctx, ref.String(), "flaky"); err != nil {
+		t.Fatalf("Unrelated: %v", err)
+	}
+	gh.FailNext(1) // the read of the check runs
+	if got, err := w.Rerun(ctx, ref.String()); err == nil {
+		t.Fatalf("Rerun = %v, nil; want an error while GitHub answers 500 (notes: %q)", got, notesOf(t, j, ref))
+	}
+	if got, err := w.Rerun(ctx, ref.String()); err != nil || got != core.RerunStarted {
+		t.Fatalf("Rerun once GitHub answers = %v, %v; want started (notes: %q)", got, err, notesOf(t, j, ref))
+	}
+	if notes := notesOf(t, j, ref); len(notes) != 1 || !strings.Contains(notes[0], "(1 of 2)") {
+		t.Fatalf("notes = %q, want one note of the first rerun attempt", notes)
 	}
 }
 
@@ -1274,7 +1361,7 @@ func TestARedHeadIsRerunTwiceAndTheThirdAnswerIsSpentEvenAfterARestart(t *testin
 			t.Fatalf("Unrelated %d: %v", i+1, err)
 		}
 		if got, err := w.Rerun(ctx, ref.String()); err != nil || got != core.RerunStarted {
-			t.Fatalf("Rerun %d = %v, %v; want started", i+1, got, err)
+			t.Fatalf("Rerun %d = %v, %v; want started (notes: %q)", i+1, got, err, notesOf(t, j, ref))
 		}
 		mustPoll(t, w) // the rerun is red again
 		// istari restarts: a new watcher on the same store

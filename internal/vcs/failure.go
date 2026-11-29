@@ -64,7 +64,9 @@ func (c *Client) FailureLog(ctx context.Context, repo, sha string) (Failure, err
 
 // RerunFailed reruns the Actions job of each failed check run of a commit
 // through istari's own access (spec 4.3) and returns the names of the jobs
-// it reran. An error names each job GitHub refused to rerun.
+// it reran. A rerun that meets a server error, a rate limit or a network
+// error is tried again (spec section 5). An error names each job GitHub
+// refused to rerun.
 func (c *Client) RerunFailed(ctx context.Context, repo, sha string) ([]string, error) {
 	runs, err := c.failedRuns(ctx, repo, sha)
 	if err != nil {
@@ -73,7 +75,7 @@ func (c *Client) RerunFailed(ctx context.Context, repo, sha string) ([]string, e
 	var jobs []string
 	var errs []error
 	for _, r := range runs {
-		if _, err := c.send(ctx, repo, http.MethodPost, fmt.Sprintf("%s/repos/%s/actions/jobs/%d/rerun", c.base, repo, r.ID), nil); err != nil {
+		if err := c.do(ctx, repo, http.MethodPost, fmt.Sprintf("/repos/%s/actions/jobs/%d/rerun", repo, r.ID), nil, nil); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", r.Name, err))
 			continue
 		}
