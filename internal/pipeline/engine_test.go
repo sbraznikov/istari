@@ -802,6 +802,33 @@ func TestPendingChecksLiftTheNoCIHoldAndVerifyWaits(t *testing.T) {
 	}
 }
 
+func TestRedChecksAsTheFirstChecksLiftTheNoCIHoldAndStartARound(t *testing.T) {
+	t.Parallel()
+	ci := "none"
+	checks := func(context.Context, string) (string, bool) { return ci, true }
+	rerun := func(context.Context, string) (core.RerunOutcome, error) { return core.RerunNone, nil }
+	spent := func(context.Context, string) (bool, error) { return false, nil }
+	f := newEngine(t, config.Defaults{}, nil)
+	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{Checks: checks, Rerun: rerun, Spent: spent})
+	f.readyTicket(t, ref)
+	f.reconcile(t)
+	f.finish(t, ref, "plan", "agent:planner-1")
+	f.reconcile(t)
+	f.finish(t, ref, "implement", "agent:implementer-1")
+	f.reconcile(t)
+	if hold := f.hold(t, ref); hold != "needs_input" {
+		t.Fatalf("with no checks the hold is %q, want needs_input", hold)
+	}
+	ci = "failure" // a human added CI, and its first run is red before a poll saw it pending
+	f.reconcile(t)
+	if hold := f.hold(t, ref); hold != "" {
+		t.Fatalf("with red checks on the head the hold is %q, want none and no human command", hold)
+	}
+	if impl := f.stage(t, ref, "implement"); pipeline.RoundOf(impl) != 2 {
+		t.Fatalf("red checks started round %d, want the rework round 2", pipeline.RoundOf(impl))
+	}
+}
+
 func TestARedHeadWhoseRerunsAreSpentStaysHeld(t *testing.T) {
 	t.Parallel()
 	ci := "failure"
@@ -812,8 +839,9 @@ func TestARedHeadWhoseRerunsAreSpentStaysHeld(t *testing.T) {
 		outcome = core.RerunNone // the watch reports a spent answer once
 		return o, nil
 	}
+	spent := func(context.Context, string) (bool, error) { return true, nil }
 	f := newEngine(t, config.Defaults{}, nil)
-	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{Checks: checks, Rerun: rerun})
+	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{Checks: checks, Rerun: rerun, Spent: spent})
 	f.readyTicket(t, ref)
 	f.reconcile(t)
 	f.finish(t, ref, "plan", "agent:planner-1")
@@ -1030,7 +1058,7 @@ func newWatchedPR(t *testing.T, defaults config.Defaults, checks ...githubtest.C
 		pr, err := w.PullRequestOf(ctx, ref)
 		return pr.Checks, err == nil && pr.Checks != ""
 	}
-	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{Defaults: defaults, Checks: state, Rerun: w.Rerun})
+	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{Defaults: defaults, Checks: state, Rerun: w.Rerun, Spent: w.Spent})
 	return &watchedPR{engineFixture: f, gh: gh, watch: w, journal: j, number: pr.Number}
 }
 

@@ -51,6 +51,11 @@ type EngineOptions struct {
 	// was answered again after its reruns were used up, so the ticket is
 	// held needs_input. nil: red CI always starts a review round.
 	Rerun func(ctx context.Context, ref string) (core.RerunOutcome, error)
+	// Spent tells whether the reruns of the pull request's head are used up
+	// (spec 4.3). It changes nothing. Red checks then do not lift a
+	// needs_input hold: it is the hold of a spent head, not of a head
+	// without CI. nil: no head is spent.
+	Spent func(ctx context.Context, ref string) (bool, error)
 	// Ready marks a ticket's draft pull request ready for review; it is
 	// called on green CI before T6 and must succeed for T6 to fire. nil: the
 	// pull request is left as it is.
@@ -686,8 +691,8 @@ func exhausted(ref string, all []core.Task) bool {
 
 // checksAppeared tells whether the ticket's needs_input hold is the hold of a
 // pull request without CI that code clears itself (spec 4.3): the ticket waits
-// in verify, no question is open, and its head now has checks that run or
-// passed. Red checks do not lift the hold: a head whose reruns are used up is
+// in verify, no question is open, and its head now has checks. Red checks
+// lift the hold only while the head's reruns are not used up: a spent head is
 // held needs_input with red checks too, and that hold waits for a human.
 func (e *Engine) checksAppeared(ctx context.Context, tk core.Ticket, all []core.Task) (bool, error) {
 	if tk.State != core.TicketInProgress || e.opts.Checks == nil || len(tk.Children) > 0 {
@@ -696,8 +701,13 @@ func (e *Engine) checksAppeared(ctx context.Context, tk core.Ticket, all []core.
 	if v, ok := roundOf(tk.Ref, all).tasks[StageVerify]; !ok || v.State != core.TaskReady {
 		return false, nil
 	}
-	if state, ok := e.opts.Checks(ctx, tk.Ref); !ok || (state != "success" && state != "pending") {
+	switch state, ok := e.opts.Checks(ctx, tk.Ref); {
+	case !ok || (state != "success" && state != "pending" && state != "failure"):
 		return false, nil
+	case state == "failure" && e.opts.Spent != nil:
+		if spent, err := e.opts.Spent(ctx, tk.Ref); err != nil || spent {
+			return false, err
+		}
 	}
 	entries, err := e.entries(ctx, tk.Ref)
 	if err != nil {
