@@ -17,10 +17,10 @@ import (
 
 // RunSpec is everything a harness needs to start one run.
 type RunSpec struct {
-	Workdir        string            // the ticket's worktree; the run starts there
-	Brief          string            // the first message
-	Instructions   string            // the role instruction (system prompt)
-	Env            map[string]string // the agent's own variables (ISTARI_*); nothing else of the daemon's environment is passed
+	Workdir      string            // the ticket's worktree; the run starts there
+	Brief        string            // the first message
+	Instructions string            // the role instruction (system prompt)
+	Env          map[string]string // the agent's own variables (ISTARI_*); nothing else of the daemon's environment is passed
 	Model        string
 	Permissions  Permissions
 	MaxBudgetUSD float64 // the harness-side spending cap; 0 means none

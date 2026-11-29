@@ -51,7 +51,7 @@ type Harness struct {
 }
 
 var (
-	_ harness.Harness = (*Harness)(nil)
+	_ harness.Harness      = (*Harness)(nil)
 	_ harness.Resumer      = (*Harness)(nil)
 	_ harness.RefusalNoter = (*Harness)(nil)
 )
