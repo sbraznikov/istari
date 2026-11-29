@@ -488,6 +488,14 @@ func TestCheckReportsAMissingBinaryClearly(t *testing.T) {
 	}
 }
 
+func TestClaudeCodeRunsTheGitGuardSoItsRolesKeepTheirSlots(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	if err := harness.Usable(ctx, claudecode.New(claudecode.Options{Binary: f.bin})); err != nil {
+		t.Fatalf("Usable = %v, want nil: Claude Code runs the git guard as a hook", err)
+	}
+}
+
 func TestACallerThatDoesNotReadEventsCanStillWaitAndStop(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)

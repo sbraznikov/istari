@@ -18,8 +18,8 @@ import (
 // ReadHook.
 type hooklessHarness struct{ name string }
 
-func (h hooklessHarness) Name() string                { return h.name }
-func (hooklessHarness) Check(context.Context) error   { return nil }
+func (h hooklessHarness) Name() string              { return h.name }
+func (hooklessHarness) Check(context.Context) error { return nil }
 func (hooklessHarness) Start(context.Context, harness.RunSpec) (harness.Session, error) {
 	return nil, errors.New("the hookless fake runs no session")
 }
