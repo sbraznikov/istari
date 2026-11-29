@@ -367,7 +367,7 @@ func (s *Server) operations() map[string]operation {
 			}
 			return gates, nil
 		}),
-		"gate.approve": write(taskAgain, func(ctx context.Context, r TaskActRequest) (any, error) {
+		"gate.approve": write(s.approveAgain, func(ctx context.Context, r TaskActRequest) (any, error) {
 			if !strings.HasPrefix(r.Actor, "human:") {
 				return nil, &core.Error{Code: core.CodeHumanOnly, Message: "a gate is approved by a human, not " + r.Actor}
 			}
@@ -596,6 +596,25 @@ func (s *Server) operations() map[string]operation {
 			return k.ClearHold(ctx, r.Actor, r.Ref, r.Reason)
 		}),
 	}
+}
+
+// approveAgain answers a repeated gate.approve. The claim of a human gate is
+// the first write, and the key records it; when the complete after it
+// failed, the gate is still claimed by the approver, and the repeat
+// completes it. When that complete fails again, the repeat reports it.
+func (s *Server) approveAgain(ctx context.Context, done requestRecord) (any, error) {
+	task, err := s.tasks.Get(ctx, done.Task)
+	if err != nil || task.Role != pipeline.RoleHuman || task.State != core.TaskClaimed || task.Owner != done.Actor {
+		return task, err
+	}
+	lease, err := s.tasks.LeaseOf(ctx, done.Task, done.Actor)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.tasks.Complete(ctx, lease); err != nil {
+		return nil, err
+	}
+	return s.tasks.Get(ctx, done.Task)
 }
 
 // lastGrant answers a repeated ticket.grant_round from the ticket's last

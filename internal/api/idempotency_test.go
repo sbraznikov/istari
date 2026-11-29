@@ -160,6 +160,31 @@ func TestARepeatOfAKeyedResumeClearsThePausedHoldThatTheFirstCallLeft(t *testing
 	}
 }
 
+func TestAKeyedGateApproveClaimsAndCompletesTheGate(t *testing.T) {
+	t.Parallel()
+	f := newKeyedFixture(t, nil)
+	f.do(t, "task.create", "", api.TaskCreateRequest{Actor: human, NewTask: core.NewTask{ID: "t_gate", Ticket: ticketRef, Role: "human"}})
+	f.do(t, "gate.approve", "k1", api.TaskActRequest{Actor: human, ID: "t_gate"})
+	if s := f.task(t, "t_gate").State; s != core.TaskCompleted {
+		t.Errorf("after the approval the gate is %s, want %s", s, core.TaskCompleted)
+	}
+}
+
+func TestARepeatOfAKeyedGateApproveCompletesTheGateThatTheFirstCallLeft(t *testing.T) {
+	t.Parallel()
+	fails := 1
+	f := newKeyedFixture(t, failing("task.completed", &fails))
+	f.do(t, "task.create", "", api.TaskCreateRequest{Actor: human, NewTask: core.NewTask{ID: "t_gate", Ticket: ticketRef, Role: "human"}})
+	req := api.TaskActRequest{Actor: human, ID: "t_gate"}
+	if err := f.call("gate.approve", "k1", req); !errors.Is(err, errInjected) {
+		t.Fatalf("the approval with the failing complete: %v, want %v", err, errInjected)
+	}
+	f.do(t, "gate.approve", "k1", req)
+	if s := f.task(t, "t_gate").State; s != core.TaskCompleted {
+		t.Errorf("after the repeat the gate is %s, want %s", s, core.TaskCompleted)
+	}
+}
+
 var errInjected = errors.New("injected append failure")
 
 // failingStore fails each append of one event type while fails is above
@@ -185,7 +210,7 @@ func failing(typ string, fails *int) func(store.Store) store.Store {
 func TestARepeatOfAKeyedAnswerClearsTheHoldThatTheFirstCallLeft(t *testing.T) {
 	t.Parallel()
 	fails := 1
-	f := newAskedFixture(t,failing(core.EventTicketHoldCleared, &fails))
+	f := newAskedFixture(t, failing(core.EventTicketHoldCleared, &fails))
 	req := api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "Requests per hour."}
 	if err := f.call("ticket.answer", "k1", req); !errors.Is(err, errInjected) {
 		t.Fatalf("the answer with the failing hold clear: %v, want %v", err, errInjected)
@@ -205,7 +230,7 @@ func TestARepeatOfAKeyedAnswerClearsTheHoldThatTheFirstCallLeft(t *testing.T) {
 func TestARepeatOfAKeyedAnswerReportsTheClearThatStillFails(t *testing.T) {
 	t.Parallel()
 	fails := -1
-	f := newAskedFixture(t,failing(core.EventTicketHoldCleared, &fails))
+	f := newAskedFixture(t, failing(core.EventTicketHoldCleared, &fails))
 	req := api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "Requests per hour."}
 	for i := range 2 {
 		if err := f.call("ticket.answer", "k1", req); !errors.Is(err, errInjected) {
@@ -222,7 +247,7 @@ func TestARepeatOfAKeyedAnswerReportsTheClearThatStillFails(t *testing.T) {
 
 func TestAKeyedAnswerToTheLastQuestionRecordsOneAnswerAndClearsNeedsInput(t *testing.T) {
 	t.Parallel()
-	f := newAskedFixture(t,nil)
+	f := newAskedFixture(t, nil)
 	f.do(t, "ticket.answer", "k1", api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "Requests per hour."})
 	if n := f.answers(t); n != 1 {
 		t.Errorf("the journal has %d answer entries, want 1", n)
@@ -234,7 +259,7 @@ func TestAKeyedAnswerToTheLastQuestionRecordsOneAnswerAndClearsNeedsInput(t *tes
 
 func TestARepeatOfAKeyedAnswerSucceedsWithoutAnotherAnswerAndAnotherRequestIsRefused(t *testing.T) {
 	t.Parallel()
-	f := newAskedFixture(t,nil)
+	f := newAskedFixture(t, nil)
 	req := api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "Requests per hour."}
 	f.do(t, "ticket.answer", "k1", req)
 	f.do(t, "ticket.answer", "k1", req)
