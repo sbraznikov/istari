@@ -761,6 +761,63 @@ func TestAClaimByIDOfATaskOfAHeldTicketIsRefused(t *testing.T) {
 	f.assertStillReady(t)
 }
 
+// TestAHoldSetDuringAClaimIsNotOutrun races a claim against SetHold. The
+// claim's clock sleeps, which opens a window between its hold check and its
+// commit. The claim must commit before the hold or be refused.
+func TestAHoldSetDuringAClaimIsNotOutrun(t *testing.T) {
+	t.Parallel()
+	for round := range 20 {
+		f := newFixture(t)
+		tickets := f.staleTask(t)
+		slow := func() time.Time {
+			time.Sleep(20 * time.Millisecond)
+			return f.clock.Now()
+		}
+		tasks := core.NewTasks(f.store, core.TaskOptions{Clock: slow, Lease: time.Hour})
+		byID := round%2 == 0
+		var claimErr error
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if byID {
+				_, claimErr = tasks.Claim(ctx, "agent:a", "t_1")
+			} else {
+				_, claimErr = tasks.ClaimReady(ctx, "agent:a", "implementer")
+			}
+		})
+		wg.Go(func() {
+			time.Sleep(5 * time.Millisecond)
+			if _, err := tickets.SetHold(ctx, "system", "gh:acme/web#1", "paused"); err != nil {
+				t.Errorf("round %d: SetHold: %v", round, err)
+			}
+		})
+		wg.Wait()
+		claimed, held := -1, -1
+		for i, e := range f.events(t, store.Filter{}) {
+			switch e.Type {
+			case "task.claimed":
+				claimed = i
+			case core.EventTicketHoldSet:
+				held = i
+			}
+		}
+		if held < 0 {
+			t.Fatalf("round %d: no %s event", round, core.EventTicketHoldSet)
+		}
+		if claimErr == nil {
+			if claimed < 0 || claimed > held {
+				t.Fatalf("round %d: the claim succeeded, task.claimed at %d, hold_set at %d; want the claim before the hold", round, claimed, held)
+			}
+			continue
+		}
+		if byID {
+			assertCode(t, claimErr, core.CodeTicketHeld)
+		} else {
+			assertCode(t, claimErr, core.CodeNoReadyTask)
+		}
+		f.assertStillReady(t)
+	}
+}
+
 func TestEveryHoldKeepsTheTaskFromBothClaimPathsUntilItIsCleared(t *testing.T) {
 	t.Parallel()
 	for _, reason := range core.HoldReasons() {

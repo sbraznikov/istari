@@ -262,11 +262,16 @@ func (t *Tasks) ClaimReadyIn(ctx context.Context, actor, role string, projects [
 			return a.CreatedAt.Compare(b.CreatedAt)
 		})
 		// A task that a pause, a full limit or another run on its ticket
-		// keeps back is skipped for the next one. A conflict re-reads the
-		// list: another worker was faster.
+		// keeps back is skipped for the next one. A task whose ticket got
+		// a hold after the withheld read is skipped too: it is not ready
+		// for hand-out. A conflict re-reads the list: another worker was
+		// faster.
 		var held error
 		for _, task := range ready {
 			lease, err = t.claim(ctx, actor, task)
+			if isCode(err, CodeTicketHeld) {
+				continue
+			}
 			if isCode(err, CodePaused) || isCode(err, CodeLimitReached) || isCode(err, CodeTicketBusy) {
 				if held == nil {
 					held = err
@@ -274,6 +279,9 @@ func (t *Tasks) ClaimReadyIn(ctx context.Context, actor, role string, projects [
 				continue
 			}
 			return err
+		}
+		if held == nil {
+			return errorf(CodeNoReadyTask, "no ready task for role %s", role)
 		}
 		return held
 	})
@@ -380,8 +388,12 @@ func (t *Tasks) claim(ctx context.Context, actor string, task Task) (Lease, erro
 		return Lease{}, errorf(CodeInvalidState, "task %s is %s, not ready", task.ID, task.State)
 	}
 	// A store from before a finished ticket canceled its tasks may still
-	// have one ready (spec 4.2).
+	// have one ready (spec 4.2). The claim rewrites the ticket record as it
+	// was read, on its version: a hold set before the commit makes the
+	// claim conflict, and the caller re-reads and sees the hold.
+	var guards []store.Change
 	if rec, err := t.store.Get(ctx, ticketKind, task.Ticket); err == nil {
+		guards = append(guards, store.Change{Kind: ticketKind, ID: rec.ID, Data: rec.Data, IfVersion: rec.Version})
 		ticket, err := decodeTicket(rec)
 		if err != nil {
 			return Lease{}, err
@@ -404,7 +416,7 @@ func (t *Tasks) claim(ctx context.Context, actor string, task Task) (Lease, erro
 	task.Owner = actor
 	task.token = randomHex(16)
 	task.LeaseUntil = t.opts.Clock().Add(t.opts.Lease)
-	if err := t.commit(ctx, actor, "task.claimed", task, map[string]any{"lease_until": task.LeaseUntil}, admitted); err != nil {
+	if err := t.commit(ctx, actor, "task.claimed", task, map[string]any{"lease_until": task.LeaseUntil}, append(guards, admitted)...); err != nil {
 		return Lease{}, err
 	}
 	return Lease{Task: task.ID, Owner: actor, Token: task.token, Until: task.LeaseUntil}, nil
