@@ -132,8 +132,9 @@ func TestCheckAndReviewStateSurfaceAsEvents(t *testing.T) {
 		}
 		got = append(got, change{e.Type, p.Checks, p.Review})
 	}
-	// vcs.running_read says that test runs, then that no check runs.
-	want := []change{{"vcs.checks", "pending", ""}, {"vcs.running_read", "", ""}, {"vcs.checks", "success", ""}, {"vcs.running_read", "", ""}, {"vcs.review", "", "approved"}}
+	// vcs.running_read says that test runs, then that no check runs; the
+	// green head of main is read once.
+	want := []change{{"vcs.checks", "pending", ""}, {"vcs.running_read", "", ""}, {vcs.EventMainChecks, "success", ""}, {"vcs.checks", "success", ""}, {"vcs.running_read", "", ""}, {"vcs.review", "", "approved"}}
 	if len(got) != len(want) {
 		t.Fatalf("events = %+v, want %+v", got, want)
 	}
@@ -542,7 +543,11 @@ func TestAMergedPullRequestIsNoLongerPolled(t *testing.T) {
 	}
 }
 
-func TestAPollOfAnUnchangedOrMergedPullRequestMakesNoRequestThatCounts(t *testing.T) {
+// TestAPollOfAnUnchangedOrMergedPullRequestCountsOnlyTheReadOfTheMainHead:
+// the REST reads of an unchanged pull request are answered 304; the GraphQL
+// read of the main head's CI cannot be conditional, and it is the one
+// request a poll of an open pull request adds (spec 4.8).
+func TestAPollOfAnUnchangedOrMergedPullRequestCountsOnlyTheReadOfTheMainHead(t *testing.T) {
 	t.Parallel()
 	gh := githubtest.New(t)
 	s, err := store.Open(filepath.Join(t.TempDir(), "istari.db"))
@@ -566,7 +571,7 @@ func TestAPollOfAnUnchangedOrMergedPullRequestMakesNoRequestThatCounts(t *testin
 	}
 	gh.SetHeadSHA(pr.Number, "abc123")
 	gh.SetChecks("abc123", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
-	poll := func(what string) {
+	poll := func(what string, want ...string) {
 		t.Helper()
 		if err := w.Poll(ctx); err != nil {
 			t.Fatalf("Poll: %v", err)
@@ -575,13 +580,39 @@ func TestAPollOfAnUnchangedOrMergedPullRequestMakesNoRequestThatCounts(t *testin
 		if err := w.Poll(ctx); err != nil {
 			t.Fatalf("Poll: %v", err)
 		}
-		if got := gh.Counted()[before:]; len(got) != 0 {
-			t.Errorf("counted requests of a second poll of %s = %v, want none", what, got)
+		if got := gh.Counted()[before:]; !slices.Equal(got, want) {
+			t.Errorf("counted requests of a second poll of %s = %v, want %v", what, got, want)
 		}
 	}
-	poll("an unchanged pull request")
+	poll("an unchanged pull request", "POST /graphql")
 	gh.HumanMerge(pr.Number, "alex")
 	poll("a merged pull request")
+}
+
+func TestTwoPullRequestsOfOneRepositoryShareOneReadOfTheMainHead(t *testing.T) {
+	t.Parallel()
+	gh, _, w, ticket, _ := watchFixture(t)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	other := "gh:" + githubtest.Repo + "#5"
+	pr, err := c.OpenPullRequest(ctx, vcs.NewPullRequest{Repo: githubtest.Repo, Ticket: other, Head: "istari/5/y", Base: "main", Title: "Y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Track(ctx, other, githubtest.Repo, pr); err != nil {
+		t.Fatal(err)
+	}
+	gh.SetMainHead("m1")
+	gh.SetStatus("m1", "failure")
+	before := len(gh.Counted())
+	mustPoll(t, w)
+	if n := slices.Index(gh.Counted()[before:], "POST /graphql"); n < 0 || slices.Contains(gh.Counted()[before+n+1:], "POST /graphql") {
+		t.Fatalf("counted requests of the poll = %v, want one POST /graphql", gh.Counted()[before:])
+	}
+	for _, tk := range []string{ticket, other} {
+		if tr, _ := w.PullRequestOf(ctx, tk); tr.MainChecks != "failure" || tr.MainSHA != "m1" {
+			t.Fatalf("%s: main = %q at %q, want failure at m1", tk, tr.MainChecks, tr.MainSHA)
+		}
+	}
 }
 
 func TestAPollRefusedForTheRateLimitSaysLater(t *testing.T) {
@@ -636,7 +667,7 @@ func TestADismissedReviewAndCommitStatusesAreSeen(t *testing.T) {
 		}
 		got = append(got, e.Type+":"+p.Checks+p.Review)
 	}
-	if want := "vcs.tracked: vcs.checks:failure vcs.review:changes_requested vcs.review:none"; strings.Join(got, " ") != want {
+	if want := "vcs.tracked: vcs.checks:failure vcs.review:changes_requested vcs.main_checks_read:success vcs.review:none"; strings.Join(got, " ") != want {
 		t.Fatalf("events = %s, want %s", strings.Join(got, " "), want)
 	}
 }
@@ -1562,5 +1593,39 @@ func TestThePRWatchRecordsTheNamesOfTheChecksThatStillRun(t *testing.T) {
 	}
 	if got := checkEvents(t, s, ref); !slices.Equal(got, []string{"pending@h1", "success@h1"}) {
 		t.Fatalf("vcs.checks events = %v, want pending, then success", got)
+	}
+}
+
+func TestThePRWatchRecordsTheCIStateOfTheMainHead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		set    func(gh *githubtest.Server)
+		checks string
+	}{
+		{"green checks", func(gh *githubtest.Server) {
+			gh.SetChecks("m1", githubtest.Check{Name: "race", Status: "completed", Conclusion: "success"})
+		}, "success"},
+		{"a red check", func(gh *githubtest.Server) {
+			gh.SetChecks("m1", githubtest.Check{Name: "race", Status: "completed", Conclusion: "failure"})
+		}, "failure"},
+		{"a commit status in error", func(gh *githubtest.Server) { gh.SetStatus("m1", "error") }, "failure"},
+		{"a check that still runs", func(gh *githubtest.Server) {
+			gh.SetChecks("m1",
+				githubtest.Check{Name: "lint", Status: "completed", Conclusion: "success"},
+				githubtest.Check{Name: "race", Status: "in_progress"})
+		}, "pending"},
+		{"no checks", func(*githubtest.Server) {}, vcs.ChecksNone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gh, _, w, ticket, _ := watchFixture(t)
+			gh.SetMainHead("m1")
+			tc.set(gh)
+			mustPoll(t, w)
+			if tr, _ := w.PullRequestOf(ctx, ticket); tr.MainChecks != tc.checks || tr.MainSHA != "m1" {
+				t.Fatalf("main = %q at %q, want %q at m1", tr.MainChecks, tr.MainSHA, tc.checks)
+			}
+		})
 	}
 }

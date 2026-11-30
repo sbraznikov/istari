@@ -311,7 +311,56 @@ func mergeableState(i *Issue) string {
 // pullNodeID is a pull request's GraphQL node id.
 func pullNodeID(n int) string { return fmt.Sprintf("PR_fake%d", n) }
 
-// graphql serves the one mutation istari uses: markPullRequestReadyForReview.
+// SetMainHead sets the head commit of the default branch. Its CI comes from
+// the check runs and the commit status of sha. Without SetMainHead, the head
+// of the default branch has green CI.
+func (s *Server) SetMainHead(sha string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mainHead = sha
+}
+
+// rollup is GitHub's statusCheckRollup state of a commit: the check runs and
+// the commit status together; nil when the commit has neither.
+func (s *Server) rollup(sha string) any {
+	var states []string
+	for _, c := range s.checks[sha] {
+		switch {
+		case c.Status != "completed":
+			states = append(states, "PENDING")
+		case c.Conclusion == "success" || c.Conclusion == "neutral" || c.Conclusion == "skipped":
+			states = append(states, "SUCCESS")
+		default:
+			states = append(states, "FAILURE")
+		}
+	}
+	if st, ok := s.statuses[sha]; ok {
+		states = append(states, strings.ToUpper(st))
+	}
+	if len(states) == 0 {
+		return nil
+	}
+	for _, worst := range []string{"ERROR", "FAILURE", "PENDING"} {
+		if slices.Contains(states, worst) {
+			return map[string]string{"state": worst}
+		}
+	}
+	return map[string]string{"state": "SUCCESS"}
+}
+
+// defaultBranchRef answers the query for the head of the default branch and
+// the statusCheckRollup of its commit.
+func (s *Server) defaultBranchRef(w http.ResponseWriter) {
+	oid, rollup := s.mainHead, s.rollup(s.mainHead)
+	if oid == "" {
+		oid, rollup = fmt.Sprintf("%040x", s.commits), map[string]string{"state": "SUCCESS"}
+	}
+	target := map[string]any{"oid": oid, "statusCheckRollup": rollup}
+	s.write(w, http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{"defaultBranchRef": map[string]any{"target": target}}}})
+}
+
+// graphql serves what istari asks of GitHub's GraphQL API: the mutation
+// markPullRequestReadyForReview and the query of the default branch's head.
 // Like GitHub, it answers 200 with an "errors" list when the request fails.
 func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -324,8 +373,12 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 	fail := func(msg string) {
 		s.write(w, http.StatusOK, map[string]any{"errors": []map[string]string{{"message": msg}}})
 	}
+	if strings.Contains(req.Query, "defaultBranchRef") {
+		s.defaultBranchRef(w)
+		return
+	}
 	if !strings.Contains(req.Query, "markPullRequestReadyForReview") {
-		fail("the fake knows only markPullRequestReadyForReview")
+		fail("the fake knows only markPullRequestReadyForReview and defaultBranchRef")
 		return
 	}
 	for _, i := range s.issues {

@@ -192,6 +192,49 @@ func TestATicketThatAutoModeRefusedForTwoConditionsWaitsWithBothAndAsksGitHubNot
 	}
 }
 
+func TestInAutoModeATicketWaitsForTheCIOfTheMainHeadAndMergesWhenItIsGreen(t *testing.T) {
+	t.Parallel()
+	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\n", func(gh *githubtest.Server, pr int) {
+		gh.SetHeadSHA(pr, "h1")
+		gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
+		gh.SetMainHead("m1")
+		gh.SetChecks("m1", githubtest.Check{Name: "race", Status: "completed", Conclusion: "failure"})
+	})
+	r.gh.HumanAddLabel(r.ref.Number, "alex", "size:S")
+	r.d.mustCLI(t, nil, "sync")
+	r.d.step(t, "watch")    // green CI of the pull request, red CI of main
+	r.d.step(t, "pipeline") // the review task
+	r.d.waitForEvents(t, r.ref.String(), "task.completed", 1)
+	r.d.step(t, "pipeline") // T8
+	r.d.step(t, "pipeline") // auto: every condition is met, the merge waits for main
+	if got, want := waitingOf(t, r.d, r.ref.String()), "approval: auto-merge waits for main CI (red)"; got != want {
+		events, _, _ := r.d.cli(t, "tail", "--ticket", r.ref.String())
+		t.Fatalf("with a red main the ticket waits for %q, want %q\nevents:\n%s", got, want, events)
+	}
+	if r.gh.Issue(r.pr).Merged {
+		t.Fatal("the pull request merged while the CI of main is red")
+	}
+	r.gh.SetCheck("m1", "race", "in_progress", "") // a rerun of the main head
+	r.d.step(t, "watch")
+	r.d.step(t, "pipeline")
+	if got, want := waitingOf(t, r.d, r.ref.String()), "approval: auto-merge waits for main CI (running)"; got != want {
+		t.Fatalf("while the CI of main runs the ticket waits for %q, want %q", got, want)
+	}
+	if r.gh.Issue(r.pr).Merged {
+		t.Fatal("the pull request merged while the CI of main runs")
+	}
+	r.gh.SetCheck("m1", "race", "completed", "success")
+	r.d.step(t, "watch")
+	r.d.step(t, "pipeline")
+	var tk struct{ State string }
+	r.d.mustCLI(t, &tk, "ticket", "show", r.ref.String())
+	if tk.State != "done" || !r.gh.Issue(r.pr).Merged {
+		events, _, _ := r.d.cli(t, "tail", "--ticket", r.ref.String())
+		t.Fatalf("with a green main the ticket is %s, merged %v; want merged and done\nevents:\n%s", tk.State, r.gh.Issue(r.pr).Merged, events)
+	}
+}
+
 func TestATicketWaitsForTheAgentThatHoldsItsTaskOrForAFreeSlot(t *testing.T) {
 	t.Parallel()
 	d := startDaemon(t, newDataDir(t)) //nolint:forbidigo // no project and no due timer: no loop pass decides the outcome

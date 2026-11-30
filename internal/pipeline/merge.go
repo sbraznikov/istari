@@ -22,6 +22,13 @@ type Refusal struct {
 	Reason    string `json:"reason"`
 }
 
+// MainCI is the CI state of the head of a repository's main branch: State
+// is pending, success or failure, SHA the head it is of.
+type MainCI struct {
+	State string
+	SHA   string
+}
+
 // The conditions of auto mode, as a Refusal names them.
 const (
 	CondSize         = "size"
@@ -37,6 +44,11 @@ const (
 // EventAutoMergeRefused records a pull request auto mode leaves to a human,
 // once per head, with each condition it fails.
 const EventAutoMergeRefused = "merge.auto_refused"
+
+// EventAutoMergeWaited records a pull request that meets every condition of
+// auto mode but waits for a green CI of the main head, once per head, main
+// head and main state.
+const EventAutoMergeWaited = "merge.auto_waited"
 
 // mergeStage moves a ticket awaiting approval through the approve and merge
 // stages (spec sections 4.3 and 4.8). In manual mode istari does neither: a
@@ -79,6 +91,7 @@ func (e *Engine) mergeStage(ctx context.Context, tk core.Ticket, r round, fire f
 	case err != nil:
 		return err // GitHub's passing trouble: the next reconcile merges again
 	}
+	e.rememberMainAtMerge(ctx, tk.Ref, ref.Repo)
 	if err := e.complete(ctx, m.ID); err != nil {
 		return err
 	}
@@ -131,7 +144,15 @@ func (e *Engine) approve(ctx context.Context, tk core.Ticket, r round, s MergeSe
 		case err != nil:
 			return false, err
 		case len(refused) == 0:
-			return true, e.complete(ctx, a.ID)
+			main, green := e.mainCI(ctx, tk.Ref)
+			if green {
+				return true, e.complete(ctx, a.ID)
+			}
+			// The CI of main runs or is red: the merge waits, unrefused,
+			// and a human may still approve (spec 4.8).
+			if err := e.waitAuto(ctx, tk.Ref, head, main); err != nil {
+				return false, err
+			}
 		default:
 			if err := e.refuseAuto(ctx, tk.Ref, head, refused); err != nil {
 				return false, err
@@ -146,6 +167,69 @@ func (e *Engine) approve(ctx context.Context, tk core.Ticket, r round, s MergeSe
 		return false, err
 	}
 	return true, e.complete(ctx, a.ID)
+}
+
+// mainCI returns the CI state of the head of the main branch of the ticket's
+// repository (empty while it has none yet) and whether its last run is
+// complete and green. A main branch that is not watched counts as green.
+// After istari merged into the repository, the main head the watch read
+// before the merge has no state: its CI is not the CI of the new head.
+func (e *Engine) mainCI(ctx context.Context, refText string) (main MainCI, green bool) {
+	if e.opts.MainChecks == nil {
+		return MainCI{}, true
+	}
+	ref, err := tickets.ParseRef(refText)
+	if err != nil {
+		return MainCI{}, false // no repository, no known main: the merge waits, and mergeStage reports the ref
+	}
+	main, ok := e.opts.MainChecks(ctx, refText)
+	e.mu.Lock()
+	before, mergedInto := e.mergedAt[ref.Repo]
+	e.mu.Unlock()
+	if !ok || mergedInto && main.SHA == before {
+		return MainCI{}, false
+	}
+	return main, main.State == "success"
+}
+
+// rememberMainAtMerge remembers the main head the watch had last read when
+// istari merged the ticket's pull request into repo.
+func (e *Engine) rememberMainAtMerge(ctx context.Context, refText, repo string) {
+	if e.opts.MainChecks == nil {
+		return
+	}
+	main, _ := e.opts.MainChecks(ctx, refText)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.mergedAt[repo] = main.SHA
+}
+
+// autoWaited is the payload of EventAutoMergeWaited.
+type autoWaited struct {
+	Head    string `json:"head"`
+	Main    string `json:"main"`
+	MainSHA string `json:"main_sha"`
+}
+
+// waitAuto records that the pull request at head waits for the CI of the
+// main head, once per head, main head and main state.
+func (e *Engine) waitAuto(ctx context.Context, refText, head string, main MainCI) error {
+	if e.opts.Log == nil {
+		return nil
+	}
+	payload, err := json.Marshal(autoWaited{Head: head, Main: main.State, MainSHA: main.SHA})
+	if err != nil {
+		return err
+	}
+	events, err := e.opts.Log.Read(ctx, "", store.Filter{Ticket: refText, TypePrefix: EventAutoMergeWaited}, 0)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(events, func(ev store.Event) bool { return string(ev.Payload) == string(payload) }) {
+		return nil
+	}
+	_, err = e.opts.Log.Append(ctx, store.Event{Type: EventAutoMergeWaited, At: e.opts.Clock().UTC(), Actor: e.opts.Actor, Ticket: refText, Payload: payload})
+	return err
 }
 
 // complete claims and completes a task code performs.

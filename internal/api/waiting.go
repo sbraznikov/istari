@@ -98,7 +98,7 @@ func (s *Server) waitingForTasks(ctx context.Context, tk core.Ticket, open []cor
 		return "verify: CI red, rework round", nil
 	}
 	if _, ok := stages["approve"]; ok {
-		return s.waitingForApproval(ctx, tk, cmp.Or(pr.SHA, pr.Head))
+		return s.waitingForApproval(ctx, tk, pr)
 	}
 	if _, ok := stages[pipeline.StageMerge]; ok {
 		return "merge: queued", nil
@@ -111,36 +111,51 @@ func (s *Server) waitingForTasks(ctx context.Context, tk core.Ticket, open []cor
 	return noWait, nil
 }
 
-// waitingForApproval names the conditions of auto mode that the last
-// merge.auto_refused failed when it refused head, the current head of the
-// pull request (spec 4.8); without one, the approval is a GitHub review.
-func (s *Server) waitingForApproval(ctx context.Context, tk core.Ticket, head string) (string, error) {
+// mainWaits names a CI state of the main head as the waiting value gives it.
+var mainWaits = map[string]string{"failure": "red", "pending": "running", vcs.ChecksNone: "no CI", "": "unknown"}
+
+// waitingForApproval reads the last decision of auto mode on the current
+// head of the pull request (spec 4.8): the conditions merge.auto_refused
+// found failed, or merge.auto_waited's wait for the CI of the main head in
+// the state the PR watch read last. Without one, the approval is a GitHub
+// review.
+func (s *Server) waitingForApproval(ctx context.Context, tk core.Ticket, pr vcs.Tracked) (string, error) {
 	const review = "approval: GitHub review"
+	head := cmp.Or(pr.SHA, pr.Head)
 	if head == "" {
-		return review, nil // no watched head: no refusal can be of it
+		return review, nil // no watched head: no decision can be of it
 	}
-	events, err := s.store.Read(ctx, "", store.Filter{Ticket: tk.Ref, TypePrefix: pipeline.EventAutoMergeRefused}, 0)
+	events, err := s.store.Read(ctx, "", store.Filter{Ticket: tk.Ref, TypePrefix: "merge.auto_"}, 0)
 	if err != nil {
 		return "", err
 	}
 	if len(events) == 0 {
 		return review, nil
 	}
-	var refusal struct {
+	last := events[len(events)-1]
+	var decision struct {
 		Head    string             `json:"head"`
-		Refused []pipeline.Refusal `json:"refused"`
+		Main    string             `json:"main"`    // of merge.auto_waited
+		Refused []pipeline.Refusal `json:"refused"` // of merge.auto_refused
 	}
-	if err := json.Unmarshal(events[len(events)-1].Payload, &refusal); err != nil {
+	if err := json.Unmarshal(last.Payload, &decision); err != nil {
 		return "", err
 	}
-	if refusal.Head != head {
-		return review, nil // the refusal is of an older head
+	if decision.Head != head {
+		return review, nil // the decision is of an older head
 	}
-	if len(refusal.Refused) == 0 {
+	if last.Type == pipeline.EventAutoMergeWaited {
+		state, ok := mainWaits[pr.MainChecks]
+		if !ok { // green now: the wait is as the engine saw it last
+			state = mainWaits[decision.Main]
+		}
+		return fmt.Sprintf("approval: auto-merge waits for main CI (%s)", state), nil
+	}
+	if len(decision.Refused) == 0 {
 		return "approval: auto-merge refused", nil
 	}
-	conditions := make([]string, len(refusal.Refused))
-	for i, r := range refusal.Refused {
+	conditions := make([]string, len(decision.Refused))
+	for i, r := range decision.Refused {
 		conditions[i] = r.Condition
 	}
 	return fmt.Sprintf("approval: auto-merge refused (%s)", strings.Join(conditions, ", ")), nil
