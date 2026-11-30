@@ -128,8 +128,9 @@ func Parse(data []byte) (Pipeline, error) {
 			p.Stages[i].Needs = []string{p.Stages[i-1].Name}
 		}
 	}
+	lines := strings.Split(string(data), "\n")
 	headers := 0
-	for i, line := range strings.Split(string(data), "\n") {
+	for i, line := range lines {
 		if strings.HasPrefix(strings.TrimSpace(line), "[[stage]]") && headers < len(p.Stages) {
 			p.Stages[headers].line = i + 1
 			headers++
@@ -143,6 +144,7 @@ func Parse(data []byte) (Pipeline, error) {
 			if role == "" {
 				role = "<role>"
 			}
+			s.line = keyLine(lines, s.line, "harness")
 			return Pipeline{}, fmt.Errorf("%s: the stage key harness is refused: set the harness of the role in the installation config, [roles.%s] (spec section 12)", s.at(), role)
 		}
 	}
@@ -162,6 +164,25 @@ func Parse(data []byte) (Pipeline, error) {
 		p.Stages = append(p.Stages, Stage{Name: StageMerge, Kind: RoleMerge, Needs: []string{p.Stages[len(p.Stages)-1].Name}})
 	}
 	return p, nil
+}
+
+// keyLine is the line of key in the table whose header is at line header
+// (1-based): the first line after the header, before the next table header,
+// that sets key. It is header when no such line is found.
+func keyLine(lines []string, header int, key string) int {
+	if header == 0 {
+		return 0
+	}
+	for i := header; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(line, "[") {
+			break
+		}
+		if name, _, ok := strings.Cut(line, "="); ok && strings.TrimSpace(name) == key {
+			return i + 1
+		}
+	}
+	return header
 }
 
 // at names where a stage is, for an error.

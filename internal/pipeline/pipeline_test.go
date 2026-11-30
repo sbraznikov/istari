@@ -104,15 +104,32 @@ func TestAnUnknownRoleOrACycleIsRejectedWithItsLine(t *testing.T) {
 
 func TestAStageWithTheKeyHarnessIsRefusedWithItsLine(t *testing.T) {
 	t.Parallel()
-	file := "[[stage]]\nname = \"refine\"\nrole = \"refiner\"\n\n[[stage]]\nname = \"plan\"\nrole = \"planner\"\nharness = \"claude-code\"\n"
-	_, err := pipeline.Parse([]byte(file))
-	if err == nil {
-		t.Fatal("Parse of a stage with harness succeeded, want an error")
-	}
-	for _, want := range []string{".istari/pipeline.toml line 5", `stage "plan"`, "harness", "[roles.planner]"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not say %s", err, want)
-		}
+	for _, tc := range []struct {
+		name, file, line string
+	}{
+		{
+			name: "the key is the last key of the stage",
+			file: "[[stage]]\nname = \"refine\"\nrole = \"refiner\"\n\n[[stage]]\nname = \"plan\"\nrole = \"planner\"\nharness = \"claude-code\"\n",
+			line: ".istari/pipeline.toml line 8:",
+		},
+		{
+			name: "the key is between other keys of the stage",
+			file: "[[stage]]\nname = \"refine\"\nrole = \"refiner\"\n\n[[stage]]\nname = \"plan\"\n  harness   = \"claude-code\"\nrole = \"planner\"\nneeds = [\"refine\"]\n\n[[stage]]\nname = \"implement\"\nrole = \"implementer\"\n",
+			line: ".istari/pipeline.toml line 7:",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := pipeline.Parse([]byte(tc.file))
+			if err == nil {
+				t.Fatal("Parse of a stage with harness succeeded, want an error")
+			}
+			for _, want := range []string{tc.line, `stage "plan"`, "harness", "[roles.planner]"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not say %s", err, want)
+				}
+			}
+		})
 	}
 }
 
