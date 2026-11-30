@@ -508,8 +508,8 @@ A PR that fails at least one of the other conditions waits for a human as in `af
 
 - The PR watch reads the head of the default branch and its CI state with one GraphQL request. The CI state includes the check runs and the commit statuses.
 - A ticket waits for an auto merge when its repository uses auto mode and the ticket is `in_review` or `awaiting_approval`. The PR watch reads the head of main once per repository and poll. It reads it only when at least one ticket of that repository waits for an auto merge (section 5).
-- The CI of main is not green when it runs, when it is red, when it has no checks, or when the PR watch did not read it yet. A cancelled CI run counts as red.
-- When a PR meets each condition above and the CI of main is not green, istari does not merge the PR and does not refuse it. In this case, istari writes no `merge.auto_refused` event, and the merge waits, as for a PR head whose CI has no state yet.
+- The CI of main is not green when it runs, is red or has no checks. It is also not green when the PR watch did not read it yet. A cancelled CI run counts as red.
+- When a PR meets each condition above and the CI of main is not green, istari does not merge or refuse the PR. In this case, istari writes no `merge.auto_refused` event, and the merge waits, as for a PR head whose CI has no state yet.
 - The event `merge.auto_waited` records the wait once for each head of the PR, head of main and state of the CI of main.
 - When the PR watch cannot read the head of main, it keeps the state that it read last and records the cause. While the merge waits, the waiting value of the ticket shows this cause (section 9).
 - The merge continues on the first reconcile after the PR watch reads that the CI of main is green.
