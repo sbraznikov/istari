@@ -17,6 +17,7 @@ import (
 	"github.com/sbraznikov/istari/internal/api"
 	"github.com/sbraznikov/istari/internal/config"
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/github"
@@ -443,5 +444,120 @@ func TestARepeatOfAKeyedGrantRoundWritesTheNoteThatTheFirstCallLeft(t *testing.T
 	}
 	if n := f.events(t, core.EventTicketRoundGranted); n != 1 {
 		t.Errorf("after the repeat the ticket has %d %s events, want 1", n, core.EventTicketRoundGranted)
+	}
+}
+
+// overBudgetFixture is a keyed fixture whose task t_1 is blocked
+// budget_exceeded and whose ticket is held so.
+func overBudgetFixture(t *testing.T, wrap func(store.Store) store.Store) keyedFixture {
+	t.Helper()
+	return overBudgetFixtureWith(t, wrap, api.ServerOptions{})
+}
+
+// spentBudgetFixture is overBudgetFixture with a runner whose budget of the
+// ticket's size is $0: the budget stays spent, so only --anyway lifts the hold.
+func spentBudgetFixture(t *testing.T, wrap func(store.Store) store.Store) keyedFixture {
+	t.Helper()
+	return overBudgetFixtureWith(t, wrap, api.ServerOptions{
+		Workspaces: runner.WorkspaceOptions{DataDir: t.TempDir()},
+		Runner:     runner.RunnerOptions{Slots: []runner.Slot{{Profile: "planner-1", Role: "planner"}}, Budgets: map[string]float64{"M": 0}},
+	})
+}
+
+func overBudgetFixtureWith(t *testing.T, wrap func(store.Store) store.Store, opts api.ServerOptions) keyedFixture {
+	t.Helper()
+	f := newKeyedFixtureWith(t, wrap, opts)
+	f.do(t, "task.create", "", api.TaskCreateRequest{Actor: human, NewTask: core.NewTask{ID: "t_1", Ticket: ticketRef, Role: "implementer"}})
+	lease, err := f.tasks.Claim(context.Background(), "agent:implementer-1", "t_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.tasks.Block(context.Background(), lease, "budget_exceeded"); err != nil {
+		t.Fatal(err)
+	}
+	f.do(t, "ticket.hold", "", api.TicketHoldRequest{Actor: "system", Ref: ticketRef, Reason: "budget_exceeded"})
+	return f
+}
+
+func TestARepeatOfAKeyedUnholdBudgetClearsTheHoldThatTheFirstCallLeft(t *testing.T) {
+	t.Parallel()
+	fails := 1
+	f := overBudgetFixture(t, failing(core.EventTicketHoldCleared, &fails))
+	req := api.TicketUnholdBudgetRequest{Actor: human, Ref: ticketRef}
+	if err := f.call("ticket.unhold_budget", "k1", req); !errors.Is(err, errInjected) {
+		t.Fatalf("the unhold with the failing hold clear: %v, want %v", err, errInjected)
+	}
+	f.do(t, "ticket.unhold_budget", "k1", req)
+	if s := f.task(t, "t_1").State; s != core.TaskReady {
+		t.Errorf("after the repeat the task is %s, want %s", s, core.TaskReady)
+	}
+	if h := f.hold(t); h != "" {
+		t.Errorf("after the repeat the hold is %q, want none", h)
+	}
+}
+
+func TestARepeatOfAKeyedUnholdBudgetReportsTheUnblockThatStillFails(t *testing.T) {
+	t.Parallel()
+	fails := -1
+	f := overBudgetFixture(t, failing("task.unblocked", &fails))
+	req := api.TicketUnholdBudgetRequest{Actor: human, Ref: ticketRef}
+	for i := range 2 {
+		if err := f.call("ticket.unhold_budget", "k1", req); !errors.Is(err, errInjected) {
+			t.Errorf("call %d with the unblock failing: %v, want %v", i+1, err, errInjected)
+		}
+	}
+	if s := f.task(t, "t_1").State; s != core.TaskBlocked {
+		t.Errorf("the task is %s, want %s", s, core.TaskBlocked)
+	}
+	if h := f.hold(t); h != "budget_exceeded" {
+		t.Errorf("the hold is %q, want budget_exceeded", h)
+	}
+}
+
+func TestARepeatOfAKeyedUnholdBudgetAnywayClearsTheHoldWithoutASecondWaiver(t *testing.T) {
+	t.Parallel()
+	fails := 1
+	f := spentBudgetFixture(t, failing(core.EventTicketHoldCleared, &fails))
+	req := api.TicketUnholdBudgetRequest{Actor: human, Ref: ticketRef, Anyway: true}
+	if err := f.call("ticket.unhold_budget", "k1", req); !errors.Is(err, errInjected) {
+		t.Fatalf("the unhold with the failing hold clear: %v, want %v", err, errInjected)
+	}
+	f.do(t, "ticket.unhold_budget", "k1", req)
+	if s := f.task(t, "t_1").State; s != core.TaskReady {
+		t.Errorf("after the repeat the task is %s, want %s", s, core.TaskReady)
+	}
+	if h := f.hold(t); h != "" {
+		t.Errorf("after the repeat the hold is %q, want none", h)
+	}
+	if n := f.events(t, runner.EventBudgetWaived); n != 1 {
+		t.Errorf("after the repeat the ticket has %d %s events, want 1", n, runner.EventBudgetWaived)
+	}
+}
+
+func TestAKeyedGrantRoundOrUnholdBudgetRefusesItsKeyForAnotherRequest(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name         string
+		fixture      func(*testing.T, func(store.Store) store.Store) keyedFixture
+		op           string
+		first, other any
+	}{
+		{"grant_round", exhaustedFixture, "ticket.grant_round",
+			api.TicketGrantRoundRequest{Actor: human, Ref: ticketRef, Reason: "the decision is in the ticket"},
+			api.TicketGrantRoundRequest{Actor: human, Ref: ticketRef, Reason: "another reason"}},
+		{"unhold_budget", overBudgetFixture, "ticket.unhold_budget",
+			api.TicketUnholdBudgetRequest{Actor: human, Ref: ticketRef},
+			api.TicketUnholdBudgetRequest{Actor: human, Ref: ticketRef, Anyway: true}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := c.fixture(t, nil)
+			f.do(t, c.op, "k1", c.first)
+			var ce *core.Error
+			if err := f.call(c.op, "k1", c.other); !errors.As(err, &ce) || ce.Code != api.CodeIdempotencyMismatch {
+				t.Errorf("%s with the used key: %v, want %s", c.op, err, api.CodeIdempotencyMismatch)
+			}
+		})
 	}
 }

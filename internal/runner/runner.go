@@ -381,6 +381,14 @@ func (r *Runner) LiftBudgetHold(ctx context.Context, actor, ref string, anyway b
 			return core.Ticket{}, &core.Error{Code: core.CodeInvalidState, Message: fmt.Sprintf("the budget of %s is still spent ($%.2f left): raise its size label first, or pass --anyway", ref, left)}
 		}
 	}
+	return r.LiftWaivedBudgetHold(ctx, actor, ref)
+}
+
+// LiftWaivedBudgetHold unblocks the ticket's tasks blocked budget_exceeded
+// and then clears the hold. It checks no budget and records no waiver: a
+// repeat of a LiftBudgetHold with anyway whose waiver is recorded finishes
+// with it.
+func (r *Runner) LiftWaivedBudgetHold(ctx context.Context, actor, ref string) (core.Ticket, error) {
 	all, err := r.tasks.List(ctx)
 	if err != nil {
 		return core.Ticket{}, err
