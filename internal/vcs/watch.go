@@ -119,10 +119,10 @@ const (
 // Watcher polls tracked pull requests and turns changes of their checks and
 // reviews into events.
 type Watcher struct {
-	client  *Client
-	store   store.Store
-	clock   func() time.Time
-	journal *journal.Journal
+	client   *Client
+	store    store.Store
+	clock    func() time.Time
+	journal  *journal.Journal
 	readMain func(ctx context.Context, ticket string) bool
 }
 
