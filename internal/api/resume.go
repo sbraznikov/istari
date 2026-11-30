@@ -80,19 +80,30 @@ func (s *Server) unhold(ctx context.Context, actor, ref string, anyway bool) (co
 // unholdUnasked clears a needs_input hold that has no open question; while a
 // question is open, only answers lift the hold.
 func (s *Server) unholdUnasked(ctx context.Context, actor, refText string) (core.Ticket, error) {
-	ref, err := tickets.ParseRef(refText)
-	if err != nil {
-		return core.Ticket{}, &core.Error{Code: core.CodeInvalidTicket, Message: err.Error()}
-	}
-	entries, err := s.journal.Stored(ctx, ref)
-	if err != nil {
-		return core.Ticket{}, err
-	}
-	if open := journal.Summarize(entries).OpenQuestions; len(open) > 0 {
+	open, tk, err := s.clearUnasked(ctx, actor, refText)
+	if len(open) > 0 {
 		msg := fmt.Sprintf("ticket %s is on hold for needs_input with %d open question(s): answer them with istari ticket answer or a comment on the ticket: %s", refText, len(open), strings.Join(open, "; "))
 		return core.Ticket{}, &core.Error{Code: core.CodeInvalidState, Message: msg}
 	}
-	return s.tickets.ClearHold(ctx, actor, refText, "needs_input")
+	return tk, err
+}
+
+// clearUnasked clears the ticket's needs_input hold when its journal has no
+// open question. Otherwise it changes nothing and returns the open questions.
+func (s *Server) clearUnasked(ctx context.Context, actor, refText string) ([]string, core.Ticket, error) {
+	ref, err := tickets.ParseRef(refText)
+	if err != nil {
+		return nil, core.Ticket{}, &core.Error{Code: core.CodeInvalidTicket, Message: err.Error()}
+	}
+	entries, err := s.journal.Stored(ctx, ref)
+	if err != nil {
+		return nil, core.Ticket{}, err
+	}
+	if open := journal.Summarize(entries).OpenQuestions; len(open) > 0 {
+		return open, core.Ticket{}, nil
+	}
+	tk, err := s.tickets.ClearHold(ctx, actor, refText, "needs_input")
+	return nil, tk, err
 }
 
 // answer records a human's answer to an open question of the ticket (spec
@@ -120,6 +131,42 @@ func (s *Server) answer(ctx context.Context, r TicketAnswerRequest) (core.Ticket
 		return core.Ticket{}, err
 	}
 	return s.tickets.Get(ctx, r.Ref)
+}
+
+// answerAgain answers a repeated ticket.answer. The answer entry is the
+// first write, and the key records it; when the hold clear after it failed,
+// the ticket keeps needs_input without an open question, and the repeat
+// clears the hold. When that clear fails again, the repeat reports it. A hold
+// event after the answer is a later decision: the repeat leaves it.
+func (s *Server) answerAgain(ctx context.Context, done requestRecord) (any, error) {
+	tk, err := s.tickets.Get(ctx, done.Ticket)
+	if err != nil || tk.Hold != "needs_input" {
+		return tk, err
+	}
+	if later, err := s.holdChangedSince(ctx, done); err != nil || later {
+		return tk, err
+	}
+	open, cleared, err := s.clearUnasked(ctx, done.Actor, done.Ticket)
+	if len(open) > 0 {
+		return tk, nil // the answer was not to the last question
+	}
+	return cleared, err
+}
+
+// resumeAgain answers a repeated ticket.resume. While the ticket keeps the
+// paused hold that the first call did not clear, the repeat resumes again:
+// it revokes the claims that are left and clears the hold. A hold event after
+// the first call's first write is a later decision: the repeat leaves it,
+// and the claims made since.
+func (s *Server) resumeAgain(ctx context.Context, done requestRecord) (any, error) {
+	tk, err := s.tickets.Get(ctx, done.Ticket)
+	if err != nil || tk.Hold != "paused" {
+		return tk, err
+	}
+	if later, err := s.holdChangedSince(ctx, done); err != nil || later {
+		return tk, err
+	}
+	return s.resume(ctx, done.Actor, done.Ticket)
 }
 
 // recoverTickets rebuilds what istari lost with its database from the

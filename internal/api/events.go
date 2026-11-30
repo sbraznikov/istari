@@ -136,17 +136,22 @@ func (n *notifier) notify() {
 }
 
 // notifyingStore is the daemon's view of the store: it adds the record of a
-// keyed request to the append that performs it, and notifies the event
-// streams after every successful append.
+// keyed request to the first append of the request that commits, and
+// notifies the event streams after every successful append.
 type notifyingStore struct {
 	store.Store
-	n *notifier
+	n     *notifier
+	clock func() time.Time
 }
 
 func (s notifyingStore) Append(ctx context.Context, e store.Event, changes ...store.Change) (store.Event, error) {
-	changes = append(changes, recordRequest(ctx, e)...)
-	e, err := s.Store.Append(ctx, e, changes...)
+	if e.At.IsZero() {
+		e.At = s.clock() // the record of a keyed request names its event by this time
+	}
+	record, committed := recordRequest(ctx, e)
+	e, err := s.Store.Append(ctx, e, append(changes, record...)...)
 	if err == nil {
+		committed()
 		s.n.notify()
 	}
 	return e, err
