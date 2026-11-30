@@ -62,3 +62,20 @@ func RegisterHookReaderOnly(name string) *HookReaderOnly {
 func (h *HookReaderOnly) ReadHook([]byte) (harness.HookCall, error) {
 	return harness.HookCall{}, nil
 }
+
+// GuardOff is a harness that reads hook input and states that it does not
+// run the git guard: its RunsGuard is false. Start sends each run spec on
+// Started and fails.
+type GuardOff struct {
+	HookReaderOnly
+}
+
+// RegisterGuardOff makes a GuardOff harness with the name and registers it.
+func RegisterGuardOff(name string) *GuardOff {
+	h := &GuardOff{HookReaderOnly{Hookless{name: name, Started: make(chan harness.RunSpec, 8)}}}
+	harness.Register(h)
+	return h
+}
+
+// RunsGuard reports whether Start installs RunSpec.Guard: it is always false.
+func (h *GuardOff) RunsGuard() bool { return false }

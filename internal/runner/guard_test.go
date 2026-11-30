@@ -249,6 +249,20 @@ func TestAHarnessThatReadsHookInputButDoesNotStateItRunsTheGitGuardGetsNoSlots(t
 	}
 }
 
+func TestAHarnessThatStatesItDoesNotRunTheGitGuardGetsNoSlots(t *testing.T) {
+	t.Parallel()
+	off := harnesstest.RegisterGuardOff("guard-off-" + t.Name() + "-" + strconv.FormatInt(fakeCount.Add(1), 10)).Name()
+	profiles := map[string]harness.Profile{"implementer": {Harness: off}}
+	slots, refused := runner.SlotsOf(context.Background(), profiles, map[string]int{"implementer": 2})
+	if len(slots) != 0 {
+		t.Fatalf("slots = %+v, want none", slots)
+	}
+	err := refused[off]
+	if err == nil || !strings.Contains(err.Error(), off) || !strings.Contains(err.Error(), "git guard") {
+		t.Fatalf("refused[%s] = %v, want an error that names the harness and the git guard", off, err)
+	}
+}
+
 func TestASlotOnAHarnessThatCannotRunTheGitGuardStartsNoRunAndPauses(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
