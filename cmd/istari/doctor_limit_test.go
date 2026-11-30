@@ -91,6 +91,9 @@ func TestDoctorShowsTheUsageLimitPauseAndItsResetAndTheRunCostsNoAttempt(t *test
 			t.Errorf("runner slots row lacks %q: %s", want, row)
 		}
 	}
+	// The runner pauses the slot before it writes harness.limited and gives
+	// the task back: wait until the run's task is settled.
+	endedRuns(t, d, "", "implementer", 1)
 	var got struct {
 		State    string
 		Attempts int
