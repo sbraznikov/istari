@@ -17,14 +17,13 @@ import (
 
 // RunSpec is everything a harness needs to start one run.
 type RunSpec struct {
-	Workdir        string            // the ticket's worktree; the run starts there
-	Brief          string            // the first message
-	Instructions   string            // the role instruction (system prompt)
-	Env            map[string]string // the agent's own variables (ISTARI_*); nothing else of the daemon's environment is passed
-	Model          string
-	PermissionMode string
-	AllowedTools   []string
-	MaxBudgetUSD   float64 // the harness-side spending cap; 0 means none
+	Workdir      string            // the ticket's worktree; the run starts there
+	Brief        string            // the first message
+	Instructions string            // the role instruction (system prompt)
+	Env          map[string]string // the agent's own variables (ISTARI_*); nothing else of the daemon's environment is passed
+	Model        string
+	Permissions  Permissions
+	MaxBudgetUSD float64 // the harness-side spending cap; 0 means none
 	// Guard is a command the harness runs before every shell command of the
 	// agent, with the harness's hook input on stdin; exit status 2 denies
 	// the command and its stderr tells the agent why (spec section 7.7:
@@ -138,19 +137,56 @@ type Resumer interface {
 // ErrSendNotSupported means the session cannot take input while it runs.
 var ErrSendNotSupported = errors.New("harness: this session does not accept messages while it runs; resume it instead")
 
+// Permissions is the permission set of a run (spec section 7.3), in a form
+// that does not depend on a harness. A run may always read its worktree; it
+// may do only what the set names besides. The harness refuses every other
+// tool and asks nobody. Each adapter translates the set into its own syntax.
+type Permissions struct {
+	WriteWorktree bool      // the run may write its worktree: the implementer only
+	Files         []string  // absolute paths of single files the run may write, such as the result file
+	Commands      []Command // the shell commands the run may run
+}
+
+// Command is a shell command a run may run: its leading words, with any
+// arguments after them, or, when Exact, these words and nothing more.
+type Command struct {
+	Words string // e.g. "git log" or "git fetch origin main"
+	Exact bool   // whether the command must be these words with no arguments
+}
+
+// Pattern gives the command as a shell pattern: its words for an exact
+// command, "<words> *" for a prefix command.
+func (c Command) Pattern() string {
+	if c.Exact {
+		return c.Words
+	}
+	return c.Words + " *"
+}
+
+// Clone returns a copy of p that shares no slice with it.
+func (p Permissions) Clone() Permissions {
+	p.Files = slices.Clone(p.Files)
+	p.Commands = slices.Clone(p.Commands)
+	return p
+}
+
+// RefusalNoter is a harness that tells the agent, in the brief section
+// "Commands you may run", how it refuses a command (spec section 7.3).
+type RefusalNoter interface {
+	RefusalNote() string
+}
+
 // Profile is how one role runs: which harness, model and permissions.
 type Profile struct {
-	Harness        string
-	Model          string
-	PermissionMode string
-	AllowedTools   []string
+	Harness     string
+	Model       string
+	Permissions Permissions
 }
 
 // Apply fills the profile's settings into a run spec.
 func (p Profile) Apply(spec RunSpec) RunSpec {
 	spec.Model = p.Model
-	spec.PermissionMode = p.PermissionMode
-	spec.AllowedTools = slices.Clone(p.AllowedTools)
+	spec.Permissions = p.Permissions.Clone()
 	return spec
 }
 

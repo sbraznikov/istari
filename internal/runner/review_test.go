@@ -323,7 +323,9 @@ func TestAReviewerWhoseFirstCompoundCommandIsDeniedStillSubmitsItsReview(t *test
 	}
 	f.start(t)
 	s := f.session(t)
-	for _, want := range []string{"Run each `istari` command on its own", "A denied command denies only that command", "- `git fetch origin main`\n"} {
+	// The note on how a harness refuses comes from the harness; the
+	// claudecode tests hold Claude Code's own text.
+	for _, want := range []string{fakeRefusalNote, "- `git fetch origin main`\n"} {
 		if !strings.Contains(s.spec.Brief, want) {
 			t.Errorf("the reviewer's brief lacks %q", want)
 		}

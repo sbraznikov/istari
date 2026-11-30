@@ -125,6 +125,12 @@ type Access interface {
 	Self(ctx context.Context) (string, error)
 }
 
+// Sizes writes a ticket's size to the tracker (spec 4.7).
+type Sizes interface {
+	// SetSize replaces the ticket's size label with size:<size>.
+	SetSize(ctx context.Context, ref Ref, size string) error
+}
+
 // Query selects tickets of one repository.
 type Query struct {
 	Repo   string    // gh: owner/repo

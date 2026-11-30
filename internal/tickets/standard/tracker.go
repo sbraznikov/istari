@@ -3,7 +3,9 @@ package standard
 import (
 	"context"
 	"errors"
+	"slices"
 
+	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/tickets"
 )
 
@@ -41,6 +43,9 @@ func (f ForTracker) Check(ctx context.Context, repo string, t tickets.Ticket) (t
 		return tickets.Conformance{}, err
 	}
 	conf := tickets.Conformance{Hash: Hash(std, t.Body), Priority: res.TablePriority}
+	if slices.Contains(core.Sizes(), res.Size) {
+		conf.Size = res.Size
+	}
 	for _, d := range res.Deviations {
 		conf.Deviations = append(conf.Deviations, d.Rule+": "+d.Message)
 	}

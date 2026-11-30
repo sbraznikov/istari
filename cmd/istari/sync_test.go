@@ -130,9 +130,11 @@ func TestTicketReadyAdmitsForATrustedMemberOnly(t *testing.T) {
 	if !admitted {
 		t.Fatalf("transitions = %+v, want accept by human:alex", events)
 	}
-	// The table's priority becomes the stored one on admission (spec 4.5).
-	if labels := gh.Issue(n).Labels; len(labels) != 2 || labels[0] != "istari:ready" || labels[1] != "priority:P1" {
-		t.Fatalf("issue labels = %v, want [istari:ready priority:P1]: the admission is written at once", labels)
+	// The table's priority and size become the stored ones on admission
+	// (spec 4.5).
+	labels := slices.Sorted(slices.Values(gh.Issue(n).Labels))
+	if want := []string{"istari:ready", "priority:P1", "size:S"}; !slices.Equal(labels, want) {
+		t.Fatalf("issue labels = %v, want %v: the admission is written at once", labels, want)
 	}
 }
 
