@@ -17,16 +17,16 @@ import (
 
 // Config is the installation config.
 type Config struct {
-	Daemon    Daemon    `toml:"daemon"`
-	Defaults  Defaults  `toml:"defaults"`
+	Daemon   Daemon   `toml:"daemon"`
+	Defaults Defaults `toml:"defaults"`
 	// Roles sets, by role, how the role runs (spec sections 7.2 and 12); a
 	// role or key that is absent comes from the harness adapter's default.
 	Roles     map[string]Role `toml:"roles"`
-	GitHubApp GitHubApp `toml:"github_app"`
-	Slack     Slack     `toml:"slack"`
-	TUI       TUI       `toml:"tui"`
-	Report    Report    `toml:"report"`
-	Projects  []Project `toml:"project"`
+	GitHubApp GitHubApp       `toml:"github_app"`
+	Slack     Slack           `toml:"slack"`
+	TUI       TUI             `toml:"tui"`
+	Report    Report          `toml:"report"`
+	Projects  []Project       `toml:"project"`
 }
 
 // GitHubApp is the GitHub App istari pushes, opens pull requests and reads
