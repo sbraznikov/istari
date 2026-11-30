@@ -180,7 +180,7 @@ func (e *Engine) mainCI(ctx context.Context, refText string) (main MainCI, green
 	}
 	ref, err := tickets.ParseRef(refText)
 	if err != nil {
-		return MainCI{}, false
+		return MainCI{}, false // no repository, no known main: the merge waits, and mergeStage reports the ref
 	}
 	main, ok := e.opts.MainChecks(ctx, refText)
 	e.mu.Lock()
