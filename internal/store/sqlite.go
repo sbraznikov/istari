@@ -123,6 +123,9 @@ func (s *SQLite) Append(ctx context.Context, e Event, changes ...Change) (Event,
 		return Event{}, fmt.Errorf("store: append %s: %w", e.Type, err)
 	}
 	for _, c := range changes {
+		if c, err = stampCursor(c, cursorOf(seq)); err != nil {
+			return Event{}, fmt.Errorf("store: append %s: %w", e.Type, err)
+		}
 		if err := applyChange(ctx, tx, c); err != nil {
 			return Event{}, fmt.Errorf("store: append %s: %w", e.Type, err)
 		}
@@ -187,6 +190,24 @@ func (s *SQLite) Read(ctx context.Context, after Cursor, f Filter, limit int) ([
 		return nil, fmt.Errorf("store: read: %w", err)
 	}
 	return events, nil
+}
+
+// stampCursor sets the change's CursorField of its Data to the cursor.
+func stampCursor(c Change, cursor Cursor) (Change, error) {
+	if c.CursorField == "" {
+		return c, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(c.Data, &fields); err != nil || fields == nil {
+		return c, fmt.Errorf("%s %s: data with a cursor field is not a JSON object", c.Kind, c.ID)
+	}
+	fields[c.CursorField], _ = json.Marshal(cursor) // a string always marshals
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return c, fmt.Errorf("%s %s: %w", c.Kind, c.ID, err)
+	}
+	c.Data = data
+	return c, nil
 }
 
 // applyChange writes one conditional change inside an Append transaction.

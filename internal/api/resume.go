@@ -70,11 +70,16 @@ func (s *Server) unhold(ctx context.Context, actor, ref string, anyway bool) (co
 	if tk.Hold == "needs_input" {
 		return s.unholdUnasked(ctx, actor, ref)
 	}
-	r := s.runner
-	if r == nil {
-		r = runner.New(s.store, s.tasks, s.tickets, s.spaces, runner.RunnerOptions{})
+	return s.budgetRunner().LiftBudgetHold(ctx, actor, ref, anyway)
+}
+
+// budgetRunner is the runner that lifts budget holds; with the runner off it
+// is one without a budget.
+func (s *Server) budgetRunner() *runner.Runner {
+	if s.runner != nil {
+		return s.runner
 	}
-	return r.LiftBudgetHold(ctx, actor, ref, anyway)
+	return runner.New(s.store, s.tasks, s.tickets, s.spaces, runner.RunnerOptions{})
 }
 
 // unholdUnasked clears a needs_input hold that has no open question; while a
@@ -167,6 +172,27 @@ func (s *Server) resumeAgain(ctx context.Context, done requestRecord) (any, erro
 		return tk, err
 	}
 	return s.resume(ctx, done.Actor, done.Ticket)
+}
+
+// unholdAgain answers a repeated ticket.unhold_budget. While the ticket
+// keeps the budget_exceeded hold that the first call did not clear, the
+// repeat lifts it again: it unblocks the tasks that are still blocked and
+// clears the hold, or reports the step that still fails. When the first
+// write was the waiver of --anyway, the repeat checks no budget and writes no
+// second waiver. A hold event after the first call's first write is a later
+// decision: the repeat leaves it.
+func (s *Server) unholdAgain(ctx context.Context, done requestRecord) (any, error) {
+	tk, err := s.tickets.Get(ctx, done.Ticket)
+	if err != nil || tk.Hold != "budget_exceeded" {
+		return tk, err
+	}
+	if later, err := s.holdChangedSince(ctx, done); err != nil || later {
+		return tk, err
+	}
+	if done.Type == runner.EventBudgetWaived {
+		return s.budgetRunner().LiftWaivedBudgetHold(ctx, done.Actor, done.Ticket)
+	}
+	return s.unhold(ctx, done.Actor, done.Ticket, false)
 }
 
 // recoverTickets rebuilds what istari lost with its database from the

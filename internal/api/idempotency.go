@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -38,11 +39,19 @@ type requestRecord struct {
 	Task   string `json:"task,omitempty"`
 	Ticket string `json:"ticket,omitempty"`
 	Timer  string `json:"timer,omitempty"`
-	// Type and At name the event that the record was written with: the
-	// first write of the request. A repeat finds the later events by them.
+	// Cursor names the event that the record was written with: the first
+	// write of the request. The store sets it in the same transaction. A
+	// repeat finds the later events by it.
+	Cursor store.Cursor `json:"cursor,omitempty"`
+	// Type and At also name that event. A record written before Cursor was
+	// recorded has only them.
 	Type string    `json:"type,omitempty"`
 	At   time.Time `json:"at,omitzero"`
 }
+
+// requestCursorField is the field of requestRecord that the store sets to
+// the cursor of the record's event.
+const requestCursorField = "cursor"
 
 type requestKeyCtx struct{}
 
@@ -148,7 +157,7 @@ func recordRequest(ctx context.Context, e store.Event) ([]store.Change, func()) 
 		defer k.mu.Unlock()
 		k.recorded = true
 	}
-	return []store.Change{{Kind: requestKind, ID: k.key, Data: data}}, committed
+	return []store.Change{{Kind: requestKind, ID: k.key, Data: data, CursorField: requestCursorField}}, committed
 }
 
 // holdChangedSince reports whether a hold event of the ticket follows the
@@ -156,6 +165,15 @@ func recordRequest(ctx context.Context, e store.Event) ([]store.Change, func()) 
 // decision, and a repeat must not change it. A record without that write's
 // event counts as followed: the repeat then changes nothing.
 func (s *Server) holdChangedSince(ctx context.Context, done requestRecord) (bool, error) {
+	if done.Cursor != "" {
+		events, err := s.store.Read(ctx, done.Cursor, store.Filter{Ticket: done.Ticket}, 0)
+		if err != nil {
+			return false, err
+		}
+		return slices.ContainsFunc(events, isHoldEvent), nil
+	}
+	// A record from before Cursor: the first event of the write's type and
+	// time stands for the write.
 	events, err := s.store.Read(ctx, "", store.Filter{Ticket: done.Ticket}, 0)
 	if err != nil {
 		return false, err
@@ -165,9 +183,13 @@ func (s *Server) holdChangedSince(ctx context.Context, done requestRecord) (bool
 		switch {
 		case !first:
 			first = e.Type == done.Type && e.At.Equal(done.At)
-		case e.Type == core.EventTicketHoldSet || e.Type == core.EventTicketHoldCleared:
+		case isHoldEvent(e):
 			return true, nil
 		}
 	}
 	return !first, nil
+}
+
+func isHoldEvent(e store.Event) bool {
+	return e.Type == core.EventTicketHoldSet || e.Type == core.EventTicketHoldCleared
 }
