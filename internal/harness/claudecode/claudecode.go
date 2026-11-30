@@ -58,7 +58,7 @@ var (
 
 func init() {
 	harness.Register(New(Options{}))
-	harness.RegisterDefaults(DefaultProfiles())
+	harness.RegisterDefaults(Name, DefaultProfiles())
 }
 
 // New returns the adapter.
