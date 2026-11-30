@@ -36,3 +36,23 @@ func (h *Hookless) Start(_ context.Context, spec harness.RunSpec) (harness.Sessi
 	}
 	return nil, errors.New("harnesstest: the hookless harness runs no session")
 }
+
+// HookReaderOnly is a harness that reads hook input but does not state that
+// it runs the git guard: it has ReadHook and no RunsGuard. Start sends each
+// run spec on Started and fails.
+type HookReaderOnly struct {
+	Hookless
+}
+
+// RegisterHookReaderOnly makes a HookReaderOnly harness with the name and
+// registers it.
+func RegisterHookReaderOnly(name string) *HookReaderOnly {
+	h := &HookReaderOnly{Hookless{name: name, Started: make(chan harness.RunSpec, 8)}}
+	harness.Register(h)
+	return h
+}
+
+// ReadHook reads no input: it returns an empty call.
+func (h *HookReaderOnly) ReadHook([]byte) (harness.HookCall, error) {
+	return harness.HookCall{}, nil
+}
