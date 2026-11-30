@@ -43,7 +43,6 @@ type Stage struct {
 	Role      string   `toml:"role"`
 	Kind      string   `toml:"kind"` // "" (an agent's), human, verify or merge
 	Needs     []string `toml:"-"`
-	Harness   string   `toml:"harness"`
 	Gate      *bool    `toml:"gate"` // plan stage: overrides plan_gate
 	Via       string   `toml:"via"`
 	Isolation string   `toml:"isolation"`
@@ -93,7 +92,8 @@ func Parse(data []byte) (Pipeline, error) {
 	var raw struct {
 		Checks map[string]any `toml:"checks"`
 		Stages []struct {
-			Needs *[]string `toml:"needs"`
+			Needs   *[]string `toml:"needs"`
+			Harness *string   `toml:"harness"` // refused, see below
 		} `toml:"stage"`
 	}
 	if _, err := toml.NewDecoder(bytes.NewReader(data)).Decode(&raw); err != nil {
@@ -133,6 +133,17 @@ func Parse(data []byte) (Pipeline, error) {
 		if strings.HasPrefix(strings.TrimSpace(line), "[[stage]]") && headers < len(p.Stages) {
 			p.Stages[headers].line = i + 1
 			headers++
+		}
+	}
+	// A slot belongs to one harness, so the installation config sets the
+	// harness per role, not a stage (spec sections 7.2 and 12).
+	for i, s := range p.Stages {
+		if raw.Stages[i].Harness != nil {
+			role := s.Role
+			if role == "" {
+				role = "<role>"
+			}
+			return Pipeline{}, fmt.Errorf("%s: the stage key harness is refused: set the harness of the role in the installation config, [roles.%s] (spec section 12)", s.at(), role)
 		}
 	}
 	names := func() []string {
