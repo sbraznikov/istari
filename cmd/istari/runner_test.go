@@ -59,6 +59,13 @@ type agentDaemon struct {
 
 func startAgentDaemon(t *testing.T, agent string) *agentDaemon {
 	t.Helper()
+	return startAgentDaemonWith(t, agent, "")
+}
+
+// startAgentDaemonWith is startAgentDaemon with extra lines at the end of
+// the daemon's config.
+func startAgentDaemonWith(t *testing.T, agent, extraConfig string) *agentDaemon {
+	t.Helper()
 	server := gitServer(t)
 	dataDir := newDataDir(t)
 	s, err := store.Open(filepath.Join(dataDir, api.DatabaseName))
@@ -91,7 +98,7 @@ func startAgentDaemon(t *testing.T, agent string) *agentDaemon {
 		gh.HumanClose(gh.Seed("Add limits", "## Context\n\nLimits.\n", "bob"), "bob", "completed")
 	}
 	config := filepath.Join(t.TempDir(), "config.toml")
-	cfg := fmt.Sprintf("[daemon]\ndata_dir = %q\n\n[[project]]\nname = \"web\"\nrepo = %q\n", dataDir, githubtest.Repo)
+	cfg := fmt.Sprintf("[daemon]\ndata_dir = %q\n\n[[project]]\nname = \"web\"\nrepo = %q\n\n%s\n", dataDir, githubtest.Repo, extraConfig)
 	if err := os.WriteFile(config, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
