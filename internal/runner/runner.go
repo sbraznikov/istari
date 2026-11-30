@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,14 +48,9 @@ type Slot struct {
 // role. A harness that cannot run here with the git guard gets no slots:
 // refused holds it, by name, with the reason (spec section 7.3).
 func SlotsOf(ctx context.Context, profiles map[string]harness.Profile, byRole map[string]int) (slots []Slot, refused map[string]error) {
-	roles := make([]string, 0, len(profiles))
-	for role := range profiles {
-		roles = append(roles, role)
-	}
-	slices.Sort(roles)
 	refused = map[string]error{}
 	usable := map[string]bool{}
-	for _, role := range roles {
+	for _, role := range slices.Sorted(maps.Keys(profiles)) {
 		profile := profiles[role]
 		ok, checked := usable[profile.Harness]
 		if !checked {

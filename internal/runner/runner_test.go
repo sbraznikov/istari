@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1044,7 +1043,19 @@ func TestTheImplementerMayRunTheProjectsOwnNamedChecks(t *testing.T) {
 
 func TestEveryRolesBriefListsEveryCommandItsHarnessAllows(t *testing.T) {
 	t.Parallel()
-	for i, role := range []string{"refiner", "planner", "implementer", "reviewer"} {
+	readOnly := []string{"- `istari *`\n", "- `git log *`\n", "- `git diff *`\n", "- `git show *`\n"}
+	cases := []struct {
+		role   string
+		number int
+		lines  []string
+	}{
+		{"refiner", 20, readOnly},
+		{"planner", 21, readOnly},
+		{"implementer", 22, []string{"- `istari *`\n", "- `git *`\n", "- `go test *`\n"}},
+		{"reviewer", 23, append(slices.Clone(readOnly), "- `git fetch origin main`\n")},
+	}
+	for _, tc := range cases {
+		role := tc.role
 		t.Run(role, func(t *testing.T) {
 			t.Parallel()
 			f := newRunner(t, runner.RunnerOptions{})
@@ -1053,7 +1064,7 @@ func TestEveryRolesBriefListsEveryCommandItsHarnessAllows(t *testing.T) {
 			profile.Harness = f.h.name
 			f.runner = runner.New(f.store, f.tasks, f.tickets, runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")}),
 				runner.RunnerOptions{DataDir: f.data, Projects: []string{"web"}, Slots: []runner.Slot{{Profile: role + "-1", Role: role, Harness: profile}}})
-			tk := f.ticket(t, 20+i, "Brief me")
+			tk := f.ticket(t, tc.number, "Brief me")
 			if role != "refiner" {
 				f.fire(t, tk.Ref, "accept", "start")
 			}
@@ -1062,27 +1073,27 @@ func TestEveryRolesBriefListsEveryCommandItsHarnessAllows(t *testing.T) {
 			}
 			f.start(t)
 			s := f.session(t)
-			if len(s.spec.Permissions.Commands) == 0 {
-				t.Fatalf("permissions = %+v, want shell commands to check", s.spec.Permissions)
-			}
-			for _, c := range s.spec.Permissions.Commands {
-				want := "- `" + c.Words + " *`\n"
-				if c.Exact {
-					want = "- `" + c.Words + "`\n"
+			for _, line := range tc.lines {
+				if !strings.Contains(s.spec.Brief, line) {
+					t.Errorf("the brief does not list %q", line)
 				}
-				if !strings.Contains(s.spec.Brief, want) {
-					t.Errorf("the brief does not list %+v, which the permission set allows", c)
-				}
-			}
-			if role == "implementer" && !strings.Contains(s.spec.Brief, "- `go test *`\n") {
-				t.Error("the implementer's brief does not list the check command go test")
 			}
 			if !strings.Contains(s.spec.Brief, fakeRefusalNote) {
 				t.Error("the brief lacks the harness's refusal note")
 			}
 			// The harness gets the neutral set, not Claude Code rules.
-			if set := fmt.Sprintf("%+v", s.spec.Permissions); strings.Contains(set, "Bash(") || strings.Contains(set, "Write(") || strings.Contains(set, "Edit(") {
-				t.Errorf("permissions = %s, want no Claude Code rule", set)
+			claudeRule := func(s string) bool {
+				return strings.Contains(s, "Bash(") || strings.Contains(s, "Write(") || strings.Contains(s, "Edit(")
+			}
+			for _, c := range s.spec.Permissions.Commands {
+				if claudeRule(c.Words) {
+					t.Errorf("command %+v is a Claude Code rule, want a neutral command", c)
+				}
+			}
+			for _, path := range s.spec.Permissions.Files {
+				if claudeRule(path) {
+					t.Errorf("file %q is a Claude Code rule, want a neutral path", path)
+				}
 			}
 		})
 	}

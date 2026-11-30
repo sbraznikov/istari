@@ -699,8 +699,12 @@ func TestTheRolesDefaultsNameTheHarnessAndAModel(t *testing.T) {
 		if p.Model == "" || p.Harness != claudecode.Name {
 			t.Errorf("%s profile = %+v", role, p)
 		}
+		// The default profiles have no files; give the copy one, so that
+		// a loss of the files in Apply shows.
+		p.Permissions.Files = []string{"/run/result.yaml"}
 		spec := p.Apply(harness.RunSpec{Brief: "b"})
-		if spec.Model != p.Model || spec.Permissions.WriteWorktree != p.Permissions.WriteWorktree || !slices.Equal(spec.Permissions.Commands, p.Permissions.Commands) || spec.Brief != "b" {
+		if spec.Model != p.Model || spec.Permissions.WriteWorktree != p.Permissions.WriteWorktree || !slices.Equal(spec.Permissions.Commands, p.Permissions.Commands) ||
+			!slices.Equal(spec.Permissions.Files, []string{"/run/result.yaml"}) || spec.Brief != "b" {
 			t.Errorf("Apply(%s) = %+v", role, spec)
 		}
 	}
