@@ -763,7 +763,7 @@ The harness starts in the ticket's workspace with the brief as the first message
 
 The profile name is a slot number, not a personality: `implementer-2` today and tomorrow are different runs with no shared memory. Everything that must outlive a run is written to the ticket (section 4.6).
 
-A slot runs the profile of its role: the harness and model of `[roles.<role>]` in the installation config (section 12); a key not set there comes from the default profile the harness adapter registers. When two adapters give a default for one role, the one of the harness first by name is used. A configured harness that no adapter registered stops the daemon start; the message names the registered harnesses.
+A slot runs the harness and the model of its role: these are set in `[roles.<role>]` in the installation config (section 12); a key not set there comes from the default that the harness adapter registers for the role. When two adapters give a default for one role, the one of the harness first by name is used. A configured harness that no adapter registered stops the daemon start; the message names the registered harnesses.
 
 Role instructions live in the repository, so they can be adapted to the project: code style, mandatory checks, comment language.
 
