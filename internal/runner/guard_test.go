@@ -251,7 +251,10 @@ func TestASlotOnAHarnessThatCannotRunTheGitGuardStartsNoRunAndPauses(t *testing.
 		if claims := f.events(t, "task.claimed"); len(claims) != 3 {
 			t.Fatalf("%d claims, want 3 before the slot pauses", len(claims))
 		}
-		got, _ := f.tasks.Get(ctx, task.ID)
+		got, err := f.tasks.Get(ctx, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if got.State != core.TaskReady || got.Attempts != 0 {
 			t.Fatalf("task is %s with %d attempts, want ready with 0", got.State, got.Attempts)
 		}
