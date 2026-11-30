@@ -192,7 +192,6 @@ func (s *SQLite) Read(ctx context.Context, after Cursor, f Filter, limit int) ([
 	return events, nil
 }
 
-// applyChange writes one conditional change inside an Append transaction.
 // stampCursor sets the change's CursorField of its Data to the cursor.
 func stampCursor(c Change, cursor Cursor) (Change, error) {
 	if c.CursorField == "" {
@@ -211,6 +210,7 @@ func stampCursor(c Change, cursor Cursor) (Change, error) {
 	return c, nil
 }
 
+// applyChange writes one conditional change inside an Append transaction.
 func applyChange(ctx context.Context, tx *sql.Tx, c Change) error {
 	if c.Kind == "" || c.ID == "" {
 		return fmt.Errorf("change without kind or id")
