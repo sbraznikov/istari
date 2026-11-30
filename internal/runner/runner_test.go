@@ -63,8 +63,10 @@ func (h *fakeHarness) RefusalNote() string { return fakeRefusalNote }
 func (h *fakeHarness) Name() string                { return h.name }
 func (h *fakeHarness) Check(context.Context) error { return nil }
 
-// ReadHook makes the fake a harness that runs the git guard as a hook.
+// ReadHook and RunsGuard make the fake a harness that runs the git guard as
+// a hook.
 func (h *fakeHarness) ReadHook([]byte) (harness.HookCall, error) { return harness.HookCall{}, nil }
+func (h *fakeHarness) RunsGuard() bool                           { return true }
 
 func (h *fakeHarness) Start(_ context.Context, spec harness.RunSpec) (harness.Session, error) {
 	h.mu.Lock()
