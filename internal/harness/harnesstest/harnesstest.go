@@ -15,9 +15,15 @@ type Hookless struct {
 	Started chan harness.RunSpec
 }
 
-// RegisterHookless makes a Hookless harness with the name and registers it.
+// NewHookless makes a Hookless harness with the name.
+func NewHookless(name string) *Hookless {
+	return &Hookless{name: name, Started: make(chan harness.RunSpec, 8)}
+}
+
+// RegisterHookless makes a Hookless harness with the name and registers it
+// in the process's registry.
 func RegisterHookless(name string) *Hookless {
-	h := &Hookless{name: name, Started: make(chan harness.RunSpec, 8)}
+	h := NewHookless(name)
 	harness.Register(h)
 	return h
 }

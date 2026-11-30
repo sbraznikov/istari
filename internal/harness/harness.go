@@ -248,6 +248,54 @@ func (r *Registry) Defaults() map[string]Profile {
 	return out
 }
 
+// RoleSetting is how the installation config sets a role to run (spec
+// section 12, [roles.<role>]). "": the default profile's value.
+type RoleSetting struct {
+	Harness string
+	Model   string
+}
+
+// Profiles returns the profile of each role (spec section 7.2): the default
+// profile, with the settings by role over it. A set harness gives its own
+// default profile of the role; a harness that no adapter registered is an
+// error that names the registered ones.
+func (r *Registry) Profiles(settings map[string]RoleSetting) (map[string]Profile, error) {
+	profiles := r.Defaults()
+	for _, role := range slices.Sorted(maps.Keys(settings)) {
+		set, p := settings[role], profiles[role]
+		if _, known := profiles[role]; !known {
+			return nil, fmt.Errorf("harness: roles.%s: no adapter gives a profile for this role; the roles are %s", role, strings.Join(slices.Sorted(maps.Keys(profiles)), ", "))
+		}
+		if set.Harness != "" {
+			var err error
+			if p, err = r.defaultOf(set.Harness, role); err != nil {
+				return nil, err
+			}
+		}
+		if set.Model != "" {
+			p.Model = set.Model
+		}
+		profiles[role] = p
+	}
+	return profiles, nil
+}
+
+// defaultOf returns the default profile of the role that the adapter of the
+// harness name registered.
+func (r *Registry) defaultOf(name, role string) (Profile, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.harnesses[name]; !ok {
+		names := slices.Sorted(maps.Keys(r.harnesses))
+		return Profile{}, fmt.Errorf("harness: roles.%s: no adapter registered the harness %q; the registered harnesses are %s", role, name, strings.Join(names, ", "))
+	}
+	p, ok := r.defaults[name][role]
+	if !ok {
+		return Profile{}, fmt.Errorf("harness: roles.%s: the harness %q gives no profile for this role; set another harness or remove the key", role, name)
+	}
+	return p, nil
+}
+
 // Register makes a harness available by its name.
 func (r *Registry) Register(h Harness) {
 	r.mu.Lock()
@@ -286,6 +334,12 @@ func RegisterDefaults(name string, profiles map[string]Profile) {
 
 // Defaults returns the process registry's default profiles, by role.
 func Defaults() map[string]Profile { return process.Defaults() }
+
+// Profiles returns the profile of each role from the process's registry, with
+// the settings by role over the defaults (Registry.Profiles).
+func Profiles(settings map[string]RoleSetting) (map[string]Profile, error) {
+	return process.Profiles(settings)
+}
 
 // Register makes a harness available in the process's registry by its name.
 // Adapters call it from init.
