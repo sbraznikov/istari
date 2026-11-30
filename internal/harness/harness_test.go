@@ -2,6 +2,7 @@ package harness_test
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,6 +41,12 @@ func TestTwoAdaptersRegisteredInEitherOrderGiveTheSameProfiles(t *testing.T) {
 	}
 }
 
+// The permissions of the reviewer in the default profiles of twoAdapters.
+var (
+	alphaReview = harness.Permissions{Commands: []harness.Command{{Words: "git log"}}}
+	betaReview  = harness.Permissions{Files: []string{"/tmp/review.yaml"}, Commands: []harness.Command{{Words: "git diff"}}}
+)
+
 // twoAdapters returns a registry with the harnesses alpha and beta and their
 // default profiles.
 func twoAdapters(t *testing.T) *harness.Registry {
@@ -49,10 +56,10 @@ func twoAdapters(t *testing.T) *harness.Registry {
 	r.Register(harnesstest.NewHookless("beta"))
 	r.RegisterDefaults("alpha", map[string]harness.Profile{
 		"planner":  {Harness: "alpha", Model: "alpha-large"},
-		"reviewer": {Harness: "alpha", Model: "alpha-small"},
+		"reviewer": {Harness: "alpha", Model: "alpha-small", Permissions: alphaReview},
 	})
 	r.RegisterDefaults("beta", map[string]harness.Profile{
-		"reviewer": {Harness: "beta", Model: "beta-large"},
+		"reviewer": {Harness: "beta", Model: "beta-large", Permissions: betaReview},
 	})
 	return r
 }
@@ -66,7 +73,7 @@ func TestWithNoRoleSettingsTheProfilesAreTheDefaults(t *testing.T) {
 	}
 	want := map[string]harness.Profile{
 		"planner":  {Harness: "alpha", Model: "alpha-large"},
-		"reviewer": {Harness: "alpha", Model: "alpha-small"},
+		"reviewer": {Harness: "alpha", Model: "alpha-small", Permissions: alphaReview},
 	}
 	if !maps.EqualFunc(got, want, profileEqual) {
 		t.Errorf("Profiles(nil) = %v, want %v", got, want)
@@ -82,7 +89,7 @@ func TestAConfiguredModelChangesTheModelOfItsRoleOnly(t *testing.T) {
 	}
 	want := map[string]harness.Profile{
 		"planner":  {Harness: "alpha", Model: "alpha-large"},
-		"reviewer": {Harness: "alpha", Model: "alpha-huge"},
+		"reviewer": {Harness: "alpha", Model: "alpha-huge", Permissions: alphaReview},
 	}
 	if !maps.EqualFunc(got, want, profileEqual) {
 		t.Errorf("Profiles = %v, want %v", got, want)
@@ -96,7 +103,7 @@ func TestAConfiguredHarnessGivesItsDefaultProfileOfTheRole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Profiles: %v", err)
 	}
-	if want := (harness.Profile{Harness: "beta", Model: "beta-large"}); !profileEqual(got["reviewer"], want) {
+	if want := (harness.Profile{Harness: "beta", Model: "beta-large", Permissions: betaReview}); !profileEqual(got["reviewer"], want) {
 		t.Errorf("reviewer profile = %v, want %v", got["reviewer"], want)
 	}
 }
@@ -141,5 +148,8 @@ func TestARoleWithoutADefaultProfileOfItsHarnessIsRefused(t *testing.T) {
 }
 
 func profileEqual(a, b harness.Profile) bool {
-	return a.Harness == b.Harness && a.Model == b.Model
+	return a.Harness == b.Harness && a.Model == b.Model &&
+		a.Permissions.WriteWorktree == b.Permissions.WriteWorktree &&
+		slices.Equal(a.Permissions.Files, b.Permissions.Files) &&
+		slices.Equal(a.Permissions.Commands, b.Permissions.Commands)
 }
