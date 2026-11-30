@@ -107,7 +107,7 @@ type Session interface {
 
 // Harness starts runs of one agent program.
 type Harness interface {
-	// Name is the name the config uses, e.g. in a pipeline stage.
+	// Name is the name the config uses, in [roles.<role>] harness.
 	Name() string
 	Start(ctx context.Context, spec RunSpec) (Session, error)
 	// Check tells whether the harness can run here (istari doctor).
@@ -134,7 +134,7 @@ type HookReader interface {
 // guard gets no runs (spec sections 7.3 and 7.7).
 func CheckGuard(h Harness) error {
 	if _, ok := h.(HookReader); !ok {
-		return fmt.Errorf("harness %s cannot run the git guard as a hook (spec section 7.7); set the harness of its stages to one that runs the guard; istari doctor shows which harnesses pass", h.Name())
+		return fmt.Errorf("harness %s cannot run the git guard as a hook (spec section 7.7); for its roles, set [roles.<role>] harness in the installation config to one that runs the guard (spec section 12); istari doctor shows which harnesses pass", h.Name())
 	}
 	return nil
 }

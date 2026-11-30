@@ -33,7 +33,7 @@ func TestDoctorFailsTheRowOfAHarnessThatCannotRunTheGitGuard(t *testing.T) {
 			row = line
 		}
 	}
-	if !strings.Contains(row, "FAIL") || !strings.Contains(row, "git guard") || !strings.Contains(row, "set the harness of its stages") {
+	if !strings.Contains(row, "FAIL") || !strings.Contains(row, "git guard") || !strings.Contains(row, "set [roles.<role>] harness in the installation config") {
 		t.Fatalf("row = %q, want FAIL with the git guard as the reason and the next step; stdout:\n%s", row, stdout.String())
 	}
 }
