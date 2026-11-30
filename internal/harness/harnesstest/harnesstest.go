@@ -53,7 +53,7 @@ type HookReaderOnly struct {
 // RegisterHookReaderOnly makes a HookReaderOnly harness with the name and
 // registers it.
 func RegisterHookReaderOnly(name string) *HookReaderOnly {
-	h := &HookReaderOnly{Hookless{name: name, Started: make(chan harness.RunSpec, 8)}}
+	h := &HookReaderOnly{*NewHookless(name)}
 	harness.Register(h)
 	return h
 }
@@ -72,7 +72,7 @@ type GuardOff struct {
 
 // RegisterGuardOff makes a GuardOff harness with the name and registers it.
 func RegisterGuardOff(name string) *GuardOff {
-	h := &GuardOff{HookReaderOnly{Hookless{name: name, Started: make(chan harness.RunSpec, 8)}}}
+	h := &GuardOff{HookReaderOnly{*NewHookless(name)}}
 	harness.Register(h)
 	return h
 }
