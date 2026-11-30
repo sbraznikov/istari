@@ -637,16 +637,21 @@ func grantNote(actor string, round int, reason string) journal.Entry {
 	return journal.Entry{Kind: journal.Note, Actor: actor, Text: fmt.Sprintf("granted review round %d: %s", round, reason)}
 }
 
-// lastGrant answers a repeated ticket.grant_round from the ticket's last
-// ticket.round_granted: only a write that granted a round leaves a record.
-// When the first call failed to write the grant's note, the repeat writes
-// it; it never grants a second round.
+// lastGrant answers a repeated ticket.grant_round from the
+// ticket.round_granted of the request: only a write that granted a round
+// leaves a record. A record from before Cursor has only the ticket's last
+// grant. When the first call failed to write the grant's note, the repeat
+// writes it; it never grants a second round.
 func (s *Server) lastGrant(ctx context.Context, done requestRecord) (any, error) {
 	events, err := s.store.Read(ctx, "", store.Filter{Ticket: done.Ticket, TypePrefix: core.EventTicketRoundGranted}, 0)
 	if err != nil {
 		return nil, err
 	}
-	if len(events) == 0 {
+	i := len(events) - 1
+	if done.Cursor != "" {
+		i = slices.IndexFunc(events, func(e store.Event) bool { return e.Cursor == done.Cursor })
+	}
+	if i < 0 {
 		return TicketGrantRoundResponse{}, nil
 	}
 	var p struct {
@@ -654,7 +659,7 @@ func (s *Server) lastGrant(ctx context.Context, done requestRecord) (any, error)
 		Reason string `json:"reason"`
 		Round  int    `json:"round"`
 	}
-	if err := json.Unmarshal(events[len(events)-1].Payload, &p); err != nil {
+	if err := json.Unmarshal(events[i].Payload, &p); err != nil {
 		return nil, err
 	}
 	ref, err := tickets.ParseRef(done.Ticket)

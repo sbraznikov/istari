@@ -99,8 +99,9 @@ func (f keyedFixture) call(op, key string, req any) error {
 	return f.srv.Do(context.Background(), op, key, raw)
 }
 
-// into makes the call over HTTP and decodes the answer into resp.
-func (f keyedFixture) into(op, key string, req, resp any) error {
+// callHTTP makes the call over HTTP and decodes the answer into resp: the
+// answer of a repeat is visible only there.
+func (f keyedFixture) callHTTP(op, key string, req, resp any) error {
 	raw, err := json.Marshal(req)
 	if err != nil {
 		return err
@@ -466,7 +467,7 @@ func TestARepeatOfAKeyedGrantRoundWritesTheNoteThatTheFirstCallLeft(t *testing.T
 		t.Fatalf("the grant with the failing note: %v, want %v", err, errInjected)
 	}
 	var got api.TicketGrantRoundResponse
-	if err := f.into("ticket.grant_round", "k1", req, &got); err != nil {
+	if err := f.callHTTP("ticket.grant_round", "k1", req, &got); err != nil {
 		t.Fatalf("the repeat: %v", err)
 	}
 	if want := (api.TicketGrantRoundResponse{Granted: true, Round: 2}); got != want {
@@ -477,6 +478,36 @@ func TestARepeatOfAKeyedGrantRoundWritesTheNoteThatTheFirstCallLeft(t *testing.T
 	}
 	if n := f.events(t, core.EventTicketRoundGranted); n != 1 {
 		t.Errorf("after the repeat the ticket has %d %s events, want 1", n, core.EventTicketRoundGranted)
+	}
+}
+
+func TestARepeatOfAKeyedGrantRoundAfterALaterGrantWritesTheNoteOfItsOwnRound(t *testing.T) {
+	t.Parallel()
+	fails := 1
+	f := exhaustedFixture(t, failing(journal.EventPrefix+string(journal.Note), &fails))
+	req := api.TicketGrantRoundRequest{Actor: human, Ref: ticketRef, Reason: "the decision is in the ticket"}
+	if err := f.call("ticket.grant_round", "k1", req); !errors.Is(err, errInjected) {
+		t.Fatalf("the grant with the failing note: %v, want %v", err, errInjected)
+	}
+	// Round 2 runs out too, while the ticket stays held, and another request
+	// grants round 3.
+	sum := sha256.Sum256([]byte(ticketRef))
+	f.do(t, "task.create", "", api.TaskCreateRequest{Actor: human, NewTask: core.NewTask{ID: "s_" + hex.EncodeToString(sum[:])[:10] + "_r2_implement", Ticket: ticketRef, Role: "implementer"}})
+	f.do(t, "ticket.grant_round", "k2", api.TicketGrantRoundRequest{Actor: human, Ref: ticketRef, Reason: "one more"})
+
+	var got api.TicketGrantRoundResponse
+	if err := f.callHTTP("ticket.grant_round", "k1", req, &got); err != nil {
+		t.Fatalf("the repeat: %v", err)
+	}
+	if want := (api.TicketGrantRoundResponse{Granted: true, Round: 2}); got != want {
+		t.Errorf("the repeat answers %+v, want %+v", got, want)
+	}
+	want := []string{"granted review round 3: one more", "granted review round 2: the decision is in the ticket"}
+	if notes := f.notes(t); !slices.Equal(notes, want) {
+		t.Errorf("after the repeat the notes are %q, want %q", notes, want)
+	}
+	if n := f.events(t, core.EventTicketRoundGranted); n != 2 {
+		t.Errorf("after the repeat the ticket has %d %s events, want 2", n, core.EventTicketRoundGranted)
 	}
 }
 
