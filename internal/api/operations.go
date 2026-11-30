@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -331,8 +332,7 @@ func (s *Server) operations() map[string]operation {
 			if err != nil {
 				return nil, err
 			}
-			note := journal.Entry{Kind: journal.Note, Actor: r.Actor, Text: fmt.Sprintf("granted review round %d: %s", round, r.Reason)}
-			if err := s.journal.Append(ctx, ref, note); err != nil {
+			if err := s.journal.Append(ctx, ref, grantNote(r.Actor, round, r.Reason)); err != nil {
 				return nil, err
 			}
 			return TicketGrantRoundResponse{Granted: true, Round: round}, nil
@@ -632,8 +632,15 @@ func (s *Server) approveAgain(ctx context.Context, done requestRecord) (any, err
 	return s.tasks.Get(ctx, done.Task)
 }
 
+// grantNote is the journal note of a granted review round.
+func grantNote(actor string, round int, reason string) journal.Entry {
+	return journal.Entry{Kind: journal.Note, Actor: actor, Text: fmt.Sprintf("granted review round %d: %s", round, reason)}
+}
+
 // lastGrant answers a repeated ticket.grant_round from the ticket's last
 // ticket.round_granted: only a write that granted a round leaves a record.
+// When the first call failed to write the grant's note, the repeat writes
+// it; it never grants a second round.
 func (s *Server) lastGrant(ctx context.Context, done requestRecord) (any, error) {
 	events, err := s.store.Read(ctx, "", store.Filter{Ticket: done.Ticket, TypePrefix: core.EventTicketRoundGranted}, 0)
 	if err != nil {
@@ -643,10 +650,26 @@ func (s *Server) lastGrant(ctx context.Context, done requestRecord) (any, error)
 		return TicketGrantRoundResponse{}, nil
 	}
 	var p struct {
-		Round int `json:"round"`
+		Actor  string `json:"actor"`
+		Reason string `json:"reason"`
+		Round  int    `json:"round"`
 	}
 	if err := json.Unmarshal(events[len(events)-1].Payload, &p); err != nil {
 		return nil, err
+	}
+	ref, err := tickets.ParseRef(done.Ticket)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := s.journal.Stored(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	note := grantNote(p.Actor, p.Round, p.Reason)
+	if !slices.ContainsFunc(entries, func(e journal.Entry) bool { return e.Kind == note.Kind && e.Text == note.Text }) {
+		if err := s.journal.Append(ctx, ref, note); err != nil {
+			return nil, err
+		}
 	}
 	return TicketGrantRoundResponse{Granted: true, Round: p.Round}, nil
 }

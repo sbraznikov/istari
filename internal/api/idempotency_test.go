@@ -1,13 +1,21 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/sbraznikov/istari/internal/api"
+	"github.com/sbraznikov/istari/internal/config"
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
@@ -28,6 +36,7 @@ type keyedFixture struct {
 	journal *journal.Journal
 	tickets *core.Tickets
 	tasks   *core.Tasks
+	store   store.Store
 	ref     tickets.Ref
 }
 
@@ -46,6 +55,12 @@ func newAskedFixture(t *testing.T, wrap func(store.Store) store.Store) keyedFixt
 
 func newKeyedFixture(t *testing.T, wrap func(store.Store) store.Store) keyedFixture {
 	t.Helper()
+	return newKeyedFixtureWith(t, wrap, api.ServerOptions{})
+}
+
+// newKeyedFixtureWith is newKeyedFixture with the Server's options.
+func newKeyedFixtureWith(t *testing.T, wrap func(store.Store) store.Store, opts api.ServerOptions) keyedFixture {
+	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "istari.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -60,10 +75,11 @@ func newKeyedFixture(t *testing.T, wrap func(store.Store) store.Store) keyedFixt
 		under = wrap(s)
 	}
 	f := keyedFixture{
-		srv:     api.NewServer(under, api.ServerOptions{}),
+		srv:     api.NewServer(under, opts),
 		journal: journal.New(nil, s, nil),
 		tickets: core.NewTickets(s, core.TicketOptions{}),
 		tasks:   core.NewTasks(s, core.TaskOptions{}),
+		store:   s,
 	}
 	f.ref, err = tickets.ParseRef(ticketRef)
 	if err != nil {
@@ -79,6 +95,22 @@ func (f keyedFixture) call(op, key string, req any) error {
 		return err
 	}
 	return f.srv.Do(context.Background(), op, key, raw)
+}
+
+// into makes the call over HTTP and decodes the answer into resp.
+func (f keyedFixture) into(op, key string, req, resp any) error {
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	r := httptest.NewRequest(http.MethodPost, "/v1/"+op, bytes.NewReader(raw))
+	r.Header.Set(api.IdempotencyHeader, key)
+	w := httptest.NewRecorder()
+	f.srv.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		return fmt.Errorf("%s: status %d: %s", op, w.Code, w.Body)
+	}
+	return json.Unmarshal(w.Body.Bytes(), resp)
 }
 
 func (f keyedFixture) do(t *testing.T, op, key string, req any) {
@@ -350,5 +382,66 @@ func TestARepeatOfAKeyedResumeLeavesAPauseSetAfterTheResume(t *testing.T) {
 	}
 	if s := f.task(t, "t_1").State; s != core.TaskClaimed {
 		t.Errorf("after the repeat the task is %s, want the later claim", s)
+	}
+}
+
+// exhaustedFixture is a keyed fixture whose ticket used up its one review
+// round and is held attempts_exhausted.
+func exhaustedFixture(t *testing.T, wrap func(store.Store) store.Store) keyedFixture {
+	t.Helper()
+	f := newKeyedFixtureWith(t, wrap, api.ServerOptions{Defaults: config.Defaults{MaxReviewRounds: 1}})
+	sum := sha256.Sum256([]byte(ticketRef))
+	id := "s_" + hex.EncodeToString(sum[:])[:10] + "_r1_implement" // the engine's task of review round 1
+	f.do(t, "task.create", "", api.TaskCreateRequest{Actor: human, NewTask: core.NewTask{ID: id, Ticket: ticketRef, Role: "implementer"}})
+	f.do(t, "ticket.hold", "", api.TicketHoldRequest{Actor: human, Ref: ticketRef, Reason: "attempts_exhausted"})
+	return f
+}
+
+// notes returns the texts of the ticket's note entries.
+func (f keyedFixture) notes(t *testing.T) []string {
+	t.Helper()
+	entries, err := f.journal.Stored(context.Background(), f.ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, e := range entries {
+		if e.Kind == journal.Note {
+			texts = append(texts, e.Text)
+		}
+	}
+	return texts
+}
+
+// events counts the ticket's events of one type.
+func (f keyedFixture) events(t *testing.T, typ string) int {
+	t.Helper()
+	events, err := f.store.Read(context.Background(), "", store.Filter{Ticket: ticketRef, TypePrefix: typ}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(events)
+}
+
+func TestARepeatOfAKeyedGrantRoundWritesTheNoteThatTheFirstCallLeft(t *testing.T) {
+	t.Parallel()
+	fails := 1
+	f := exhaustedFixture(t, failing(journal.EventPrefix+string(journal.Note), &fails))
+	req := api.TicketGrantRoundRequest{Actor: human, Ref: ticketRef, Reason: "the decision is in the ticket"}
+	if err := f.call("ticket.grant_round", "k1", req); !errors.Is(err, errInjected) {
+		t.Fatalf("the grant with the failing note: %v, want %v", err, errInjected)
+	}
+	var got api.TicketGrantRoundResponse
+	if err := f.into("ticket.grant_round", "k1", req, &got); err != nil {
+		t.Fatalf("the repeat: %v", err)
+	}
+	if want := (api.TicketGrantRoundResponse{Granted: true, Round: 2}); got != want {
+		t.Errorf("the repeat answers %+v, want %+v", got, want)
+	}
+	if notes, want := f.notes(t), []string{"granted review round 2: the decision is in the ticket"}; !slices.Equal(notes, want) {
+		t.Errorf("after the repeat the notes are %q, want %q", notes, want)
+	}
+	if n := f.events(t, core.EventTicketRoundGranted); n != 1 {
+		t.Errorf("after the repeat the ticket has %d %s events, want 1", n, core.EventTicketRoundGranted)
 	}
 }
