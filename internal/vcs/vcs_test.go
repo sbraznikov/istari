@@ -1629,3 +1629,24 @@ func TestThePRWatchRecordsTheCIStateOfTheMainHead(t *testing.T) {
 		})
 	}
 }
+
+func TestAFailedReadOfTheMainHeadRecordsItsCauseAndAGoodReadClearsIt(t *testing.T) {
+	t.Parallel()
+	gh, _, w, ticket, _ := watchFixture(t)
+	gh.SetMainHead("m1")
+	gh.SetChecks("m1", githubtest.Check{Name: "race", Status: "completed", Conclusion: "failure"})
+	mustPoll(t, w)
+	gh.FailMainHead("boom")
+	if err := w.Poll(ctx); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("Poll = %v, want the error boom", err)
+	}
+	tr, _ := w.PullRequestOf(ctx, ticket)
+	if !strings.Contains(tr.MainError, "boom") || tr.MainChecks != "failure" || tr.MainSHA != "m1" {
+		t.Fatalf("after a failed read: main = %q at %q, error %q; want failure at m1 and the error boom", tr.MainChecks, tr.MainSHA, tr.MainError)
+	}
+	gh.FailMainHead("")
+	mustPoll(t, w)
+	if tr, _ := w.PullRequestOf(ctx, ticket); tr.MainError != "" || tr.MainChecks != "failure" {
+		t.Fatalf("after a good read: main = %q, error %q; want failure and no error", tr.MainChecks, tr.MainError)
+	}
+}

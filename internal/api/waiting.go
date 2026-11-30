@@ -149,6 +149,10 @@ func (s *Server) waitingForApproval(ctx context.Context, tk core.Ticket, pr vcs.
 		if !ok { // green now: the wait is as the engine saw it last
 			state = mainWaits[decision.Main]
 		}
+		if pr.MainError != "" { // a table cell has one line
+			cause, _, _ := strings.Cut(pr.MainError, "\n")
+			state = "read failed: " + cause
+		}
 		return fmt.Sprintf("approval: auto-merge waits for main CI (%s)", state), nil
 	}
 	if len(decision.Refused) == 0 {

@@ -89,6 +89,10 @@ type Tracked struct {
 	// ChecksNone for a head without checks; "" while none was read.
 	MainChecks string `json:"main_checks,omitempty"`
 	MainSHA    string `json:"main_sha,omitempty"`
+	// MainError is why the last poll that tried to read the head of the
+	// default branch could not; "" after a good read. MainChecks and MainSHA
+	// keep the state read last.
+	MainError string `json:"main_error,omitempty"`
 
 	version int64
 }
@@ -396,15 +400,15 @@ func (w *Watcher) note(ctx context.Context, ticket, text string) error {
 const EventMainChecks = "vcs.main_checks_read"
 
 // mainHead is the head of a repository's default branch and its CI state;
-// read is false when the poll could not read it.
+// err is why the poll could not read it.
 type mainHead struct {
 	sha, checks string
-	read        bool
+	err         error
 }
 
 // Poll reads every open tracked pull request once, and the CI of the head of
 // the default branch once per repository. A failed read of that head keeps
-// the state recorded last.
+// the state recorded last and records the cause.
 func (w *Watcher) Poll(ctx context.Context) error {
 	ctx = ratelimit.WithKind(ctx, ratelimit.KindPRWatch)
 	recs, err := w.store.List(ctx, prKind)
@@ -429,7 +433,7 @@ func (w *Watcher) Poll(ctx context.Context) error {
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: the default branch: %w", t.Repo, err))
 			}
-			main = mainHead{sha: sha, checks: checks, read: err == nil}
+			main = mainHead{sha: sha, checks: checks, err: err}
 			mains[t.Repo] = main
 		}
 		if err := w.poll(ctx, t, main); err != nil {
@@ -482,8 +486,14 @@ func (w *Watcher) poll(ctx context.Context, t Tracked, main mainHead) error {
 		}
 		changes = append(changes, change{typ, map[string]any{"number": t.Number, "head": s.HeadSHA, "base": s.BaseSHA, "state": s.MergeableState}})
 	}
-	if main.read && (main.checks != t.MainChecks || main.sha != t.MainSHA) {
-		t.MainChecks, t.MainSHA = main.checks, main.sha
+	switch {
+	case main.err != nil:
+		if cause := main.err.Error(); cause != t.MainError {
+			t.MainError = cause
+			changes = append(changes, change{EventMainChecks, map[string]any{"number": t.Number, "error": cause}})
+		}
+	case main.checks != t.MainChecks || main.sha != t.MainSHA || t.MainError != "":
+		t.MainChecks, t.MainSHA, t.MainError = main.checks, main.sha, ""
 		changes = append(changes, change{EventMainChecks, map[string]any{"number": t.Number, "checks": main.checks, "sha": main.sha}})
 	}
 	if (s.Merged || s.Closed) && !t.Done {

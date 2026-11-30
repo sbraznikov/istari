@@ -263,6 +263,35 @@ func TestInAutoModeACancelledCIRunOfTheMainHeadMakesTheMergeWaitAsARedOne(t *tes
 	}
 }
 
+func TestInAutoModeAFailedReadOfTheMainHeadGivesItsCauseInTheWaitingValue(t *testing.T) {
+	t.Parallel()
+	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\n", func(gh *githubtest.Server, pr int) {
+		gh.SetHeadSHA(pr, "h1")
+		gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
+		gh.FailMainHead("boom")
+	})
+	r.gh.HumanAddLabel(r.ref.Number, "alex", "size:S")
+	r.d.mustCLI(t, nil, "sync")
+	r.d.stepStatus(t, "watch") // green CI of the pull request; the read of main fails, and the step reports it
+	r.d.step(t, "pipeline")    // the review task
+	r.d.waitForEvents(t, r.ref.String(), "task.completed", 1)
+	r.d.step(t, "pipeline") // T8
+	r.d.step(t, "pipeline") // auto: every condition is met, the merge waits for main
+	before := len(r.gh.Counted())
+	got := waitingOf(t, r.d, r.ref.String())
+	if want := "approval: auto-merge waits for main CI (read failed: "; !strings.HasPrefix(got, want) || !strings.Contains(got, "boom") || !strings.HasSuffix(got, ")") {
+		events, _, _ := r.d.cli(t, "tail", "--ticket", r.ref.String())
+		t.Fatalf("with a failed read of main the ticket waits for %q, want %q with the cause boom\nevents:\n%s", got, want+"…boom…)", events)
+	}
+	if got := r.gh.Counted()[before:]; len(got) != 0 {
+		t.Fatalf("ticket list and ticket show sent requests to GitHub: %v", got)
+	}
+	if r.gh.Issue(r.pr).Merged {
+		t.Fatal("the pull request merged while the CI of main is not known")
+	}
+}
+
 func TestATicketWaitsForTheAgentThatHoldsItsTaskOrForAFreeSlot(t *testing.T) {
 	t.Parallel()
 	d := startDaemon(t, newDataDir(t)) //nolint:forbidigo // no project and no due timer: no loop pass decides the outcome
