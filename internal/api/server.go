@@ -184,7 +184,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	if opts.VCS != nil {
 		srv.vcs, srv.githubApp = opts.VCS, opts.GitHubApp
 		// A red head's CI failure entry reaches the rework brief (spec 4.3).
-		srv.watch = vcs.NewWatcher(opts.VCS, ns, vcs.WatcherOptions{Clock: opts.Clock, Journal: j})
+		srv.watch = vcs.NewWatcher(opts.VCS, ns, vcs.WatcherOptions{Clock: opts.Clock, Journal: j, ReadMain: srv.waitsForAutoMerge})
 	}
 	var needsRefine func(ctx context.Context, tk core.Ticket) (bool, error)
 	if opts.Tracker != nil && opts.Standards != nil {
@@ -371,6 +371,28 @@ func (s *Server) configured(all []core.Ticket) []core.Ticket {
 		}
 	}
 	return out
+}
+
+// waitsForAutoMerge tells the PR watch whether ticket waits for an auto
+// merge: its repository merges in auto mode, and the ticket is in review or
+// awaits approval (spec 4.8). Only then does the CI of the main head count,
+// so only then does a poll read it (spec 5). A ticket or a pipeline that
+// cannot be read counts as waiting: a needless read is safer than a merge
+// on an old main state.
+func (s *Server) waitsForAutoMerge(ctx context.Context, ticket string) bool {
+	tk, err := s.tickets.Get(ctx, ticket)
+	if err != nil {
+		return true
+	}
+	if tk.State != core.TicketInReview && tk.State != core.TicketAwaitingApproval {
+		return false
+	}
+	ref, err := tickets.ParseRef(ticket)
+	if err != nil {
+		return true
+	}
+	settings, err := s.engine.SettingsOf(ctx, ref.Repo)
+	return err != nil || settings.Merge.Mode == pipeline.MergeAuto
 }
 
 // mergeHooks are the merge stage's ways to GitHub (spec 4.8), on the ticket's

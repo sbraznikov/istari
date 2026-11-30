@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -289,6 +290,35 @@ func TestInAutoModeAFailedReadOfTheMainHeadGivesItsCauseInTheWaitingValue(t *tes
 	}
 	if r.gh.Issue(r.pr).Merged {
 		t.Fatal("the pull request merged while the CI of main is not known")
+	}
+}
+
+func TestThePRWatchReadsTheMainHeadOnlyWhenATicketWaitsForAnAutoMerge(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, mode, state string
+		reads             bool
+	}{
+		{"after_approval mode, a ticket in review", "after_approval", "in_review", false},
+		{"auto mode, a ticket in progress", "auto", "in_progress", false},
+		{"auto mode, a ticket in review", "auto", "in_review", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := recoverWith(t, cleanReviewer, tc.state, fmt.Sprintf("[defaults.merge]\nmode = %q\n", tc.mode), func(gh *githubtest.Server, pr int) {
+				gh.SetHeadSHA(pr, "h1")
+				gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "in_progress"})
+				gh.SetMainHead("m1")
+				gh.SetChecks("m1", githubtest.Check{Name: "race", Status: "completed", Conclusion: "success"})
+			})
+			before := len(r.gh.Counted())
+			r.d.step(t, "watch")
+			read := slices.Contains(r.gh.Counted()[before:], "POST /graphql")
+			recorded := len(r.d.eventTypes(t, r.ref.String(), "vcs.main_checks_read")) > 0
+			if read != tc.reads || recorded != tc.reads {
+				t.Fatalf("the watch step read the main head %v and recorded it %v, want %v\nrequests: %v", read, recorded, tc.reads, r.gh.Counted()[before:])
+			}
+		})
 	}
 }
 

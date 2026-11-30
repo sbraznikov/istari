@@ -123,6 +123,7 @@ type Watcher struct {
 	store   store.Store
 	clock   func() time.Time
 	journal *journal.Journal
+	readMain func(ctx context.Context, ticket string) bool
 }
 
 // WatcherOptions configures a Watcher.
@@ -131,6 +132,11 @@ type WatcherOptions struct {
 	// Journal is where the watcher records a CI failure entry when it sees a
 	// red head (spec 4.3); nil: a red head is only a vcs.checks event.
 	Journal *journal.Journal
+	// ReadMain tells whether the ticket of an open tracked pull request waits
+	// for the CI of the main head (spec 4.8, auto mode). A poll reads the
+	// main head of a repository only when ReadMain is true for one of its
+	// tickets (spec 5). nil: each poll reads it.
+	ReadMain func(ctx context.Context, ticket string) bool
 }
 
 // NewWatcher returns a watcher.
@@ -138,7 +144,7 @@ func NewWatcher(c *Client, s store.Store, opts WatcherOptions) *Watcher {
 	if opts.Clock == nil {
 		opts.Clock = time.Now
 	}
-	return &Watcher{client: c, store: s, clock: opts.Clock, journal: opts.Journal}
+	return &Watcher{client: c, store: s, clock: opts.Clock, journal: opts.Journal, readMain: opts.ReadMain}
 }
 
 // Track starts watching a ticket's pull request.
@@ -416,7 +422,8 @@ func (w *Watcher) Poll(ctx context.Context) error {
 		return err
 	}
 	var errs []error
-	mains := map[string]mainHead{}
+	var open []Tracked
+	wanted := map[string]bool{} // the repositories whose main head this poll reads
 	for _, rec := range recs {
 		var t Tracked
 		if err := json.Unmarshal(rec.Data, &t); err != nil {
@@ -427,13 +434,20 @@ func (w *Watcher) Poll(ctx context.Context) error {
 		if t.Done {
 			continue
 		}
+		open = append(open, t)
+		if !wanted[t.Repo] && (w.readMain == nil || w.readMain(ctx, t.Ticket)) {
+			wanted[t.Repo] = true
+		}
+	}
+	mains := map[string]*mainHead{}
+	for _, t := range open {
 		main, ok := mains[t.Repo]
-		if !ok {
+		if !ok && wanted[t.Repo] {
 			sha, checks, err := w.client.MainChecks(ctx, t.Repo)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: the default branch: %w", t.Repo, err))
 			}
-			main = mainHead{sha: sha, checks: checks, err: err}
+			main = &mainHead{sha: sha, checks: checks, err: err}
 			mains[t.Repo] = main
 		}
 		if err := w.poll(ctx, t, main); err != nil {
@@ -443,7 +457,9 @@ func (w *Watcher) Poll(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-func (w *Watcher) poll(ctx context.Context, t Tracked, main mainHead) error {
+// poll reads the tracked pull request; main is nil when this poll does not
+// read the main head of its repository, and the recorded state stays.
+func (w *Watcher) poll(ctx context.Context, t Tracked, main *mainHead) error {
 	s, err := w.client.Status(ctx, t.Repo, t.Number)
 	if err != nil {
 		return err
@@ -487,6 +503,7 @@ func (w *Watcher) poll(ctx context.Context, t Tracked, main mainHead) error {
 		changes = append(changes, change{typ, map[string]any{"number": t.Number, "head": s.HeadSHA, "base": s.BaseSHA, "state": s.MergeableState}})
 	}
 	switch {
+	case main == nil: // not read: the recorded state stays
 	case main.err != nil:
 		if cause := main.err.Error(); cause != t.MainError {
 			t.MainError = cause
