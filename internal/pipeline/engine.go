@@ -43,6 +43,11 @@ type EngineOptions struct {
 	// istari's last push, spec 4.3); ok is false while it has no state yet.
 	// nil: CI is not watched.
 	Checks func(ctx context.Context, ref string) (state string, ok bool)
+	// MainChecks tells the CI state of the head of the main branch of a
+	// ticket's repository, as the PR watch last read it; ok is false while
+	// it has no state yet. Auto mode merges only on a green main (spec 4.8).
+	// nil: the main branch is not watched and auto mode does not wait for it.
+	MainChecks func(ctx context.Context, ref string) (main MainCI, ok bool)
 	// Rerun is asked on red CI before a rework round: it reruns the failed
 	// jobs of the head when the implementer answered them as not caused by
 	// the change (spec 4.3). RerunStarted: verify waits for the new result
@@ -106,9 +111,13 @@ type Engine struct {
 	tickets *core.Tickets
 	opts    EngineOptions
 
-	mu     sync.Mutex // the cache and the warnings already logged
+	mu     sync.Mutex // the cache, the warnings already logged and mergedAt
 	cache  map[string]cached
 	warned map[string]bool
+	// mergedAt is, per repository, the main head the PR watch had last read
+	// when istari merged a pull request into it: until the watch reads the
+	// new main head, auto mode knows nothing of its CI.
+	mergedAt map[string]string
 
 	states map[string]core.TicketState // of this reconcile's tickets
 }
@@ -130,7 +139,7 @@ func NewEngine(tasks *core.Tasks, tk *core.Tickets, opts EngineOptions) *Engine 
 	if opts.Clock == nil {
 		opts.Clock = time.Now
 	}
-	return &Engine{tasks: tasks, tickets: tk, opts: opts, cache: map[string]cached{}}
+	return &Engine{tasks: tasks, tickets: tk, opts: opts, cache: map[string]cached{}, mergedAt: map[string]string{}}
 }
 
 // Load returns the repository's pipeline: its file, validated, or the default.
