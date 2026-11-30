@@ -111,9 +111,13 @@ type Engine struct {
 	tickets *core.Tickets
 	opts    EngineOptions
 
-	mu     sync.Mutex // the cache and the warnings already logged
+	mu     sync.Mutex // the cache, the warnings already logged and mergedAt
 	cache  map[string]cached
 	warned map[string]bool
+	// mergedAt is, per repository, the main head the PR watch had last read
+	// when istari merged a pull request into it: until the watch reads the
+	// new main head, auto mode knows nothing of its CI.
+	mergedAt map[string]string
 
 	states map[string]core.TicketState // of this reconcile's tickets
 }
@@ -135,7 +139,7 @@ func NewEngine(tasks *core.Tasks, tk *core.Tickets, opts EngineOptions) *Engine 
 	if opts.Clock == nil {
 		opts.Clock = time.Now
 	}
-	return &Engine{tasks: tasks, tickets: tk, opts: opts, cache: map[string]cached{}}
+	return &Engine{tasks: tasks, tickets: tk, opts: opts, cache: map[string]cached{}, mergedAt: map[string]string{}}
 }
 
 // Load returns the repository's pipeline: its file, validated, or the default.

@@ -92,6 +92,13 @@ func newMergeEngine(t *testing.T, defaults config.Defaults, repoFiles files) *me
 // review to awaiting_approval.
 func (f *mergeFixture) awaitingApproval(t *testing.T) {
 	t.Helper()
+	f.awaitingApprovalOf(t, ref)
+}
+
+// awaitingApprovalOf brings the ticket ref through plan, implement, verify
+// and review to awaiting_approval.
+func (f *mergeFixture) awaitingApprovalOf(t *testing.T, ref string) {
+	t.Helper()
 	f.readyTicket(t, ref)
 	if _, err := f.tickets.SetSize(ctx, "agent:planner-1", ref, "S"); err != nil {
 		t.Fatal(err)
@@ -324,21 +331,92 @@ func TestInAutoModeAHeadWhoseCIHasNoStateYetWaitsUnrefused(t *testing.T) {
 	}
 }
 
-func TestInAutoModeAPullRequestWaitsUnrefusedWhileTheCIOfTheMainHeadIsRed(t *testing.T) {
+func TestInAutoModeAPullRequestWaitsUnrefusedUntilTheCIOfTheMainHeadIsGreen(t *testing.T) {
+	t.Parallel()
+	for name, mainCI := range map[string]string{"red": "failure", "running": "pending", "no state yet": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newMergeEngine(t, merging("auto"), nil)
+			f.awaitingApproval(t)
+			f.gh.mainCI = mainCI
+			f.reconcile(t)
+			f.reconcile(t)
+			if len(f.gh.merges) != 0 {
+				t.Fatalf("merges = %v, want none while the CI of main is %q", f.gh.merges, mainCI)
+			}
+			if a := f.stage(t, ref, "approve"); a.State != core.TaskReady {
+				t.Fatalf("approve is %s, want ready: the merge waits", a.State)
+			}
+			if events, _ := f.store.Read(ctx, "", store.Filter{Ticket: ref, TypePrefix: pipeline.EventAutoMergeRefused}, 0); len(events) != 0 {
+				t.Fatalf("%d %s events, want none: the CI of main is no refusal", len(events), pipeline.EventAutoMergeRefused)
+			}
+			f.gh.mainCI = "success"
+			f.reconcile(t)
+			if len(f.gh.merges) != 1 || f.state(t, ref) != core.TicketDone {
+				t.Fatalf("with main green: merges %v, ticket %s; want merged and done", f.gh.merges, f.state(t, ref))
+			}
+		})
+	}
+}
+
+func TestInAutoModeAWaitForTheMainHeadIsRecordedOncePerHeadMainAndState(t *testing.T) {
+	t.Parallel()
+	f := newMergeEngine(t, merging("auto"), nil)
+	f.awaitingApproval(t)
+	f.gh.mainCI = "pending"
+	f.reconcile(t)
+	f.reconcile(t)
+	f.gh.mainCI = "failure"
+	f.reconcile(t)
+	f.reconcile(t)
+	events, _ := f.store.Read(ctx, "", store.Filter{Ticket: ref, TypePrefix: pipeline.EventAutoMergeWaited}, 0)
+	want := []string{
+		`{"head":"h1","main":"pending","main_sha":"m1"}`,
+		`{"head":"h1","main":"failure","main_sha":"m1"}`,
+	}
+	if len(events) != len(want) {
+		t.Fatalf("%d %s events, want %d", len(events), pipeline.EventAutoMergeWaited, len(want))
+	}
+	for i, ev := range events {
+		if string(ev.Payload) != want[i] {
+			t.Fatalf("event %d = %s, want %s", i, ev.Payload, want[i])
+		}
+	}
+}
+
+func TestInAutoModeAPullRequestWaitsForTheCIOfTheMainHeadThatAnIstariMergeMade(t *testing.T) {
+	t.Parallel()
+	const other = "gh:acme/web#2"
+	f := newMergeEngine(t, merging("auto"), nil)
+	f.awaitingApprovalOf(t, ref)
+	f.awaitingApprovalOf(t, other)
+	f.reconcile(t)
+	f.reconcile(t) // the watch has not read the new main head yet
+	if len(f.gh.merges) != 1 {
+		t.Fatalf("merges = %v, want one: the other pull request waits for the CI of the new main head", f.gh.merges)
+	}
+	f.gh.mainSHA, f.gh.mainCI = "m2", "pending"
+	f.reconcile(t)
+	if len(f.gh.merges) != 1 {
+		t.Fatalf("merges = %v, want one while the CI of the new main head runs", f.gh.merges)
+	}
+	f.gh.mainCI = "success"
+	f.reconcile(t)
+	if len(f.gh.merges) != 2 || f.state(t, ref) != core.TicketDone || f.state(t, other) != core.TicketDone {
+		t.Fatalf("with the new main head green: merges %v, tickets %s and %s; want both merged and done", f.gh.merges, f.state(t, ref), f.state(t, other))
+	}
+}
+
+func TestInAutoModeAHumanApprovalMergesWhileTheCIOfTheMainHeadIsRed(t *testing.T) {
 	t.Parallel()
 	f := newMergeEngine(t, merging("auto"), nil)
 	f.awaitingApproval(t)
 	f.gh.mainCI = "failure"
 	f.reconcile(t)
+	f.gh.approvedBy = "kim"
 	f.reconcile(t)
-	if len(f.gh.merges) != 0 {
-		t.Fatalf("merges = %v, want none while the CI of main is red", f.gh.merges)
-	}
-	if a := f.stage(t, ref, "approve"); a.State != core.TaskReady {
-		t.Fatalf("approve is %s, want ready: the merge waits", a.State)
-	}
-	if events, _ := f.store.Read(ctx, "", store.Filter{Ticket: ref, TypePrefix: pipeline.EventAutoMergeRefused}, 0); len(events) != 0 {
-		t.Fatalf("%d %s events, want none: a red main is no refusal", len(events), pipeline.EventAutoMergeRefused)
+	if len(f.gh.merges) != 1 || f.state(t, ref) != core.TicketDone {
+		t.Fatalf("after a human's approval: merges %v, ticket %s; want merged and done", f.gh.merges, f.state(t, ref))
 	}
 }
 
