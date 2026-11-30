@@ -81,7 +81,8 @@ func newDoctorCommand(opts *Options) *cobra.Command {
 			}
 			for _, h := range harness.All() {
 				c := check{Name: "harness " + h.Name(), OK: true}
-				if err := h.Check(cmd.Context()); err != nil {
+				// A harness that cannot run the git guard gets no runs (spec 7.3).
+				if err := harness.Usable(cmd.Context(), h); err != nil {
 					c.OK, c.Detail = false, err.Error()
 					failed++
 				}
