@@ -34,6 +34,7 @@ type SyncProvider interface {
 	Provider
 	History
 	Access
+	Sizes
 }
 
 // SyncRepo is one repository of a project whose tickets are synced.
@@ -70,6 +71,9 @@ type Conformance struct {
 	// Priority is the priority the ticket's table states, "" when it states
 	// none: it becomes the stored priority on admission (spec 4.5).
 	Priority string
+	// Size is the size the check found, one of core.Sizes(), "" when it
+	// found none: it becomes the stored size on admission (spec 4.5).
+	Size string
 }
 
 // SyncOptions configures a Syncer.
@@ -1248,10 +1252,13 @@ func (a admittedAs) payload() map[string]any {
 }
 
 // admit fires T2 by rule and writes the new state out, remembering the hash.
-// A ticket without a stored priority takes its table's, set by its author
-// (spec 4.5).
+// A ticket without a stored priority or size takes its table's, set by its
+// author (spec 4.5).
 func (s *Syncer) admit(ctx context.Context, x *syncing, actor string, rule admittedAs, conf Conformance) error {
 	if err := s.tablePriority(ctx, x, conf); err != nil {
+		return err
+	}
+	if err := s.tableSize(ctx, x, conf); err != nil {
 		return err
 	}
 	next, err := s.tickets.FireWith(ctx, actor, x.tk.Ref, "accept", rule.payload())
@@ -1279,6 +1286,21 @@ func (s *Syncer) tablePriority(ctx context.Context, x *syncing, conf Conformance
 		x.tk = tk
 	}
 	return err
+}
+
+// tableSize makes the table's size the stored one, set by the ticket's
+// author, when the ticket has none yet, and writes its size label (spec 4.5
+// and 4.7).
+func (s *Syncer) tableSize(ctx context.Context, x *syncing, conf Conformance) error {
+	if x.tk.Size != "" || conf.Size == "" {
+		return nil
+	}
+	tk, err := s.tickets.SetSize(ctx, "human:"+x.t.Author, x.tk.Ref, conf.Size)
+	if err != nil {
+		return err
+	}
+	x.tk = tk
+	return s.provider.SetSize(ctx, x.t.Ref, conf.Size)
 }
 
 // notePriority says once in the journal that the table's priority differs
