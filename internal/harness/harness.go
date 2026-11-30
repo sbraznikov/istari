@@ -332,9 +332,6 @@ func RegisterDefaults(name string, profiles map[string]Profile) {
 	process.RegisterDefaults(name, profiles)
 }
 
-// Defaults returns the process registry's default profiles, by role.
-func Defaults() map[string]Profile { return process.Defaults() }
-
 // Profiles returns the profile of each role from the process's registry, with
 // the settings by role over the defaults (Registry.Profiles).
 func Profiles(settings map[string]RoleSetting) (map[string]Profile, error) {

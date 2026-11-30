@@ -46,6 +46,12 @@ func newDaemonCommand(opts *Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// The roles' profiles come first: a harness the config sets but
+			// no adapter registered stops the start (spec section 7.2).
+			profiles, err := harness.Profiles(roleSettings(cfg))
+			if err != nil {
+				return err
+			}
 			dataDir, err := cfg.Daemon.DataDirPath()
 			if err != nil {
 				return err
@@ -77,7 +83,7 @@ func newDaemonCommand(opts *Options) *cobra.Command {
 					daemonOpts.GitHubApp = cfg.GitHubApp.AppID > 0 // vcsOf's App
 				}
 			}
-			daemonOpts.Runner = runnerOf(cmd.Context(), cfg)
+			daemonOpts.Runner = runnerOf(cmd.Context(), cfg, profiles)
 			if daemonOpts.Tracker != nil {
 				daemonOpts.Runner.Tickets = daemonOpts.Tracker // the ticket text of the brief
 			}
@@ -119,10 +125,19 @@ func syncRepos(cfg *config.Config) []tickets.SyncRepo {
 	return repos
 }
 
-// runnerOf returns the runner's options with the slots of the harnesses'
-// default profiles (runner.SlotsOf). The log names each harness that cannot
-// run here, with the reason; with no slot, or no project, the runner is off.
-func runnerOf(ctx context.Context, cfg *config.Config) runner.RunnerOptions {
+// roleSettings returns the [roles] tables of the config as harness settings.
+func roleSettings(cfg *config.Config) map[string]harness.RoleSetting {
+	settings := make(map[string]harness.RoleSetting, len(cfg.Roles))
+	for role, r := range cfg.Roles {
+		settings[role] = harness.RoleSetting{Harness: r.Harness, Model: r.Model}
+	}
+	return settings
+}
+
+// runnerOf returns the runner's options with the slots of the roles'
+// profiles (runner.SlotsOf). The log names each harness that cannot run
+// here, with the reason; with no slot, or no project, the runner is off.
+func runnerOf(ctx context.Context, cfg *config.Config, profiles map[string]harness.Profile) runner.RunnerOptions {
 	var opts runner.RunnerOptions
 	for _, p := range cfg.Projects {
 		if len(p.RepoList()) > 0 {
@@ -143,7 +158,7 @@ func runnerOf(ctx context.Context, cfg *config.Config) runner.RunnerOptions {
 	opts.Budgets = cfg.Defaults.BudgetUSD // every run is capped by its ticket's budget
 	opts.StopCheckpoint = cfg.Daemon.StopCheckpoint()
 	opts.Guard = "'" + strings.ReplaceAll(exe, "'", `'\''`) + "' hook git-guard"
-	slots, refused := runner.SlotsOf(ctx, harness.Defaults(), cfg.Defaults.MaxConcurrentRunsByRole)
+	slots, refused := runner.SlotsOf(ctx, profiles, cfg.Defaults.MaxConcurrentRunsByRole)
 	for _, name := range slices.Sorted(maps.Keys(refused)) {
 		log.Printf("istari: runner: harness %s cannot run here, its roles get no slots: %v", name, refused[name])
 	}
