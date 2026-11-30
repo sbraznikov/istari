@@ -43,6 +43,11 @@ type EngineOptions struct {
 	// istari's last push, spec 4.3); ok is false while it has no state yet.
 	// nil: CI is not watched.
 	Checks func(ctx context.Context, ref string) (state string, ok bool)
+	// MainChecks tells the CI state of the head of the main branch of a
+	// ticket's repository, as the PR watch last read it; ok is false while
+	// it has no state yet. Auto mode merges only on a green main (spec 4.8).
+	// nil: the main branch is not watched and auto mode does not wait for it.
+	MainChecks func(ctx context.Context, ref string) (main MainCI, ok bool)
 	// Rerun is asked on red CI before a rework round: it reruns the failed
 	// jobs of the head when the implementer answered them as not caused by
 	// the change (spec 4.3). RerunStarted: verify waits for the new result

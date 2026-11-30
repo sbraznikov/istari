@@ -22,6 +22,13 @@ type Refusal struct {
 	Reason    string `json:"reason"`
 }
 
+// MainCI is the CI state of the head of a repository's main branch: State
+// is pending, success or failure, SHA the head it is of.
+type MainCI struct {
+	State string
+	SHA   string
+}
+
 // The conditions of auto mode, as a Refusal names them.
 const (
 	CondSize         = "size"
@@ -131,7 +138,11 @@ func (e *Engine) approve(ctx context.Context, tk core.Ticket, r round, s MergeSe
 		case err != nil:
 			return false, err
 		case len(refused) == 0:
-			return true, e.complete(ctx, a.ID)
+			if e.mainGreen(ctx, tk.Ref) {
+				return true, e.complete(ctx, a.ID)
+			}
+			// The CI of main runs or is red: the merge waits, unrefused,
+			// and a human may still approve (spec 4.8).
 		default:
 			if err := e.refuseAuto(ctx, tk.Ref, head, refused); err != nil {
 				return false, err
@@ -146,6 +157,17 @@ func (e *Engine) approve(ctx context.Context, tk core.Ticket, r round, s MergeSe
 		return false, err
 	}
 	return true, e.complete(ctx, a.ID)
+}
+
+// mainGreen tells whether the last CI run on the head of the main branch of
+// the ticket's repository is complete and green, or the main branch is not
+// watched.
+func (e *Engine) mainGreen(ctx context.Context, refText string) bool {
+	if e.opts.MainChecks == nil {
+		return true
+	}
+	main, ok := e.opts.MainChecks(ctx, refText)
+	return ok && main.State == "success"
 }
 
 // complete claims and completes a task code performs.

@@ -25,6 +25,8 @@ type github struct {
 	asked      int      // how often the approval was asked
 	humanMerge bool     // a human merged the pull request
 	ci         string   // the head's CI state
+	mainCI     string   // the CI state of the main head; "": none yet
+	mainSHA    string   // the main head
 	findings   int      // the review's accepted findings
 	changes    vcs.Changes
 	mergeErr   error // what a merge answers; nil merges
@@ -33,6 +35,10 @@ type github struct {
 func (g *github) merged(context.Context, string) (bool, error) { return g.humanMerge, nil }
 
 func (g *github) checks(context.Context, string) (string, bool) { return g.ci, g.ci != "" }
+
+func (g *github) mainChecks(context.Context, string) (pipeline.MainCI, bool) {
+	return pipeline.MainCI{State: g.mainCI, SHA: g.mainSHA}, g.mainCI != ""
+}
 
 func (g *github) review(context.Context, string, string) (int, bool, error) {
 	return g.findings, true, nil
@@ -71,13 +77,13 @@ func newMergeEngine(t *testing.T, defaults config.Defaults, repoFiles files) *me
 			t.Error(err)
 		}
 	})
-	gh := &github{ci: "success", changes: vcs.Changes{Head: "h1", Paths: []string{"web/page.go"}, Files: 1, Lines: 20}}
+	gh := &github{ci: "success", mainCI: "success", mainSHA: "m1", changes: vcs.Changes{Head: "h1", Paths: []string{"web/page.go"}, Files: 1, Lines: 20}}
 	j := journal.New(nil, s, nil)
 	f := &engineFixture{store: s, tasks: core.NewTasks(s, core.TaskOptions{}), tickets: core.NewTickets(s, core.TicketOptions{})}
 	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{
 		Defaults: defaults, Files: repoFiles, Journal: j, Log: s,
 		Approval: gh.approval, Merge: gh.merge, Merged: gh.merged,
-		Checks: gh.checks, Review: gh.review, Changes: gh.changesOf,
+		Checks: gh.checks, MainChecks: gh.mainChecks, Review: gh.review, Changes: gh.changesOf,
 	})
 	return &mergeFixture{engineFixture: f, gh: gh, journal: j}
 }
@@ -315,6 +321,24 @@ func TestInAutoModeAHeadWhoseCIHasNoStateYetWaitsUnrefused(t *testing.T) {
 	f.reconcile(t)
 	if len(f.gh.merges) != 1 || f.state(t, ref) != core.TicketDone {
 		t.Fatalf("with CI green: merges %v, ticket %s; want merged and done", f.gh.merges, f.state(t, ref))
+	}
+}
+
+func TestInAutoModeAPullRequestWaitsUnrefusedWhileTheCIOfTheMainHeadIsRed(t *testing.T) {
+	t.Parallel()
+	f := newMergeEngine(t, merging("auto"), nil)
+	f.awaitingApproval(t)
+	f.gh.mainCI = "failure"
+	f.reconcile(t)
+	f.reconcile(t)
+	if len(f.gh.merges) != 0 {
+		t.Fatalf("merges = %v, want none while the CI of main is red", f.gh.merges)
+	}
+	if a := f.stage(t, ref, "approve"); a.State != core.TaskReady {
+		t.Fatalf("approve is %s, want ready: the merge waits", a.State)
+	}
+	if events, _ := f.store.Read(ctx, "", store.Filter{Ticket: ref, TypePrefix: pipeline.EventAutoMergeRefused}, 0); len(events) != 0 {
+		t.Fatalf("%d %s events, want none: a red main is no refusal", len(events), pipeline.EventAutoMergeRefused)
 	}
 }
 
