@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -347,7 +348,11 @@ func endedReviews(t *testing.T, d *daemon, log string, n int) []agentRun {
 	return endedRuns(t, d, log, "reviewer", n)
 }
 
-// endedRuns waits until n runs of role have ended and returns them.
+// endedRuns waits until n runs of role have ended and the task of each is
+// settled, and returns them. The runner records the end of a run before it
+// gives back or completes the run's task and writes the events of the end
+// (spec 7.2). A task is settled when it is no longer claimed, or when a later
+// run of the task is running: that run holds the new claim.
 func endedRuns(t *testing.T, d *daemon, log, role string, n int) []agentRun {
 	t.Helper()
 	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(200 * time.Millisecond) {
@@ -358,14 +363,27 @@ func endedRuns(t *testing.T, d *daemon, log, role string, n int) []agentRun {
 				ended = append(ended, r)
 			}
 		}
+		var unsettled []string
 		if len(ended) >= n {
-			return ended
+			for _, r := range ended {
+				if showTask(t, d, r.Task).State == "claimed" && !runningTask(runs, r.Task) {
+					unsettled = append(unsettled, r.Task)
+				}
+			}
+			if len(unsettled) == 0 {
+				return ended
+			}
 		}
 		if time.Now().After(deadline) {
 			out, _ := os.ReadFile(log)
-			t.Fatalf("%d %s runs ended, want %d: %+v\nagent log:\n%s\ndaemon:\n%s", len(ended), role, n, runs, out, d.stderr)
+			t.Fatalf("%d %s runs ended, want %d; tasks still claimed by an ended run: %v; runs: %+v\nagent log:\n%s\ndaemon:\n%s", len(ended), role, n, unsettled, runs, out, d.stderr)
 		}
 	}
+}
+
+// runningTask reports whether a run of the task is running.
+func runningTask(runs []agentRun, task string) bool {
+	return slices.ContainsFunc(runs, func(r agentRun) bool { return r.Task == task && r.State == "running" })
 }
 
 type taskView struct {

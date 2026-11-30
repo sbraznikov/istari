@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sbraznikov/istari/internal/exectest"
 	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
@@ -55,22 +54,7 @@ func TestARefineResultCorrectedInTheSameRunCompletesTheRefineTask(t *testing.T) 
 	if runs[0].Reason != "completed: refined" {
 		t.Fatalf("the refiner run ended %q, want it completed: its refused result was corrected\nagent log:\n%s", runs[0].Reason, out)
 	}
-	if task := settledTask(t, d, runs[0].Task); task.State != "completed" {
+	if task := showTask(t, d, runs[0].Task); task.State != "completed" {
 		t.Fatalf("the refine task is %s, want completed\ndaemon:\n%s", task.State, d.stderr)
-	}
-}
-
-// settledTask waits until the task is no longer claimed. The runner records
-// the end of a run before it completes the run's task (spec 7.2 steps 6-7).
-func settledTask(t *testing.T, d *daemon, id string) taskView {
-	t.Helper()
-	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(200 * time.Millisecond) {
-		task := showTask(t, d, id)
-		if task.State != "claimed" {
-			return task
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the task %s is still claimed\ndaemon:\n%s", id, d.stderr)
-		}
 	}
 }
