@@ -932,6 +932,9 @@ func (s *Syncer) request(ctx context.Context, x *syncing, tracker side) error {
 		if err := s.tablePriority(ctx, x, conf); err != nil {
 			return err
 		}
+		if err := s.tableSize(ctx, x, conf); err != nil {
+			return err
+		}
 	} else {
 		allowed, err := s.provider.CanWrite(ctx, x.repo.Repo, who)
 		if err != nil {
