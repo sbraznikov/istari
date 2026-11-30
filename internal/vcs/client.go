@@ -382,6 +382,53 @@ func (c *Client) MarkReady(ctx context.Context, repo string, n int) error {
 	return nil
 }
 
+// MainChecks reads the head of the repository's default branch and the CI
+// state of that commit, its check runs and commit statuses together, with
+// one GraphQL request: pending, success, failure, or ChecksNone when the
+// head has neither.
+func (c *Client) MainChecks(ctx context.Context, repo string) (sha, state string, err error) {
+	owner, name, _ := strings.Cut(repo, "/")
+	var res struct {
+		Data struct {
+			Repository struct {
+				DefaultBranchRef struct {
+					Target struct {
+						OID    string `json:"oid"`
+						Rollup *struct {
+							State string `json:"state"`
+						} `json:"statusCheckRollup"`
+					} `json:"target"`
+				} `json:"defaultBranchRef"`
+			} `json:"repository"`
+		} `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	query := `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { defaultBranchRef { target { oid ... on Commit { statusCheckRollup { state } } } } } }`
+	if err := c.request(ctx, repo, http.MethodPost, c.graphqlURL(), map[string]any{"query": query, "variables": map[string]string{"owner": owner, "name": name}}, &res); err != nil {
+		return "", "", err
+	}
+	if len(res.Errors) > 0 {
+		return "", "", fmt.Errorf("github: read the CI of the default branch of %s: %s", repo, res.Errors[0].Message)
+	}
+	target := res.Data.Repository.DefaultBranchRef.Target
+	if target.OID == "" {
+		return "", "", fmt.Errorf("github: %s has no default branch head", repo)
+	}
+	if target.Rollup == nil {
+		return target.OID, ChecksNone, nil
+	}
+	switch target.Rollup.State {
+	case "SUCCESS":
+		return target.OID, "success", nil
+	case "FAILURE", "ERROR":
+		return target.OID, "failure", nil
+	default: // PENDING, EXPECTED
+		return target.OID, "pending", nil
+	}
+}
+
 // graphqlURL is the GraphQL endpoint next to the REST base: /graphql on
 // api.github.com, /api/graphql on GitHub Enterprise (REST at /api/v3).
 func (c *Client) graphqlURL() string {

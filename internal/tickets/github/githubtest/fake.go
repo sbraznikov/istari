@@ -57,6 +57,7 @@ type Server struct {
 	failReviewsWith  int
 	files            map[string]string // repository files on the default branch
 	commits          int               // commits on the default branch: its head
+	mainHead         string            // the head of the default branch for its CI; "": a green head
 
 	appID           int64
 	appKey          *rsa.PublicKey

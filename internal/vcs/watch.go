@@ -84,6 +84,11 @@ type Tracked struct {
 	Rerun     string `json:"rerun,omitempty"`
 	Reruns    int    `json:"reruns,omitempty"`
 	RedReruns int    `json:"red_reruns,omitempty"`
+	// MainChecks is the CI state of the head MainSHA of the default branch
+	// of Repo at the last poll that read it: pending, success, failure, or
+	// ChecksNone for a head without checks; "" while none was read.
+	MainChecks string `json:"main_checks,omitempty"`
+	MainSHA    string `json:"main_sha,omitempty"`
 
 	version int64
 }
@@ -386,7 +391,20 @@ func (w *Watcher) note(ctx context.Context, ticket, text string) error {
 	return w.journal.Append(ctx, ref, journal.Entry{Kind: journal.Note, Actor: "system", Text: text})
 }
 
-// Poll reads every open tracked pull request once.
+// EventMainChecks: the CI state of the head of the default branch, or that
+// head, changed for a tracked pull request (spec 4.8).
+const EventMainChecks = "vcs.main_checks_read"
+
+// mainHead is the head of a repository's default branch and its CI state;
+// read is false when the poll could not read it.
+type mainHead struct {
+	sha, checks string
+	read        bool
+}
+
+// Poll reads every open tracked pull request once, and the CI of the head of
+// the default branch once per repository. A failed read of that head keeps
+// the state recorded last.
 func (w *Watcher) Poll(ctx context.Context) error {
 	ctx = ratelimit.WithKind(ctx, ratelimit.KindPRWatch)
 	recs, err := w.store.List(ctx, prKind)
@@ -394,6 +412,7 @@ func (w *Watcher) Poll(ctx context.Context) error {
 		return err
 	}
 	var errs []error
+	mains := map[string]mainHead{}
 	for _, rec := range recs {
 		var t Tracked
 		if err := json.Unmarshal(rec.Data, &t); err != nil {
@@ -404,14 +423,23 @@ func (w *Watcher) Poll(ctx context.Context) error {
 		if t.Done {
 			continue
 		}
-		if err := w.poll(ctx, t); err != nil {
+		main, ok := mains[t.Repo]
+		if !ok {
+			sha, checks, err := w.client.MainChecks(ctx, t.Repo)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: the default branch: %w", t.Repo, err))
+			}
+			main = mainHead{sha: sha, checks: checks, read: err == nil}
+			mains[t.Repo] = main
+		}
+		if err := w.poll(ctx, t, main); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", t.Ticket, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (w *Watcher) poll(ctx context.Context, t Tracked) error {
+func (w *Watcher) poll(ctx context.Context, t Tracked, main mainHead) error {
 	s, err := w.client.Status(ctx, t.Repo, t.Number)
 	if err != nil {
 		return err
@@ -453,6 +481,10 @@ func (w *Watcher) poll(ctx context.Context, t Tracked) error {
 			typ = EventConflict
 		}
 		changes = append(changes, change{typ, map[string]any{"number": t.Number, "head": s.HeadSHA, "base": s.BaseSHA, "state": s.MergeableState}})
+	}
+	if main.read && (main.checks != t.MainChecks || main.sha != t.MainSHA) {
+		t.MainChecks, t.MainSHA = main.checks, main.sha
+		changes = append(changes, change{EventMainChecks, map[string]any{"number": t.Number, "checks": main.checks, "sha": main.sha}})
 	}
 	if (s.Merged || s.Closed) && !t.Done {
 		t.Done = true
