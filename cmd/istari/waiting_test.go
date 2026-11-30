@@ -235,6 +235,34 @@ func TestInAutoModeATicketWaitsForTheCIOfTheMainHeadAndMergesWhenItIsGreen(t *te
 	}
 }
 
+func TestInAutoModeACancelledCIRunOfTheMainHeadMakesTheMergeWaitAsARedOne(t *testing.T) {
+	t.Parallel()
+	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\n", func(gh *githubtest.Server, pr int) {
+		gh.SetHeadSHA(pr, "h1")
+		gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
+		gh.SetMainHead("m1")
+		gh.SetChecks("m1", githubtest.Check{Name: "race", Status: "completed", Conclusion: "cancelled"})
+	})
+	r.gh.HumanAddLabel(r.ref.Number, "alex", "size:S")
+	r.d.mustCLI(t, nil, "sync")
+	r.d.step(t, "watch")    // green CI of the pull request, cancelled CI of main
+	r.d.step(t, "pipeline") // the review task
+	r.d.waitForEvents(t, r.ref.String(), "task.completed", 1)
+	r.d.step(t, "pipeline") // T8
+	r.d.step(t, "pipeline") // auto: every condition is met, the merge waits for main
+	events, _, _ := r.d.cli(t, "tail", "--ticket", r.ref.String())
+	if got, want := waitingOf(t, r.d, r.ref.String()), "approval: auto-merge waits for main CI (red)"; got != want {
+		t.Fatalf("with a cancelled main run the ticket waits for %q, want %q\nevents:\n%s", got, want, events)
+	}
+	if r.gh.Issue(r.pr).Merged {
+		t.Fatal("the pull request merged while the CI run of main is cancelled")
+	}
+	if strings.Contains(events, "merge.auto_refused") {
+		t.Fatalf("auto mode refused the merge for a cancelled main run; want a wait\nevents:\n%s", events)
+	}
+}
+
 func TestATicketWaitsForTheAgentThatHoldsItsTaskOrForAFreeSlot(t *testing.T) {
 	t.Parallel()
 	d := startDaemon(t, newDataDir(t)) //nolint:forbidigo // no project and no due timer: no loop pass decides the outcome
