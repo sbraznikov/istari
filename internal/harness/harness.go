@@ -122,18 +122,26 @@ type HookCall struct {
 	Cwd     string // where the agent works
 }
 
-// HookReader is a harness that runs RunSpec.Guard as a hook: it reads its
-// own hook input. The guard command it runs gets "--harness <name>"
-// appended, so istari knows whose input it reads.
+// HookReader is a harness that reads its own hook input for RunSpec.Guard.
+// The guard command it runs gets "--harness <name>" appended, so istari
+// knows whose input it reads. To read hook input is not to state that the
+// harness runs the guard: GuardRunner states that.
 type HookReader interface {
 	ReadHook(raw []byte) (HookCall, error)
 }
 
-// CheckGuard tells whether h runs the git guard: nil for a HookReader, else
-// an error that names h and says what to do. A harness that cannot run the
-// guard gets no runs (spec sections 7.3 and 7.7).
+// GuardRunner is a HookReader that states whether it runs RunSpec.Guard as
+// a hook before each shell command and file write of the agent.
+type GuardRunner interface {
+	HookReader
+	RunsGuard() bool
+}
+
+// CheckGuard tells whether h runs the git guard: nil for a GuardRunner whose
+// RunsGuard is true, else an error that names h and says what to do. A
+// harness that cannot run the guard gets no runs (spec sections 7.3 and 7.7).
 func CheckGuard(h Harness) error {
-	if _, ok := h.(HookReader); !ok {
+	if g, ok := h.(GuardRunner); !ok || !g.RunsGuard() {
 		return fmt.Errorf("harness %s cannot run the git guard as a hook (spec section 7.7); for its roles, set [roles.<role>] harness in the installation config to one that runs the guard (spec section 12); istari doctor shows which harnesses pass", h.Name())
 	}
 	return nil

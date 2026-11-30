@@ -142,6 +142,13 @@ func TestEachRolesClaudeCommandLineIsTheOneOfSpec73(t *testing.T) {
 	}
 }
 
+func TestClaudeCodePassesCheckGuard(t *testing.T) {
+	t.Parallel()
+	if err := harness.CheckGuard(claudecode.New(claudecode.Options{})); err != nil {
+		t.Fatalf("CheckGuard(claudecode) = %v, want nil: the adapter runs the git guard as a hook", err)
+	}
+}
+
 func TestTheRefusalNoteSaysAChainIsDeniedWholeAndTheResultCommandsStillWork(t *testing.T) {
 	t.Parallel()
 	var h harness.Harness = claudecode.New(claudecode.Options{})
