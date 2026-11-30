@@ -17,13 +17,16 @@ import (
 
 // Config is the installation config.
 type Config struct {
-	Daemon    Daemon    `toml:"daemon"`
-	Defaults  Defaults  `toml:"defaults"`
-	GitHubApp GitHubApp `toml:"github_app"`
-	Slack     Slack     `toml:"slack"`
-	TUI       TUI       `toml:"tui"`
-	Report    Report    `toml:"report"`
-	Projects  []Project `toml:"project"`
+	Daemon   Daemon   `toml:"daemon"`
+	Defaults Defaults `toml:"defaults"`
+	// Roles sets, by role, how the role runs (spec sections 7.2 and 12); a
+	// role or key that is absent comes from the harness adapter's default.
+	Roles     map[string]Role `toml:"roles"`
+	GitHubApp GitHubApp       `toml:"github_app"`
+	Slack     Slack           `toml:"slack"`
+	TUI       TUI             `toml:"tui"`
+	Report    Report          `toml:"report"`
+	Projects  []Project       `toml:"project"`
 }
 
 // GitHubApp is the GitHub App istari pushes, opens pull requests and reads
@@ -61,6 +64,13 @@ type Defaults struct {
 	// MaxConcurrentRunsByRole limits claimed tasks at once per role; a role
 	// that is not listed has no limit of its own.
 	MaxConcurrentRunsByRole map[string]int `toml:"max_concurrent_runs_by_role"`
+}
+
+// Role is one [roles.<role>] table: the harness and the model of the role's
+// runs. "": the default profile the harness adapter registers.
+type Role struct {
+	Harness string `toml:"harness"`
+	Model   string `toml:"model"`
 }
 
 // Merge sets how pull requests are merged.

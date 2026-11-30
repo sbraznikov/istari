@@ -59,6 +59,20 @@ func TestSpecExampleLoads(t *testing.T) {
 	if got := cfg.Defaults.MaxConcurrentRunsByRole["reviewer"]; got != 2 {
 		t.Errorf("defaults.max_concurrent_runs_by_role.reviewer = %d, want 2", got)
 	}
+	if got, want := cfg.Roles["reviewer"], (config.Role{Harness: "claude-code", Model: "claude-opus-5-5"}); got != want {
+		t.Errorf("roles.reviewer = %+v, want %+v", got, want)
+	}
+}
+
+func TestARoleWithoutKeysLeavesThemToTheAdapter(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.Load(writeConfig(t, "[roles.planner]\nmodel = \"m-1\"\n"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got, want := cfg.Roles["planner"], (config.Role{Model: "m-1"}); got != want {
+		t.Errorf("roles.planner = %+v, want %+v", got, want)
+	}
 }
 
 // writeConfig writes body to a temporary config file and returns its path.
@@ -86,6 +100,7 @@ func TestUnknownKeyIsNamed(t *testing.T) {
 	for _, tc := range []struct{ body, key string }{
 		{"[daemon]\nmax_concurent_runs = 4\n", "daemon.max_concurent_runs"},
 		{"[[project]]\nname = \"web\"\nbranch = \"main\"\n", "project.branch"},
+		{"[roles.planner]\nmodle = \"m-1\"\n", "roles.planner.modle"},
 	} {
 		_, err := config.Load(writeConfig(t, tc.body))
 		assertErrorNames(t, err, tc.key)

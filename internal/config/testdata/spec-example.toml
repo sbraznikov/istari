@@ -36,6 +36,10 @@ S  = 5
 M  = 15
 L  = 30
 
+[roles.reviewer]                      # how a role runs; absent — the adapter's default
+harness = "claude-code"               # a registered harness; another stops the daemon start
+model   = "claude-opus-5-5"           # absent — the harness's default model for the role
+
 [github_app]                          # VCS (section 3.1): pushes, pull requests, checks and reviews; absent — the gh CLI's token (section 11)
 app_id      = 123456
 private_key = "~/.config/istari/istari-app.pem"   # the App's private key; only the daemon reads it

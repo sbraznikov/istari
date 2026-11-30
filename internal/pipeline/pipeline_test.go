@@ -102,6 +102,20 @@ func TestAnUnknownRoleOrACycleIsRejectedWithItsLine(t *testing.T) {
 	}
 }
 
+func TestAStageWithTheKeyHarnessIsRefusedWithItsLine(t *testing.T) {
+	t.Parallel()
+	file := "[[stage]]\nname = \"refine\"\nrole = \"refiner\"\n\n[[stage]]\nname = \"plan\"\nrole = \"planner\"\nharness = \"claude-code\"\n"
+	_, err := pipeline.Parse([]byte(file))
+	if err == nil {
+		t.Fatal("Parse of a stage with harness succeeded, want an error")
+	}
+	for _, want := range []string{".istari/pipeline.toml line 5", `stage "plan"`, "harness", "[roles.planner]"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not say %s", err, want)
+		}
+	}
+}
+
 func TestAReviewStageThatDoesNotNeedVerifyLoadsWithAWarningThatNamesTheFix(t *testing.T) {
 	t.Parallel()
 	p, err := pipeline.Parse([]byte(`[[stage]]

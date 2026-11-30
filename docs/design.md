@@ -763,6 +763,8 @@ The harness starts in the ticket's workspace with the brief as the first message
 
 The profile name is a slot number, not a personality: `implementer-2` today and tomorrow are different runs with no shared memory. Everything that must outlive a run is written to the ticket (section 4.6).
 
+A slot runs the profile of its role: the harness and model of `[roles.<role>]` in the installation config (section 12); a key not set there comes from the default profile the harness adapter registers. When two adapters give a default for one role, the one of the harness first by name is used. A configured harness that no adapter registered stops the daemon start; the message names the registered harnesses.
+
 Role instructions live in the repository, so they can be adapted to the project: code style, mandatory checks, comment language.
 
 ### 7.3 Harness adapter
@@ -1314,6 +1316,10 @@ S  = 5
 M  = 15
 L  = 30
 
+[roles.reviewer]                      # how a role runs; absent — the adapter's default
+harness = "claude-code"               # a registered harness; another stops the daemon start
+model   = "claude-opus-5-5"           # absent — the harness's default model for the role
+
 [github_app]                          # VCS (section 3.1): pushes, pull requests, checks and reviews; absent — the gh CLI's token (section 11)
 app_id      = 123456
 private_key = "~/.config/istari/istari-app.pem"   # the App's private key; only the daemon reads it
@@ -1361,6 +1367,7 @@ slack = { work = "#billing-agents", decisions = "#billing-decisions", owner = "@
 - **The slice's tests.** A command may carry `{files}`, the test files the slice changed, and `{dirs}`, their directories, each as `./<dir>`; both are shell-quoted. At a checkpoint and in `verify_red` they are filled in, so a checkpoint runs the slice's tests, not the whole suite: `go test -short {dirs}`, `pytest -q {files}`. At a checkpoint whose slice has no test change, such a check does not run and the entry says why. Before `istari pr open` such a check does not run either: the whole suite there is `full`. A command without them runs as it is.
 - **Refusal.** A check table with a key other than `run` and `at`, or without `run`, an `at` value other than `checkpoint` and `pr`, a check that is neither a string nor a table, a `verify_red` that is not true or false, or a `test_files` that is not a list of patterns, is refused when the pipeline loads, with the file and the line.
 
+A stage key `harness` is refused when the pipeline loads: a slot belongs to one harness, and the installation config sets it per role (`[roles]`).
 
 ```toml
 [limits]
@@ -1391,7 +1398,6 @@ standard = ".istari/ticket-standard.md"
 [[stage]]
 name = "plan"
 role = "planner"
-harness = "claude-code"
 gate = false                          # overrides plan_gate for this repository
 
 [[stage]]

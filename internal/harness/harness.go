@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -106,7 +107,7 @@ type Session interface {
 
 // Harness starts runs of one agent program.
 type Harness interface {
-	// Name is the name the config uses, e.g. in a pipeline stage.
+	// Name is the name the config uses, in [roles.<role>] harness.
 	Name() string
 	Start(ctx context.Context, spec RunSpec) (Session, error)
 	// Check tells whether the harness can run here (istari doctor).
@@ -141,7 +142,7 @@ type GuardRunner interface {
 // harness that cannot run the guard gets no runs (spec sections 7.3 and 7.7).
 func CheckGuard(h Harness) error {
 	if g, ok := h.(GuardRunner); !ok || !g.RunsGuard() {
-		return fmt.Errorf("harness %s cannot run the git guard as a hook (spec section 7.7); set the harness of its stages to one that runs the guard; istari doctor shows which harnesses pass", h.Name())
+		return fmt.Errorf("harness %s cannot run the git guard as a hook (spec section 7.7); for its roles, set [roles.<role>] harness in the installation config to one that runs the guard (spec section 12); istari doctor shows which harnesses pass", h.Name())
 	}
 	return nil
 }
@@ -217,48 +218,107 @@ func (p Profile) Apply(spec RunSpec) RunSpec {
 	return spec
 }
 
-var (
-	mu        sync.Mutex
-	harnesses = map[string]Harness{}
-	defaults  map[string]Profile
-)
+// Registry holds the registered harnesses and the default profiles their
+// adapters give. The adapters register into one Registry of the process
+// (Register, RegisterDefaults); a test makes its own with NewRegistry.
+type Registry struct {
+	mu        sync.Mutex // serializes the access to harnesses and defaults
+	harnesses map[string]Harness
+	defaults  map[string]map[string]Profile // by harness name, then by role
+}
 
-// RegisterDefaults sets the roles' profiles to use until the pipeline config
-// sets them. The first adapter's are kept; an adapter calls it from init.
-func RegisterDefaults(profiles map[string]Profile) {
-	mu.Lock()
-	defer mu.Unlock()
-	if defaults == nil {
-		defaults = profiles
-	}
+// NewRegistry returns an empty registry.
+func NewRegistry() *Registry {
+	return &Registry{harnesses: map[string]Harness{}, defaults: map[string]map[string]Profile{}}
+}
+
+// process is the registry the adapters register into from init.
+var process = NewRegistry()
+
+// RegisterDefaults records the default profiles, by role, that the adapter
+// of the harness name gives. When two adapters give a profile for one role,
+// the one of the harness first by name is used, whatever the order of the
+// calls (spec section 7.2).
+func (r *Registry) RegisterDefaults(name string, profiles map[string]Profile) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.defaults[name] = maps.Clone(profiles)
 }
 
 // Defaults returns the roles' default profiles, by role.
-func Defaults() map[string]Profile {
-	mu.Lock()
-	defer mu.Unlock()
-	out := make(map[string]Profile, len(defaults))
-	for role, p := range defaults {
-		out[role] = p
+func (r *Registry) Defaults() map[string]Profile {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := map[string]Profile{}
+	for _, name := range slices.Backward(slices.Sorted(maps.Keys(r.defaults))) {
+		maps.Copy(out, r.defaults[name]) // the harness first by name copies last and wins
 	}
 	return out
 }
 
-// Register makes a harness available by its name. Adapters call it from init.
-func Register(h Harness) {
-	mu.Lock()
-	defer mu.Unlock()
-	if _, dup := harnesses[h.Name()]; dup {
+// RoleSetting is how the installation config sets a role to run (spec
+// section 12, [roles.<role>]). "": the default profile's value.
+type RoleSetting struct {
+	Harness string
+	Model   string
+}
+
+// Profiles returns the profile of each role (spec section 7.2): the default
+// profile, with the settings by role over it. A set harness gives its own
+// default profile of the role; a harness that no adapter registered is an
+// error that names the registered ones.
+func (r *Registry) Profiles(settings map[string]RoleSetting) (map[string]Profile, error) {
+	profiles := r.Defaults()
+	for _, role := range slices.Sorted(maps.Keys(settings)) {
+		set, p := settings[role], profiles[role]
+		if _, known := profiles[role]; !known {
+			return nil, fmt.Errorf("harness: roles.%s: no adapter gives a profile for this role; the roles are %s", role, strings.Join(slices.Sorted(maps.Keys(profiles)), ", "))
+		}
+		if set.Harness != "" {
+			var err error
+			if p, err = r.defaultOf(set.Harness, role); err != nil {
+				return nil, err
+			}
+		}
+		if set.Model != "" {
+			p.Model = set.Model
+		}
+		profiles[role] = p
+	}
+	return profiles, nil
+}
+
+// defaultOf returns the default profile of the role that the adapter of the
+// harness name registered.
+func (r *Registry) defaultOf(name, role string) (Profile, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.harnesses[name]; !ok {
+		names := slices.Sorted(maps.Keys(r.harnesses))
+		return Profile{}, fmt.Errorf("harness: roles.%s: no adapter registered the harness %q; the registered harnesses are %s", role, name, strings.Join(names, ", "))
+	}
+	p, ok := r.defaults[name][role]
+	if !ok {
+		return Profile{}, fmt.Errorf("harness: roles.%s: the harness %q gives no profile for this role; set another harness or remove the key", role, name)
+	}
+	return p, nil
+}
+
+// Register makes a harness available by its name.
+func (r *Registry) Register(h Harness) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, dup := r.harnesses[h.Name()]; dup {
 		panic(fmt.Sprintf("harness: %s registered twice", h.Name()))
 	}
-	harnesses[h.Name()] = h
+	r.harnesses[h.Name()] = h
 }
 
 // Get returns a registered harness.
-func Get(name string) (Harness, error) {
-	mu.Lock()
-	defer mu.Unlock()
-	h, ok := harnesses[name]
+func (r *Registry) Get(name string) (Harness, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	h, ok := r.harnesses[name]
 	if !ok {
 		return nil, fmt.Errorf("harness: no harness named %q", name)
 	}
@@ -266,13 +326,32 @@ func Get(name string) (Harness, error) {
 }
 
 // All returns the registered harnesses ordered by name.
-func All() []Harness {
-	mu.Lock()
-	defer mu.Unlock()
-	all := make([]Harness, 0, len(harnesses))
-	for _, h := range harnesses {
-		all = append(all, h)
-	}
+func (r *Registry) All() []Harness {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all := slices.Collect(maps.Values(r.harnesses))
 	slices.SortFunc(all, func(a, b Harness) int { return strings.Compare(a.Name(), b.Name()) })
 	return all
 }
+
+// RegisterDefaults records in the process's registry the default profiles
+// of the harness name; an adapter calls it from init.
+func RegisterDefaults(name string, profiles map[string]Profile) {
+	process.RegisterDefaults(name, profiles)
+}
+
+// Profiles returns the profile of each role from the process's registry, with
+// the settings by role over the defaults (Registry.Profiles).
+func Profiles(settings map[string]RoleSetting) (map[string]Profile, error) {
+	return process.Profiles(settings)
+}
+
+// Register makes a harness available in the process's registry by its name.
+// Adapters call it from init.
+func Register(h Harness) { process.Register(h) }
+
+// Get returns a harness of the process's registry.
+func Get(name string) (Harness, error) { return process.Get(name) }
+
+// All returns the harnesses of the process's registry ordered by name.
+func All() []Harness { return process.All() }

@@ -58,7 +58,7 @@ var (
 
 func init() {
 	harness.Register(New(Options{}))
-	harness.RegisterDefaults(DefaultProfiles())
+	harness.RegisterDefaults(Name, DefaultProfiles())
 }
 
 // New returns the adapter.
@@ -75,8 +75,8 @@ func New(opts Options) *Harness {
 // Name implements harness.Harness.
 func (h *Harness) Name() string { return Name }
 
-// DefaultProfiles are the roles' settings until the pipeline config sets
-// them (spec sections 7.1 and 7.3).
+// DefaultProfiles are the roles' settings where the installation config's
+// [roles.<role>] does not set them (spec sections 7.1, 7.2 and 7.3).
 func DefaultProfiles() map[string]harness.Profile {
 	readOnly := []harness.Command{{Words: "istari"}, {Words: "git log"}, {Words: "git diff"}, {Words: "git show"}}
 	profile := func(p harness.Permissions) harness.Profile {
