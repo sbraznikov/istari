@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sbraznikov/istari/internal/harness"
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
@@ -37,20 +38,31 @@ func longJournal() []journal.Entry {
 func TestABriefListsTheCommandsTheRunMayRun(t *testing.T) {
 	t.Parallel()
 	in := briefInput()
-	in.AllowedTools = []string{"Read", "Bash(istari *)", "Bash(git log *)"}
-	b := runner.Brief(in)
-	for _, want := range []string{
-		"## Commands you may run",
-		"- `istari *`\n- `git log *`\n",
-		"Run each `istari` command on its own, not chained with other commands",
-		"A denied command denies only that command",
-	} {
-		if !strings.Contains(b, want) {
-			t.Errorf("the brief lacks %q", want)
-		}
+	in.Commands = []harness.Command{{Words: "istari"}, {Words: "git log"}, {Words: "git fetch origin main", Exact: true}}
+	in.RefusalNote = "A chain is denied whole."
+	want := "## Commands you may run\n\nThe shell runs only these commands; any other is denied:\n\n" +
+		"- `istari *`\n- `git log *`\n- `git fetch origin main`\n\nA chain is denied whole.\n\n## "
+	if b := runner.Brief(in); !strings.Contains(b, want) {
+		t.Errorf("the brief lacks\n%s\nin\n%s", want, b)
 	}
-	if strings.Contains(b, "- `Read`") {
-		t.Error("the commands section lists a tool that is not a shell command")
+}
+
+func TestWithoutARefusalNoteTheBriefStillListsTheCommands(t *testing.T) {
+	t.Parallel()
+	in := briefInput()
+	in.Commands = []harness.Command{{Words: "istari"}}
+	want := "The shell runs only these commands; any other is denied:\n\n- `istari *`\n\n## "
+	if b := runner.Brief(in); !strings.Contains(b, want) {
+		t.Errorf("the brief lacks\n%s\nin\n%s", want, b)
+	}
+}
+
+func TestWithoutCommandsTheBriefHasNoCommandsSection(t *testing.T) {
+	t.Parallel()
+	in := briefInput()
+	in.RefusalNote = "A chain is denied whole."
+	if b := runner.Brief(in); strings.Contains(b, "Commands you may run") || strings.Contains(b, in.RefusalNote) {
+		t.Errorf("the brief has a commands section without commands:\n%s", b)
 	}
 }
 
