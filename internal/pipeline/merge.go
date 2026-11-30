@@ -91,7 +91,7 @@ func (e *Engine) mergeStage(ctx context.Context, tk core.Ticket, r round, fire f
 	case err != nil:
 		return err // GitHub's passing trouble: the next reconcile merges again
 	}
-	e.merged(ctx, tk.Ref, ref.Repo)
+	e.rememberMainAtMerge(ctx, tk.Ref, ref.Repo)
 	if err := e.complete(ctx, m.ID); err != nil {
 		return err
 	}
@@ -184,17 +184,17 @@ func (e *Engine) mainCI(ctx context.Context, refText string) (main MainCI, green
 	}
 	main, ok := e.opts.MainChecks(ctx, refText)
 	e.mu.Lock()
-	before, merged := e.mergedAt[ref.Repo]
+	before, mergedInto := e.mergedAt[ref.Repo]
 	e.mu.Unlock()
-	if !ok || merged && main.SHA == before {
+	if !ok || mergedInto && main.SHA == before {
 		return MainCI{}, false
 	}
 	return main, main.State == "success"
 }
 
-// merged remembers the main head the watch had last read when istari merged
-// the ticket's pull request into repo.
-func (e *Engine) merged(ctx context.Context, refText, repo string) {
+// rememberMainAtMerge remembers the main head the watch had last read when
+// istari merged the ticket's pull request into repo.
+func (e *Engine) rememberMainAtMerge(ctx context.Context, refText, repo string) {
 	if e.opts.MainChecks == nil {
 		return
 	}
