@@ -667,7 +667,7 @@ func TestADismissedReviewAndCommitStatusesAreSeen(t *testing.T) {
 		}
 		got = append(got, e.Type+":"+p.Checks+p.Review)
 	}
-	if want := "vcs.tracked: vcs.checks:failure vcs.review:changes_requested vcs.main_checks_read:success vcs.review:none";strings.Join(got, " ") != want {
+	if want := "vcs.tracked: vcs.checks:failure vcs.review:changes_requested vcs.main_checks_read:success vcs.review:none"; strings.Join(got, " ") != want {
 		t.Fatalf("events = %s, want %s", strings.Join(got, " "), want)
 	}
 }

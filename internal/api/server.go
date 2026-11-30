@@ -222,6 +222,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	}
 	var merged func(ctx context.Context, ref string) (bool, error)
 	var checks func(ctx context.Context, ref string) (string, bool)
+	var mainChecks func(ctx context.Context, ref string) (pipeline.MainCI, bool)
 	var ready func(ctx context.Context, ref string) error
 	var conflict func(ctx context.Context, ref string) (pipeline.PRConflict, bool, error)
 	var rerun func(ctx context.Context, ref string) (core.RerunOutcome, error)
@@ -244,6 +245,13 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 			}
 			return pr.Checks, true
 		}
+		mainChecks = func(ctx context.Context, ref string) (pipeline.MainCI, bool) {
+			pr, err := srv.watch.PullRequestOf(ctx, ref)
+			if err != nil || pr.MainChecks == "" {
+				return pipeline.MainCI{}, false
+			}
+			return pipeline.MainCI{State: pr.MainChecks, SHA: pr.MainSHA}, true
+		}
 		// The draft ends on green CI, before T6 (spec 4.3, stage verify).
 		ready = func(ctx context.Context, ref string) error {
 			pr, err := srv.watch.PullRequestOf(ctx, ref)
@@ -254,7 +262,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		}
 	}
 	// The engine's notes go to the ticket when the tracker takes comments.
-	eo := pipeline.EngineOptions{Defaults: opts.Defaults, Files: files, Clock: opts.Clock, NeedsRefine: needsRefine, HasPlan: hasPlan, Checks: checks, Rerun: rerun, Spent: spent, Ready: ready, Review: srv.reviewOf, Merged: merged, Conflict: conflict, Journal: j, Log: ns}
+	eo := pipeline.EngineOptions{Defaults: opts.Defaults, Files: files, Clock: opts.Clock, NeedsRefine: needsRefine, HasPlan: hasPlan, Checks: checks, MainChecks: mainChecks, Rerun: rerun, Spent: spent, Ready: ready, Review: srv.reviewOf, Merged: merged, Conflict: conflict, Journal: j, Log: ns}
 	if srv.watch != nil {
 		eo.Approval, eo.Changes, eo.Merge = srv.mergeHooks()
 	}
