@@ -358,6 +358,8 @@ The T2 event names the condition that admitted the ticket in its payload: `rule`
 
 **The table's priority.** The priority in the ticket's table becomes its stored priority (section 4.9) when the ticket is admitted and has none yet; the author is recorded as the one who set it. A ticket created with `istari ticket create` gets its table's priority at once. A ticket the planner creates by splitting its ticket gets the parent's priority, unless its own table states another one. From then on the stored priority is the source: a later edit of the table does not change it. When the table and the stored priority differ, the journal says so once, naming both; nothing else happens, and the difference is not a deviation from the standard.
 
+**The table's size.** The size in the ticket's table becomes its stored size when the ticket is admitted and has none yet; the author is recorded as the one who set it. istari writes it to the tracker as the `size:` label (section 4.7). A ticket that has a stored size keeps it, also when its table shows another size. The refiner and the planner can still change the size (section 4.7).
+
 Trusted members are the project's `trusted` list (section 12); a project without the list, or with an empty one, trusts everyone with write access to the repository.
 
 The project key `admission` (section 12) says whether the first condition applies. `"trusted"`, the default, admits a trusted author's ticket on its own. `"label"` admits a ticket only by a trusted member's manual admission or by inheritance from an admitted ticket: a trusted author is not enough, and until a trusted member admits it the ticket is checked against the standard and waits in `new` without a refiner run. Tickets already admitted when the mode changes stay as they are.
@@ -470,7 +472,7 @@ Tickets are estimated only in T-shirt sizes. There are no hours, days or story p
 | `L` | several modules, a new interface between them, many slices |
 | `XL` | more than one PR. Does not go into work: the ticket is split |
 
-**Who estimates.** The size is set by the refiner when checking the ticket; it is a mandatory field of the ticket standard. If the author specified the size, the refiner checks it and, if it differs, corrects it with an explanation in a comment. The planner can change the estimate after studying the code; the implementer can report that the size turned out to be larger. Every change is recorded in the ticket journal: a change of the refiner or the planner is a size change entry (section 4.6), with the old size, the new size and the reason.
+**Who estimates.** The size is set by the refiner when checking the ticket; it is a mandatory field of the ticket standard. If the author specified the size, the refiner checks it and, if it differs, corrects it with an explanation in a comment. The planner can change the estimate after studying the code; the implementer can report that the size turned out to be larger. Every change is recorded in the ticket journal: a change of the refiner or the planner is a size change entry (section 4.6), with the old size, the new size and the reason. A ticket that is admitted without a refiner run and has no size gets the size of its table at admission (section 4.5); the refiner and the planner can change it later.
 
 **Where it is stored.** In the tracker — the `size:M` label. In GitHub Issues it is a label, in Linear and Jira — an estimate field configured for the T-shirt scale.
 
