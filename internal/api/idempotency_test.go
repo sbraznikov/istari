@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/sbraznikov/istari/internal/api"
 	"github.com/sbraznikov/istari/internal/config"
@@ -366,6 +367,38 @@ func TestARepeatOfAKeyedAnswerLeavesANeedsInputHoldSetAfterTheAnswer(t *testing.
 	f.do(t, "ticket.answer", "k1", req)
 	if h := f.hold(t); h != "needs_input" {
 		t.Errorf("after the repeat the hold is %q, want the later needs_input", h)
+	}
+}
+
+// ask holds the ticket needs_input with one open question.
+func (f keyedFixture) ask(t *testing.T, id, text string) {
+	t.Helper()
+	f.do(t, "ticket.hold", "", api.TicketHoldRequest{Actor: human, Ref: ticketRef, Reason: "needs_input"})
+	q := journal.Entry{Kind: journal.Question, Actor: "agent:refiner-1", ID: id, Text: text}
+	if err := f.journal.Append(context.Background(), f.ref, q); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestARepeatOfAKeyedAnswerFindsItsOwnWriteUnderAFixedClock(t *testing.T) {
+	t.Parallel()
+	fixed := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	fails := 0
+	f := newKeyedFixtureWith(t, failing(core.EventTicketHoldCleared, &fails), api.ServerOptions{Clock: func() time.Time { return fixed }})
+	f.ask(t, "r_1-q1", "Which unit is a quota in?")
+	f.do(t, "ticket.answer", "", api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "Requests per hour."})
+	f.ask(t, "r_1-q2", "Which limit is the default?")
+	fails = 1
+	req := api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "One hundred."}
+	if err := f.call("ticket.answer", "k1", req); !errors.Is(err, errInjected) {
+		t.Fatalf("the answer with the failing hold clear: %v, want %v", err, errInjected)
+	}
+	f.do(t, "ticket.answer", "k1", req)
+	if h := f.hold(t); h != "" {
+		t.Errorf("after the repeat the hold is %q, want none: the hold before the keyed answer is not a later decision", h)
+	}
+	if n := f.answers(t); n != 2 {
+		t.Errorf("after the repeat the journal has %d answer entries, want 2", n)
 	}
 }
 
