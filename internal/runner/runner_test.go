@@ -62,6 +62,10 @@ func (h *fakeHarness) RefusalNote() string { return fakeRefusalNote }
 
 func (h *fakeHarness) Name() string                { return h.name }
 func (h *fakeHarness) Check(context.Context) error { return nil }
+
+// ReadHook makes the fake a harness that runs the git guard as a hook.
+func (h *fakeHarness) ReadHook([]byte) (harness.HookCall, error) { return harness.HookCall{}, nil }
+
 func (h *fakeHarness) Start(_ context.Context, spec harness.RunSpec) (harness.Session, error) {
 	h.mu.Lock()
 	fail := h.fail
@@ -115,6 +119,8 @@ type runFixture struct {
 // (parallel tests, or one test run again by -count) share a fake harness.
 var fakeCount atomic.Int64
 
+// newRunner makes a runner whose one slot, implementer-1, runs on a new fake
+// harness, f.h; opts.Slots, when set, are the slots instead.
 func newRunner(t *testing.T, opts runner.RunnerOptions, events ...harness.Event) *runFixture {
 	t.Helper()
 	f := newWorkspaces(t)
@@ -126,7 +132,9 @@ func newRunner(t *testing.T, opts runner.RunnerOptions, events ...harness.Event)
 	tasks := core.NewTasks(f.store, core.TaskOptions{Lease: opts.Lease})
 	opts.DataDir = f.data
 	opts.Projects = []string{"web"}
-	opts.Slots = []runner.Slot{{Profile: "implementer-1", Role: "implementer", Harness: harness.Profile{Harness: name}}}
+	if opts.Slots == nil {
+		opts.Slots = []runner.Slot{{Profile: "implementer-1", Role: "implementer", Harness: harness.Profile{Harness: name}}}
+	}
 	ws := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + f.root + "/remotes"})
 	r := runner.New(f.store, tasks, f.tickets, ws, opts)
 	return &runFixture{wsFixture: f, tasks: tasks, runner: r, h: h}
