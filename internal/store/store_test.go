@@ -167,6 +167,31 @@ func TestChangesAreAppliedWithTheirEvent(t *testing.T) {
 	}
 }
 
+func TestAChangeWithACursorFieldStoresTheCursorOfItsEvent(t *testing.T) {
+	t.Parallel()
+	s := open(t, tempDB(t))
+	mustAppend(t, s, store.Event{Type: "a.1"})
+	appended := mustAppend(t, s, store.Event{Type: "a.2"},
+		store.Change{Kind: "request", ID: "k1", Data: json.RawMessage(`{"op":"ticket.answer"}`), CursorField: "cursor"})
+	if got := readAll(t, s, "", store.Filter{TypePrefix: "a.2"}); len(got) != 1 || got[0].Cursor != appended.Cursor {
+		t.Fatalf("read a.2 = %+v, want one event at %s", got, appended.Cursor)
+	}
+	rec, err := s.Get(ctx, "request", "k1")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	var data struct {
+		Op     string       `json:"op"`
+		Cursor store.Cursor `json:"cursor"`
+	}
+	if err := json.Unmarshal(rec.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	if data.Op != "ticket.answer" || data.Cursor != appended.Cursor {
+		t.Errorf("record = %s, want op ticket.answer and cursor %s", rec.Data, appended.Cursor)
+	}
+}
+
 func TestAFailedChangeRollsBackItsEventAndTheOtherChanges(t *testing.T) {
 	t.Parallel()
 	s := open(t, tempDB(t))

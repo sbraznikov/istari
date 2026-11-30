@@ -22,7 +22,7 @@ var allowedAPI = []string{
 	// variables
 	"ErrConflict", "ErrNotFound", "ErrInvalidCursor",
 	// fields: plain data, no handles
-	"Change.Kind", "Change.ID", "Change.Data", "Change.IfVersion",
+	"Change.Kind", "Change.ID", "Change.Data", "Change.IfVersion", "Change.CursorField",
 	"Record.Kind", "Record.ID", "Record.Data", "Record.Version",
 	"Filter.Project", "Filter.Ticket", "Filter.TypePrefix",
 	"Event.Cursor", "Event.Type", "Event.At", "Event.Actor", "Event.Project",

@@ -36,11 +36,16 @@ type Event struct {
 // IfVersion makes the change conditional: 0 means the record must not exist
 // yet; any other value must equal the record's current version. A successful
 // change stores Data and increments the version.
+//
+// CursorField, when it is set, names a top-level field of Data, a JSON
+// object: Append sets that field to the cursor of its event, in the same
+// transaction.
 type Change struct {
-	Kind      string
-	ID        string
-	Data      json.RawMessage
-	IfVersion int64
+	Kind        string
+	ID          string
+	Data        json.RawMessage
+	IfVersion   int64
+	CursorField string
 }
 
 // Record is the current value of one projection record.
