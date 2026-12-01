@@ -1666,6 +1666,33 @@ func TestAFinishedTicketWithAnExhaustedTaskIsNotHeld(t *testing.T) {
 	}
 }
 
+// cancelAndReopen cancels the ticket (T13) and reopens it (T14).
+func (f *engineFixture) cancelAndReopen(t *testing.T, ref string) {
+	t.Helper()
+	for _, trigger := range []string{"cancel", "reopen"} {
+		if _, err := f.tickets.Fire(ctx, "human:alex", ref, trigger); err != nil {
+			t.Fatalf("%s: %v", trigger, err)
+		}
+	}
+}
+
+func TestAReopenedTicketIsNotHeldForTheTasksOfItsWorkBeforeTheCancel(t *testing.T) {
+	t.Parallel()
+	f := newEngine(t, config.Defaults{}, nil)
+	f.readyTicket(t, ref)
+	f.reconcile(t)
+	f.fail(t, ref, "plan", core.DefaultMaxAttempts)
+	f.reconcile(t)
+	if hold := f.hold(t, ref); hold != "attempts_exhausted" {
+		t.Fatalf("hold = %q after the last failed attempt, want attempts_exhausted", hold)
+	}
+	f.cancelAndReopen(t, ref)
+	f.reconcile(t)
+	if st, hold := f.state(t, ref), f.hold(t, ref); st != core.TicketNew || hold != "" {
+		t.Fatalf("the reopened ticket is %s, hold %q; want new without a hold (spec 4.1, T14)", st, hold)
+	}
+}
+
 func TestATaskFailedBelowItsLimitDoesNotHoldTheTicket(t *testing.T) {
 	t.Parallel()
 	f := newEngine(t, config.Defaults{}, nil)

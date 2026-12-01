@@ -206,7 +206,7 @@ func (e *Engine) read(ctx context.Context, repo string) (Pipeline, error) {
 // creates nothing new: s_<ticket hash>_r<round><kind>_<stage>, the kind's
 // marker empty in a review round (spec 4.3, 4.8).
 func taskID(ref string, round int, kind roundKind, stage string) string {
-	return fmt.Sprintf("%s_r%d%s_%s", ticketPrefix(ref), round, kind, stage)
+	return fmt.Sprintf("%s_r%d%s_%s", ticketPrefix(ref, 0), round, kind, stage)
 }
 
 // roundKind is the marker that follows the round number in the task IDs of
@@ -222,9 +222,32 @@ const (
 	unrelatedRound roundKind = "u"
 )
 
-func ticketPrefix(ref string) string {
-	sum := sha256.Sum256([]byte(ref))
+// ticketPrefix starts the IDs of the tasks of a ticket's work: generation 0
+// is the work before the first reopen, generation n the work after the nth
+// (T14, spec 4.1). Generation 0 keeps the prefix of the tasks made before
+// reopens were counted.
+func ticketPrefix(ref string, generation int) string {
+	key := ref
+	if generation > 0 {
+		key = fmt.Sprintf("%s#reopen-%d", ref, generation)
+	}
+	sum := sha256.Sum256([]byte(key))
 	return "s_" + hex.EncodeToString(sum[:])[:10]
+}
+
+// ofWork drops from all the tasks of tk's work before its last reopen: they
+// do not count for the ticket (spec 4.1, T14).
+func ofWork(tk core.Ticket, all []core.Task) []core.Task {
+	if tk.Reopens == 0 {
+		return all
+	}
+	earlier := make([]string, tk.Reopens)
+	for g := range earlier {
+		earlier[g] = ticketPrefix(tk.Ref, g) + "_"
+	}
+	return slices.DeleteFunc(slices.Clone(all), func(t core.Task) bool {
+		return t.Ticket == tk.Ref && slices.ContainsFunc(earlier, func(p string) bool { return strings.HasPrefix(t.ID, p) })
+	})
 }
 
 // StageOf returns the pipeline stage of a task the engine made, or "".
@@ -275,7 +298,7 @@ type round struct {
 
 func roundOf(ref string, all []core.Task) round {
 	r := round{tasks: map[string]core.Task{}}
-	prefix := ticketPrefix(ref) + "_"
+	prefix := ticketPrefix(ref, 0) + "_"
 	uncounted := map[int]bool{}
 	for _, t := range all {
 		if t.Ticket != ref {
@@ -335,6 +358,7 @@ func (e *Engine) Reconcile(ctx context.Context, all []core.Ticket) error {
 }
 
 func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task) error {
+	all = ofWork(tk, all)
 	if beforeReview(tk.State) && (tk.Hold == "" || tk.Hold == waitingDependency) {
 		// T3 needs the tickets in needs completed, and so does the work
 		// after it when needs appear later (spec 4.1). A ticket that waits
