@@ -265,6 +265,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	eo := pipeline.EngineOptions{Defaults: opts.Defaults, Files: files, Clock: opts.Clock, NeedsRefine: needsRefine, HasPlan: hasPlan, Checks: checks, MainChecks: mainChecks, Rerun: rerun, Spent: spent, Ready: ready, Review: srv.reviewOf, Merged: merged, Conflict: conflict, Journal: j, Log: ns}
 	if srv.watch != nil {
 		eo.Approval, eo.Changes, eo.Merge = srv.mergeHooks()
+		eo.UpdateBranch = srv.updateBranch
 	}
 	srv.engine = pipeline.NewEngine(srv.tasks, srv.tickets, eo)
 	if srv.runner != nil {
@@ -456,6 +457,22 @@ func (s *Server) mergeHooks() (
 		return s.vcs.Merge(ctx, pr.Repo, pr.Number, method)
 	}
 	return approval, changes, merge
+}
+
+// updateBranch brings the ticket's pull request up to date with the main
+// branch before the merge queue merges it (spec 4.9). current is true when
+// GitHub's head contains main and the PR watch has read that head, so the CI
+// state the watch keeps is the head's.
+func (s *Server) updateBranch(ctx context.Context, ref string) (current bool, err error) {
+	pr, err := s.watch.PullRequestOf(ctx, ref)
+	if err != nil {
+		return false, err
+	}
+	head, updated, err := s.vcs.UpdateBranch(ctx, pr.Repo, pr.Number)
+	if err != nil || updated {
+		return false, err
+	}
+	return head == pr.SHA, nil
 }
 
 // merged tells sync whether a ticket's pull request is merged (spec 4.8):

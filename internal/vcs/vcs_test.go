@@ -320,19 +320,20 @@ func TestUpdateBranchMergesMainIntoABranchBehindIt(t *testing.T) {
 	}
 	gh.SetHeadSHA(pr.Number, "aaa")
 	gh.SetBehind(pr.Number, 2)
-	updated, err := c.UpdateBranch(ctx, githubtest.Repo, pr.Number)
-	if err != nil || !updated {
-		t.Fatalf("UpdateBranch of a branch 2 commits behind main = %v, %v; want updated", updated, err)
+	head, updated, err := c.UpdateBranch(ctx, githubtest.Repo, pr.Number)
+	if err != nil || !updated || head != "aaa" {
+		t.Fatalf("UpdateBranch of a branch 2 commits behind main = %q, %v, %v; want aaa updated", head, updated, err)
 	}
-	if head := gh.Issue(pr.Number).HeadSHA; head == "aaa" {
-		t.Fatalf("the head after the update is still %q", head)
+	newHead := gh.Issue(pr.Number).HeadSHA
+	if newHead == "aaa" {
+		t.Fatalf("the head after the update is still %q", newHead)
 	}
 	if got := gh.Updates(); !slices.Equal(got, []int{pr.Number}) {
 		t.Fatalf("update-branch calls = %v, want one for #%d", got, pr.Number)
 	}
-	updated, err = c.UpdateBranch(ctx, githubtest.Repo, pr.Number)
-	if err != nil || updated {
-		t.Fatalf("UpdateBranch of an up-to-date branch = %v, %v; want not updated", updated, err)
+	head, updated, err = c.UpdateBranch(ctx, githubtest.Repo, pr.Number)
+	if err != nil || updated || head != newHead {
+		t.Fatalf("UpdateBranch of an up-to-date branch = %q, %v, %v; want %q not updated", head, updated, err, newHead)
 	}
 	if got := gh.Updates(); len(got) != 1 {
 		t.Fatalf("update-branch calls = %v, want none for an up-to-date branch", got)
@@ -350,7 +351,7 @@ func TestAnUpdateOfABranchInConflictIsAMergeRefusal(t *testing.T) {
 	gh.SetHeadSHA(pr.Number, "aaa")
 	gh.SetBehind(pr.Number, 1)
 	gh.RefuseUpdate(pr.Number, "merge conflict between base and head")
-	updated, err := c.UpdateBranch(ctx, githubtest.Repo, pr.Number)
+	_, updated, err := c.UpdateBranch(ctx, githubtest.Repo, pr.Number)
 	if updated || !errors.Is(err, vcs.ErrMergeRefused) || !strings.Contains(err.Error(), "merge conflict") {
 		t.Fatalf("UpdateBranch in conflict = %v, %v; want ErrMergeRefused with GitHub's message", updated, err)
 	}
