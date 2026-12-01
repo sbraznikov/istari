@@ -19,6 +19,7 @@ import (
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/runner"
+	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/tui"
 )
@@ -95,6 +96,15 @@ func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (
 		Projects:  projects,
 		Themes:    loadableThemes(dir),
 		SaveTheme: func(name string) error { return config.SetTUITheme(path, name) },
+		Events: func(after store.Cursor) ([]store.Event, error) {
+			return c.events(ctx, after, store.Filter{})
+		},
+		// OSC 52: the terminal puts the text on its clipboard, also over
+		// SSH. A terminal without OSC 52 ignores it.
+		Copy: func(text string) error {
+			termenv.NewOutput(out).Copy(text)
+			return nil
+		},
 	}), nil
 }
 

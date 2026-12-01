@@ -323,6 +323,30 @@ func TestTheReviewerGetsTheDiffBaseTheFilesOutsideTheZoneTheStandardsAndTheSchem
 	}
 }
 
+func TestTheReviewerOfAConflictRoundReviewsOnlyTheConflictResolution(t *testing.T) {
+	t.Parallel()
+	in := briefInput()
+	in.Role = "reviewer"
+	in.Review = &runner.ReviewInput{Base: "abc1234", Files: []string{"cache/cache.go"}, Resolution: true}
+	b := runner.Brief(in)
+	for _, want := range []string{
+		"Review only the conflict resolution",
+		"since the previous review at `abc1234`",
+		"`git log --merges abc1234..HEAD`",
+		"`git show --remerge-diff <merge commit>`",
+		"What came from the main branch is not a finding",
+		"- `cache/cache.go`",
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("the conflict round's review brief lacks %q:\n%s", want, b)
+		}
+	}
+	in.Review.Resolution = false
+	if b := runner.Brief(in); strings.Contains(b, "conflict resolution") {
+		t.Errorf("the brief of a review that is no conflict round speaks of a conflict resolution:\n%s", b)
+	}
+}
+
 func TestTheRolesThatSubmitAResultNameTheResultFileAndTheHeredocForShortResults(t *testing.T) {
 	t.Parallel()
 	for role, submit := range map[string]string{"planner": "istari plan submit", "refiner": "istari refine submit", "reviewer": "istari review submit"} {

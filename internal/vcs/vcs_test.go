@@ -310,6 +310,86 @@ func TestAMergeMetByAServerErrorIsNoRefusal(t *testing.T) {
 	}
 }
 
+func TestUpdateBranchMergesMainIntoABranchBehindIt(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	pr, err := c.OpenPullRequest(ctx, vcs.NewPullRequest{Repo: githubtest.Repo, Ticket: "gh:" + githubtest.Repo + "#3", Head: "istari/3/x", Base: "main", Title: "X"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh.SetHeadSHA(pr.Number, "aaa")
+	gh.SetBehind(pr.Number, 2)
+	head, updated, err := c.UpdateBranch(ctx, githubtest.Repo, pr.Number)
+	if err != nil || !updated || head != "aaa" {
+		t.Fatalf("UpdateBranch of a branch 2 commits behind main = %q, %v, %v; want aaa updated", head, updated, err)
+	}
+	newHead := gh.Issue(pr.Number).HeadSHA
+	if newHead == "aaa" {
+		t.Fatalf("the head after the update is still %q", newHead)
+	}
+	if got := gh.Updates(); !slices.Equal(got, []int{pr.Number}) {
+		t.Fatalf("update-branch calls = %v, want one for #%d", got, pr.Number)
+	}
+	head, updated, err = c.UpdateBranch(ctx, githubtest.Repo, pr.Number)
+	if err != nil || updated || head != newHead {
+		t.Fatalf("UpdateBranch of an up-to-date branch = %q, %v, %v; want %q not updated", head, updated, err, newHead)
+	}
+	if got := gh.Updates(); len(got) != 1 {
+		t.Fatalf("update-branch calls = %v, want none for an up-to-date branch", got)
+	}
+}
+
+func TestAnUpdateOfABranchInConflictIsAMergeRefusal(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	pr, err := c.OpenPullRequest(ctx, vcs.NewPullRequest{Repo: githubtest.Repo, Ticket: "gh:" + githubtest.Repo + "#3", Head: "istari/3/x", Base: "main", Title: "X"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh.SetHeadSHA(pr.Number, "aaa")
+	gh.SetBehind(pr.Number, 1)
+	gh.RefuseUpdate(pr.Number, "merge conflict between base and head")
+	_, updated, err := c.UpdateBranch(ctx, githubtest.Repo, pr.Number)
+	if updated || !errors.Is(err, vcs.ErrMergeRefused) || !strings.Contains(err.Error(), "merge conflict") {
+		t.Fatalf("UpdateBranch in conflict = %v, %v; want ErrMergeRefused with GitHub's message", updated, err)
+	}
+	if head := gh.Issue(pr.Number).HeadSHA; head != "aaa" {
+		t.Fatalf("the head after a refused update = %q, want aaa", head)
+	}
+}
+
+func TestBranchRulesReadTheReviewsTheDefaultBranchRequiresAndWhoBypassesThem(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	rules, err := c.BranchRules(ctx, githubtest.Repo)
+	if err != nil || len(rules.Reviews) != 0 || rules.Branch != "main" {
+		t.Fatalf("BranchRules of an unprotected main = %+v, %v; want main without review rules", rules, err)
+	}
+	gh.ProtectBranch("main", githubtest.Protection{Approvals: 1, BypassApps: []int64{77}})
+	gh.AddRuleset(githubtest.Ruleset{ID: 9, Name: "main rules", Branch: "main", Approvals: 2, CodeOwners: true})
+	gh.AddRuleset(githubtest.Ruleset{ID: 10, Name: "release", Branch: "release"})
+	rules, err = c.BranchRules(ctx, githubtest.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []vcs.ReviewRule{
+		{Source: "branch protection", Approvals: 1, BypassApps: []int64{77}},
+		{Source: `ruleset "main rules"`, Approvals: 2, CodeOwners: true},
+	}
+	if len(rules.Reviews) != len(want) {
+		t.Fatalf("review rules = %+v, want %+v", rules.Reviews, want)
+	}
+	for i, r := range rules.Reviews {
+		w := want[i]
+		if r.Source != w.Source || r.Approvals != w.Approvals || r.CodeOwners != w.CodeOwners || !slices.Equal(r.BypassApps, w.BypassApps) {
+			t.Fatalf("review rule %d = %+v, want %+v", i, r, w)
+		}
+	}
+}
+
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)

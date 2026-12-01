@@ -687,11 +687,3 @@ func choice(d journal.DecisionEntry) string {
 	}
 	return "chosen " + d.Chosen + gist + " · " + actorName(d.ChosenBy)
 }
-
-// actorName is an actor without its kind: human:alex is alex.
-func actorName(actor string) string {
-	if _, name, ok := strings.Cut(actor, ":"); ok {
-		return name
-	}
-	return actor
-}

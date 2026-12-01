@@ -454,6 +454,11 @@ func (s *Server) operations() map[string]operation {
 			}
 			return s.github.Stats(), nil
 		}),
+		// The merge mode and the review rules of the main branch of each
+		// repository, for istari doctor (spec 11).
+		"merge.rules": read(func(ctx context.Context, _ Empty) (any, error) {
+			return s.mergeRules(ctx), nil
+		}),
 		// The spend of the day against the daily budget (spec sections 7.5 and 10).
 		"budget.daily": read(func(ctx context.Context, _ Empty) (any, error) {
 			runs, err := s.runs.List(ctx)

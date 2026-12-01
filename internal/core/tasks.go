@@ -310,10 +310,11 @@ func (t *Tasks) withheldTickets(ctx context.Context) (map[string]bool, error) {
 	return withheld, nil
 }
 
-// priorities returns the priority a task is handed out at: its ticket's, or
-// higher when an unfinished task of a more urgent ticket needs it, directly or
-// through other tasks (spec 4.9), so urgent work does not wait behind it.
-func (t *Tasks) priorities(ctx context.Context, all []Task) (func(Task) string, error) {
+// TicketPriorities returns the effective priority of each ticket by its
+// ref: its own, else the default priority, or higher when an unfinished
+// ticket that needs it is more urgent, through any chain of needs (spec
+// 4.9: "if a P0 is waiting for a P3 ticket, that ticket is executed as P0").
+func (t *Tasks) TicketPriorities(ctx context.Context) (map[string]string, error) {
 	recs, err := t.store.List(ctx, ticketKind)
 	if err != nil {
 		return nil, err
@@ -326,8 +327,6 @@ func (t *Tasks) priorities(ctx context.Context, all []Task) (func(Task) string, 
 		}
 		tickets[ticket.Ref] = ticket
 	}
-	// A ticket's priority: its own, or higher when an unfinished ticket that
-	// needs it is more urgent (spec 4.9), through any chain of needs.
 	var ofTicket func(ref string, seen map[string]bool) string
 	ofTicket = func(ref string, seen map[string]bool) string {
 		p := tickets[ref].Priority
@@ -347,6 +346,17 @@ func (t *Tasks) priorities(ctx context.Context, all []Task) (func(Task) string, 
 	byTicket := map[string]string{}
 	for ref := range tickets {
 		byTicket[ref] = ofTicket(ref, map[string]bool{})
+	}
+	return byTicket, nil
+}
+
+// priorities returns the priority a task is handed out at: its ticket's, or
+// higher when an unfinished task of a more urgent ticket needs it, directly or
+// through other tasks (spec 4.9), so urgent work does not wait behind it.
+func (t *Tasks) priorities(ctx context.Context, all []Task) (func(Task) string, error) {
+	byTicket, err := t.TicketPriorities(ctx)
+	if err != nil {
+		return nil, err
 	}
 	neededBy := map[string][]Task{}
 	for _, task := range all {
