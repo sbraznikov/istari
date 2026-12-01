@@ -299,8 +299,15 @@ func previousReview(entries []journal.Entry) string {
 func reviewSection(r *ReviewInput) string {
 	var b strings.Builder
 	b.WriteString("## The review\n\n")
-	if r != nil {
+	switch {
+	case r != nil && r.Resolution:
+		fmt.Fprintf(&b, "This is a conflict round. Review only the conflict resolution: the main branch was merged into the branch since the previous review at `%s`. "+
+			"Find the merge commit with `git log --merges %s..HEAD`. Read its resolution with `git show --remerge-diff <merge commit>`, and the commits after it with `git diff <merge commit> HEAD`. "+
+			"What came from the main branch is not a finding. The ticket's files changed since the previous review:\n\n", r.Base, r.Base)
+	case r != nil:
 		fmt.Fprintf(&b, "Review the diff against the base `%s` (`git diff %s HEAD`). The changed files:\n\n", r.Base, r.Base)
+	}
+	if r != nil {
 		for _, f := range r.Files {
 			mark := ""
 			if slices.Contains(r.OutsideZone, f) {
