@@ -140,18 +140,24 @@ func (e *Engine) headOf(repo string, in []queued) queued {
 func (e *Engine) mergeHead(ctx context.Context, q queued) error {
 	if e.opts.UpdateBranch != nil {
 		current, err := e.opts.UpdateBranch(ctx, q.tk.Ref)
-		if err != nil || !current {
+		switch {
+		case errors.Is(err, vcs.ErrMergeRefused):
+			return e.mergeRefused(ctx, q.tk, fmt.Sprintf("GitHub refused to update the pull request's branch from the main branch: %v", err))
+		case err != nil || !current:
 			return err
 		}
 	}
 	if e.opts.Checks != nil {
-		if state, ok := e.opts.Checks(ctx, q.tk.Ref); !ok || state != "success" {
+		switch state, ok := e.opts.Checks(ctx, q.tk.Ref); {
+		case ok && state == "failure":
+			return e.mergeRefused(ctx, q.tk, "the CI of the pull request's head is red before the merge")
+		case !ok || state != "success":
 			return nil // the CI of the head runs or has no state yet
 		}
 	}
 	switch err := e.opts.Merge(ctx, q.tk.Ref, q.method); {
 	case errors.Is(err, vcs.ErrMergeRefused):
-		return e.mergeRefused(ctx, q.tk, err)
+		return e.mergeRefused(ctx, q.tk, fmt.Sprintf("GitHub refused the merge of the pull request: %v", err))
 	case err != nil:
 		return err // GitHub's passing trouble: the next reconcile merges again
 	}
@@ -163,12 +169,14 @@ func (e *Engine) mergeHead(ctx context.Context, q queued) error {
 	return err
 }
 
-// mergeRefused returns a ticket whose merge GitHub refused (a conflict, a red
-// or missing required check) for rework through T10 merge_failed (spec 4.8):
-// the journal names GitHub's reason, the round's open tasks end and a
-// conflict round starts from implement. The merge is not tried again blindly.
-func (e *Engine) mergeRefused(ctx context.Context, tk core.Ticket, refusal error) error {
-	note := fmt.Sprintf("GitHub refused the merge of the pull request: %v. The ticket returns for rework (T10, merge_failed); a conflict round starts from implement (spec 4.8)", refusal)
+// mergeRefused returns a ticket the merge queue cannot merge (GitHub refused
+// the update or the merge: a conflict, a red or missing required check; or
+// the head's CI is red) for rework through T10 merge_failed (spec 4.8, 4.9):
+// the journal names the reason, the round's open tasks end and a conflict
+// round starts from implement. Code neither resolves it nor tries the merge
+// again blindly.
+func (e *Engine) mergeRefused(ctx context.Context, tk core.Ticket, reason string) error {
+	note := reason + ". The ticket returns for rework (T10, merge_failed); a conflict round starts from implement (spec 4.8)"
 	if err := e.noteOnce(ctx, tk.Ref, note); err != nil {
 		return err
 	}

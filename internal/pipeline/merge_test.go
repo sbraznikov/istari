@@ -36,7 +36,7 @@ type github struct {
 	// a merge puts every other pull request behind.
 	behind    map[string]bool
 	updates   []string          // the tickets whose branch istari updated from main, in order
-	updateErr error             // what an update answers; nil updates
+	updateErr error             // what an update of a branch behind main answers; nil updates
 	headCI    map[string]string // the CI state of a ticket's updated head; none: ci
 }
 
@@ -51,11 +51,11 @@ func (g *github) checks(_ context.Context, ref string) (string, bool) {
 
 // updateBranch updates a pull request behind main: its new head's CI starts.
 func (g *github) updateBranch(_ context.Context, ref string) (bool, error) {
-	if g.updateErr != nil {
-		return false, g.updateErr
-	}
 	if !g.behind[ref] {
 		return true, nil
+	}
+	if g.updateErr != nil {
+		return false, g.updateErr
 	}
 	g.behind[ref] = false
 	g.updates = append(g.updates, ref)
@@ -597,6 +597,63 @@ func TestTwoApprovedPullRequestsMergeOneAfterAnotherEachAfterAFreshCIRun(t *test
 	f.reconcile(t)
 	if want := []string{ref, other}; !slices.Equal(f.gh.mergedRefs, want) || f.state(t, other) != core.TicketDone {
 		t.Fatalf("with the second updated head green: merged %v, ticket %s; want %v and done", f.gh.mergedRefs, f.state(t, other), want)
+	}
+}
+
+func TestAConflictOrRedCIInTheMergeQueueReturnsTheTicketThroughT10AndTheNextOneMerges(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		fails func(t *testing.T, f *mergeFixture)
+		note  string
+	}{
+		{"conflict", func(_ *testing.T, f *mergeFixture) {
+			f.gh.updateErr = fmt.Errorf("%w: github: PUT /repos/acme/web/pulls/1/update-branch: 422 merge conflict between base and head", vcs.ErrMergeRefused)
+		}, "merge conflict between base and head"},
+		{"red CI", func(t *testing.T, f *mergeFixture) {
+			f.reconcile(t) // the update
+			f.gh.headCI[ref] = "failure"
+		}, "the CI of the pull request's head is red"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const other = "gh:acme/web#2"
+			f := newMergeEngine(t, merging("after_approval"), nil)
+			f.awaitingApprovalOf(t, ref)
+			f.awaitingApprovalOf(t, other)
+			f.gh.approvedBy = "kim"
+			f.gh.behind[ref] = true
+			tc.fails(t, f)
+			f.reconcile(t)
+			f.reconcile(t)
+			if st := f.state(t, ref); st != core.TicketInProgress {
+				t.Fatalf("the ticket is %s, want in_progress (T10)", st)
+			}
+			if impl := f.stage(t, ref, "implement"); !strings.Contains(impl.ID, "_r2c_") || impl.State != core.TaskReady {
+				t.Fatalf("implement = %s (%s), want round 2's conflict round, ready", impl.ID, impl.State)
+			}
+			if want := []string{other}; !slices.Equal(f.gh.mergedRefs, want) || f.state(t, other) != core.TicketDone {
+				t.Fatalf("merged %v, the next ticket %s; want %v merged and done", f.gh.mergedRefs, f.state(t, other), want)
+			}
+			transitions, _ := f.store.Read(ctx, "", store.Filter{Ticket: ref, TypePrefix: "ticket.transitioned"}, 0)
+			failed := 0
+			for _, ev := range transitions {
+				if strings.Contains(string(ev.Payload), "merge_failed") {
+					failed++
+				}
+			}
+			r, _ := tickets.ParseRef(ref)
+			entries, _ := f.journal.Stored(ctx, r)
+			notes := 0
+			for _, en := range entries {
+				if en.Kind == journal.Note && strings.Contains(en.Text, tc.note) && strings.Contains(en.Text, "merge_failed") {
+					notes++
+				}
+			}
+			if failed != 1 || notes != 1 {
+				t.Fatalf("T10 fired %d times with %d journal notes naming %q, want once each", failed, notes, tc.note)
+			}
+		})
 	}
 }
 
