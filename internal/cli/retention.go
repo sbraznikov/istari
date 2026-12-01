@@ -22,14 +22,19 @@ func retentionPaths(dataDir string) map[string][]string {
 		"workspaces":  {filepath.Join(dataDir, "workspaces")},
 		"repos":       {filepath.Join(dataDir, "repos")},
 	}
-	// The launchd log of istari daemon install (cli/daemon.go) and its
-	// rotated files.
+	// The launchd log of istari daemon install and its rotated files.
 	if home, err := os.UserHomeDir(); err == nil {
-		log := filepath.Join(home, "Library", "Logs", "istari.log")
+		log := daemonLogPath(home)
 		rotated, _ := filepath.Glob(log + ".*")
 		paths["daemon_log"] = append([]string{log}, rotated...)
 	}
 	return paths
+}
+
+// daemonLogPath returns the file that launchd writes the daemon log to, as
+// istari daemon install configures it.
+func daemonLogPath(home string) string {
+	return filepath.Join(home, "Library", "Logs", "istari.log")
 }
 
 // retentionChecks returns one doctor row per table of [retention]: its mode,

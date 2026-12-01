@@ -69,6 +69,7 @@ func retentionDoctor(t *testing.T, retention string, fill func(dataDir, home str
 }
 
 func TestDoctorListsTheRetentionOfEachKindOfDataWithItsSize(t *testing.T) {
+	// Not parallel: sets the process environment's HOME.
 	code, out := retentionDoctor(t, `events = { mode = "delete", after = "30d" }`+"\n", func(dataDir, home string) {
 		writeSized(t, filepath.Join(dataDir, "istari.db"), 100)
 		writeSized(t, filepath.Join(dataDir, "istari.db-wal"), 20)
@@ -111,6 +112,7 @@ func TestDoctorListsTheRetentionOfEachKindOfDataWithItsSize(t *testing.T) {
 }
 
 func TestDoctorWarnsAndDoesNotFailWhenARetentionSizeCannotBeRead(t *testing.T) {
+	// Not parallel: sets the process environment's HOME.
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a directory without permissions")
 	}
@@ -142,6 +144,7 @@ func tableRow(out, name string) string {
 }
 
 func TestDoctorTableShowsEachRetentionSizeInAReadableUnit(t *testing.T) {
+	// Not parallel: sets the process environment's HOME.
 	_, out := retentionDoctor(t, "", func(dataDir, _ string) {
 		writeSized(t, filepath.Join(dataDir, "istari.db"), 1536)
 		writeSized(t, filepath.Join(dataDir, "runs", "r_1.jsonl"), 3*1024*1024)
