@@ -68,7 +68,7 @@ type Server struct {
 	statuses        map[string]string    // commit → combined status
 	reruns          int                  // jobs rerun through the API
 	deletedBranches []string
-	updates         []int // the pull requests whose branch was updated through the API
+	updates         []int               // the pull requests whose branch was updated through the API
 	teams           map[string][]string // "org/slug" → active members
 	counted         []string            // "METHOD path" of the requests that count against the quota
 	remaining       int                 // the quota the answers report, with reset
@@ -114,9 +114,10 @@ type Issue struct {
 	// UpdateRefusal is GitHub's message when it refuses to update the
 	// branch (422); "" updates it.
 	UpdateRefusal string
-	Updated             time.Time
-	Events              []Event
-	Comments            []Comment
+
+	Updated  time.Time
+	Events   []Event
+	Comments []Comment
 }
 
 // Event is an issue event: labeled, unlabeled, closed or reopened.
