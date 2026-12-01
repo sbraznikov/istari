@@ -61,7 +61,7 @@ const EventAutoMergeWaited = "merge.auto_waited"
 // the merge task has merged nothing.
 func (e *Engine) mergeStage(ctx context.Context, tk core.Ticket, r round, fire func(string) error) error {
 	if m, ok := r.tasks[StageMerge]; ok && m.State == core.TaskCompleted {
-		return fire("merged") // T11
+		return e.finishMerged(ctx, tk.Ref, fire)
 	}
 	ref, err := tickets.ParseRef(tk.Ref)
 	if err != nil {
@@ -167,8 +167,10 @@ func (e *Engine) mergeHead(ctx context.Context, q queued) error {
 	if err := e.complete(ctx, q.merge.ID); err != nil {
 		return err
 	}
-	_, err := e.tickets.Fire(ctx, e.opts.Actor, q.tk.Ref, "merged") // T11
-	return err
+	return e.finishMerged(ctx, q.tk.Ref, func(event string) error {
+		_, err := e.tickets.Fire(ctx, e.opts.Actor, q.tk.Ref, event) // T11
+		return err
+	})
 }
 
 // mergeRefused returns a ticket the merge queue cannot merge (GitHub refused

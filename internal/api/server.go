@@ -159,6 +159,8 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 			return j.AnswerComment(ctx, srv.tickets, ref, c)
 		}
 		syncOpts := tickets.SyncOptions{Clock: opts.Clock, Standards: opts.Standards, Needs: standard.Needs, Parent: standard.Parent, Note: note, Comment: comment, Answer: answer, Merged: srv.merged}
+		// The engine is made below; a sync starts only after NewServer.
+		syncOpts.NotifyMerged = func(ctx context.Context, ref string) error { return srv.engine.NotifyMerged(ctx, ref) }
 		if opts.GitHub != nil {
 			syncOpts.Hold = opts.GitHub.Hold
 		}
@@ -279,6 +281,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	eo := pipeline.EngineOptions{Defaults: opts.Defaults, Files: files, Clock: opts.Clock, NeedsRefine: needsRefine, HasPlan: hasPlan, Checks: checks, MainChecks: mainChecks, Rerun: rerun, Spent: spent, Ready: ready, Review: srv.reviewOf, Merged: merged, Conflict: conflict, Journal: j, Log: ns}
 	if srv.watch != nil {
 		eo.Approval, eo.Changes, eo.Merge = srv.mergeHooks()
+		eo.MergedCommits = srv.mergedCommits
 		eo.UpdateBranch = srv.updateBranch
 	}
 	srv.engine = pipeline.NewEngine(srv.tasks, srv.tickets, eo)
@@ -471,6 +474,20 @@ func (s *Server) mergeHooks() (
 		return s.vcs.Merge(ctx, pr.Repo, pr.Number, method)
 	}
 	return approval, changes, merge
+}
+
+// mergedCommits reads the commits of the ticket's tracked pull request for
+// the post-merge notification (spec 4.9); none when istari tracks no pull
+// request of the ticket.
+func (s *Server) mergedCommits(ctx context.Context, ref string) ([]vcs.Commit, error) {
+	pr, err := s.watch.PullRequestOf(ctx, ref)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.vcs.Commits(ctx, pr.Repo, pr.Number)
 }
 
 // updateBranch brings the ticket's pull request up to date with the main
