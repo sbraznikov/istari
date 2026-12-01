@@ -77,7 +77,7 @@ func (m Model) eventsPanel(height int) []string {
 	for i, c := range eventColumns {
 		head[i] = c.title
 	}
-	rows := []string{m.filterRow(), m.inside("", RoleBg),m.tableRow(head, []lipgloss.Style{s.fg(RoleTextDim)}, RoleBg)}
+	rows := []string{m.filterRow(), m.inside("", RoleBg), m.tableRow(head, []lipgloss.Style{s.fg(RoleTextDim)}, RoleBg)}
 	for i, ev := range m.shown() {
 		rows = append(rows, m.eventRow(ev, i == m.log.selected))
 	}
@@ -282,7 +282,7 @@ func (m Model) eventRow(ev store.Event, selected bool) string {
 		text, actor = RoleTextDim, RoleTextDim
 	}
 	on := m.st.on
-	return m.tableRow(eventTexts(ev),[]lipgloss.Style{on(RoleTextDim, bg), on(typ, bg).Bold(selected), on(RoleAccent, bg), on(actor, bg), on(text, bg)}, bg)
+	return m.tableRow(eventTexts(ev), []lipgloss.Style{on(RoleTextDim, bg), on(typ, bg).Bold(selected), on(RoleAccent, bg), on(actor, bg), on(text, bg)}, bg)
 }
 
 // eventTexts are the texts of the columns of ev.
