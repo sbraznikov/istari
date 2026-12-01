@@ -436,6 +436,50 @@ func TestACursorThatCannotBeCopiedIsShownAsAFailure(t *testing.T) {
 	}
 }
 
+func TestTheDetailShowsTheTransitionOrThePayloadFields(t *testing.T) {
+	t.Parallel()
+	log := []store.Event{
+		event(t, "c1", "ticket.transitioned", at(23, 1, 0), "system", "billing", "gh:acme/service#198", map[string]any{"from": "in_progress", "to": "in_review", "trigger": "pr"}),
+		event(t, "c2", "task.claimed", at(23, 2, 0), "agent:reviewer-1", "billing", "gh:acme/service#198", map[string]any{"role": "reviewer", "lease_until": "23:07"}),
+	}
+	m := eventsScreen(t, tui.Options{Profile: tui.ProfileNoColor, Events: logOf(&log)})
+	want := map[string]string{
+		"23:01:00": "in_progress → in_review",
+		"23:02:00": "lease_until=23:07 role=reviewer",
+	}
+	for _, l := range lines(m) {
+		if hms := timeRe.FindString(l); want[hms] != "" && !strings.HasSuffix(strings.TrimRight(l, " │"), want[hms]) {
+			t.Errorf("the row of %s = %q, want the detail %q", hms, l, want[hms])
+		}
+	}
+}
+
+func TestEnterOpensTheDetailsOfTheSelectedEventAndEscapeClosesThem(t *testing.T) {
+	t.Parallel()
+	log := threeEvents(t)
+	log[0].Task, log[0].Run = "t_91", "r_207"
+	m := eventsScreen(t, tui.Options{Profile: tui.ProfileNoColor, Events: logOf(&log)})
+	m = press(m, "j", "j")
+	table := m.View()
+	m, _ = update(m, tea.KeyMsg{Type: tea.KeyEnter})
+	got := strings.Join(lines(m), "\n")
+	for _, want := range []string{
+		"cursor   c1", "type     ticket.transitioned", "at       2026-12-01T23:11:38",
+		"actor    system", "project  billing", "ticket   gh:acme/service#198", "task     t_91", "run      r_207",
+		"payload", `    "from": "in_progress",`, `    "to": "in_review"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the details have no %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "TIME") {
+		t.Errorf("the details show the table:\n%s", got)
+	}
+	if got := press(m, "esc").View(); got != table {
+		t.Errorf("after esc the view =\n%s\nwant the table as before\n%s", plain(got), plain(table))
+	}
+}
+
 // surfaceBg is the SGR of the surface background of istari-dark, #262b36.
 const surfaceBg = "48;2;38;43;54"
 

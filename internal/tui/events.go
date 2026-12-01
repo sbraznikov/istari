@@ -1,7 +1,10 @@
 package tui
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -35,6 +38,8 @@ type eventLog struct {
 	typing bool
 	// paused reports whether follow mode is off: new events are not read.
 	paused bool
+	// details reports whether the details of the selected event are open.
+	details bool
 }
 
 // eventsMsg is the result of one read of the log.
@@ -116,9 +121,14 @@ func (m Model) eventsPanel(height int) []string {
 	for i, c := range eventColumns {
 		head[i] = c.title
 	}
-	rows := []string{m.filterRow(), m.inside("", RoleBg), m.tableRow(head, []lipgloss.Style{s.fg(RoleTextDim)}, RoleBg)}
-	for i, ev := range m.shown() {
-		rows = append(rows, m.eventRow(ev, i == m.log.selected))
+	var rows []string
+	if ev, ok := m.selectedEvent(); ok && m.log.details {
+		rows = m.detailLines(ev)
+	} else {
+		rows = []string{m.filterRow(), m.inside("", RoleBg), m.tableRow(head, []lipgloss.Style{s.fg(RoleTextDim)}, RoleBg)}
+		for i, ev := range m.shown() {
+			rows = append(rows, m.eventRow(ev, i == m.log.selected))
+		}
 	}
 
 	edge := s.fg(RoleAccent).Render("│")
@@ -163,6 +173,14 @@ func (m Model) eventsKey(msg tea.KeyMsg) (next Model, cmd tea.Cmd, ok bool) {
 		return m, nil, true
 	case "c":
 		return m.copyCursor(), nil, true
+	case "enter":
+		_, m.log.details = m.selectedEvent()
+		return m, nil, true
+	case "esc":
+		if m.log.details {
+			m.log.details = false
+			return m, nil, true
+		}
 	}
 	return m, nil, false
 }
@@ -384,7 +402,64 @@ func (m Model) eventRow(ev store.Event, selected bool) string {
 
 // eventTexts are the texts of the columns of ev.
 func eventTexts(ev store.Event) []string {
-	return []string{ev.At.Local().Format("15:04:05"), ev.Type, ticketRef(ev.Ticket), actorName(ev.Actor), ""}
+	return []string{ev.At.Local().Format("15:04:05"), ev.Type, ticketRef(ev.Ticket), actorName(ev.Actor), detail(ev)}
+}
+
+// detail is the DETAIL column: "from → to" of a transition, else the
+// fields of the payload as key=value, sorted by key.
+func detail(ev store.Event) string {
+	var p map[string]any
+	if json.Unmarshal(ev.Payload, &p) != nil {
+		// A payload that is not an object shows as it is.
+		return string(ev.Payload)
+	}
+	if from, to := p["from"], p["to"]; ev.Type == "ticket.transitioned" && from != nil && to != nil {
+		return fmt.Sprintf("%v → %v", from, to)
+	}
+	var out []string
+	for _, k := range slices.Sorted(maps.Keys(p)) {
+		v, ok := p[k].(string)
+		if !ok {
+			b, _ := json.Marshal(p[k]) // a value decoded from JSON encodes again
+			v = string(b)
+		}
+		out = append(out, k+"="+v)
+	}
+	return strings.Join(out, " ")
+}
+
+// detailLines are the details of ev that ⏎ opens: every field, then the
+// payload, indented.
+func (m Model) detailLines(ev store.Event) []string {
+	s := m.st
+	field := func(name, value string) string {
+		return m.inside(s.fg(RoleTextDim).Render(fmt.Sprintf("%-9s", name))+s.fg(RoleText).Render(value), RoleBg)
+	}
+	out := []string{
+		m.inside("", RoleBg),
+		field("cursor", string(ev.Cursor)),
+		field("type", ev.Type),
+		field("at", ev.At.Local().Format(time.RFC3339)),
+		field("actor", ev.Actor),
+		field("project", ev.Project),
+		field("ticket", ev.Ticket),
+		field("task", ev.Task),
+		field("run", ev.Run),
+	}
+	if len(ev.Payload) == 0 {
+		return out
+	}
+	out = append(out, m.inside("", RoleBg), m.inside(s.fg(RoleTextDim).Render("payload"), RoleBg))
+	var b bytes.Buffer
+	if json.Indent(&b, ev.Payload, "", "  ") != nil {
+		// The store keeps valid JSON; show anything else as it is.
+		b.Reset()
+		b.Write(ev.Payload)
+	}
+	for _, l := range strings.Split(b.String(), "\n") {
+		out = append(out, m.inside(s.fg(RoleText).Render("  "+l), RoleBg))
+	}
+	return out
 }
 
 // typeRoles are the colors of event types by meaning (spec sections 10.0
