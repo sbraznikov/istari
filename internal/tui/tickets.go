@@ -23,10 +23,70 @@ type TicketRow struct {
 	State string
 	// Hold is the hold reason; "": no hold.
 	Hold string
+	// Round is the review round and Rounds the rounds the ticket may have
+	// (spec section 7.6); the table shows them next to in_review.
+	Round, Rounds int
 	// Age is the time since the ticket entered its state.
 	Age time.Duration
 	// Spent is the spend of the ticket's runs, in dollars.
 	Spent float64
+	// Children are the references of the tickets a split made of this one
+	// (spec section 4.5); the table shows them under it.
+	Children []string
+}
+
+// entry is a line of the table: a ticket, its depth in the tree of
+// children, whether it is the last child of its parent, and the parent.
+type entry struct {
+	row    TicketRow
+	depth  int
+	last   bool
+	parent string
+}
+
+// entries are the lines of the table: each ticket that is no child of
+// another one in the list, sorted, each with its children under it in the
+// order of the split. A ticket shows once, also when two tickets name it.
+func (m Model) entries() []entry {
+	rows := m.status().Tickets
+	byRef := map[string]TicketRow{}
+	for _, r := range rows {
+		byRef[r.Ref] = r
+	}
+	isChild := map[string]bool{}
+	for _, r := range rows {
+		for _, c := range r.Children {
+			isChild[c] = true
+		}
+	}
+	var roots []TicketRow
+	for _, r := range rows {
+		if !isChild[r.Ref] {
+			roots = append(roots, r)
+		}
+	}
+	var out []entry
+	seen := map[string]bool{}
+	var walk func(level []TicketRow, depth int, parent string)
+	walk = func(level []TicketRow, depth int, parent string) {
+		level = slices.DeleteFunc(level, func(r TicketRow) bool { return seen[r.Ref] })
+		for _, r := range level {
+			seen[r.Ref] = true
+		}
+		for i, r := range level {
+			out = append(out, entry{row: r, depth: depth, last: i == len(level)-1, parent: parent})
+			var children []TicketRow
+			for _, c := range r.Children {
+				if child, ok := byRef[c]; ok {
+					children = append(children, child)
+				}
+			}
+			walk(children, depth+1, r.Ref)
+		}
+	}
+	slices.SortFunc(roots, compareRows)
+	walk(roots, 0, "")
+	return out
 }
 
 // defaultPriority is the priority of a ticket without one (spec section 4.4).
@@ -91,29 +151,70 @@ func (m Model) ticketsPanel(w, h int) []string {
 		dim.Render(pad("TICKET", colTicket) + pad("SZ", colSize) + pad("TITLE", title) + pad("STAGE", colStage) + pad("HOLD", colHold) +
 			padLeft("AGE", colAge) + padLeft("$", colSpend+2)),
 	}
-	rows := slices.Clone(m.status().Tickets)
-	slices.SortFunc(rows, compareRows)
-	for _, r := range rows {
-		body = append(body, m.ticketLine(r, title, RoleBg))
+	for _, e := range m.entries() {
+		body = append(body, m.ticketLine(e, title, RoleBg))
 	}
 	return m.panel("Tickets", "", body, w, h, true)
 }
 
 // ticketLine is one row of the table on the background bg.
-func (m Model) ticketLine(r TicketRow, title int, bg Role) string {
+func (m Model) ticketLine(e entry, title int, bg Role) string {
 	s := m.st
+	r := e.row
 	size := cmp.Or(r.Size, "·")
-	hold := "—"
-	if r.Hold != "" {
-		hold = "◐ " + r.Hold
+	hold, holdRole, spendRole := "—", RoleTextDim, RoleText
+	switch r.Hold {
+	case "":
+	case holdBudget:
+		// A limit is red (spec section 10.0).
+		hold, holdRole, spendRole = "◐ "+holdLabel(r.Hold), RoleErr, RoleErr
+	default:
+		hold, holdRole = "◐ "+holdLabel(r.Hold), RoleWarn
 	}
-	return s.on(RoleAccent, bg).Render(pad(shortRef(r.Ref), colTicket)) +
+	state := r.State
+	if state == stateAwaiting {
+		state = "awaiting" // as the mockup shows it
+	}
+	round := ""
+	if r.State == stateInReview && r.Round > 0 {
+		round = " " + strconv.Itoa(r.Round) + "/" + strconv.Itoa(r.Rounds)
+	}
+	tree := ""
+	if e.depth > 0 {
+		mark := "├ "
+		if e.last {
+			mark = "└ "
+		}
+		tree = strings.Repeat("  ", e.depth-1) + mark
+	}
+	return s.on(RoleTextDim, bg).Render(tree) + s.on(RoleAccent, bg).Render(pad(shortRef(r.Ref), colTicket-lipgloss.Width(tree))) +
 		s.on(RoleTextDim, bg).Render(pad(size, colSize)) +
 		s.on(RoleText, bg).Render(pad(r.Title, title)) +
-		m.stageBar(r.State, bg) + s.on(RoleText, bg).Render(pad(" "+r.State, colStage-stageCells)) +
-		s.on(RoleTextDim, bg).Render(pad(hold, colHold)) +
+		m.stageBar(r.State, bg) + s.on(RoleText, bg).Render(" "+state) +
+		s.on(RoleTextDim, bg).Render(pad(round, colStage-stageCells-1-lipgloss.Width(state))) +
+		s.on(holdRole, bg).Render(pad(hold, colHold)) +
 		s.on(RoleTextDim, bg).Render(padLeft(age(r.Age), colAge)) +
-		s.on(RoleText, bg).Render(padLeft(strconv.FormatFloat(r.Spent, 'f', 2, 64), colSpend+2))
+		s.on(spendRole, bg).Render(padLeft(strconv.FormatFloat(r.Spent, 'f', 2, 64), colSpend+2))
+}
+
+// The states and the hold that the table shows in their own way.
+const (
+	stateInReview = "in_review"
+	stateAwaiting = "awaiting_approval"
+	holdBudget    = "budget_exceeded"
+)
+
+// holdLabel is a hold reason without the words that every reason of its
+// kind has: needs_input is "input", budget_exceeded "budget",
+// waiting_dependency "dependency" (spec section 4.1).
+func holdLabel(reason string) string {
+	for _, affix := range []string{"needs_", "waiting_"} {
+		reason = strings.TrimPrefix(reason, affix)
+	}
+	for _, affix := range []string{"_exceeded", "_exhausted"} {
+		reason = strings.TrimSuffix(reason, affix)
+	}
+	return reason
 }
 
 // stageCells is the width of the stage bar: one cell per stage of the
