@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -52,6 +53,8 @@ type Options struct {
 	// the log; the empty cursor reads from the start. nil: the Events
 	// screen stays empty.
 	Events func(after store.Cursor) ([]store.Event, error)
+	// Now is the clock of the TUI; nil: time.Now.
+	Now func() time.Time
 }
 
 // Model is the Bubble Tea model of istari top.
@@ -70,6 +73,9 @@ type Model struct {
 
 // New returns the TUI on the first tab and the first project.
 func New(o Options) Model {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
 	return Model{opts: o, st: newStyles(o.Theme, o.Profile)}
 }
 

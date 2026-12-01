@@ -308,6 +308,20 @@ func TestATypeFilterTakesSeveralFamilies(t *testing.T) {
 	}
 }
 
+func TestTheFilterLineCountsTheMatchingEventsOfTheLastHour(t *testing.T) {
+	t.Parallel()
+	log := append([]store.Event{event(t, "c0", "task.claimed", at(22, 29, 59), "system", "billing", "gh:acme/service#1", nil)}, fiveEvents(t)...)
+	now := func() time.Time { return at(23, 30, 0) }
+	m := eventsScreen(t, tui.Options{Profile: tui.ProfileNoColor, Events: logOf(&log), Now: now})
+	if got := filterLine(m); !strings.HasSuffix(got, " 5 events in the last hour │") {
+		t.Errorf("the filter line = %q, want it to end with 5 events in the last hour", got)
+	}
+	m = typeText(press(m, "/"), "type:task")
+	if got := filterLine(m); !strings.HasSuffix(got, " 3 events in the last hour │") {
+		t.Errorf("with type:task the filter line = %q, want it to end with 3 events in the last hour", got)
+	}
+}
+
 // surfaceBg is the SGR of the surface background of istari-dark, #262b36.
 const surfaceBg = "48;2;38;43;54"
 

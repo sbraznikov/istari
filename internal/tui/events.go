@@ -1,8 +1,10 @@
 package tui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -225,7 +227,22 @@ func (m Model) filterRow() string {
 	if m.log.typing {
 		line += s.space(1) + s.fg(RoleAccent).Render("▍")
 	}
-	return m.inside(line, RoleBg)
+	since := m.opts.Now().Add(-time.Hour)
+	n := 0
+	for _, ev := range m.shown() {
+		if ev.At.After(since) {
+			n++
+		}
+	}
+	noun := "events"
+	if n == 1 {
+		noun = "event"
+	}
+	count := s.fg(RoleTextDim).Render(fmt.Sprintf("%d %s in the last hour", n, noun))
+	// The content of a line is the panel width less the two borders and
+	// the two margins.
+	gap := m.opts.Width - 4 - lipgloss.Width(line) - lipgloss.Width(count)
+	return m.inside(line+s.space(gap)+count, RoleBg)
 }
 
 // selectEvent moves the selection by d rows, within the table.
