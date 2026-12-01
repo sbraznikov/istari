@@ -320,6 +320,14 @@ func (s *Server) SetMainHead(sha string) {
 	s.mainHead = sha
 }
 
+// FailMainHead makes each query of the head of the default branch fail with
+// msg in GitHub's "errors" list, until FailMainHead("") clears it.
+func (s *Server) FailMainHead(msg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mainFail = msg
+}
+
 // rollup is GitHub's statusCheckRollup state of a commit: the check runs and
 // the commit status together; nil when the commit has neither.
 func (s *Server) rollup(sha string) any {
@@ -374,6 +382,10 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 		s.write(w, http.StatusOK, map[string]any{"errors": []map[string]string{{"message": msg}}})
 	}
 	if strings.Contains(req.Query, "defaultBranchRef") {
+		if s.mainFail != "" {
+			fail(s.mainFail)
+			return
+		}
 		s.defaultBranchRef(w)
 		return
 	}

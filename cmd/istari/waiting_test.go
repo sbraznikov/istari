@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -232,6 +233,92 @@ func TestInAutoModeATicketWaitsForTheCIOfTheMainHeadAndMergesWhenItIsGreen(t *te
 	if tk.State != "done" || !r.gh.Issue(r.pr).Merged {
 		events, _, _ := r.d.cli(t, "tail", "--ticket", r.ref.String())
 		t.Fatalf("with a green main the ticket is %s, merged %v; want merged and done\nevents:\n%s", tk.State, r.gh.Issue(r.pr).Merged, events)
+	}
+}
+
+func TestInAutoModeACancelledCIRunOfTheMainHeadMakesTheMergeWaitAsARedOne(t *testing.T) {
+	t.Parallel()
+	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\n", func(gh *githubtest.Server, pr int) {
+		gh.SetHeadSHA(pr, "h1")
+		gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
+		gh.SetMainHead("m1")
+		gh.SetChecks("m1", githubtest.Check{Name: "race", Status: "completed", Conclusion: "cancelled"})
+	})
+	r.gh.HumanAddLabel(r.ref.Number, "alex", "size:S")
+	r.d.mustCLI(t, nil, "sync")
+	r.d.step(t, "watch")    // green CI of the pull request, cancelled CI of main
+	r.d.step(t, "pipeline") // the review task
+	r.d.waitForEvents(t, r.ref.String(), "task.completed", 1)
+	r.d.step(t, "pipeline") // T8
+	r.d.step(t, "pipeline") // auto: every condition is met, the merge waits for main
+	events, _, _ := r.d.cli(t, "tail", "--ticket", r.ref.String())
+	if got, want := waitingOf(t, r.d, r.ref.String()), "approval: auto-merge waits for main CI (red)"; got != want {
+		t.Fatalf("with a cancelled main run the ticket waits for %q, want %q\nevents:\n%s", got, want, events)
+	}
+	if r.gh.Issue(r.pr).Merged {
+		t.Fatal("the pull request merged while the CI run of main is cancelled")
+	}
+	if strings.Contains(events, "merge.auto_refused") {
+		t.Fatalf("auto mode refused the merge for a cancelled main run; want a wait\nevents:\n%s", events)
+	}
+}
+
+func TestInAutoModeAFailedReadOfTheMainHeadGivesItsCauseInTheWaitingValue(t *testing.T) {
+	t.Parallel()
+	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\n", func(gh *githubtest.Server, pr int) {
+		gh.SetHeadSHA(pr, "h1")
+		gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
+		gh.FailMainHead("boom")
+	})
+	r.gh.HumanAddLabel(r.ref.Number, "alex", "size:S")
+	r.d.mustCLI(t, nil, "sync")
+	r.d.stepStatus(t, "watch") // green CI of the pull request; the read of main fails, and the step reports it
+	r.d.step(t, "pipeline")    // the review task
+	r.d.waitForEvents(t, r.ref.String(), "task.completed", 1)
+	r.d.step(t, "pipeline") // T8
+	r.d.step(t, "pipeline") // auto: every condition is met, the merge waits for main
+	before := len(r.gh.Counted())
+	got := waitingOf(t, r.d, r.ref.String())
+	if want := "approval: auto-merge waits for main CI (read failed: "; !strings.HasPrefix(got, want) || !strings.Contains(got, "boom") || !strings.HasSuffix(got, ")") {
+		events, _, _ := r.d.cli(t, "tail", "--ticket", r.ref.String())
+		t.Fatalf("with a failed read of main the ticket waits for %q, want %q with the cause boom\nevents:\n%s", got, want+"…boom…)", events)
+	}
+	if got := r.gh.Counted()[before:]; len(got) != 0 {
+		t.Fatalf("ticket list and ticket show sent requests to GitHub: %v", got)
+	}
+	if r.gh.Issue(r.pr).Merged {
+		t.Fatal("the pull request merged while the CI of main is not known")
+	}
+}
+
+func TestThePRWatchReadsTheMainHeadOnlyWhenATicketWaitsForAnAutoMerge(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, mode, state string
+		reads             bool
+	}{
+		{"after_approval mode, a ticket in review", "after_approval", "in_review", false},
+		{"auto mode, a ticket in progress", "auto", "in_progress", false},
+		{"auto mode, a ticket in review", "auto", "in_review", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := recoverWith(t, cleanReviewer, tc.state, fmt.Sprintf("[defaults.merge]\nmode = %q\n", tc.mode), func(gh *githubtest.Server, pr int) {
+				gh.SetHeadSHA(pr, "h1")
+				gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "in_progress"})
+				gh.SetMainHead("m1")
+				gh.SetChecks("m1", githubtest.Check{Name: "race", Status: "completed", Conclusion: "success"})
+			})
+			before := len(r.gh.Counted())
+			r.d.step(t, "watch")
+			read := slices.Contains(r.gh.Counted()[before:], "POST /graphql")
+			recorded := len(r.d.eventTypes(t, r.ref.String(), "vcs.main_checks_read")) > 0
+			if read != tc.reads || recorded != tc.reads {
+				t.Fatalf("the watch step read the main head %v and recorded it %v, want %v\nrequests: %v", read, recorded, tc.reads, r.gh.Counted()[before:])
+			}
+		})
 	}
 }
 

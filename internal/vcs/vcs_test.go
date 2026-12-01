@@ -1629,3 +1629,48 @@ func TestThePRWatchRecordsTheCIStateOfTheMainHead(t *testing.T) {
 		})
 	}
 }
+
+func TestAPollReadsTheMainHeadOnlyForARepositoryWithATicketThatWantsIt(t *testing.T) {
+	t.Parallel()
+	gh, s, _, ticket, _ := watchFixture(t)
+	wants := false
+	w := vcs.NewWatcher(vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token)), s, vcs.WatcherOptions{
+		ReadMain: func(_ context.Context, tk string) bool { return wants && tk == ticket },
+	})
+	gh.SetMainHead("m1")
+	gh.SetChecks("m1", githubtest.Check{Name: "race", Status: "completed", Conclusion: "failure"})
+	before := len(gh.Counted())
+	mustPoll(t, w)
+	if got := gh.Counted()[before:]; slices.Contains(got, "POST /graphql") {
+		t.Fatalf("with no ticket that wants it, the poll read the main head: %v", got)
+	}
+	if tr, _ := w.PullRequestOf(ctx, ticket); tr.MainChecks != "" {
+		t.Fatalf("with no ticket that wants it, main = %q, want none read", tr.MainChecks)
+	}
+	wants = true
+	mustPoll(t, w)
+	if tr, _ := w.PullRequestOf(ctx, ticket); tr.MainChecks != "failure" || tr.MainSHA != "m1" {
+		t.Fatalf("with a ticket that wants it, main = %q at %q, want failure at m1", tr.MainChecks, tr.MainSHA)
+	}
+}
+
+func TestAFailedReadOfTheMainHeadRecordsItsCauseAndAGoodReadClearsIt(t *testing.T) {
+	t.Parallel()
+	gh, _, w, ticket, _ := watchFixture(t)
+	gh.SetMainHead("m1")
+	gh.SetChecks("m1", githubtest.Check{Name: "race", Status: "completed", Conclusion: "failure"})
+	mustPoll(t, w)
+	gh.FailMainHead("boom")
+	if err := w.Poll(ctx); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("Poll = %v, want the error boom", err)
+	}
+	tr, _ := w.PullRequestOf(ctx, ticket)
+	if !strings.Contains(tr.MainError, "boom") || tr.MainChecks != "failure" || tr.MainSHA != "m1" {
+		t.Fatalf("after a failed read: main = %q at %q, error %q; want failure at m1 and the error boom", tr.MainChecks, tr.MainSHA, tr.MainError)
+	}
+	gh.FailMainHead("")
+	mustPoll(t, w)
+	if tr, _ := w.PullRequestOf(ctx, ticket); tr.MainError != "" || tr.MainChecks != "failure" {
+		t.Fatalf("after a good read: main = %q, error %q; want failure and no error", tr.MainChecks, tr.MainError)
+	}
+}
