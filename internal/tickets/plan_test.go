@@ -193,6 +193,23 @@ func TestAChildsOwnNeedsLineIsWrittenFromItsNeedsAndKeepsItsTicketReferences(t *
 	}
 }
 
+func TestANeedsLineWithABareKeyThatIsNoNeedRefusesThePlanBeforeAnyWrite(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	tracker := github.New(github.Options{BaseURL: gh.URL, Token: gh.Token})
+	p, err := tickets.ParsePlan([]byte("tickets:\n  - key: spec\n    title: Spec\n  - key: events\n    title: Events\n    body: \"## Dependencies\\n\\n- Needs: spec\\n\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tickets.CreatePlan(ctx, tracker, p, "acme/web")
+	if err == nil || !strings.Contains(err.Error(), "events") || !strings.Contains(err.Error(), `"spec"`) {
+		t.Fatalf("CreatePlan = %v, want a refusal naming events and \"spec\"", err)
+	}
+	if gh.IssueCount() != 0 {
+		t.Fatalf("%d issues were created", gh.IssueCount())
+	}
+}
+
 func TestABodyNamingAKeyCreatedLaterIsRefusedBeforeAnyWrite(t *testing.T) {
 	t.Parallel()
 	gh := githubtest.New(t)

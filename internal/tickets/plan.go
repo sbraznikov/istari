@@ -251,6 +251,15 @@ func validatePlan(ctx context.Context, t Creator, p Plan) ([]int, error) {
 	}
 	after := make([][]int, len(p.Tickets)) // ticket → the plan's tickets it comes after
 	for i, pt := range p.Tickets {
+		own, _, _ := needsLine(pt.Body)
+		for _, item := range own {
+			key, isKey := strings.CutPrefix(item, "#")
+			_, inPlan := index[key]
+			if item == "none" || isKey && inPlan || isTicketRef(item) || slices.Contains(pt.Needs, item) {
+				continue
+			}
+			return nil, fmt.Errorf("plan: the Needs line of %s names %q, which is no #key of the plan and no ticket: name it in needs", pt.Key, item)
+		}
 		names := slices.Clone(pt.Needs)
 		if pt.Parent != "" {
 			names = append(names, pt.Parent)
