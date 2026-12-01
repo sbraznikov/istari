@@ -165,6 +165,14 @@ type (
 	Empty struct{}
 )
 
+// TicketJournal is the answer of ticket.journal: the stored journal entries
+// of a ticket in order, and the work state they give (spec section 4.6), the
+// source of the ticket's work state block in the tracker.
+type TicketJournal struct {
+	Entries   []journal.Entry   `json:"entries"`
+	WorkState journal.WorkState `json:"work_state"`
+}
+
 var errNoActor = errors.New("the request names no actor")
 
 func needActor(actor string) error {
@@ -305,6 +313,22 @@ func (s *Server) operations() map[string]operation {
 				return nil, err
 			}
 			return views[0], nil
+		}),
+		// ticket.journal is for the operator (istari top, spec section
+		// 10.2): an agent reads its journal in its brief.
+		"ticket.journal": read(func(ctx context.Context, r TicketShowRequest) (any, error) {
+			if _, err := k.Get(ctx, r.Ref); err != nil {
+				return nil, err
+			}
+			ref, err := tickets.ParseRef(r.Ref)
+			if err != nil {
+				return nil, &core.Error{Code: core.CodeInvalidTicket, Message: err.Error()}
+			}
+			entries, err := s.journal.Stored(ctx, ref)
+			if err != nil {
+				return nil, err
+			}
+			return TicketJournal{Entries: entries, WorkState: journal.Summarize(entries)}, nil
 		}),
 		"ticket.create": write(ticketAgain, func(ctx context.Context, r TicketCreateRequest) (any, error) {
 			return k.Create(ctx, r.Actor, r.Ref, r.Project)
