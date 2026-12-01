@@ -385,6 +385,37 @@ func TestSCyclesTheSortThroughPriorityAgeAndSpend(t *testing.T) {
 	}
 }
 
+func TestUnderAHundredColumnsThePreviewIsHiddenAndEnterOpensItFullScreen(t *testing.T) {
+	t.Parallel()
+	st := billing()
+	st.Tickets = reportFormat()
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Width: 99, Height: 30}), "2")
+	has := func(m tui.Model, text string) bool { return strings.Contains(strings.Join(lines(m), "\n"), text) }
+	// The body lines fill the width; the header and the footer are the
+	// shell's.
+	widths := func(m tui.Model) {
+		t.Helper()
+		ls := lines(m)
+		for i, l := range ls[1 : len(ls)-1] {
+			if w := len([]rune(l)); w != 99 {
+				t.Errorf("line %d is %d columns wide, want 99: %q", i, w, l)
+			}
+		}
+	}
+	if !has(m, "TICKET") || has(m, "WORK STATE") {
+		t.Errorf("at 99 columns the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "WORK STATE"))
+	}
+	widths(m)
+	m = press(m, "enter")
+	if has(m, "TICKET") || !has(m, "WORK STATE") || !has(m, "JOURNAL") {
+		t.Errorf("after enter the view has the table %v and the preview %v, want only the preview", has(m, "TICKET"), has(m, "WORK STATE"))
+	}
+	widths(m)
+	if m = press(m, "esc"); !has(m, "TICKET") || has(m, "WORK STATE") {
+		t.Errorf("after esc the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "WORK STATE"))
+	}
+}
+
 func TestTheTicketsTableHasTheColumnsOfTheMockup(t *testing.T) {
 	t.Parallel()
 	m := ticketsScreen(t, tui.TicketRow{

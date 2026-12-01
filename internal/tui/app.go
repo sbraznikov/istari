@@ -71,6 +71,9 @@ type Model struct {
 	filtering bool
 	// sortBy is the order of the Tickets table, one of sortNames.
 	sortBy int
+	// fullPreview reports whether the preview of the selected ticket is
+	// open full-screen, in a narrow terminal.
+	fullPreview bool
 }
 
 // New returns the TUI on the first tab and the first project.

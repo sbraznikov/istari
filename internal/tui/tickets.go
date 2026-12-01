@@ -124,35 +124,53 @@ const (
 	colHold   = 13
 	colAge    = 5
 	colSpend  = 8
+	// minTitle is the narrowest title column; the panel cuts the columns
+	// after it that do not fit.
+	minTitle = 12
 )
 
 // ticketsScreen is the body of the Tickets tab: the Tickets panel on the
 // left and the preview of the selected ticket on the right, h lines high.
 func (m Model) ticketsScreen(h int) []string {
 	w := m.opts.Width
-	right := w * 5 / 16
-	left := w - right - 6
 	entries := m.entries()
-	panel := m.ticketsPanel(entries, left, h)
-	var preview []string
-	if sel := m.selected(entries); sel >= 0 {
-		preview = m.preview(entries[sel], right, h)
-	} else {
-		preview = m.panel("", "", nil, right, h, false)
+	preview := func(w int) []string {
+		if sel := m.selected(entries); sel >= 0 {
+			return m.preview(entries[sel], w, h)
+		}
+		return m.panel("", "", nil, w, h, false)
+	}
+	var columns [][]string
+	switch {
+	case w >= narrowWidth:
+		right := w * 5 / 16
+		columns = [][]string{m.ticketsPanel(entries, w-right-6, h), preview(right)}
+	case m.fullPreview:
+		columns = [][]string{preview(w - 4)}
+	default:
+		columns = [][]string{m.ticketsPanel(entries, w-4, h)}
 	}
 	out := make([]string, h)
 	for i := range h {
-		out[i] = m.st.space(2) + panel[i] + m.st.space(2) + preview[i] + m.st.space(w-left-right-4)
+		line := ""
+		for _, c := range columns {
+			line += m.st.space(2) + c[i]
+		}
+		out[i] = line + m.st.space(w-lipgloss.Width(line))
 	}
 	return out
 }
+
+// narrowWidth is the width under which the preview is hidden and opens
+// full-screen on enter (spec section 10.0).
+const narrowWidth = 100
 
 // ticketsPanel is the Tickets panel: the column titles and a row for each
 // open ticket.
 func (m Model) ticketsPanel(entries []entry, w, h int) []string {
 	s := m.st
 	inner := w - 4
-	title := inner - colTicket - colSize - colStage - colHold - colAge - colSpend - 2
+	title := max(inner-colTicket-colSize-colStage-colHold-colAge-colSpend-2, minTitle)
 	dim := s.fg(RoleTextDim)
 	rows := m.status().Tickets
 	filter := ""
@@ -370,6 +388,8 @@ func (m Model) panel(title, note string, body []string, w, h int, focused bool) 
 		if i < len(body) {
 			line = body[i]
 		}
+		// A table row wider than a narrow panel is cut at its border.
+		line = s.r.NewStyle().MaxWidth(w - 4).Render(line)
 		out = append(out, border.Render("│")+s.space(1)+line+s.space(w-4-lipgloss.Width(line))+s.space(1)+border.Render("│"))
 	}
 	return append(out, border.Render("╰"+strings.Repeat("─", max(w-2, 0))+"╯"))
@@ -401,7 +421,16 @@ func (m Model) ticketsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 		m.sel = 0
 		return m, true
 	}
+	if m.fullPreview {
+		if msg.Type != tea.KeyEsc {
+			return m, false
+		}
+		m.fullPreview = false
+		return m, true
+	}
 	switch msg.String() {
+	case "enter":
+		m.fullPreview = m.opts.Width < narrowWidth
 	case "j", "down":
 		m.sel = max(min(m.sel+1, len(m.entries())-1), 0)
 	case "k", "up":
