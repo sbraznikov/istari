@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -21,6 +22,8 @@ type eventLog struct {
 	events []store.Event
 	// after is the cursor of the last event read.
 	after store.Cursor
+	// selected is the row of the selected event, 0 is the top row.
+	selected int
 }
 
 // eventsMsg is the result of one read of the log.
@@ -66,28 +69,72 @@ var eventColumns = []column{{"TIME", 11}, {"EVENT", 25}, {"TICKET", 16}, {"ACTOR
 // on top.
 func (m Model) eventsPanel(height int) []string {
 	s := m.st
-	inner := max(m.opts.Width-4, 0)
-	var rows []string
-	rows = append(rows, "", "")
-	var head []string
-	for _, c := range eventColumns {
-		head = append(head, s.fg(RoleTextDim).Render(cell(c.title, c.width)))
+	head := make([]string, len(eventColumns))
+	for i, c := range eventColumns {
+		head[i] = c.title
 	}
-	rows = append(rows, strings.Join(head, ""))
-	for i := len(m.log.events) - 1; i >= 0; i-- {
-		rows = append(rows, m.eventRow(m.log.events[i]))
+	rows := []string{m.inside("", RoleBg), m.inside("", RoleBg), m.tableRow(head, []Role{RoleTextDim}, RoleBg)}
+	for i, ev := range m.shown() {
+		bg := RoleBg
+		if i == m.log.selected {
+			bg = RoleSurface
+		}
+		rows = append(rows, m.eventRow(ev, bg))
 	}
 
+	edge := s.fg(RoleAccent).Render("│")
 	out := []string{m.border("╭", "╮", s.fg(RoleAccent).Bold(true).Render("Events"))}
 	for i := range max(height-2, 0) {
-		line := ""
+		line := m.inside("", RoleBg)
 		if i < len(rows) {
 			line = rows[i]
 		}
-		line = truncate(line, inner)
-		out = append(out, s.fg(RoleAccent).Render("│")+s.space(1)+line+s.space(inner-lipgloss.Width(line))+s.space(1)+s.fg(RoleAccent).Render("│"))
+		out = append(out, edge+line+edge)
 	}
 	return append(out, m.border("╰", "╯", ""))
+}
+
+// eventsKey handles a key of the Events screen; ok reports whether the
+// key is one of the screen.
+func (m Model) eventsKey(msg tea.KeyMsg) (next Model, cmd tea.Cmd, ok bool) {
+	switch msg.String() {
+	case "j", "down":
+		return m.selectEvent(1), nil, true
+	case "k", "up":
+		return m.selectEvent(-1), nil, true
+	}
+	return m, nil, false
+}
+
+// shown are the events of the table, newest first.
+func (m Model) shown() []store.Event {
+	out := slices.Clone(m.log.events)
+	slices.Reverse(out)
+	return out
+}
+
+// selectEvent moves the selection by d rows, within the table.
+func (m Model) selectEvent(d int) Model {
+	m.log.selected = min(max(m.log.selected+d, 0), max(len(m.shown())-1, 0))
+	return m
+}
+
+// inside is a line between the side borders of the panel: a space on each
+// side and the content, on the background bg.
+func (m Model) inside(content string, bg Role) string {
+	width := max(m.opts.Width-2, 0)
+	line := truncate(m.st.on(RoleText, bg).Render(" ")+content, width-1)
+	return line + m.st.on(RoleText, bg).Render(strings.Repeat(" ", max(width-lipgloss.Width(line), 0)))
+}
+
+// tableRow is a row of the table: the texts in their columns, each in its
+// role; the last role is for the remaining columns.
+func (m Model) tableRow(texts []string, roles []Role, bg Role) string {
+	var b strings.Builder
+	for i, c := range eventColumns {
+		b.WriteString(m.st.on(roles[min(i, len(roles)-1)], bg).Render(cell(texts[i], c.width)))
+	}
+	return m.inside(b.String(), bg)
 }
 
 // border is the top or bottom border of the panel, with the title on the
@@ -103,15 +150,14 @@ func (m Model) border(left, right, title string) string {
 }
 
 // eventRow is one row of the table.
-func (m Model) eventRow(ev store.Event) string {
-	s := m.st
+func (m Model) eventRow(ev store.Event, bg Role) string {
 	texts := []string{ev.At.Local().Format("15:04:05"), ev.Type, ticketRef(ev.Ticket), actorName(ev.Actor), ""}
-	roles := []Role{RoleTextDim, RoleText, RoleAccent, RoleText, RoleText}
-	var out []string
-	for i, c := range eventColumns {
-		out = append(out, s.fg(roles[i]).Render(cell(texts[i], c.width)))
-	}
-	return strings.Join(out, "")
+	return m.tableRow(texts, []Role{RoleTextDim, RoleText, RoleAccent, RoleText}, bg)
+}
+
+// on is text in the color of role on the background of the role bg.
+func (s styles) on(role, bg Role) lipgloss.Style {
+	return s.fg(role).Background(s.color(bg))
 }
 
 // cell is text padded to width columns, cut to leave a space before the

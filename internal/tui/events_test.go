@@ -134,3 +134,46 @@ func TestTheEventsScreenShowsTheLogAsATableNewestFirst(t *testing.T) {
 		t.Errorf("the line above the footer = %q, want the bottom border of the panel", last)
 	}
 }
+
+// surfaceBg is the SGR of the surface background of istari-dark, #262b36.
+const surfaceBg = "48;2;38;43;54"
+
+// selectedRows returns the plain text of the table rows whose background
+// is the surface: the selected rows.
+func selectedRows(m tui.Model) []string {
+	var out []string
+	for _, l := range strings.Split(m.View(), "\n") {
+		if strings.Contains(l, surfaceBg) && strings.Contains(plain(l), ":") {
+			out = append(out, strings.Join(fields(plain(l)), " "))
+		}
+	}
+	return out
+}
+
+func runes(s string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)} }
+
+func TestTheSelectedEventIsAFillThatJAndKMove(t *testing.T) {
+	t.Parallel()
+	log := threeEvents(t)
+	m := eventsScreen(t, tui.Options{Profile: tui.ProfileTrueColor, Events: logOf(&log)})
+	steps := []struct {
+		keys []tea.KeyMsg
+		want string
+	}{
+		{nil, "23:14:05"},
+		{[]tea.KeyMsg{runes("j")}, "23:11:40"},
+		{[]tea.KeyMsg{{Type: tea.KeyDown}, runes("j")}, "23:11:38"},
+		{[]tea.KeyMsg{runes("k")}, "23:11:40"},
+		{[]tea.KeyMsg{{Type: tea.KeyUp}, runes("k")}, "23:14:05"},
+	}
+	for _, st := range steps {
+		for _, k := range st.keys {
+			next, _ := m.Update(k)
+			m = next.(tui.Model)
+		}
+		got := selectedRows(m)
+		if len(got) != 1 || !strings.HasPrefix(got[0], st.want) {
+			t.Errorf("after %v the rows with the surface fill = %q, want only the row of %s", st.keys, got, st.want)
+		}
+	}
+}

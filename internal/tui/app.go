@@ -85,6 +85,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case eventsMsg:
 		return m.eventsRead(msg)
 	case tea.KeyMsg:
+		if m.tab == tabEvents && !m.help {
+			if next, cmd, ok := m.eventsKey(msg); ok {
+				return next, cmd
+			}
+		}
 		switch k := msg.String(); k {
 		case "q", "ctrl+c":
 			return m, tea.Quit
