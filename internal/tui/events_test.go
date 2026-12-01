@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"encoding/json"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -391,6 +392,47 @@ func TestANewEventOnTopKeepsTheSelectedEvent(t *testing.T) {
 	m = run(m, m.Init())
 	if got := selectedRows(m); len(got) != 1 || !strings.HasPrefix(got[0], "23:11:40") {
 		t.Errorf("after a new event the selected rows = %q, want the row of 23:11:40 as before", got)
+	}
+}
+
+func TestTJumpsToTheTicketOfTheSelectedEvent(t *testing.T) {
+	t.Parallel()
+	log := threeEvents(t)
+	m := press(eventsScreen(t, tui.Options{Profile: tui.ProfileNoColor, Events: logOf(&log)}), "j", "t")
+	if got := footerOf(m); !strings.HasPrefix(got, " ⏎  open   r  resume") {
+		t.Errorf("after t the footer = %q, want the keys of the Tickets screen", got)
+	}
+	if got, want := m.Ticket(), "gh:acme/service#198"; got != want {
+		t.Errorf("Ticket() = %q, want %q", got, want)
+	}
+}
+
+func TestCCopiesTheCursorOfTheSelectedEvent(t *testing.T) {
+	t.Parallel()
+	log := threeEvents(t)
+	var copied []string
+	m := eventsScreen(t, tui.Options{Profile: tui.ProfileNoColor, Events: logOf(&log), Copy: func(s string) error {
+		copied = append(copied, s)
+		return nil
+	}})
+	press(m, "j", "j", "c")
+	if want := []string{"c1"}; !slices.Equal(copied, want) {
+		t.Errorf("copied = %v, want %v", copied, want)
+	}
+}
+
+func TestACursorThatCannotBeCopiedIsShownAsAFailure(t *testing.T) {
+	t.Parallel()
+	log := threeEvents(t)
+	m := eventsScreen(t, tui.Options{Profile: tui.ProfileNoColor, Events: logOf(&log), Copy: func(string) error {
+		return errors.New("no clipboard")
+	}})
+	m = press(m, "c")
+	if got := lines(m)[1]; !strings.Contains(got, "✗ cursor c3 not copied: no clipboard") {
+		t.Errorf("the line under the header = %q, want the copy failure", got)
+	}
+	if got := rowTimes(m); len(got) != 3 {
+		t.Errorf("with the failure the rows = %v, want the 3 events", got)
 	}
 }
 

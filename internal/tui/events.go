@@ -12,8 +12,11 @@ import (
 	"github.com/sbraznikov/istari/internal/store"
 )
 
-// tabEvents is the index of the Events screen in tabNames.
-const tabEvents = 2
+// The indexes of the screens in tabNames.
+const (
+	tabTickets = 1
+	tabEvents  = 2
+)
 
 // keptEvents is the number of newest events that the Events screen keeps.
 const keptEvents = 1000
@@ -153,8 +156,39 @@ func (m Model) eventsKey(msg tea.KeyMsg) (next Model, cmd tea.Cmd, ok bool) {
 		m.log.paused = !m.log.paused
 		next, cmd := m.follow()
 		return next, cmd, true
+	case "t":
+		if ev, ok := m.selectedEvent(); ok && ev.Ticket != "" {
+			m.ticket, m.tab = ev.Ticket, tabTickets
+		}
+		return m, nil, true
+	case "c":
+		return m.copyCursor(), nil, true
 	}
 	return m, nil, false
+}
+
+// selectedEvent is the event of the selected row; ok is false when the
+// table is empty.
+func (m Model) selectedEvent() (ev store.Event, ok bool) {
+	shown := m.shown()
+	if m.log.selected >= len(shown) {
+		return store.Event{}, false
+	}
+	return shown[m.log.selected], true
+}
+
+// copyCursor puts the cursor of the selected event on the clipboard; a
+// failure shows under the header.
+func (m Model) copyCursor() Model {
+	ev, ok := m.selectedEvent()
+	if !ok || m.opts.Copy == nil {
+		return m
+	}
+	m.failure = ""
+	if err := m.opts.Copy(string(ev.Cursor)); err != nil {
+		m.failure = fmt.Sprintf("cursor %s not copied: %v", ev.Cursor, err)
+	}
+	return m
 }
 
 // filterKey edits the filter: each key narrows or widens the table at

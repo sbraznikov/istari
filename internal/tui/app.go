@@ -53,6 +53,9 @@ type Options struct {
 	// the log; the empty cursor reads from the start. nil: the Events
 	// screen stays empty.
 	Events func(after store.Cursor) ([]store.Event, error)
+	// Copy puts text on the clipboard of the terminal; nil: c on the
+	// Events screen copies nothing.
+	Copy func(text string) error
 	// Now is the clock of the TUI; nil: time.Now.
 	Now func() time.Time
 }
@@ -69,7 +72,13 @@ type Model struct {
 	failure string
 	// log is the state of the Events screen.
 	log eventLog
+	// ticket is the ticket that t selected on the Events screen.
+	ticket string
 }
+
+// Ticket returns the ticket that t selected on the Events screen, or ""
+// when t was not pressed. The Tickets screen opens it.
+func (m Model) Ticket() string { return m.ticket }
 
 // New returns the TUI on the first tab and the first project.
 func New(o Options) Model {
