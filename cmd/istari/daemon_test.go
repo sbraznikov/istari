@@ -50,6 +50,13 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
+// logged returns what the daemon logged: its stderr, then its daemon.log in
+// the data dir.
+func (d *daemon) logged() string {
+	file, _ := os.ReadFile(filepath.Join(d.dataDir, "daemon.log")) // no daemon.log: the daemon logged only to stderr
+	return d.stderr.String() + string(file)
+}
+
 // newDataDir returns a short directory under /tmp: unix socket paths are
 // limited to about 104 bytes on macOS, and t.TempDir() is longer.
 func newDataDir(t *testing.T) string {
