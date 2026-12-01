@@ -25,7 +25,8 @@ const EventRetentionPassed = "retention.passed"
 //   - gate.approved: the merge gate approval (gateApproval).
 //   - ticket.round_granted: a repeat of a keyed grant (lastGrant).
 //   - ticket.transitioned: the split of a ticket (runner Workspaces.split).
-//   - ticket.hold_: a repeat that must not undo a later hold (holdChangedSince).
+//   - ticket.hold_set, ticket.hold_cleared: a repeat that must not undo a
+//     later hold (holdChangedSince).
 //   - merge.auto_: the last auto-merge decision (waitingForApproval, pipeline).
 //   - vcs.closed: the closed pull request of a ticket (vcs Watch).
 var keptEvents = []string{
@@ -34,7 +35,8 @@ var keptEvents = []string{
 	EventGateApproved,
 	core.EventTicketRoundGranted,
 	core.EventTicketTransitioned,
-	"ticket.hold_",
+	core.EventTicketHoldSet,
+	core.EventTicketHoldCleared,
 	"merge.auto_",
 	vcs.EventClosed,
 }

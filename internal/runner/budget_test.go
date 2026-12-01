@@ -553,7 +553,7 @@ func TestTheRunRecordHoldsTheUsageTotalWhileTheRunGoesOn(t *testing.T) {
 	s.out <- harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{OutputTokens: 50, CostUSD: 0.25}}
 	want := harness.Usage{InputTokens: 100, OutputTokens: 50, CostUSD: 0.75}
 	id := s.spec.Env["ISTARI_RUN"]
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(waitFor); ; time.Sleep(20 * time.Millisecond) {
 		run, err := f.runner.Runs().Get(ctx, id)
 		if err != nil {
 			t.Fatal(err)
