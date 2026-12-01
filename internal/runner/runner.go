@@ -331,6 +331,19 @@ const EventBudgetDailyExhausted = "budget.daily_exhausted"
 // the day; it lets EventBudgetDailyExhausted be recorded once a day.
 const dailyExhaustedKind = "daily_budget_exhausted"
 
+// DailySpend is the cost of the runs that started on the day of now, in the
+// location of now: the spend the daily budget caps (spec section 7.5).
+func DailySpend(runs []Run, now time.Time) float64 {
+	year, month, day := now.Date()
+	spent := 0.0
+	for _, run := range runs {
+		if y, m, d := run.Started.In(now.Location()).Date(); y == year && m == month && d == day {
+			spent += run.Usage.CostUSD
+		}
+	}
+	return spent
+}
+
 // dailyExhausted reports whether the runs that started today, in the local
 // time of the Clock, cost the daily budget or more (spec section 7.5). The
 // first time on a day it records EventBudgetDailyExhausted.
@@ -344,13 +357,7 @@ func (r *Runner) dailyExhausted(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	now := r.opts.Clock()
-	year, month, day := now.Date()
-	spent := 0.0
-	for _, run := range runs {
-		if y, m, d := run.Started.In(now.Location()).Date(); y == year && m == month && d == day {
-			spent += run.Usage.CostUSD
-		}
-	}
+	spent := DailySpend(runs, now)
 	if spent < limit {
 		return false, nil
 	}

@@ -20,23 +20,35 @@ type retentionTable struct {
 	Removed int    `json:"removed"`
 }
 
-// retentionPass returns the retention pass of the scheduler. It records one
-// retention.passed event with each table of r. With mode delete, the
-// daemon_log table removes the rotated log files of daemonLog older than
-// its after. The other kinds of data have no removal yet (the child tickets
-// of #318 add them), so their tables remove 0 items, also with mode delete.
+// retentionPass returns the retention pass of the scheduler. It removes the
+// data of each table with mode delete that has its removal, and records one
+// retention.passed event with each table of r. Transcripts and the rotated
+// log files of daemonLog have their removal; the other tables remove 0
+// items, also with mode delete (the other child tickets of #318 add theirs).
 func (s *Server) retentionPass(r config.Retention, daemonLog *DaemonLog) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		now := s.clock()
 		rules := r.Tables()
 		tables := make([]retentionTable, len(rules))
-		// A failed removal does not stop the pass: the event still records
-		// the items that were removed.
+		// A failed removal of a rotated log file does not stop the pass: the
+		// event still records the items that were removed.
 		var removeErr error
 		for i, table := range rules {
 			tables[i] = retentionTable{Table: table.Name, Mode: table.Rule.Mode}
-			if table.Name == "daemon_log" && table.Rule.Mode == config.RetentionDelete && daemonLog != nil {
-				tables[i].Removed, removeErr = daemonLog.removeRotatedBefore(now.Add(-table.Rule.Age()))
+			if table.Rule.Mode != config.RetentionDelete {
+				continue
+			}
+			switch table.Name {
+			case "daemon_log":
+				if daemonLog != nil {
+					tables[i].Removed, removeErr = daemonLog.removeRotatedBefore(now.Add(-table.Rule.Age()))
+				}
+			case "transcripts":
+				removed, err := s.runs.RemoveTranscripts(ctx, now.Add(-table.Rule.Age()))
+				if err != nil {
+					return err
+				}
+				tables[i].Removed = removed
 			}
 		}
 		payload, err := json.Marshal(map[string]any{"tables": tables})

@@ -65,6 +65,7 @@ type Server struct {
 	ops       map[string]operation
 	changed   *notifier
 	clock     func() time.Time
+	daily     float64 // the daily budget in dollars (ServerOptions.DailyBudgetUSD)
 	keys      keyLocks
 	mu        sync.Mutex // one POST /v1/step at a time
 	closing   chan struct{}
@@ -111,6 +112,9 @@ type ServerOptions struct {
 	// DaemonLog is the daemon's log: the retention pass removes its rotated
 	// log files by retention.daemon_log. nil: there are none to remove.
 	DaemonLog *DaemonLog
+	// DailyBudgetUSD is the installation's [daemon] daily_budget_usd, which
+	// budget.daily shows; 0: no cap (spec section 7.5).
+	DailyBudgetUSD float64
 }
 
 // NewServer returns the API on top of a store. Every append made through the
@@ -127,6 +131,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		tickets:  core.NewTickets(ns, core.TicketOptions{Clock: opts.Clock}),
 		changed:  n,
 		clock:    opts.Clock,
+		daily:    opts.DailyBudgetUSD,
 		priority: opts.Priority,
 		closing:  make(chan struct{}),
 		mux:      http.NewServeMux(),
