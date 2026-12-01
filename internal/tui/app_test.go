@@ -34,6 +34,16 @@ func TestAnUnknownSpendShowsADash(t *testing.T) {
 	}
 }
 
+func TestASpendWithoutADailyBudgetShowsNoBudgetAndNoMeter(t *testing.T) {
+	t.Parallel()
+	st := billing()
+	st.Spend = &tui.Spend{Spent: 3, Budget: 0} // daily_budget_usd 0: no cap (spec section 7.5)
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}})
+	if got := lines(m)[0]; !strings.HasSuffix(got, "◐ 2 on hold  $3") {
+		t.Errorf("header = %q, want it to end with the spend $3, without a budget and a meter", got)
+	}
+}
+
 func newModel(t *testing.T, o tui.Options) tui.Model {
 	t.Helper()
 	if o.Theme.Name == "" {

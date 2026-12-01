@@ -379,8 +379,8 @@ func shortRef(ref string) string {
 func shortCommit(c string) string { return c[:min(len(c), 7)] }
 
 // topStatus is the header status of each project of the config, from the
-// tickets and runs of the daemon. The daemon has no daily spend yet, so the
-// spend is unknown.
+// tickets and runs of the daemon. The spend is the installation's: the
+// daily budget caps all runs of the installation (spec section 7.5).
 func topStatus(cmd *cobra.Command, opts *Options, cfg *config.Config) ([]tui.Status, error) {
 	var tickets []api.TicketView
 	if err := opts.call(cmd, "ticket.list", "", api.Empty{}, &tickets); err != nil {
@@ -390,9 +390,13 @@ func topStatus(cmd *cobra.Command, opts *Options, cfg *config.Config) ([]tui.Sta
 	if err := opts.call(cmd, "run.list", "", api.Empty{}, &runs); err != nil {
 		return nil, err
 	}
+	var daily api.DailyBudget
+	if err := opts.call(cmd, "budget.daily", "", api.Empty{}, &daily); err != nil {
+		return nil, err
+	}
 	var out []tui.Status
 	for _, p := range cfg.Projects {
-		st := tui.Status{Project: p.Name}
+		st := tui.Status{Project: p.Name, Spend: &tui.Spend{Spent: daily.SpentUSD, Budget: daily.BudgetUSD}}
 		for _, r := range p.RepoList() {
 			_, name, _ := strings.Cut(r.Repo, "/")
 			st.Repos = append(st.Repos, name)

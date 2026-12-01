@@ -67,6 +67,9 @@ type RunLogs struct {
 	Lines []json.RawMessage    `json:"lines"`
 	Next  runner.TranscriptPos `json:"next"`  // ask again from here for what follows
 	Ended bool                 `json:"ended"` // the run has ended: nothing will follow
+	// Removed is when the retention pass removed the transcript; then there
+	// are no lines. Zero: the transcript is kept.
+	Removed time.Time `json:"removed,omitzero"`
 }
 
 // runLogs reads the run's transcript after a position.
@@ -74,6 +77,9 @@ func (s *Server) runLogs(ctx context.Context, r RunLogsRequest) (RunLogs, error)
 	run, err := s.runs.Get(ctx, r.ID)
 	if err != nil {
 		return RunLogs{}, err
+	}
+	if !run.TranscriptRemoved.IsZero() {
+		return RunLogs{Lines: []json.RawMessage{}, Next: r.After, Ended: true, Removed: run.TranscriptRemoved}, nil
 	}
 	ended := run.State == runner.RunEnded // read before the lines: none can follow these
 	lines, next, err := runner.ReadTranscript(run.Transcript, r.After)
