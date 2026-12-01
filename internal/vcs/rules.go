@@ -18,11 +18,10 @@ type BranchRules struct {
 // ReviewRule is one rule that requires approving reviews: the classic branch
 // protection or a ruleset, and who may merge without the reviews.
 type ReviewRule struct {
-	Source      string // "branch protection" or `ruleset "<name>"`
-	Approvals   int    // approving reviews required
-	CodeOwners  bool   // a code owner's review required
-	BypassApps  []int64
-	BypassUsers []string
+	Source     string  // "branch protection" or `ruleset "<name>"`
+	Approvals  int     // approving reviews required
+	CodeOwners bool    // a code owner's review required
+	BypassApps []int64 // the GitHub Apps that may merge without the reviews
 }
 
 // BranchRules reads the review rules of the repository's default branch:
@@ -45,9 +44,6 @@ func (c *Client) BranchRules(ctx context.Context, repo string) (BranchRules, err
 				Apps []struct {
 					ID int64 `json:"id"`
 				} `json:"apps"`
-				Users []struct {
-					Login string `json:"login"`
-				} `json:"users"`
 			} `json:"bypass_pull_request_allowances"`
 		} `json:"required_pull_request_reviews"`
 	}
@@ -60,9 +56,6 @@ func (c *Client) BranchRules(ctx context.Context, repo string) (BranchRules, err
 		rule := ReviewRule{Source: "branch protection", Approvals: p.Reviews.Approvals, CodeOwners: p.Reviews.CodeOwners}
 		for _, a := range p.Reviews.Bypass.Apps {
 			rule.BypassApps = append(rule.BypassApps, a.ID)
-		}
-		for _, u := range p.Reviews.Bypass.Users {
-			rule.BypassUsers = append(rule.BypassUsers, u.Login)
 		}
 		out.Reviews = append(out.Reviews, rule)
 	}

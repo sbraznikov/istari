@@ -368,7 +368,7 @@ func TestBranchRulesReadTheReviewsTheDefaultBranchRequiresAndWhoBypassesThem(t *
 	if err != nil || len(rules.Reviews) != 0 || rules.Branch != "main" {
 		t.Fatalf("BranchRules of an unprotected main = %+v, %v; want main without review rules", rules, err)
 	}
-	gh.ProtectBranch("main", githubtest.Protection{Approvals: 1, BypassApps: []int64{77}, BypassUsers: []string{"alex"}})
+	gh.ProtectBranch("main", githubtest.Protection{Approvals: 1, BypassApps: []int64{77}})
 	gh.AddRuleset(githubtest.Ruleset{ID: 9, Name: "main rules", Branch: "main", Approvals: 2, CodeOwners: true})
 	gh.AddRuleset(githubtest.Ruleset{ID: 10, Name: "release", Branch: "release"})
 	rules, err = c.BranchRules(ctx, githubtest.Repo)
@@ -376,7 +376,7 @@ func TestBranchRulesReadTheReviewsTheDefaultBranchRequiresAndWhoBypassesThem(t *
 		t.Fatal(err)
 	}
 	want := []vcs.ReviewRule{
-		{Source: "branch protection", Approvals: 1, BypassApps: []int64{77}, BypassUsers: []string{"alex"}},
+		{Source: "branch protection", Approvals: 1, BypassApps: []int64{77}},
 		{Source: `ruleset "main rules"`, Approvals: 2, CodeOwners: true},
 	}
 	if len(rules.Reviews) != len(want) {
@@ -384,7 +384,7 @@ func TestBranchRulesReadTheReviewsTheDefaultBranchRequiresAndWhoBypassesThem(t *
 	}
 	for i, r := range rules.Reviews {
 		w := want[i]
-		if r.Source != w.Source || r.Approvals != w.Approvals || r.CodeOwners != w.CodeOwners || !slices.Equal(r.BypassApps, w.BypassApps) || !slices.Equal(r.BypassUsers, w.BypassUsers) {
+		if r.Source != w.Source || r.Approvals != w.Approvals || r.CodeOwners != w.CodeOwners || !slices.Equal(r.BypassApps, w.BypassApps) {
 			t.Fatalf("review rule %d = %+v, want %+v", i, r, w)
 		}
 	}

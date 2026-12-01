@@ -9,10 +9,9 @@ import (
 // Protection is the classic protection of a branch: the approving reviews a
 // pull request needs and who may merge without them.
 type Protection struct {
-	Approvals   int
-	CodeOwners  bool
-	BypassApps  []int64 // GitHub App ids
-	BypassUsers []string
+	Approvals  int
+	CodeOwners bool
+	BypassApps []int64 // GitHub App ids
 }
 
 // Ruleset is a repository ruleset with a pull request rule on one branch.
@@ -53,13 +52,9 @@ func (s *Server) branchProtection(w http.ResponseWriter, r *http.Request) {
 	for _, id := range p.BypassApps {
 		apps = append(apps, map[string]any{"id": id, "slug": "app-" + strconv.FormatInt(id, 10)})
 	}
-	users := []map[string]any{}
-	for _, login := range p.BypassUsers {
-		users = append(users, map[string]any{"login": login})
-	}
 	s.write(w, http.StatusOK, map[string]any{"required_pull_request_reviews": map[string]any{
 		"required_approving_review_count": p.Approvals, "require_code_owner_reviews": p.CodeOwners,
-		"bypass_pull_request_allowances": map[string]any{"apps": apps, "users": users, "teams": []any{}},
+		"bypass_pull_request_allowances": map[string]any{"apps": apps, "users": []any{}, "teams": []any{}},
 	}})
 }
 
