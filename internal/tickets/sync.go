@@ -102,6 +102,10 @@ type SyncOptions struct {
 	// the PR watch has not seen the pull request closed yet; otherwise only
 	// what the watch recorded counts. nil: no pull request is ever merged.
 	Merged func(ctx context.Context, ref string, fresh bool) (bool, error)
+	// NotifyMerged tells the tickets in work of a merge before sync fires
+	// T11 for the merged ticket (spec 4.9, post-merge notification). An
+	// error fires nothing. nil: no ticket is told.
+	NotifyMerged func(ctx context.Context, ref string) error
 	// Hold waits before each sync of Run while the tracker's request quota
 	// is low, until it is reset (ratelimit.Transport.Hold, #208); loop names
 	// the sync in its log. nil: Run never waits.
@@ -980,8 +984,19 @@ func (s *Syncer) repairMerged(ctx context.Context, tk core.Ticket) (bool, error)
 	if err != nil || !merged {
 		return false, err
 	}
-	_, err = s.tickets.Fire(ctx, "system", tk.Ref, "merged")
+	_, err = s.fireMerged(ctx, tk.Ref)
 	return err == nil, err
+}
+
+// fireMerged fires T11 for the ticket after it tells the tickets in work of
+// the merge (SyncOptions.NotifyMerged).
+func (s *Syncer) fireMerged(ctx context.Context, ref string) (core.Ticket, error) {
+	if s.opts.NotifyMerged != nil {
+		if err := s.opts.NotifyMerged(ctx, ref); err != nil {
+			return core.Ticket{}, err
+		}
+	}
+	return s.tickets.Fire(ctx, "system", ref, "merged")
 }
 
 // repairCompleted moves a canceled ticket whose issue is closed as completed
@@ -1034,7 +1049,7 @@ func (s *Syncer) humanCanceled(ctx context.Context, ref Ref) (bool, error) {
 // finishMerged moves a ticket whose pull request a human merged to done
 // (T11, spec 4.8): the issue that merge closed is not a cancel.
 func (s *Syncer) finishMerged(ctx context.Context, x *syncing) error {
-	next, err := s.tickets.Fire(ctx, "system", x.tk.Ref, "merged")
+	next, err := s.fireMerged(ctx, x.tk.Ref)
 	if err != nil {
 		return err
 	}

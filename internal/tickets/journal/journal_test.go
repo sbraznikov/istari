@@ -384,6 +384,40 @@ func TestAPlanMakesItsFirstSliceTheNextStep(t *testing.T) {
 	}
 }
 
+func TestTheZoneIsTheLatestPlansZoneWithTheExtensionsOfTheCheckpointsAfterIt(t *testing.T) {
+	t.Parallel()
+	plan := func(zone ...string) journal.Entry {
+		return journal.Entry{Kind: journal.Plan, Actor: "agent:planner-1", Plan: &journal.PlanEntry{Summary: "s", Zone: zone}}
+	}
+	extended := func(zone ...string) journal.Entry {
+		return journal.Entry{Kind: journal.Checkpoint, Actor: "agent:implementer-1", Checkpoint: &journal.CheckpointEntry{Done: "d", Zone: zone}}
+	}
+	for _, c := range []struct {
+		name    string
+		entries []journal.Entry
+		want    []string
+	}{
+		{"no plan", []journal.Entry{extended("b.go")}, nil},
+		{"a plan without a zone", []journal.Entry{plan()}, nil},
+		{"a plan without a zone and an extension", []journal.Entry{plan(), extended("b.go")}, []string{"b.go"}},
+		{"a plan with a new file", []journal.Entry{plan("a.go", "c.go (new)")}, []string{"a.go", "c.go"}},
+		{"extensions after the plan, each path once", []journal.Entry{plan("a.go"), extended("b.go"), extended("c.go", "a.go"), extended("b.go")}, []string{"a.go", "b.go", "c.go"}},
+		{"an extension before a newer plan", []journal.Entry{plan("a.go"), extended("b.go"), plan("d.go")}, []string{"d.go"}},
+	} {
+		if got := journal.Zone(c.entries); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: Zone = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestACheckpointThatExtendsTheZoneListsTheAddedPaths(t *testing.T) {
+	t.Parallel()
+	e := journal.Entry{Kind: journal.Checkpoint, Actor: "agent:implementer-1", Checkpoint: &journal.CheckpointEntry{Done: "cache", Zone: []string{"b.go", "c.go"}}}
+	if got, want := journal.Text(e), "**Checkpoint** — agent:implementer-1\n\nDone: cache\n\nZone extended:\n- b.go\n- c.go"; got != want {
+		t.Fatalf("text =\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestALostLogIsRestoredFromTheTickets(t *testing.T) {
 	t.Parallel()
 	gh := githubtest.New(t)

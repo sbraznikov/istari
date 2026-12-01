@@ -31,11 +31,13 @@ type Checkpoints struct {
 	ws      *Workspaces
 	journal *journal.Journal
 	tokens  vcs.Tokens // nil: pushes carry no token (a local remote)
+	zones   string     // the zones parameter: off extends no change zone
 }
 
-// NewCheckpoints returns the checkpoint maker.
-func NewCheckpoints(ws *Workspaces, j *journal.Journal, tokens vcs.Tokens) *Checkpoints {
-	return &Checkpoints{ws: ws, journal: j, tokens: tokens}
+// NewCheckpoints returns the checkpoint maker. zones is the zones parameter
+// (spec 4.9).
+func NewCheckpoints(ws *Workspaces, j *journal.Journal, tokens vcs.Tokens, zones string) *Checkpoints {
+	return &Checkpoints{ws: ws, journal: j, tokens: tokens, zones: zones}
 }
 
 // Make makes a checkpoint of a run's worktree. message is "<done>; <next>".
@@ -86,7 +88,11 @@ func (c *Checkpoints) check(ctx context.Context, run Run, ref tickets.Ref, ws Wo
 	if entry.Done == "" {
 		entry.Done = "checkpoint"
 	}
-	prev, prevTest, err := c.previous(ctx, run, ref, ws)
+	entries, err := c.journal.Stored(ctx, ref)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	prev, prevTest, err := c.previous(ctx, run, ws, entries)
 	if err != nil {
 		return journal.Entry{}, err
 	}
@@ -125,6 +131,20 @@ func (c *Checkpoints) check(ctx context.Context, run Run, ref tickets.Ref, ws Wo
 		}
 		slices.Sort(entry.Files)
 	}
+	if mainMoved(entries) {
+		conflicts, err := c.ws.MergeMain(ctx, run.Ticket)
+		if err != nil {
+			return journal.Entry{}, fmt.Errorf("checkpoint: %w", err)
+		}
+		if len(conflicts) > 0 {
+			return journal.Entry{}, &core.Error{Code: core.CodeInvalidState, Message: "checkpoint: the update from the main branch after a merge (spec 4.9) has conflicts in " +
+				strings.Join(conflicts, ", ") + ": resolve them, commit and make the checkpoint again"}
+		}
+		if head, err = gitOut(ctx, run.Dir, "rev-parse", "HEAD"); err != nil {
+			return journal.Entry{}, err
+		}
+		entry.Commit = shortCommit(head)
+	}
 	if based, main, err := c.ws.BasedOnMain(ctx, ws, run.Dir); err != nil {
 		return journal.Entry{}, err
 	} else if !based {
@@ -132,6 +152,9 @@ func (c *Checkpoints) check(ctx context.Context, run Run, ref tickets.Ref, ws Wo
 	}
 	if len(tests) == 0 {
 		entry.Notes = append(entry.Notes, "no test change in this slice")
+	}
+	if entry.Zone, err = c.zoneExtension(ctx, ws, run.Dir, entries); err != nil {
+		return journal.Entry{}, err
 	}
 
 	for _, name := range []string{"typecheck", "test"} {
@@ -291,13 +314,10 @@ func (c *Checkpoints) pushSpec(ctx context.Context, ws Workspace, dir string) (v
 	return vcs.PushSpec{Worktree: dir, URL: url, Private: private, Own: ws.Branch, Target: ws.Branch, Force: true, Token: token}, nil
 }
 
-// previous returns the commit of the ticket's last checkpoint and the test
-// result it recorded, or where its branch left the main branch and no result.
-func (c *Checkpoints) previous(ctx context.Context, run Run, ref tickets.Ref, ws Workspace) (commit, test string, err error) {
-	entries, err := c.journal.Stored(ctx, ref)
-	if err != nil {
-		return "", "", err
-	}
+// previous returns the commit of the ticket's last checkpoint in its journal
+// entries and the test result it recorded, or where its branch left the main
+// branch and no result.
+func (c *Checkpoints) previous(ctx context.Context, run Run, ws Workspace, entries []journal.Entry) (commit, test string, err error) {
 	for i := len(entries) - 1; i >= 0; i-- {
 		if cp := entries[i].Checkpoint; cp != nil && cp.Commit != "" {
 			if full, err := gitOut(ctx, run.Dir, "rev-parse", "--verify", "-q", cp.Commit+"^{commit}"); err == nil {
@@ -305,12 +325,57 @@ func (c *Checkpoints) previous(ctx context.Context, run Run, ref tickets.Ref, ws
 			}
 		}
 	}
+	commit, err = c.mainBase(ctx, ws, run.Dir)
+	return commit, "", err
+}
+
+// mainBase returns where the worktree's branch left the main branch.
+func (c *Checkpoints) mainBase(ctx context.Context, ws Workspace, dir string) (string, error) {
 	main, err := mainBranch(ctx, c.ws.clonePath(ws.Repo))
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	commit, err = gitOut(ctx, run.Dir, "merge-base", "HEAD", "refs/remotes/origin/"+main)
-	return commit, "", err
+	return gitOut(ctx, dir, "merge-base", "HEAD", "refs/remotes/origin/"+main)
+}
+
+// zoneExtension returns the files the branch changes against the main branch
+// that are outside the ticket's change zone in its journal entries (spec
+// 4.9). It returns nil in off mode, and for a ticket without a declared zone.
+func (c *Checkpoints) zoneExtension(ctx context.Context, ws Workspace, dir string, entries []journal.Entry) ([]string, error) {
+	zone := journal.Zone(entries)
+	if c.zones == "off" || len(zone) == 0 {
+		return nil, nil
+	}
+	base, err := c.mainBase(ctx, ws, dir)
+	if err != nil {
+		return nil, err
+	}
+	out, err := gitOut(ctx, dir, "diff", "--name-only", "--no-renames", base, "HEAD")
+	if err != nil || out == "" {
+		return nil, err
+	}
+	var outside []string
+	for _, p := range strings.Split(out, "\n") {
+		if !slices.Contains(zone, p) {
+			outside = append(outside, p)
+		}
+	}
+	return outside, nil
+}
+
+// mainMoved tells whether the engine noted a merge into the main branch that
+// changed the ticket's change zone after its last checkpoint: the branch is
+// then updated from the main branch (spec 4.9).
+func mainMoved(entries []journal.Entry) bool {
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch en := entries[i]; {
+		case en.Kind == journal.Checkpoint:
+			return false
+		case en.Kind == journal.Note && strings.HasPrefix(en.Text, pipeline.MergedNotePrefix):
+			return true
+		}
+	}
+	return false
 }
 
 // checks reads the check commands from the main branch: the ticket's branch

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/sbraznikov/istari/internal/config"
 	"github.com/sbraznikov/istari/internal/store"
@@ -21,13 +22,20 @@ type retentionTable struct {
 }
 
 // retentionPass returns the retention pass of the scheduler. It removes the
-// data of each table with mode delete that has its removal, and records one
-// retention.passed event with each table of r. Transcripts and the rotated
-// log files of daemonLog have their removal; the other tables remove 0
-// items, also with mode delete (the other child tickets of #318 add theirs).
+// old data of each table with mode delete that has its removal, then records
+// one retention.passed event with each table of r. The events, the
+// transcripts and the daemon_log tables (the rotated log files of daemonLog)
+// have their removal yet (the other child tickets of #318 add theirs); the
+// other tables remove 0 items, also with mode delete.
 func (s *Server) retentionPass(r config.Retention, daemonLog *DaemonLog) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		now := s.clock()
+		// The server sets s.runs after it makes this pass, so the pass reads
+		// the removals when it runs.
+		removals := map[string]func(ctx context.Context, before time.Time) (int, error){
+			"events":      s.store.DeleteEvents,
+			"transcripts": s.runs.RemoveTranscripts,
+		}
 		rules := r.Tables()
 		tables := make([]retentionTable, len(rules))
 		// A failed removal of a rotated log file does not stop the pass: the
@@ -38,18 +46,22 @@ func (s *Server) retentionPass(r config.Retention, daemonLog *DaemonLog) func(ct
 			if table.Rule.Mode != config.RetentionDelete {
 				continue
 			}
-			switch table.Name {
-			case "daemon_log":
+			before := now.Add(-table.Rule.Age())
+			if table.Name == "daemon_log" {
 				if daemonLog != nil {
-					tables[i].Removed, removeErr = daemonLog.removeRotatedBefore(now.Add(-table.Rule.Age()))
+					tables[i].Removed, removeErr = daemonLog.removeRotatedBefore(before)
 				}
-			case "transcripts":
-				removed, err := s.runs.RemoveTranscripts(ctx, now.Add(-table.Rule.Age()))
-				if err != nil {
-					return err
-				}
-				tables[i].Removed = removed
+				continue
 			}
+			remove, ok := removals[table.Name]
+			if !ok {
+				continue
+			}
+			removed, err := remove(ctx, before)
+			if err != nil {
+				return err
+			}
+			tables[i].Removed = removed
 		}
 		payload, err := json.Marshal(map[string]any{"tables": tables})
 		if err != nil {
