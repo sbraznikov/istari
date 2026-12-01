@@ -62,10 +62,13 @@ func newDataDir(t *testing.T) string {
 	return dir
 }
 
-func writeDaemonConfig(t *testing.T, dataDir string, daemonKeys ...string) string {
+// writeDaemonConfig writes an installation config with dataDir and returns
+// its path. configLines follow the [daemon] table: keys of that table, or
+// lines that open other tables, such as [roles.<role>] or [[project]].
+func writeDaemonConfig(t *testing.T, dataDir string, configLines ...string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.toml")
-	body := fmt.Sprintf("[daemon]\ndata_dir = %q\n%s\n", dataDir, strings.Join(daemonKeys, "\n"))
+	body := fmt.Sprintf("[daemon]\ndata_dir = %q\n%s\n", dataDir, strings.Join(configLines, "\n"))
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -81,10 +84,11 @@ func socketClient(socket string) *http.Client {
 }
 
 // startDaemon starts `istari daemon` on dataDir and waits until it answers.
-// daemonKeys are extra lines of the [daemon] table of its config.
-func startDaemon(t *testing.T, dataDir string, daemonKeys ...string) *daemon {
+// configLines follow the [daemon] table of its config, as in
+// writeDaemonConfig.
+func startDaemon(t *testing.T, dataDir string, configLines ...string) *daemon {
 	t.Helper()
-	return startDaemonWithConfig(t, dataDir, writeDaemonConfig(t, dataDir, daemonKeys...)) //nolint:forbidigo // forwards: the caller of startDaemon is checked
+	return startDaemonWithConfig(t, dataDir, writeDaemonConfig(t, dataDir, configLines...)) //nolint:forbidigo // forwards: the caller of startDaemon is checked
 }
 
 // startDaemonWithConfig starts `istari daemon` with a config file whose

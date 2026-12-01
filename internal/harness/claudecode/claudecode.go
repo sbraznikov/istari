@@ -185,8 +185,9 @@ func args(spec harness.RunSpec, resume string) []string {
 // which could write into a git directory.
 const hookMatcher = "Bash|Write|Edit|MultiEdit|NotebookEdit"
 
-// RunsGuard implements harness.GuardRunner: Start installs RunSpec.Guard as
-// a PreToolUse hook for the shell and the file tools.
+// RunsGuard reports whether Start installs RunSpec.Guard as a hook: it is
+// always true, Start installs it as a PreToolUse hook for the shell and the
+// file tools (harness.GuardHook).
 func (h *Harness) RunsGuard() bool { return true }
 
 // ReadHook implements harness.HookReader: Claude Code's PreToolUse input.
