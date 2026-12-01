@@ -181,7 +181,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		if opts.VCS != nil {
 			tokens = opts.VCS.Tokens()
 		}
-		srv.saves = runner.NewCheckpoints(srv.spaces, j, tokens)
+		srv.saves = runner.NewCheckpoints(srv.spaces, j, tokens, opts.Defaults.Zones)
 		if len(opts.Runner.Slots) > 0 {
 			ro := opts.Runner
 			ro.Clock = opts.Clock

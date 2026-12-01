@@ -520,6 +520,9 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 			e.states[tk.Ref] = core.TicketInProgress // its zone now counts for the next tickets
 		}
 	case core.TicketInProgress:
+		if held, err := e.zoneStop(ctx, tk, all); err != nil || held {
+			return err
+		}
 		if e.opts.Checks != nil && len(tk.Children) == 0 {
 			if state, ok := e.opts.Checks(ctx, tk.Ref); ok {
 				return e.verify(ctx, tk, r, state)
