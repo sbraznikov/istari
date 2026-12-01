@@ -22,9 +22,11 @@ import (
 
 // serveRun serves the istari API on a socket of its own, as serveDaemon
 // does, with the project billing: a ticket on hold, a ticket with a
-// claimed implementer task and its running run, whose transcript has a
-// Read and a message, and a ticket with a ready planner task.
-func serveRun(t *testing.T) {
+// claimed implementer task and its running run, and a ticket with a ready
+// planner task. The run started at the time serveRun returns; its
+// transcript has a message of the old format (no time), then a Read 1m
+// and a message 3m after the start.
+func serveRun(t *testing.T) time.Time {
 	t.Helper()
 	ctx := context.Background()
 	// A short directory: a socket path has a limit of about 100 bytes.
@@ -58,10 +60,13 @@ func serveRun(t *testing.T) {
 	if _, err := tasks.Create(ctx, "system", core.NewTask{ID: "s_0000000214_r1_plan", Ticket: "gh:acme/service#214", Project: "billing", Role: "planner"}); err != nil {
 		t.Fatal(err)
 	}
+	started := time.Now().UTC().Add(-12*time.Minute - 30*time.Second).Truncate(time.Second)
+	at := func(d time.Duration) string { return started.Add(d).Format(time.RFC3339) }
 	transcript := filepath.Join(t.TempDir(), "r_1.jsonl")
-	lines := `{"kind":"tool_call","tool":"Read","tool_input":{"file_path":"src/report/format.go"}}` + "\n" +
-		`{"kind":"usage","usage":{"input_tokens":10,"output_tokens":5,"cache_read_tokens":0,"cache_write_tokens":0,"cost_usd":0.01}}` + "\n" +
-		`{"kind":"message","text":"Reading the report format."}` + "\n"
+	lines := `{"kind":"message","text":"Reading the report format."}` + "\n" +
+		`{"kind":"tool_call","tool":"Read","tool_input":{"file_path":"src/report/format.go"},"at":"` + at(time.Minute) + `"}` + "\n" +
+		`{"kind":"usage","usage":{"input_tokens":10,"output_tokens":5,"cache_read_tokens":0,"cache_write_tokens":0,"cost_usd":0.01},"at":"` + at(time.Minute+10*time.Second) + `"}` + "\n" +
+		`{"kind":"message","text":"Writing the format test.","at":"` + at(3*time.Minute) + `"}` + "\n"
 	if err := os.WriteFile(transcript, []byte(lines), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +79,6 @@ func serveRun(t *testing.T) {
 	if _, err := tasks.Claim(ctx, "agent:reviewer-1", review.ID); err != nil {
 		t.Fatal(err)
 	}
-	started := time.Now().UTC().Add(-12*time.Minute - 30*time.Second)
 	for _, run := range []runner.Run{
 		{ID: "r_1", Task: impl.ID, Ticket: "gh:acme/service#211", Project: "billing", Role: "implementer",
 			Profile: "implementer-1", Transcript: transcript, State: runner.RunRunning, Started: started},
@@ -104,6 +108,7 @@ func serveRun(t *testing.T) {
 	t.Cleanup(func() { _ = hs.Close(); wg.Wait() })
 	t.Setenv("ISTARI_SOCKET", socket)
 	t.Setenv("ISTARI_TOKEN", "")
+	return started
 }
 
 func TestTopShowsTheAgentsScreenWithTheRunItsQueueAndItsActivity(t *testing.T) {
@@ -123,12 +128,41 @@ func TestTopShowsTheAgentsScreenWithTheRunItsQueueAndItsActivity(t *testing.T) {
 		regexp.MustCompile(`│ ◐ service#2 +decision  \d+s │`),
 		regexp.MustCompile(`╭─ service#211 ─+ P2 · size — · attempt 1 of \d+ ─╮`),
 		regexp.MustCompile(`│ ✓ refine ── ✓ plan ── ● implement ── ○ review`),
-		regexp.MustCompile(`│ {10}Read  src/report/format\.go +│`),
-		regexp.MustCompile(`│ {10}say   Reading the report format\. ▍ +│`),
 	} {
 		if !want.MatchString(frame) {
 			t.Errorf("the frame has no line that matches %q:\n%s", want, frame)
 		}
+	}
+}
+
+func TestTopShowsTheTimeOfEachTranscriptLineOfARunningRun(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	started := serveRun(t)
+	t.Setenv("NO_COLOR", "1")
+	frame := sgrRe.ReplaceAllString(top(t, "--config", themeInstall(t, billingConfig, nil)), "")
+	inOrder(t, frame,
+		`╭─ Activity `,
+		`│ {10}say   Reading the report format\. +│`,
+		`│ `+started.Add(time.Minute).Format("15:04:05")+` Read  src/report/format\.go +│`,
+		`│ `+started.Add(3*time.Minute).Format("15:04:05")+` say   Writing the format test\. ▍ +│`,
+	)
+}
+
+// inOrder fails the test unless the frame has a line that matches each of
+// the patterns, one line after the other.
+func inOrder(t *testing.T, frame string, patterns ...string) {
+	t.Helper()
+	ls := strings.Split(frame, "\n")
+	i := 0
+	for _, p := range patterns {
+		re := regexp.MustCompile(p)
+		for i < len(ls) && !re.MatchString(ls[i]) {
+			i++
+		}
+		if i == len(ls) {
+			t.Fatalf("after the lines before it, the frame has no line that matches %q:\n%s", p, frame)
+		}
+		i++
 	}
 }
 
