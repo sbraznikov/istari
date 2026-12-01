@@ -1,0 +1,153 @@
+package scheduler_test
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sbraznikov/istari/internal/api"
+	"github.com/sbraznikov/istari/internal/config"
+	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/runner"
+	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tickets"
+)
+
+// gitIn runs git in dir with a clean configuration and returns its output.
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+// branchesFixture is a stepped daemon with [retention] branches set to
+// delete after 30 days, and the bare remote acme/web.git it removes from.
+type branchesFixture struct {
+	root   string
+	remote string
+	clock  *clock
+	store  *store.SQLite
+	srv    *api.Server
+}
+
+// newBranchesFixture makes the remote with main and the given branches, each
+// on the one commit of main.
+func newBranchesFixture(t *testing.T, branches ...string) *branchesFixture {
+	t.Helper()
+	root := t.TempDir()
+	remote := filepath.Join(root, "remotes", "acme", "web.git")
+	gitIn(t, root, "init", "-q", "--bare", "-b", "main", remote)
+	seed := filepath.Join(root, "seed")
+	gitIn(t, root, "clone", "-q", remote, seed)
+	if err := os.WriteFile(filepath.Join(seed, "README.md"), []byte("web\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, seed, "add", ".")
+	gitIn(t, seed, "commit", "-q", "-m", "initial")
+	for _, b := range append([]string{"main"}, branches...) {
+		gitIn(t, seed, "push", "-q", "origin", "HEAD:refs/heads/"+b)
+	}
+	s, err := store.Open(filepath.Join(t.TempDir(), "istari.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	c := newClock()
+	retention := config.DefaultRetention()
+	retention.Branches = config.RetentionRule{Mode: config.RetentionDelete, After: "30d"}
+	srv := api.NewServer(s, api.ServerOptions{
+		Clock:      c.Now,
+		Stepped:    true,
+		Repos:      []tickets.SyncRepo{{Repo: "acme/web", Project: "web"}},
+		Workspaces: runner.WorkspaceOptions{DataDir: filepath.Join(root, "data"), Server: "file://" + filepath.Join(root, "remotes")},
+		Retention:  &retention,
+	})
+	return &branchesFixture{root: root, remote: remote, clock: c, store: s, srv: srv}
+}
+
+// finish records ticket n of acme/web in state now, done or canceled.
+func (f *branchesFixture) finish(t *testing.T, n int, state core.TicketState) {
+	t.Helper()
+	ref := "gh:acme/web#" + strconv.Itoa(n)
+	if _, err := f.srv.Tickets().Recover(ctx, "human:alex", core.NewTicket{Ref: ref, Project: "web"}, state, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// remoteBranches returns the branches the bare remote has.
+func (f *branchesFixture) remoteBranches(t *testing.T) []string {
+	t.Helper()
+	out := gitIn(t, f.remote, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/")
+	return strings.Fields(out)
+}
+
+// step runs one pass of the scheduler loop.
+func (f *branchesFixture) step(t *testing.T) {
+	t.Helper()
+	if err := f.srv.Step(ctx, api.LoopScheduler); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// removedBranches returns the branches count of each retention.passed event.
+func (f *branchesFixture) removedBranches(t *testing.T) []int {
+	t.Helper()
+	events, err := f.store.Read(ctx, "", store.Filter{TypePrefix: api.EventRetentionPassed}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var counts []int
+	for _, e := range events {
+		var p struct {
+			Tables []retentionTable `json:"tables"`
+		}
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			t.Fatal(err)
+		}
+		for _, table := range p.Tables {
+			if table.Table == "branches" {
+				counts = append(counts, table.Removed)
+			}
+		}
+	}
+	return counts
+}
+
+func TestTheRetentionPassRemovesTheBranchesOfTicketsThatFinishedBeforeAfter(t *testing.T) {
+	t.Parallel()
+	f := newBranchesFixture(t, "feature/x", "istari/1/a", "istari/2/b", "istari/3/c")
+	f.finish(t, 1, core.TicketDone) // 31 days before the pass
+	f.clock.Advance(21 * 24 * time.Hour)
+	f.finish(t, 2, core.TicketCanceled) // 10 days before the pass
+	if _, err := f.srv.Tickets().Create(ctx, "human:alex", "gh:acme/web#3", "web"); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(10 * 24 * time.Hour)
+
+	f.step(t)
+
+	want := []string{"feature/x", "istari/2/b", "istari/3/c", "main"}
+	if got := f.remoteBranches(t); !slices.Equal(got, want) {
+		t.Errorf("remote branches after the pass = %v, want %v", got, want)
+	}
+	if got := f.removedBranches(t); !slices.Equal(got, []int{1}) {
+		t.Errorf("branches removed by each retention.passed = %v, want [1]", got)
+	}
+}
