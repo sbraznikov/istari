@@ -17,6 +17,8 @@ import (
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
+	"github.com/sbraznikov/istari/internal/vcs"
 )
 
 // gitIn runs git in dir with a clean configuration and returns its output.
@@ -44,8 +46,8 @@ type branchesFixture struct {
 }
 
 // newBranchesFixture makes the remote with main and the given branches, each
-// on the one commit of main.
-func newBranchesFixture(t *testing.T, branches ...string) *branchesFixture {
+// on the one commit of main. client is the daemon's VCS; nil means none.
+func newBranchesFixture(t *testing.T, client *vcs.Client, branches ...string) *branchesFixture {
 	t.Helper()
 	root := t.TempDir()
 	remote := filepath.Join(root, "remotes", "acme", "web.git")
@@ -78,6 +80,7 @@ func newBranchesFixture(t *testing.T, branches ...string) *branchesFixture {
 		Repos:      []tickets.SyncRepo{{Repo: "acme/web", Project: "web"}},
 		Workspaces: runner.WorkspaceOptions{DataDir: filepath.Join(root, "data"), Server: "file://" + filepath.Join(root, "remotes")},
 		Retention:  &retention,
+		VCS:        client,
 	})
 	return &branchesFixture{root: root, remote: remote, clock: c, store: s, srv: srv}
 }
@@ -132,7 +135,7 @@ func (f *branchesFixture) removedBranches(t *testing.T) []int {
 
 func TestTheRetentionPassRemovesTheBranchesOfTicketsThatFinishedBeforeAfter(t *testing.T) {
 	t.Parallel()
-	f := newBranchesFixture(t, "feature/x", "istari/1/a", "istari/2/b", "istari/3/c", "istari/9/z")
+	f := newBranchesFixture(t, nil, "feature/x","istari/1/a", "istari/2/b", "istari/3/c", "istari/9/z")
 	f.finish(t, 1, core.TicketDone) // 31 days before the pass
 	f.clock.Advance(21 * 24 * time.Hour)
 	f.finish(t, 2, core.TicketCanceled) // 10 days before the pass
@@ -157,5 +160,41 @@ func TestTheRetentionPassRemovesTheBranchesOfTicketsThatFinishedBeforeAfter(t *t
 	}
 	if got := f.removedBranches(t); !slices.Equal(got, []int{1, 1}) {
 		t.Errorf("branches removed by each retention.passed = %v, want [1 1]", got)
+	}
+}
+
+func TestTheRetentionPassKeepsTheBranchOfAPullRequestThatIsNotClosed(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	client := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	f := newBranchesFixture(t, client, "istari/1/a")
+	pr := gh.SeedPull("istari/1/a", "Add a cache")
+	f.finish(t, 1, core.TicketDone)
+	watcher := vcs.NewWatcher(client, f.store, vcs.WatcherOptions{Clock: f.clock.Now})
+	if err := watcher.Track(ctx, "gh:acme/web#1", "acme/web", vcs.Opened{Number: pr}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(31 * 24 * time.Hour)
+
+	f.step(t)
+
+	want := []string{"istari/1/a", "main"}
+	if got := f.remoteBranches(t); !slices.Equal(got, want) {
+		t.Errorf("remote branches while the pull request is open = %v, want %v", got, want)
+	}
+
+	gh.HumanClose(pr, "alex", "not_planned")
+	if err := f.srv.Step(ctx, api.LoopWatch); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(time.Hour)
+	f.step(t)
+
+	want = []string{"main"}
+	if got := f.remoteBranches(t); !slices.Equal(got, want) {
+		t.Errorf("remote branches after the pull request closed = %v, want %v", got, want)
+	}
+	if got := f.removedBranches(t); !slices.Equal(got, []int{0, 1}) {
+		t.Errorf("branches removed by each retention.passed = %v, want [0 1]", got)
 	}
 }

@@ -95,8 +95,9 @@ func (s *Server) removeBranches(ctx context.Context, repos []string, after time.
 }
 
 // branchExpired tells whether branch of repo is the branch of a ticket that
-// finished more than after ago. A branch without the istari/ prefix or
-// without a ticket in istari is not.
+// finished more than after ago, whose pull request is merged or closed or
+// that has none. A branch without the istari/ prefix or without a ticket in
+// istari is not.
 func (s *Server) branchExpired(ctx context.Context, repo, branch string, after time.Duration) (bool, error) {
 	rest, ok := strings.CutPrefix(branch, runner.BranchPrefix)
 	if !ok {
@@ -116,10 +117,12 @@ func (s *Server) branchExpired(ctx context.Context, repo, branch string, after t
 		return false, err
 	}
 	finished, err := s.finishedAt(ctx, tk)
-	if err != nil {
+	if err != nil || s.clock().Sub(finished) <= after {
 		return false, err
 	}
-	return s.clock().Sub(finished) > after, nil
+	// Removing the branch would close an open pull request.
+	pr, ok, err := s.pullRequestOf(ctx, tk)
+	return err == nil && (!ok || pr.Done), err
 }
 
 // finishedAt returns when the finished ticket last moved into its state.
