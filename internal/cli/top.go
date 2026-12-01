@@ -146,8 +146,8 @@ func loadableThemes(dir string) []tui.Theme {
 // section 10.1). Between polls it keeps its place in each run's transcript
 // and in the event log, so that a poll reads only what is new.
 type agentsFeed struct {
-	c   *client
-	cfg *config.Config
+	c    *client
+	cfg  *config.Config
 	pos  map[string]runner.TranscriptPos
 	acts map[string][]tui.Activity
 	// after is the cursor of the last event read of each type prefix.
