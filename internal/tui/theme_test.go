@@ -1,6 +1,9 @@
 package tui_test
 
 import (
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -59,5 +62,75 @@ func TestTheTerminalThemeUsesOnlyTheSixteenTerminalColors(t *testing.T) {
 		if !slices.Contains(sixteen, th.Colors[r]) {
 			t.Errorf("terminal %s = %q, want a color 0-15", r, th.Colors[r])
 		}
+	}
+}
+
+func writeTheme(t *testing.T, dir, name, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name+".toml"), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestACustomThemeThatExtendsABuiltinOneOverridesOnlyTheRolesItSets(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTheme(t, dir, "mine", "extends = \"istari-dark\"\naccent = \"#ff00ff\"\nerr = 9\n")
+	th, err := tui.LoadTheme(dir, "mine")
+	if err != nil {
+		t.Fatalf("LoadTheme: %v", err)
+	}
+	if th.Name != "mine" {
+		t.Errorf("Name = %q, want mine", th.Name)
+	}
+	want := map[tui.Role]tui.Color{
+		"bg": "#14161b", "surface": "#262b36", "border": "#303644",
+		"text": "#d7dae0", "text_dim": "#8b93a1", "accent": "#ff00ff",
+		"ok": "#8fd694", "warn": "#e6c36a", "err": "9",
+		"review": "#c3a6ff", "info": "#7fd6d0", "note": "#f0a875",
+	}
+	if !maps.Equal(th.Colors, want) {
+		t.Errorf("Colors = %v, want %v", th.Colors, want)
+	}
+	if dark, _ := tui.Builtin("istari-dark"); dark.Colors["accent"] != "#8ab4ff" {
+		t.Errorf("istari-dark accent = %q after the load, want #8ab4ff", dark.Colors["accent"])
+	}
+}
+
+func TestLoadThemeReturnsABuiltinThemeByItsName(t *testing.T) {
+	t.Parallel()
+	th, err := tui.LoadTheme(t.TempDir(), "istari-light")
+	if err != nil || th.Name != "istari-light" {
+		t.Errorf("LoadTheme(istari-light) = %q, %v; want the built-in theme", th.Name, err)
+	}
+}
+
+func TestABadCustomThemeIsRefused(t *testing.T) {
+	t.Parallel()
+	cases := map[string]string{
+		"unknown role":    "extends = \"terminal\"\nbackground = \"#000000\"\n",
+		"bad color":       "extends = \"terminal\"\naccent = \"blue\"\n",
+		"short hex":       "extends = \"terminal\"\naccent = \"#fff\"\n",
+		"number too big":  "extends = \"terminal\"\naccent = 256\n",
+		"unknown extends": "extends = \"solarized\"\n",
+		"missing roles":   "accent = \"#ffffff\"\n",
+		"bad toml":        "accent = \n",
+	}
+	for name, text := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeTheme(t, dir, "bad", text)
+			if _, err := tui.LoadTheme(dir, "bad"); err == nil {
+				t.Errorf("LoadTheme of %q gave no error", text)
+			}
+		})
+	}
+}
+
+func TestLoadThemeOfAMissingFileIsAnError(t *testing.T) {
+	t.Parallel()
+	if _, err := tui.LoadTheme(t.TempDir(), "nothing"); err == nil {
+		t.Error("LoadTheme of a theme without a file gave no error")
 	}
 }

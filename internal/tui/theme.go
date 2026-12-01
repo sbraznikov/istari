@@ -1,5 +1,18 @@
 package tui
 
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+)
+
 // Role is a color role of spec section 10.6: a component refers to a role,
 // and the theme sets the role's color.
 type Role string
@@ -84,4 +97,78 @@ func builtinColors(name string) (map[Role]Color, bool) {
 		}, true
 	}
 	return nil, false
+}
+
+// LoadTheme returns the theme with the name name: a built-in theme, or the
+// custom theme in the file dir/<name>.toml (spec section 10.6).
+func LoadTheme(dir, name string) (Theme, error) {
+	if th, ok := Builtin(name); ok {
+		return th, nil
+	}
+	return LoadThemeFile(filepath.Join(dir, name+".toml"))
+}
+
+// LoadThemeFile reads a custom theme from the file path; the theme's name is
+// the file name without ".toml". Each key is a role with a color, "#rrggbb"
+// or a terminal color number 0-255. With extends = "<built-in theme>" the
+// file sets only the roles it overrides; without it, the file sets all 12.
+func LoadThemeFile(path string) (Theme, error) {
+	name := strings.TrimSuffix(filepath.Base(path), ".toml")
+	var keys map[string]any
+	if _, err := toml.DecodeFile(path, &keys); err != nil {
+		return Theme{}, fmt.Errorf("theme %s: %v", name, err)
+	}
+	th := Theme{Name: name, Colors: map[Role]Color{}}
+	if v, ok := keys["extends"]; ok {
+		base, isString := v.(string)
+		colors, found := builtinColors(base)
+		if !isString || !found {
+			return Theme{}, fmt.Errorf("theme %s: extends %v is not a built-in theme (%s)", name, v, strings.Join(BuiltinNames(), ", "))
+		}
+		th.Colors = colors
+		delete(keys, "extends")
+	}
+	var errs []error
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		if !slices.Contains(Roles(), Role(k)) {
+			errs = append(errs, fmt.Errorf("theme %s: %s is not a color role", name, k))
+			continue
+		}
+		c, err := parseColor(keys[k])
+		if err != nil {
+			errs = append(errs, fmt.Errorf("theme %s: %s: %v", name, k, err))
+			continue
+		}
+		th.Colors[Role(k)] = c
+	}
+	for _, r := range Roles() {
+		if _, ok := th.Colors[r]; !ok {
+			errs = append(errs, fmt.Errorf("theme %s: role %s has no color; set it or extend a built-in theme", name, r))
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return Theme{}, err
+	}
+	return th, nil
+}
+
+var hexRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// parseColor accepts "#rrggbb", or a terminal color number 0-255 as an
+// integer or a string.
+func parseColor(v any) (Color, error) {
+	switch v := v.(type) {
+	case string:
+		if hexRe.MatchString(v) {
+			return Color(strings.ToLower(v)), nil
+		}
+		if n, err := strconv.Atoi(v); err == nil {
+			return parseColor(int64(n))
+		}
+	case int64:
+		if v >= 0 && v <= 255 {
+			return Color(strconv.FormatInt(v, 10)), nil
+		}
+	}
+	return "", fmt.Errorf("%v is not a color: give \"#rrggbb\" or a terminal color number 0-255", v)
 }
