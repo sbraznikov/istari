@@ -110,13 +110,14 @@ func TestATicketWhoseZoneDoesNotOverlapStartsBesideATicketInProgress(t *testing.
 
 func TestOfTwoWaitingTicketsTheHigherPriorityStartsFirstThenTheOlder(t *testing.T) {
 	t.Parallel()
+	// In both cases C goes first: B comes first in the list the engine
+	// reconciles, so only the rank starts C.
 	for name, c := range map[string]struct {
 		first, second string // the order of the plans: the first is older
 		priority      map[string]string
-		want          string // the waiting ticket that starts first
 	}{
-		"priority": {first: refB, second: refC, priority: map[string]string{refC: "P1"}, want: refC},
-		"age":      {first: refC, second: refB, want: refC},
+		"priority": {first: refB, second: refC, priority: map[string]string{refC: "P1"}},
+		"age":      {first: refC, second: refB},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -135,16 +136,41 @@ func TestOfTwoWaitingTicketsTheHigherPriorityStartsFirstThenTheOlder(t *testing.
 			f.wantState(t, refC, core.TicketPlanning, "waiting_zone")
 			f.fire(t, refA, "pr_ready", "review_passed", "merged")
 			f.reconcile(t)
-			other := refB
-			if c.want == refB {
-				other = refC
-			}
-			f.wantState(t, c.want, core.TicketInProgress, "")
-			f.wantState(t, other, core.TicketPlanning, "waiting_zone")
-			f.fire(t, c.want, "pr_ready", "review_passed", "merged")
+			f.wantState(t, refC, core.TicketInProgress, "")
+			f.wantState(t, refB, core.TicketPlanning, "waiting_zone")
+			f.fire(t, refC, "pr_ready", "review_passed", "merged")
 			f.reconcile(t)
-			f.wantState(t, other, core.TicketInProgress, "")
+			f.wantState(t, refB, core.TicketInProgress, "")
 		})
+	}
+}
+
+func TestInWarnModeBothTicketsAreInProgressAndTheJournalNotesTheOverlapOnce(t *testing.T) {
+	t.Parallel()
+	f := newZoneEngine(t, "warn")
+	f.planned(t, refA, "a.go")
+	f.reconcile(t)
+	f.planned(t, refB, "a.go (new)")
+	f.reconcile(t)
+	f.reconcile(t)
+	f.wantState(t, refA, core.TicketInProgress, "")
+	f.wantState(t, refB, core.TicketInProgress, "")
+	notes := f.zoneNotes(t, refB)
+	if len(notes) != 1 || !strings.Contains(notes[0], refA) {
+		t.Fatalf("zone notes of %s = %q; want one note that names %s", refB, notes, refA)
+	}
+}
+
+func TestInOffModeZonesAreNotComparedNoHoldAndNoNote(t *testing.T) {
+	t.Parallel()
+	f := newZoneEngine(t, "off")
+	f.planned(t, refA, "a.go")
+	f.reconcile(t)
+	f.planned(t, refB, "a.go (new)")
+	f.reconcile(t)
+	f.wantState(t, refB, core.TicketInProgress, "")
+	if notes := f.zoneNotes(t, refB); len(notes) != 0 {
+		t.Fatalf("zone notes of %s = %q; want none", refB, notes)
 	}
 }
 
