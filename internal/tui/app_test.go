@@ -131,10 +131,10 @@ func TestTheViewFillsTheHeightWithTheFooterOnTheLastLine(t *testing.T) {
 	}
 }
 
-// press sends keys to m: "esc", "up" and "down" are those keys, any other
-// string its runes.
+// press sends keys to m: "esc", "enter", "up" and "down" are those keys,
+// any other string its runes.
 func press(m tui.Model, keys ...string) tui.Model {
-	special := map[string]tea.KeyType{"esc": tea.KeyEsc, "up": tea.KeyUp, "down": tea.KeyDown}
+	special := map[string]tea.KeyType{"esc": tea.KeyEsc, "enter": tea.KeyEnter, "up": tea.KeyUp, "down": tea.KeyDown}
 	for _, k := range keys {
 		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
 		if typ, ok := special[k]; ok {

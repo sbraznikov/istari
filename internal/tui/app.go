@@ -26,6 +26,11 @@ type Status struct {
 	// Spend is the spend of the day against the daily budget; nil: not
 	// known, the header shows "$—".
 	Spend *Spend
+	// Tickets are the open tickets of the project, with the children of
+	// its tickets from other projects (spec section 10.2).
+	Tickets []TicketRow
+	// DoneToday is the number of the project's tickets done today.
+	DoneToday int
 }
 
 // Spend is the spend of the day against the daily budget, in dollars.
@@ -81,6 +86,17 @@ type Model struct {
 	help bool
 	// failure is the last failure to show under the header, or "".
 	failure string
+	// row is the selected line of the Tickets table.
+	row int
+	// filter is the text that the Tickets rows must contain; filtering
+	// reports whether its line takes the keys.
+	filter    string
+	filtering bool
+	// sortBy is the order of the Tickets table, one of sortNames.
+	sortBy int
+	// fullPreview reports whether the preview of the selected ticket is
+	// open full-screen, in a narrow terminal.
+	fullPreview bool
 	// pollFailure is why the last poll failed, or "" when it succeeded.
 	pollFailure string
 	// frame is the frame of the indicator of a working agent.
@@ -146,6 +162,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m.follow()
 	case tea.KeyMsg:
+		if m.tab == tabTickets && !m.help {
+			if next, ok := m.ticketsKey(msg); ok {
+				return next, nil
+			}
+		}
 		if m.tab == tabEvents && !m.help {
 			if next, cmd, ok := m.eventsKey(msg); ok {
 				return next, cmd
@@ -159,6 +180,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "P":
 			if len(m.opts.Projects) > 0 {
 				m.project = (m.project + 1) % len(m.opts.Projects)
+				m.sel, m.row = 0, 0
 			}
 		case "?":
 			m.help = true
@@ -223,6 +245,8 @@ func (m Model) View() string {
 		body = append(body, m.helpLines()...)
 	case m.tab == 0:
 		body = append(body, m.agentsBody(height-len(body))...)
+	case m.tab == tabTickets:
+		body = append(body, m.ticketsScreen(height-len(body))...)
 	case m.tab == tabEvents:
 		body = append(body, m.eventsPanel(height-len(body))...)
 	}
