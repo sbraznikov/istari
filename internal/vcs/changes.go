@@ -9,6 +9,13 @@ import (
 	"strings"
 )
 
+// Commit is a commit of a pull request: its SHA and the first line of its
+// message.
+type Commit struct {
+	SHA     string
+	Subject string
+}
+
 // Changes is what a pull request changes, as auto mode weighs it (spec
 // section 4.8).
 type Changes struct {
@@ -38,12 +45,7 @@ func (c *Client) Changes(ctx context.Context, repo string, n int) (Changes, erro
 		return Changes{}, err
 	}
 	out := Changes{Head: pr.Head.SHA, MergeDanger: section(pr.Body, "Merge Danger")}
-	next := fmt.Sprintf("%s/repos/%s/pulls/%d/files?per_page=100", c.base, repo, n)
-	for next != "" {
-		data, header, err := c.sendAs(ctx, repo, http.MethodGet, next, "application/vnd.github+json", nil)
-		if err != nil {
-			return Changes{}, err
-		}
+	err := c.pages(ctx, repo, fmt.Sprintf("/repos/%s/pulls/%d/files", repo, n), func(data []byte) error {
 		var files []struct {
 			Filename         string `json:"filename"`
 			PreviousFilename string `json:"previous_filename"`
@@ -51,7 +53,7 @@ func (c *Client) Changes(ctx context.Context, repo string, n int) (Changes, erro
 			Deletions        int    `json:"deletions"`
 		}
 		if err := json.Unmarshal(data, &files); err != nil {
-			return Changes{}, fmt.Errorf("github: files of pull request %d: %w", n, err)
+			return fmt.Errorf("github: files of pull request %d: %w", n, err)
 		}
 		for _, f := range files {
 			out.Paths = append(out.Paths, f.Filename)
@@ -61,12 +63,58 @@ func (c *Client) Changes(ctx context.Context, repo string, n int) (Changes, erro
 			out.Files++
 			out.Lines += f.Additions + f.Deletions
 		}
+		return nil
+	})
+	if err != nil {
+		return Changes{}, err
+	}
+	return out, nil
+}
+
+// Commits reads the pull request's commits, over every page, oldest first:
+// each one's SHA and the first line of its message.
+func (c *Client) Commits(ctx context.Context, repo string, n int) ([]Commit, error) {
+	var out []Commit
+	err := c.pages(ctx, repo, fmt.Sprintf("/repos/%s/pulls/%d/commits", repo, n), func(data []byte) error {
+		var commits []struct {
+			SHA    string `json:"sha"`
+			Commit struct {
+				Message string `json:"message"`
+			} `json:"commit"`
+		}
+		if err := json.Unmarshal(data, &commits); err != nil {
+			return fmt.Errorf("github: commits of pull request %d: %w", n, err)
+		}
+		for _, cm := range commits {
+			subject, _, _ := strings.Cut(cm.Commit.Message, "\n")
+			out = append(out, Commit{SHA: cm.SHA, Subject: subject})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// pages reads every page of a list at path and gives each page's body to
+// read.
+func (c *Client) pages(ctx context.Context, repo, path string, read func(data []byte) error) error {
+	next := c.base + path + "?per_page=100"
+	for next != "" {
+		data, header, err := c.sendAs(ctx, repo, http.MethodGet, next, "application/vnd.github+json", nil)
+		if err != nil {
+			return err
+		}
+		if err := read(data); err != nil {
+			return err
+		}
 		next = ""
 		if m := nextLink.FindStringSubmatch(header.Get("Link")); m != nil {
 			next = m[1]
 		}
 	}
-	return out, nil
+	return nil
 }
 
 var nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)

@@ -271,12 +271,13 @@ func newHumanMerge(t *testing.T) *humanMerge {
 }
 
 // recoveredWithPullRequest is a ticket in state whose pull request istari
-// watches, as istari recover leaves it.
-func recoveredWithPullRequest(t *testing.T, state string) *humanMerge {
+// watches, as istari recover leaves it. The pull request has the commits
+// with the messages.
+func recoveredWithPullRequest(t *testing.T, state string, messages ...string) *humanMerge {
 	t.Helper()
 	h := &humanMerge{gh: githubtest.New(t), dataDir: newDataDir(t)}
 	h.issue = h.gh.Seed("Add limits", "## Context\n\nLimits.\n", "alex", "istari:"+state)
-	h.pr = h.gh.SeedPull(fmt.Sprintf("istari/%d/limits", h.issue))
+	h.pr = h.gh.SeedPull(fmt.Sprintf("istari/%d/limits", h.issue), messages...)
 	h.ref = fmt.Sprintf("gh:%s#%d", githubtest.Repo, h.issue)
 	ref := tickets.Ref{Provider: "gh", Repo: githubtest.Repo, Number: h.issue}
 	body, err := journal.Render(journal.Entry{Kind: journal.Checkpoint, Actor: "agent:implementer-1", At: time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC),

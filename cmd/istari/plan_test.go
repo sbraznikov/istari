@@ -227,14 +227,15 @@ func TestAPlanCorrectedInTheSameRunCompletesThePlanTask(t *testing.T) {
 	}
 }
 
-// specPlanner plans a spec change the owner must approve; its implementer
-// logs its brief and ends.
+// specPlanner logs its brief and plans a spec change the owner must approve;
+// its implementer logs its brief and ends.
 const specPlanner = `#!/bin/sh
 [ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }
 istari=%[1]q
 log=%[2]q
 case "$ISTARI_ROLE" in
 planner)
+  printf 'PLANNER BRIEF START\n%%s\nPLANNER BRIEF END\n' "$*" >> "$log"
   "$istari" plan submit --file - >> "$log" 2>&1 <<'PLAN'
 summary: Write the feature file
 slices: [the feature file]

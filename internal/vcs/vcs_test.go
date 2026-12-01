@@ -258,6 +258,35 @@ func TestChangesCountTheFilesAndLinesOfEveryPageAndReadTheMergeDanger(t *testing
 	}
 }
 
+func TestCommitsReadTheShaAndSubjectOfEveryCommitOnEveryPageOldestFirst(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	gh.SetPageSize(2)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	n := gh.SeedPull("istari/3/x", "Add the page\n\nThe page shows the title.", "Fix the page title", "Add the menu")
+	got, err := c.Commits(ctx, githubtest.Repo, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []vcs.Commit{
+		{SHA: "0000000000000000000000000000000000000001", Subject: "Add the page"},
+		{SHA: "0000000000000000000000000000000000000002", Subject: "Fix the page title"},
+		{SHA: "0000000000000000000000000000000000000003", Subject: "Add the menu"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Commits = %+v, want %+v", got, want)
+	}
+}
+
+func TestCommitsOfAPullRequestGitHubDoesNotKnowAreAnError(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	if got, err := c.Commits(ctx, githubtest.Repo, 404); err == nil {
+		t.Fatalf("Commits = %+v, want an error for an unknown pull request", got)
+	}
+}
+
 func TestWithoutCodeOwnersNoReviewApproves(t *testing.T) {
 	t.Parallel()
 	gh := githubtest.New(t)
