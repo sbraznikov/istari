@@ -165,6 +165,15 @@ type (
 	Empty struct{}
 )
 
+// DailyBudget is the answer of budget.daily: what the runs that started on
+// the day of the daemon's local time cost, and the daily budget of the
+// installation (spec section 7.5). BudgetUSD 0: no cap.
+type DailyBudget struct {
+	Day       string  `json:"day"` // YYYY-MM-DD
+	SpentUSD  float64 `json:"spent_usd"`
+	BudgetUSD float64 `json:"budget_usd"`
+}
+
 var errNoActor = errors.New("the request names no actor")
 
 func needActor(actor string) error {
@@ -420,6 +429,15 @@ func (s *Server) operations() map[string]operation {
 				return nil, nil
 			}
 			return s.github.Stats(), nil
+		}),
+		// The spend of the day against the daily budget (spec sections 7.5 and 10).
+		"budget.daily": read(func(ctx context.Context, _ Empty) (any, error) {
+			runs, err := s.runs.List(ctx)
+			if err != nil {
+				return nil, err
+			}
+			now := s.clock()
+			return DailyBudget{Day: now.Format(time.DateOnly), SpentUSD: runner.DailySpend(runs, now), BudgetUSD: s.daily}, nil
 		}),
 		"run.show": read(func(ctx context.Context, r RunRequest) (any, error) { return s.runs.Get(ctx, r.ID) }),
 		"run.logs": read(func(ctx context.Context, r RunLogsRequest) (any, error) { return s.runLogs(ctx, r) }),

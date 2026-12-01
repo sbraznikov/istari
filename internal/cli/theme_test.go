@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/sbraznikov/istari/internal/api"
 	"github.com/sbraznikov/istari/internal/cli"
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 )
 
@@ -103,6 +105,13 @@ repo = "acme/core"
 // the CLI at it.
 func serveDaemon(t *testing.T) {
 	t.Helper()
+	serveDaemonWith(t, api.ServerOptions{})
+}
+
+// serveDaemonWith is serveDaemon with the server options opts and the
+// records of runs.
+func serveDaemonWith(t *testing.T, opts api.ServerOptions, runs ...runner.Run) {
+	t.Helper()
 	ctx := context.Background()
 	// A short directory: a socket path has a limit of about 100 bytes.
 	dir, err := os.MkdirTemp("", "itop")
@@ -124,7 +133,17 @@ func serveDaemon(t *testing.T) {
 	if _, err := k.SetHold(ctx, "system", "gh:acme/service#2", "needs_input"); err != nil {
 		t.Fatal(err)
 	}
-	srv := api.NewServer(s, api.ServerOptions{})
+	for _, run := range runs {
+		data, err := json.Marshal(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Append(ctx, store.Event{Type: "run.started", At: run.Started, Actor: "system"},
+			store.Change{Kind: "run", ID: run.ID, Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := api.NewServer(s, opts)
 	t.Cleanup(srv.Close)
 	socket := filepath.Join(dir, api.SocketName)
 	l, err := net.Listen("unix", socket)
@@ -157,7 +176,7 @@ func TestTopShowsTheProjectWithItsCountersInTheHeader(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	cfg := themeInstall(t, billingConfig, nil)
 	header := strings.Split(sgrRe.ReplaceAllString(top(t, "--config", cfg), ""), "\n")[0]
-	for _, want := range []string{" istari  billing service · core ", " 4 Decisions 1 ", "● 0 running  ◐ 1 on hold  $—"} {
+	for _, want := range []string{" istari  billing service · core ", " 4 Decisions 1 ", "● 0 running  ◐ 1 on hold  $0"} {
 		if !strings.Contains(header, want) {
 			t.Errorf("header = %q, want %q in it", header, want)
 		}
