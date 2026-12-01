@@ -902,6 +902,8 @@ The usage instructions are installed into the workspace as a skill (`.istari/ski
 ### 7.5 Budgets and loop protection
 
 - Per-run limits: time, tokens, cost. Per ticket: total cost (budget by size, section 4.7), number of attempts, number of review rounds.
+- Per-run limits come from `[defaults]`: `max_run_tokens` (input plus output tokens) and `max_run_cost_usd`. 0 means no own limit; the ticket's budget left still caps the run. A run that passes either limit ends as a budget stop: a stop checkpoint, the task blocked `budget_exceeded`, the ticket held `budget_exceeded`, no attempt spent. The time limit stays the run timeout (one hour).
+- The daily budget: `daily_budget_usd` in `[daemon]` caps what all runs of the installation spend in one day of the daemon's local time. The day's spend is the cost of the runs that started that day. When the spend reaches the cap, no new run starts: a claimed task goes back to `ready`, and no attempt is spent. Running runs finish. istari records the event `budget.daily_exhausted` once a day, and Slack sends it to the ops channel (section 5). On the next day, runs start again without a human. 0 or absent means no daily cap.
 - Whose budget a ticket spends: its own, by its size, and a child of a split too; a ticket an agent filed during the work spends the budget of the ticket it was filed from, together with it, until a trusted member admits it with `istari ticket ready`; from then on its runs spend a budget of its own size, and its earlier runs stay counted on the budget it shared (section 4.5).
 - Exceeding a limit moves the task to `blocked --kind budget_exceeded` and sets the hold `budget_exceeded` on its ticket (section 4.1), so the block shows on the board and in the tracker. It requires a human decision.
 - Where the cost of a running run comes from: the harness's usage events. A harness that reports no running figure, as Claude Code, has its adapter estimate the cost of each model call from a price table per model; a model missing from the table is priced at the table's highest rate, so the estimate errs toward stopping. The estimate drives the Runner's budget stop during the run (section 7.2). When the run ends, the harness's final figure (Claude Code's `total_cost_usd`) replaces the estimate and counts against the ticket's budget, also when it is lower; the estimate counts only for a run that ends without a final figure, such as one stopped or killed.
@@ -1297,6 +1299,7 @@ The TUI supports themes. A theme changes only colors; the set of screens, the pa
 data_dir = "~/.local/share/istari"
 max_concurrent_runs = 4               # claimed tasks at once in the whole installation
 stop_checkpoint_timeout = "15m"       # time limit of the checkpoint a stopping run makes (section 4.2)
+daily_budget_usd = 0                  # spend of all runs per day; 0: no cap
 
 [defaults]                            # for all projects; overridden in .istari/pipeline.toml
 max_review_rounds = 3                 # review rounds before a hold
@@ -1304,6 +1307,8 @@ max_attempts      = 3                 # attempts per task
 plan_gate         = false             # true — implementer waits for a human to approve the plan
 priority          = "P2"              # ticket priority if the author did not set one
 zones             = "serialize"       # "serialize" | "warn" | "off": what to do when change zones overlap
+max_run_tokens    = 0                 # per run; 0: no own limit
+max_run_cost_usd  = 0                 # per run; 0: the ticket's budget left only
 
 [defaults.merge]
 mode          = "after_approval"      # "manual" | "after_approval" | "auto"
