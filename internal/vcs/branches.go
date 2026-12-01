@@ -2,8 +2,11 @@ package vcs
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
+
+	"github.com/sbraznikov/istari/internal/core"
 )
 
 // Remote is a repository on the code host as istari reaches it for branch
@@ -38,13 +41,35 @@ func RemoteBranches(ctx context.Context, r Remote) (branches []string, defaultBr
 	return branches, defaultBranch, nil
 }
 
-// DeleteBranch removes branch from the remote.
+// DeleteBranch removes a ticket branch, istari/…, from the remote. A branch
+// that the remote does not have counts as removed. Any other branch and the
+// remote's default branch are refused (spec section 12).
 func DeleteBranch(ctx context.Context, r Remote, branch string) error {
+	refuse := func(why string) error {
+		return &core.Error{Code: CodePushRefused, Message: fmt.Sprintf("istari deletes only ticket branches; %s is %s", branch, why)}
+	}
+	if !strings.HasPrefix(branch, "istari/") {
+		return refuse("not one")
+	}
+	_, defaultBranch, err := RemoteBranches(ctx, r)
+	if err != nil {
+		return err
+	}
+	if branch == defaultBranch {
+		return refuse("the default branch")
+	}
 	p, err := r.private(ctx)
 	if err != nil {
 		return err
 	}
-	_, err = pushGit(ctx, p, authEnv(r.Token), "push", "--porcelain", r.URL, ":refs/heads/"+branch)
+	ref := "refs/heads/" + branch
+	_, err = pushGit(ctx, p, authEnv(r.Token), "push", "--porcelain", r.URL, ":"+ref)
+	if err == nil {
+		return nil
+	}
+	if out, lsErr := pushGit(ctx, p, authEnv(r.Token), "ls-remote", r.URL, ref); lsErr == nil && out == "" {
+		return nil
+	}
 	return err
 }
 

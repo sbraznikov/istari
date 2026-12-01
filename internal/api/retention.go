@@ -73,12 +73,15 @@ func (s *Server) removeBranches(ctx context.Context, repos []string, after time.
 			}
 			remote.Token = token
 		}
-		branches, _, err := vcs.RemoteBranches(ctx, remote)
+		branches, defaultBranch, err := vcs.RemoteBranches(ctx, remote)
 		if err != nil {
 			return removed, err
 		}
 		var gone []string
 		for _, branch := range branches {
+			if branch == defaultBranch {
+				continue
+			}
 			expired, err := s.branchExpired(ctx, repo, branch, after)
 			if err != nil {
 				return removed, err
