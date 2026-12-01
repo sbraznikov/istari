@@ -131,6 +131,29 @@ func TestTheStageBarStateRoundAndHoldOfEachState(t *testing.T) {
 	}
 }
 
+func TestAnOpenDecisionCardIsTheHoldAndARefinerShowsNextToNew(t *testing.T) {
+	t.Parallel()
+	card := func(problem, status string) journal.Entry {
+		return journal.Entry{Kind: journal.Decision, Decision: &journal.DecisionEntry{Problem: problem, Status: status}}
+	}
+	view := strings.Join(lines(ticketsScreen(t,
+		tui.TicketRow{Ref: "gh:acme/service#209", Title: "Rate limit", State: "planning", Hold: "needs_input",
+			Journal: []journal.Entry{card("old", "proposed"), card("old", "chosen"), card("per tenant?", "proposed")}},
+		tui.TicketRow{Ref: "gh:acme/service#208", Title: "Chosen", State: "planning", Hold: "needs_input",
+			Journal: []journal.Entry{card("old", "proposed"), card("old", "chosen")}},
+		tui.TicketRow{Ref: "gh:acme/service#215", Title: "make login faster", State: "new", Refining: true},
+	)), "\n")
+	for ref, want := range map[string]*regexp.Regexp{
+		"service#209": regexp.MustCompile(` planning +◐ decision `),
+		"service#208": regexp.MustCompile(` planning +◐ input `),
+		"service#215": regexp.MustCompile(` new refining +— `),
+	} {
+		if got := lineOf(t, view, ref+" "); !want.MatchString(got) {
+			t.Errorf("row of %s = %q, want it to match %q", ref, got, want)
+		}
+	}
+}
+
 // signalTheme gives each role that the table shows a color of its own,
 // with channels of 0 or 255 only, which every profile keeps exact.
 func signalTheme() tui.Theme {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -31,62 +32,70 @@ const (
 
 func newTopCommand(opts *Options) *cobra.Command {
 	var theme string
-	var tab int
 	cmd := &cobra.Command{
 		Use:   "top",
 		Short: "monitor the daemon in the terminal (spec section 10)",
 		Long:  "istari top shows the agents, tickets, events and decisions of the daemon.\nWithout a terminal it prints one frame and exits.",
 		Args:  Args(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if tab < 1 || tab > 4 {
-				return usageError{fmt.Errorf("--tab %d: give a screen from 1 to 4", tab)}
-			}
-			cfg, err := loadConfig(opts.Config)
-			if err != nil {
-				return err
-			}
-			path, err := configPath(opts)
-			if err != nil {
-				return err
-			}
-			dir, err := themeDir(opts)
-			if err != nil {
-				return err
-			}
-			// The flag wins over [tui] theme (spec section 10.6).
-			if theme == "" {
-				theme = cfg.TUI.Theme
-			}
-			th, err := tui.LoadTheme(dir, theme)
-			if err != nil {
-				return err
-			}
-			projects, err := topStatus(cmd, opts, cfg, time.Now())
-			if err != nil {
-				return err
-			}
 			out := cmd.OutOrStdout()
-			o := tui.Options{
-				Theme:     th,
-				Profile:   colorProfile(out),
-				Projects:  projects,
-				Themes:    loadableThemes(dir),
-				SaveTheme: func(name string) error { return config.SetTUITheme(path, name) },
-				Tab:       tab - 1,
+			m, err := TopModel(cmd.Context(), opts, theme, out)
+			if err != nil {
+				return err
 			}
 			f, ok := out.(*os.File)
 			if !ok || !isatty.IsTerminal(f.Fd()) {
-				o.Width, o.Height = frameWidth, frameHeight
-				_, err := fmt.Fprintln(out, tui.New(o).View())
+				next, _ := m.Update(tea.WindowSizeMsg{Width: frameWidth, Height: frameHeight})
+				_, err := fmt.Fprintln(out, next.View())
 				return err
 			}
-			_, err = tea.NewProgram(tui.New(o), tea.WithAltScreen(), tea.WithOutput(f), tea.WithContext(cmd.Context())).Run()
+			_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithOutput(f), tea.WithContext(cmd.Context())).Run()
 			return err
 		},
 	}
 	cmd.Flags().StringVar(&theme, "theme", "", "theme of this session (default [tui] theme of the config)")
-	cmd.Flags().IntVar(&tab, "tab", 1, "screen at the start, 1-4 as its key")
 	return cmd
+}
+
+// TopModel is the TUI of istari top with the data of the daemon for the
+// config of opts. It uses the theme named theme ("": [tui] theme of the
+// config) and the colors that out supports.
+func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (tui.Model, error) {
+	cfg, err := loadConfig(opts.Config)
+	if err != nil {
+		return tui.Model{}, err
+	}
+	path, err := configPath(opts)
+	if err != nil {
+		return tui.Model{}, err
+	}
+	dir, err := themeDir(opts)
+	if err != nil {
+		return tui.Model{}, err
+	}
+	// The flag wins over [tui] theme (spec section 10.6).
+	if theme == "" {
+		theme = cfg.TUI.Theme
+	}
+	th, err := tui.LoadTheme(dir, theme)
+	if err != nil {
+		return tui.Model{}, err
+	}
+	c, err := newClient(opts)
+	if err != nil {
+		return tui.Model{}, err
+	}
+	projects, err := topStatus(ctx, c, cfg, time.Now())
+	if err != nil {
+		return tui.Model{}, err
+	}
+	return tui.New(tui.Options{
+		Theme:     th,
+		Profile:   colorProfile(out),
+		Projects:  projects,
+		Themes:    loadableThemes(dir),
+		SaveTheme: func(name string) error { return config.SetTUITheme(path, name) },
+	}), nil
 }
 
 // colorProfile is the color support of the environment: none with NO_COLOR
@@ -126,20 +135,21 @@ func loadableThemes(dir string) []tui.Theme {
 // topStatus is the header status and the open tickets of each project of
 // the config, from the tickets, runs and tasks of the daemon at now. The
 // daemon has no daily spend yet, so the spend is unknown.
-func topStatus(cmd *cobra.Command, opts *Options, cfg *config.Config, now time.Time) ([]tui.Status, error) {
+func topStatus(ctx context.Context, c *client, cfg *config.Config, now time.Time) ([]tui.Status, error) {
 	var tickets []api.TicketView
-	if err := opts.call(cmd, "ticket.list", "", api.Empty{}, &tickets); err != nil {
+	if err := c.call(ctx, "ticket.list", "", api.Empty{}, &tickets); err != nil {
 		return nil, err
 	}
 	var runs []runner.Run
-	if err := opts.call(cmd, "run.list", "", api.Empty{}, &runs); err != nil {
+	if err := c.call(ctx, "run.list", "", api.Empty{}, &runs); err != nil {
 		return nil, err
 	}
 	var tasks []core.Task
-	if err := opts.call(cmd, "task.list", "", api.Empty{}, &tasks); err != nil {
+	if err := c.call(ctx, "task.list", "", api.Empty{}, &tasks); err != nil {
 		return nil, err
 	}
-	rows := topRows{cmd: cmd, opts: opts, cfg: cfg, now: now, byRef: map[string]api.TicketView{}, spent: map[string]float64{}, round: map[string]int{}}
+	rows := topRows{ctx: ctx, c: c, cfg: cfg, now: now, byRef: map[string]api.TicketView{}, spent: map[string]float64{},
+		round: map[string]int{}, refining: map[string]bool{}}
 	for _, tk := range tickets {
 		rows.byRef[tk.Ref] = tk
 	}
@@ -148,6 +158,9 @@ func topStatus(cmd *cobra.Command, opts *Options, cfg *config.Config, now time.T
 	}
 	for _, task := range tasks {
 		rows.round[task.Ticket] = max(rows.round[task.Ticket], pipeline.RoundOf(task))
+		if task.Role == "refiner" && !finished(task.State) {
+			rows.refining[task.Ticket] = true
+		}
 	}
 	var out []tui.Status
 	for _, p := range cfg.Projects {
@@ -180,13 +193,14 @@ func topStatus(cmd *cobra.Command, opts *Options, cfg *config.Config, now time.T
 // topRows makes the rows of the Tickets screen (spec section 10.2) from
 // what the daemon gave.
 type topRows struct {
-	cmd   *cobra.Command
-	opts  *Options
-	cfg   *config.Config
-	now   time.Time
-	byRef map[string]api.TicketView
-	spent map[string]float64 // spend of the runs, by ticket
-	round map[string]int     // the latest round of the tasks, by ticket
+	ctx      context.Context
+	c        *client
+	cfg      *config.Config
+	now      time.Time
+	byRef    map[string]api.TicketView
+	spent    map[string]float64 // spend of the runs, by ticket
+	round    map[string]int     // the latest round of the tasks, by ticket
+	refining map[string]bool    // the tickets with an open refiner task
 }
 
 // fill gives st the open tickets of its project, with the open children of
@@ -225,7 +239,7 @@ func (tr topRows) fill(st *tui.Status, tickets []api.TicketView) error {
 // row is the row of one ticket, with its journal from ticket.journal.
 func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
 	var j api.TicketJournal
-	if err := tr.opts.call(tr.cmd, "ticket.journal", "", api.TicketShowRequest{Ref: tk.Ref}, &j); err != nil {
+	if err := tr.c.call(tr.ctx, "ticket.journal", "", api.TicketShowRequest{Ref: tk.Ref}, &j); err != nil {
 		return tui.TicketRow{}, err
 	}
 	// The age in state runs from the last transition to the state; a ticket
@@ -238,7 +252,7 @@ func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
 	}
 	return tui.TicketRow{
 		Ref: tk.Ref, Title: tk.Title, Priority: tk.Priority, Size: tk.Size, State: string(tk.State), Hold: tk.Hold,
-		Round: tr.round[tk.Ref], Rounds: tr.cfg.Defaults.MaxReviewRounds + tk.GrantedRounds,
+		Round: tr.round[tk.Ref], Rounds: tr.cfg.Defaults.MaxReviewRounds + tk.GrantedRounds, Refining: tr.refining[tk.Ref],
 		Age: tr.now.Sub(since), Spent: tr.spent[tk.Ref], Budget: tr.cfg.Defaults.BudgetUSD[tk.Size],
 		Needs: tk.Needs, Children: tk.Children, Journal: j.Entries, WorkState: j.WorkState,
 	}, nil
@@ -247,6 +261,11 @@ func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
 // open reports whether a ticket is not finished.
 func open(tk core.Ticket) bool {
 	return tk.State != core.TicketDone && tk.State != core.TicketCanceled
+}
+
+// finished reports whether a task is in an end state.
+func finished(s core.TaskState) bool {
+	return s == core.TaskCompleted || s == core.TaskFailed || s == core.TaskCanceled
 }
 
 // sameDay reports whether a and b are on the same day in UTC.

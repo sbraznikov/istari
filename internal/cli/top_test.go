@@ -3,16 +3,21 @@ package cli_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/sbraznikov/istari/internal/cli"
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/harness"
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
+	"github.com/sbraznikov/istari/internal/tui"
 )
 
 // reportFormatDaemon serves the project billing of docs/tui/tickets.png:
@@ -39,6 +44,7 @@ func reportFormatDaemon(t *testing.T) {
 		{"gh:acme/service#211", "billing", "Use new report format", core.TicketInProgress},
 		{"gh:o/core#57", "core-lib", "Add format to component", core.TicketInProgress},
 		{"gh:acme/service#198", "billing", "Fix cache stampede", core.TicketInReview},
+		{"gh:acme/service#215", "billing", "make login faster", core.TicketNew},
 		{"gh:acme/service#100", "billing", "Done today", core.TicketDone},
 	} {
 		must(k.Recover(ctx, "system", core.NewTicket{Ref: tk.ref, Project: tk.project, Title: tk.title}, tk.state, ""))
@@ -47,6 +53,7 @@ func reportFormatDaemon(t *testing.T) {
 	must(k.SetChildren(ctx, "system", "gh:acme/service#210", []string{"gh:acme/service#211", "gh:o/core#57"}))
 	must(k.SetPriority(ctx, "human:alex", "gh:acme/service#211", "P1"))
 	must(tasks.Create(ctx, "system", core.NewTask{ID: "s_0123456789_r2_review", Ticket: "gh:acme/service#198", Project: "billing", Role: "reviewer"}))
+	must(tasks.Create(ctx, "system", core.NewTask{ID: "s_0123456789_r1_refine", Ticket: "gh:acme/service#215", Project: "billing", Role: "refiner"}))
 
 	now := time.Now().UTC()
 	j := journal.New(nil, s, nil)
@@ -84,9 +91,18 @@ func TestTopOnTheTicketsTabShowsTheRowsAndThePreviewFromTheDaemon(t *testing.T) 
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	reportFormatDaemon(t)
 	t.Setenv("NO_COLOR", "1")
-	frame := sgrRe.ReplaceAllString(top(t, "--config", themeInstall(t, billingConfig, nil), "--tab", "2"), "")
+	m, err := cli.TopModel(context.Background(), &cli.Options{Config: themeInstall(t, billingConfig, nil)}, "", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range []tea.Msg{tea.WindowSizeMsg{Width: 160, Height: 31}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("2")}} {
+		next, _ := m.Update(msg)
+		m = next.(tui.Model)
+	}
+	frame := sgrRe.ReplaceAllString(m.View(), "")
 	for _, want := range []string{
-		"─ 4 open · 1 done today ─",
+		"─ 5 open · 1 done today ─",
+		"new refining",
 		"service#210       L   New report format",
 		"├ service#211",
 		"└ core#57         ·   Add format to component",

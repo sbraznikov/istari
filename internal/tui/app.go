@@ -51,8 +51,6 @@ type Options struct {
 	// SaveTheme saves the theme that T selected (spec section 10.6); nil:
 	// the choice is not saved.
 	SaveTheme func(name string) error
-	// Tab is the screen at the start, 0…3 as the keys 1…4; 0: Agents.
-	Tab int
 }
 
 // Model is the Bubble Tea model of istari top.
@@ -78,9 +76,9 @@ type Model struct {
 	fullPreview bool
 }
 
-// New returns the TUI on the tab o.Tab and the first project.
+// New returns the TUI on the first tab and the first project.
 func New(o Options) Model {
-	return Model{opts: o, st: newStyles(o.Theme, o.Profile), tab: min(max(o.Tab, 0), len(tabNames)-1)}
+	return Model{opts: o, st: newStyles(o.Theme, o.Profile)}
 }
 
 // Init starts nothing: the status comes with the options.

@@ -29,6 +29,9 @@ type TicketRow struct {
 	// Round is the review round and Rounds the rounds the ticket may have
 	// (spec section 7.6); the table shows them next to in_review.
 	Round, Rounds int
+	// Refining is true while a refiner task of the ticket is open; the
+	// table shows "refining" next to new.
+	Refining bool
 	// Age is the time since the ticket entered its state.
 	Age time.Duration
 	// Spent is the spend of the ticket's runs, in dollars.
@@ -246,13 +249,22 @@ func (m Model) ticketLine(e entry, title int, bg Role) string {
 	case holdBudget:
 		// A limit is red (spec section 10.0).
 		hold, holdRole, spendRole = "◐ "+holdLabel(r.Hold), RoleErr, RoleErr
+	case holdInput:
+		// The open item of the ticket is a decision card or a question.
+		hold, holdRole = "◐ input", RoleWarn
+		if openDecision(r.Journal) {
+			hold = "◐ decision"
+		}
 	default:
 		hold, holdRole = "◐ "+holdLabel(r.Hold), RoleWarn
 	}
 	state := stateName(r.State)
 	round := ""
-	if r.State == stateInReview && r.Round > 0 {
+	switch {
+	case r.State == stateInReview && r.Round > 0:
 		round = " " + strconv.Itoa(r.Round) + "/" + strconv.Itoa(r.Rounds)
+	case r.State == stateNew && r.Refining:
+		round = " refining"
 	}
 	tree := ""
 	if e.depth > 0 {
@@ -277,10 +289,29 @@ func (m Model) ticketLine(e entry, title int, bg Role) string {
 
 // The states and the hold that the table shows in their own way.
 const (
+	stateNew      = "new"
 	stateInReview = "in_review"
 	stateAwaiting = "awaiting_approval"
 	holdBudget    = "budget_exceeded"
+	holdInput     = "needs_input"
 )
+
+// openDecision reports whether the journal has a decision card that no
+// later entry of the same problem chose or dismissed (spec section 4.6).
+func openDecision(entries []journal.Entry) bool {
+	status := map[string]string{}
+	for _, e := range entries {
+		if e.Kind == journal.Decision && e.Decision != nil {
+			status[e.Decision.Problem] = e.Decision.Status
+		}
+	}
+	for _, s := range status {
+		if s == "" || s == "proposed" {
+			return true
+		}
+	}
+	return false
+}
 
 // holdLabel is a hold reason without the words that every reason of its
 // kind has: needs_input is "input", budget_exceeded "budget",
@@ -599,6 +630,11 @@ func (m Model) timeline(entries []journal.Entry, w int) []string {
 	return out
 }
 
+// shortCommit is the first 7 characters of a commit, as git shows it.
+func shortCommit(c string) string {
+	return c[:min(len(c), 7)]
+}
+
 // entryText is the label, the text and the color role of the sign of a
 // journal entry (spec section 10.6: ok checkpoint, warn decision, info
 // question, note assumption, review transition and review).
@@ -608,7 +644,7 @@ func entryText(e journal.Entry) (label, text string, role Role) {
 		c := e.Checkpoint
 		text, role = c.Done, RoleOK
 		if c.Commit != "" {
-			text += " · " + c.Commit[:min(len(c.Commit), 7)]
+			text += " · " + shortCommit(c.Commit)
 		}
 		if c.Red {
 			text, role = text+", red", RoleErr
@@ -628,7 +664,7 @@ func entryText(e journal.Entry) (label, text string, role Role) {
 		}
 		return "", text, RoleReview
 	case e.Kind == journal.CI && e.CI != nil:
-		return "ci", e.CI.Check + " · " + e.CI.Commit[:min(len(e.CI.Commit), 7)], RoleErr
+		return "ci", e.CI.Check + " · " + shortCommit(e.CI.Commit), RoleErr
 	case e.Kind == journal.Question || e.Kind == journal.Answer || e.Kind == journal.Comment:
 		return string(e.Kind), e.Text, RoleInfo
 	case e.Kind == journal.Assumption || e.Kind == journal.Size || e.Kind == journal.FindingReply:
