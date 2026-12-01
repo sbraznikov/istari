@@ -12,6 +12,9 @@ import (
 // tabNames are the screens of spec section 10, keys 1-4.
 var tabNames = [...]string{"Agents", "Tickets", "Events", "Decisions"}
 
+// tabTickets is the index of the Tickets screen in tabNames.
+const tabTickets = 1
+
 // hint is a key and its label on the footer.
 type hint struct{ key, label string }
 

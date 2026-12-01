@@ -23,6 +23,9 @@ type Status struct {
 	// Spend is the spend of the day against the daily budget; nil: not
 	// known, the header shows "$—".
 	Spend *Spend
+	// Tickets are the open tickets of the project, with the children of
+	// its tickets from other projects (spec section 10.2).
+	Tickets []TicketRow
 }
 
 // Spend is the spend of the day against the daily budget, in dollars.
@@ -120,8 +123,11 @@ func (m Model) View() string {
 	if m.failure != "" {
 		body = append(body, m.st.space(2)+m.st.fg(RoleErr).Render("✗ "+m.failure))
 	}
-	if m.help {
+	switch {
+	case m.help:
 		body = append(body, m.helpLines()...)
+	case m.tab == tabTickets:
+		body = append(body, m.ticketsScreen(height-len(body))...)
 	}
 	out := make([]string, 0, height+2)
 	out = append(out, m.header())

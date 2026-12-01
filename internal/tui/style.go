@@ -59,8 +59,13 @@ func (s styles) color(role Role) lipgloss.TerminalColor {
 
 // fg is text in the color of role on the screen background. Without
 // colors, text_dim is dimmed instead.
-func (s styles) fg(role Role) lipgloss.Style {
-	st := s.r.NewStyle().Foreground(s.color(role)).Background(s.color(RoleBg))
+func (s styles) fg(role Role) lipgloss.Style { return s.on(role, RoleBg) }
+
+// on is text in the color of role on a background of the role bg: RoleBg
+// for the screen, RoleSurface for the selected row (spec section 10.0).
+// Without colors, text_dim is dimmed instead.
+func (s styles) on(role, bg Role) lipgloss.Style {
+	st := s.r.NewStyle().Foreground(s.color(role)).Background(s.color(bg))
 	if s.noColor && role == RoleTextDim {
 		st = st.Faint(true)
 	}

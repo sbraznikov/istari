@@ -1,0 +1,215 @@
+package tui
+
+import (
+	"cmp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+)
+
+// TicketRow is an open ticket on the Tickets screen (spec section 10.2).
+type TicketRow struct {
+	// Ref is the ticket's reference, gh:acme/service#210; the screen shows
+	// service#210.
+	Ref   string
+	Title string
+	// Priority is P0…P3; "": the default, P2.
+	Priority string
+	// Size is XS…XL; "": not sized, the table shows "·".
+	Size  string
+	State string
+	// Hold is the hold reason; "": no hold.
+	Hold string
+	// Age is the time since the ticket entered its state.
+	Age time.Duration
+	// Spent is the spend of the ticket's runs, in dollars.
+	Spent float64
+}
+
+// defaultPriority is the priority of a ticket without one (spec section 4.4).
+const defaultPriority = "P2"
+
+// priority is the ticket's priority, with the default for none.
+func (r TicketRow) priority() string { return cmp.Or(r.Priority, defaultPriority) }
+
+// shortRef is the reference without the tracker and the owner: service#210.
+func shortRef(ref string) string {
+	if i := strings.LastIndex(ref, "/"); i >= 0 {
+		return ref[i+1:]
+	}
+	return ref
+}
+
+// compareRows orders the table: by priority, then the oldest first, then by
+// reference so that the order is stable (spec section 10.2).
+func compareRows(a, b TicketRow) int {
+	return cmp.Or(
+		cmp.Compare(a.priority(), b.priority()),
+		cmp.Compare(b.Age, a.Age),
+		cmp.Compare(a.Ref, b.Ref),
+	)
+}
+
+// The widths of the table columns, without the title: it takes the rest.
+const (
+	colTicket = 18
+	colSize   = 4
+	colStage  = 25
+	colHold   = 13
+	colAge    = 5
+	colSpend  = 8
+)
+
+// ticketsScreen is the body of the Tickets tab: the Tickets panel on the
+// left and the preview of the selected ticket on the right, h lines high.
+func (m Model) ticketsScreen(h int) []string {
+	w := m.opts.Width
+	right := w * 5 / 16
+	left := w - right - 6
+	panel := m.ticketsPanel(left, h)
+	preview := m.panel("", "", nil, right, h, false)
+	out := make([]string, h)
+	for i := range h {
+		out[i] = m.st.space(2) + panel[i] + m.st.space(2) + preview[i] + m.st.space(w-left-right-4)
+	}
+	return out
+}
+
+// ticketsPanel is the Tickets panel: the column titles and a row for each
+// open ticket.
+func (m Model) ticketsPanel(w, h int) []string {
+	s := m.st
+	inner := w - 4
+	title := inner - colTicket - colSize - colStage - colHold - colAge - colSpend - 2
+	dim := s.fg(RoleTextDim)
+	body := []string{
+		"",
+		"",
+		dim.Render(pad("TICKET", colTicket) + pad("SZ", colSize) + pad("TITLE", title) + pad("STAGE", colStage) + pad("HOLD", colHold) +
+			padLeft("AGE", colAge) + padLeft("$", colSpend+2)),
+	}
+	rows := slices.Clone(m.status().Tickets)
+	slices.SortFunc(rows, compareRows)
+	for _, r := range rows {
+		body = append(body, m.ticketLine(r, title, RoleBg))
+	}
+	return m.panel("Tickets", "", body, w, h, true)
+}
+
+// ticketLine is one row of the table on the background bg.
+func (m Model) ticketLine(r TicketRow, title int, bg Role) string {
+	s := m.st
+	size := cmp.Or(r.Size, "·")
+	hold := "—"
+	if r.Hold != "" {
+		hold = "◐ " + r.Hold
+	}
+	return s.on(RoleAccent, bg).Render(pad(shortRef(r.Ref), colTicket)) +
+		s.on(RoleTextDim, bg).Render(pad(size, colSize)) +
+		s.on(RoleText, bg).Render(pad(r.Title, title)) +
+		m.stageBar(r.State, bg) + s.on(RoleText, bg).Render(pad(" "+r.State, colStage-stageCells)) +
+		s.on(RoleTextDim, bg).Render(pad(hold, colHold)) +
+		s.on(RoleTextDim, bg).Render(padLeft(age(r.Age), colAge)) +
+		s.on(RoleText, bg).Render(padLeft(strconv.FormatFloat(r.Spent, 'f', 2, 64), colSpend+2))
+}
+
+// stageCells is the width of the stage bar: one cell per stage of the
+// pipeline, from refine to merge.
+const stageCells = 6
+
+// stages are the cells of the stage bar a state has: the stages done, and
+// the color of the current stage's cell ("" for none).
+var stages = map[string]struct {
+	done    int
+	current Role
+}{
+	"new":               {0, RoleAccent},
+	"ready":             {1, ""},
+	"planning":          {1, RoleAccent},
+	"in_progress":       {2, RoleAccent},
+	"in_review":         {3, RoleReview},
+	"awaiting_approval": {4, RoleWarn},
+}
+
+// stageBar shows how far the ticket is (spec section 10.0): "━" for the
+// stages done (ok) and the current one, "─" for the stages to come, so that
+// it reads without color too.
+func (m Model) stageBar(state string, bg Role) string {
+	st := stages[state]
+	bar := m.st.on(RoleOK, bg).Render(strings.Repeat("━", st.done))
+	todo := stageCells - st.done
+	if st.current != "" {
+		bar += m.st.on(st.current, bg).Render("━")
+		todo--
+	}
+	return bar + m.st.on(RoleBorder, bg).Render(strings.Repeat("─", todo))
+}
+
+// age is a duration in its largest unit: 45s, 35m, 9h, 3d.
+func age(d time.Duration) string {
+	switch {
+	case d >= 24*time.Hour:
+		return strconv.Itoa(int(d/(24*time.Hour))) + "d"
+	case d >= time.Hour:
+		return strconv.Itoa(int(d/time.Hour)) + "h"
+	case d >= time.Minute:
+		return strconv.Itoa(int(d/time.Minute)) + "m"
+	}
+	return strconv.Itoa(int(d/time.Second)) + "s"
+}
+
+// pad cuts text to w columns, with "…" when it was longer, and fills it
+// with spaces up to w.
+func pad(text string, w int) string {
+	if lipgloss.Width(text) > w {
+		r := []rune(text)
+		for lipgloss.Width(string(r)) > max(w-1, 0) {
+			r = r[:len(r)-1]
+		}
+		text = string(r) + "…"
+	}
+	return text + strings.Repeat(" ", max(w-lipgloss.Width(text), 0))
+}
+
+// padLeft is pad with the text on the right.
+func padLeft(text string, w int) string {
+	if lipgloss.Width(text) >= w {
+		return pad(text, w)
+	}
+	return strings.Repeat(" ", w-lipgloss.Width(text)) + text
+}
+
+// panel draws body in a rounded border w columns wide and h lines high,
+// with title on the left of the top border and note on its right (spec
+// section 10.0). The border of the focused panel is accent.
+func (m Model) panel(title, note string, body []string, w, h int, focused bool) []string {
+	s := m.st
+	border, titleStyle := s.fg(RoleBorder), s.fg(RoleTextDim)
+	if focused {
+		border, titleStyle = s.fg(RoleAccent), s.fg(RoleAccent).Bold(true)
+	}
+	top := border.Render("╭─")
+	used := 2
+	if title != "" {
+		top += s.space(1) + titleStyle.Render(title) + s.space(1)
+		used += lipgloss.Width(title) + 2
+	}
+	tail := ""
+	if note != "" {
+		tail = s.space(1) + s.fg(RoleTextDim).Render(note) + s.space(1)
+	}
+	used += lipgloss.Width(tail) + 2
+	top += border.Render(strings.Repeat("─", max(w-used, 0))) + tail + border.Render("─╮")
+	out := []string{top}
+	for i := range max(h-2, 0) {
+		line := ""
+		if i < len(body) {
+			line = body[i]
+		}
+		out = append(out, border.Render("│")+s.space(1)+line+s.space(w-4-lipgloss.Width(line))+s.space(1)+border.Render("│"))
+	}
+	return append(out, border.Render("╰"+strings.Repeat("─", max(w-2, 0))+"╯"))
+}
