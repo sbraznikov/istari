@@ -70,6 +70,48 @@ func TestTheSpecApprovalLiftsTheHoldAndReachesTheImplementersBrief(t *testing.T)
 	}
 }
 
+func TestARejectedSpecChangeLiftsTheHoldAndReadiesANewPlanTask(t *testing.T) {
+	t.Parallel()
+	d, _, n, log, _ := specApprovalHeld(t)
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	var answered struct{ State, Hold string }
+	d.mustCLI(t, &answered, "ticket", "answer", ref, "--reject", "wrong section")
+	if answered.State != "planning" || answered.Hold != "" {
+		t.Fatalf("after the rejection the ticket is %s, hold %q; want planning, no hold", answered.State, answered.Hold)
+	}
+	type taskRow struct{ ID, Ticket, State string }
+	tasksOf := func(suffix string) []taskRow {
+		var all, of []taskRow
+		d.mustCLI(t, &all, "task", "list")
+		for _, task := range all {
+			if task.Ticket == ref && strings.HasSuffix(task.ID, suffix) {
+				of = append(of, task)
+			}
+		}
+		return of
+	}
+	if impl := tasksOf("_r1_implement"); len(impl) != 1 || impl[0].State != "canceled" {
+		t.Fatalf("the implement task of round 1 after the rejection = %+v, want it canceled", impl)
+	}
+	if plan := tasksOf("_r2p_plan"); len(plan) != 1 || plan[0].State != "ready" {
+		t.Fatalf("the plan task of the replan round = %+v, want one, ready", plan)
+	}
+	d.step(t, "pipeline") // the new plan task runs; its plan asks for the spec approval again
+	endedRuns(t, d, log, "planner", 2)
+	var tk struct{ State, Hold string }
+	d.mustCLI(t, &tk, "ticket", "show", ref)
+	if tk.State != "planning" {
+		t.Fatalf("after the replan the ticket is %s, want planning", tk.State)
+	}
+	var runs []agentRun
+	d.mustCLI(t, &runs, "run", "list")
+	for _, r := range runs {
+		if r.Role == "implementer" {
+			t.Fatalf("an implementer run started by the rejected plan: %+v", r)
+		}
+	}
+}
+
 func TestAnswersInACommentAndFromTheCLILiftNeedsInputAndReachTheNextRefinersBrief(t *testing.T) {
 	t.Parallel()
 	gh := githubtest.New(t)

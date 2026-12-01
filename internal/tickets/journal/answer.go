@@ -22,7 +22,15 @@ type Reply struct {
 	// Comment is the tracker comment it was given in: it answers only a
 	// question posted before it. 0: not a comment, any open question.
 	Comment int64
+	// Rejected marks a rejection of the spec change that the question asks
+	// to approve; Text is the reason (spec 4.3). A rejection does not lift
+	// the hold: the caller starts the replan first.
+	Rejected bool
 }
+
+// SpecApproval begins the text of the question that asks the owner to
+// approve the spec change of a plan (spec 4.3).
+const SpecApproval = "spec approval: "
 
 // ErrNoOpenQuestion is the answer to a ticket that has no open question.
 var ErrNoOpenQuestion = errors.New("journal: the ticket has no open question")
@@ -57,11 +65,14 @@ func (j *Journal) Answer(ctx context.Context, holds *core.Tickets, ref tickets.R
 			}
 		}
 	}
-	e := Entry{Kind: Answer, Actor: r.Actor, ID: id, Text: r.Text, Link: r.Link}
+	if r.Rejected && !specApproval(entries, id) {
+		return Entry{}, &core.Error{Code: core.CodeInvalidState, Message: fmt.Sprintf("%s of %s is not a spec approval: --reject rejects only a spec change", id, ref)}
+	}
+	e := Entry{Kind: Answer, Actor: r.Actor, ID: id, Text: r.Text, Link: r.Link, Rejected: r.Rejected}
 	if err := j.append(ctx, ref, e); err != nil {
 		return Entry{}, err
 	}
-	if len(all) > 1 {
+	if len(all) > 1 || r.Rejected {
 		return e, nil
 	}
 	return e, liftNeedsInput(ctx, holds, r.Actor, ref.String())
@@ -116,6 +127,13 @@ func openQuestions(entries []Entry, before int64) []string {
 		}
 	}
 	return open
+}
+
+// specApproval tells whether the question id asks for the spec approval.
+func specApproval(entries []Entry, id string) bool {
+	return slices.ContainsFunc(entries, func(e Entry) bool {
+		return e.Kind == Question && e.ID == id && strings.HasPrefix(e.Text, SpecApproval)
+	})
 }
 
 // names tells whether text names the id as a word of its own: r_1-q1 is not

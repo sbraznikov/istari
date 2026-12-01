@@ -113,10 +113,19 @@ func (s *Server) clearUnasked(ctx context.Context, actor, refText string) ([]str
 
 // answer records a human's answer to an open question of the ticket (spec
 // section 4.6, istari ticket answer); the answer to the last one lifts
-// needs_input.
+// needs_input. A rejection (Reject) answers the question "spec approval":
+// the plan is not accepted, a replan round starts, and then the hold is
+// lifted (spec 4.3).
 func (s *Server) answer(ctx context.Context, r TicketAnswerRequest) (core.Ticket, error) {
 	if err := requireHuman(r.Actor, "a question is answered"); err != nil {
 		return core.Ticket{}, err
+	}
+	rejected := r.Reject != ""
+	switch {
+	case rejected && r.Text != "":
+		return core.Ticket{}, &core.Error{Code: core.CodeInvalidTicket, Message: "a rejection has its reason, not an answer text"}
+	case rejected:
+		r.Text = r.Reject
 	}
 	if strings.TrimSpace(r.Text) == "" {
 		return core.Ticket{}, &core.Error{Code: core.CodeInvalidTicket, Message: "an answer needs a text"}
@@ -128,14 +137,34 @@ func (s *Server) answer(ctx context.Context, r TicketAnswerRequest) (core.Ticket
 	if _, err := s.tickets.Get(ctx, r.Ref); err != nil {
 		return core.Ticket{}, err
 	}
-	_, err = s.journal.Answer(ctx, s.tickets, ref, journal.Reply{Question: r.Question, Actor: r.Actor, Text: r.Text})
+	_, err = s.journal.Answer(ctx, s.tickets, ref, journal.Reply{Question: r.Question, Actor: r.Actor, Text: r.Text, Rejected: rejected})
 	if errors.Is(err, journal.ErrNoOpenQuestion) {
 		return core.Ticket{}, &core.Error{Code: core.CodeInvalidState, Message: fmt.Sprintf("ticket %s has no open question: istari ticket unhold lifts a needs_input hold without one", r.Ref)}
 	}
 	if err != nil {
 		return core.Ticket{}, err
 	}
+	if rejected {
+		return s.replan(ctx, r.Actor, r.Ref)
+	}
 	return s.tickets.Get(ctx, r.Ref)
+}
+
+// replan starts the replan round of a rejected spec change, then lifts the
+// hold when no question is open any more: the rejected plan hands out no
+// implement task (spec 4.3).
+func (s *Server) replan(ctx context.Context, actor, refText string) (core.Ticket, error) {
+	if err := s.engine.Replan(ctx, refText, actor); err != nil {
+		return core.Ticket{}, err
+	}
+	open, cleared, err := s.clearUnasked(ctx, actor, refText)
+	switch {
+	case err != nil:
+		return core.Ticket{}, err
+	case len(open) > 0:
+		return s.tickets.Get(ctx, refText) // another question still holds it
+	}
+	return cleared, nil
 }
 
 // answerAgain answers a repeated ticket.answer. The answer entry is the
@@ -151,11 +180,36 @@ func (s *Server) answerAgain(ctx context.Context, done requestRecord) (any, erro
 	if later, err := s.holdChangedSince(ctx, done); err != nil || later {
 		return tk, err
 	}
+	if rejected, err := s.lastAnswerRejects(ctx, done.Ticket); err != nil || rejected {
+		if err != nil {
+			return tk, err
+		}
+		return s.replan(ctx, done.Actor, done.Ticket) // the replan may be what failed
+	}
 	open, cleared, err := s.clearUnasked(ctx, done.Actor, done.Ticket)
 	if len(open) > 0 {
 		return tk, nil // the answer was not to the last question
 	}
 	return cleared, err
+}
+
+// lastAnswerRejects tells whether the ticket's latest answer entry is the
+// rejection of a spec change.
+func (s *Server) lastAnswerRejects(ctx context.Context, refText string) (bool, error) {
+	ref, err := tickets.ParseRef(refText)
+	if err != nil {
+		return false, err
+	}
+	entries, err := s.journal.Stored(ctx, ref)
+	if err != nil {
+		return false, err
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Kind == journal.Answer {
+			return entries[i].Rejected, nil
+		}
+	}
+	return false, nil
 }
 
 // resumeAgain answers a repeated ticket.resume. While the ticket keeps the
