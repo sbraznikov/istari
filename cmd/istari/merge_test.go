@@ -407,3 +407,52 @@ func TestAHumansGateRejectReturnsTheTicketForReworkFromImplement(t *testing.T) {
 		t.Errorf("journal notes = %+v, want bob's with the reason", notes)
 	}
 }
+
+// refusedReject asserts a refused gate reject of the task id: the exit code
+// is code, stderr names want, and the ticket still awaits approval at its
+// open approve task.
+func (h *humanMerge) refusedReject(t *testing.T, code int, want string, args ...string) {
+	t.Helper()
+	approve := h.approveTask(t)
+	_, stderr, got := h.d.cli(t, append([]string{"gate", "reject"}, args...)...)
+	if got != code || !strings.Contains(stderr, want) {
+		t.Fatalf("gate reject %q: exit %d %q, want exit %d with %q", args, got, stderr, code, want)
+	}
+	if st := h.state(t); st != "awaiting_approval" {
+		t.Fatalf("after a refused gate reject the ticket is %s, want awaiting_approval\n%s", st, h.evidence(t))
+	}
+	if still := h.approveTask(t); still.ID != approve.ID {
+		t.Fatalf("after a refused gate reject the approve task is %s, want %s", still.ID, approve.ID)
+	}
+}
+
+func TestAGateRejectByAnAgentIsRefusedHumanOnly(t *testing.T) {
+	t.Parallel()
+	h := recoveredWithPullRequest(t, "awaiting_approval")
+	h.refusedReject(t, 1, "human_only", h.approveTask(t).ID, "main does not build", "--actor", "agent:implementer-1")
+}
+
+func TestAGateRejectByAMemberNotTrustedIsRefused(t *testing.T) {
+	t.Parallel()
+	h := recoveredWithPullRequest(t, "awaiting_approval") // bob reads only
+	h.refusedReject(t, 1, "not_trusted", h.approveTask(t).ID, "main does not build", "--actor", "human:bob")
+}
+
+func TestAGateRejectOfATaskThatIsNotTheOpenApproveTaskIsRefused(t *testing.T) {
+	t.Parallel()
+	h := recoveredWithPullRequest(t, "awaiting_approval")
+	h.gh.SetPermission("bob", "write")
+	all := h.tasks(t)
+	i := slices.IndexFunc(all, func(tk task) bool { return tk.Role != "github_review" })
+	if i < 0 {
+		t.Fatalf("tasks = %+v, want a task that is not the approve task", all)
+	}
+	h.refusedReject(t, 1, "invalid_state", all[i].ID, "main does not build", "--actor", "human:bob")
+}
+
+func TestAGateRejectWithoutAReasonIsAUsageError(t *testing.T) {
+	t.Parallel()
+	h := recoveredWithPullRequest(t, "awaiting_approval")
+	h.gh.SetPermission("bob", "write")
+	h.refusedReject(t, 2, "needs a reason", h.approveTask(t).ID, " ", "--actor", "human:bob")
+}
