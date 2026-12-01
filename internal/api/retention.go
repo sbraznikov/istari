@@ -25,9 +25,10 @@ type retentionTable struct {
 // items, also with mode delete.
 func (s *Server) retentionPass(r config.Retention) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
-		tables := []retentionTable{}
-		for _, table := range r.Tables() {
-			tables = append(tables, retentionTable{Table: table.Name, Mode: table.Rule.Mode})
+		rules := r.Tables()
+		tables := make([]retentionTable, len(rules))
+		for i, table := range rules {
+			tables[i] = retentionTable{Table: table.Name, Mode: table.Rule.Mode}
 		}
 		payload, err := json.Marshal(map[string]any{"tables": tables})
 		if err != nil {

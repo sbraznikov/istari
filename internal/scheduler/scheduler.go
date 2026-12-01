@@ -46,13 +46,10 @@ type Options struct {
 	// at the first tick and then at most once each RetentionEvery. nil: there
 	// is no retention pass.
 	Retention func(ctx context.Context) error
-	// RetentionEvery is the time between two retention passes; 0 means
-	// DefaultRetentionEvery.
-	RetentionEvery time.Duration
 }
 
-// DefaultRetentionEvery is how often the retention pass runs (spec 12).
-const DefaultRetentionEvery = time.Hour
+// RetentionEvery is how often the retention pass runs (spec section 12).
+const RetentionEvery = time.Hour
 
 // transient are refusals that may pass later: the action is tried again on
 // the next tick instead of being recorded as refused.
@@ -107,9 +104,6 @@ func New(s store.Store, tasks *core.Tasks, exec Exec, opts Options) *Scheduler {
 	}
 	if opts.Tick <= 0 {
 		opts.Tick = DefaultTick
-	}
-	if opts.RetentionEvery <= 0 {
-		opts.RetentionEvery = DefaultRetentionEvery
 	}
 	return &Scheduler{store: s, tasks: tasks, exec: exec, opts: opts}
 }
@@ -187,7 +181,7 @@ func (s *Scheduler) retain(ctx context.Context) error {
 	if err := s.opts.Retention(ctx); err != nil {
 		return err
 	}
-	s.nextRetention = now.Add(s.opts.RetentionEvery)
+	s.nextRetention = now.Add(RetentionEvery)
 	return nil
 }
 

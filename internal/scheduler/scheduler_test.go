@@ -294,7 +294,11 @@ func TestTheRetentionPassRunsHourlyAndWithTheDefaultsRemovesNothing(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	retention := config.DefaultRetention()
 	srv := api.NewServer(s, api.ServerOptions{Clock: c.Now, Stepped: true, Retention: &retention})
 	ref := "gh:acme/web#1"
