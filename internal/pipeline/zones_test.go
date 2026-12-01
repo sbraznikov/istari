@@ -97,3 +97,34 @@ func TestATicketWhoseZoneOverlapsATicketInProgressWaitsForTheZone(t *testing.T) 
 	f.reconcile(t)
 	f.wantState(t, refB, core.TicketPlanning, "waiting_zone")
 }
+
+func TestATicketWhoseZoneDoesNotOverlapStartsBesideATicketInProgress(t *testing.T) {
+	t.Parallel()
+	f := newZoneEngine(t, "serialize")
+	f.planned(t, refA, "a.go")
+	f.reconcile(t)
+	f.planned(t, refB, "b.go (new)", "a_test.go")
+	f.reconcile(t)
+	f.wantState(t, refB, core.TicketInProgress, "")
+}
+
+func TestAWaitingTicketStartsWhenTheOverlappingTicketIsMergedOrCanceled(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string][]string{
+		"merged":   {"pr_ready", "review_passed", "merged"},
+		"canceled": {"cancel"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newZoneEngine(t, "serialize")
+			f.planned(t, refA, "a.go")
+			f.reconcile(t)
+			f.planned(t, refB, "a.go (new)")
+			f.reconcile(t)
+			f.wantState(t, refB, core.TicketPlanning, "waiting_zone")
+			f.fire(t, refA, end...)
+			f.reconcile(t)
+			f.wantState(t, refB, core.TicketInProgress, "")
+		})
+	}
+}

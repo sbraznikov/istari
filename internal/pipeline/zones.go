@@ -44,6 +44,12 @@ func (e *Engine) zoneGate(ctx context.Context, tk core.Ticket) (held bool, err e
 	return true, err
 }
 
+// zoneFree tells whether a ticket held waiting_zone may start now.
+func (e *Engine) zoneFree(ctx context.Context, tk core.Ticket) (bool, error) {
+	overlaps, err := e.zoneOverlaps(ctx, tk)
+	return len(overlaps) == 0, err
+}
+
 // zoneOverlaps returns the tickets in progress, in review or awaiting
 // approval whose change zone shares a path with the ticket's (spec 4.9).
 func (e *Engine) zoneOverlaps(ctx context.Context, tk core.Ticket) ([]string, error) {

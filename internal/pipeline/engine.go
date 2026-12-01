@@ -373,6 +373,18 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		}
 		tk.Hold = ""
 	}
+	if tk.Hold == waitingZone {
+		// The hold goes when no ticket in progress overlaps any more: the
+		// other one was merged or canceled (spec 4.1). T4 then fires below.
+		lift, err := e.zoneFree(ctx, tk)
+		if err != nil || !lift {
+			return err
+		}
+		if _, err := e.tickets.ClearHold(ctx, e.opts.Actor, tk.Ref, waitingZone); err != nil {
+			return err
+		}
+		tk.Hold = ""
+	}
 	if tk.Hold != "" {
 		return nil
 	}
