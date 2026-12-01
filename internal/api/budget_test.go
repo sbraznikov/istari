@@ -70,7 +70,7 @@ func TestWhoamiGivesTheSameSpendAfterTheRetentionPassRemovedTheRunsUsageEvents(t
 	var version int64
 	appendRun := func(typ string, payload string, usd float64, more ...store.Change) {
 		t.Helper()
-		run.Usage = harness.Usage{CostUSD: usd}
+		run.Estimate = harness.Usage{CostUSD: usd}
 		data, err := json.Marshal(run)
 		if err != nil {
 			t.Fatal(err)

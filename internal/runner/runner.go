@@ -1079,10 +1079,11 @@ func (r *Runner) stream(ctx context.Context, run Run, events <-chan harness.Even
 			r.event(ctx, run, EventRunTool, map[string]any{"run": run.ID, "tool": e.Tool})
 		case harness.EventUsage:
 			total = total.Add(e.Usage)
-			// The record keeps the total: the retention pass may remove the
-			// run.usage events of a run that is still going on.
+			// The record keeps the total as the estimate, not as Usage: the
+			// retention pass may remove the run.usage events of a run that
+			// is still going on, and the estimate is not a budget figure.
 			payload := map[string]any{"run": run.ID, "usage": e.Usage, "total_usd": total.CostUSD}
-			if _, err := r.runs.update(ctx, run.ID, EventRunUsage, payload, func(rec *Run) { rec.Usage = total }); err != nil {
+			if _, err := r.runs.update(ctx, run.ID, EventRunUsage, payload, func(rec *Run) { rec.Estimate = total }); err != nil {
 				log.Printf("istari: run %s: %v", run.ID, err)
 			}
 			var reason string

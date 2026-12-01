@@ -127,7 +127,7 @@ func (s *Server) whoami(ctx context.Context) (Whoami, error) {
 	}
 	// The runner keeps the running total of the run's usage in its record:
 	// the retention pass may remove the run.usage events.
-	w.SpentUSD = run.Usage.CostUSD
+	w.SpentUSD = run.Estimate.CostUSD
 	if w.BudgetUSD > 0 {
 		w.BudgetLeftUSD = max(0, w.BudgetUSD-w.SpentUSD)
 	}

@@ -545,7 +545,9 @@ func TestARunWhoseUsagePassesItsBudgetIsStoppedWithACheckpoint(t *testing.T) {
 	stoppedForBudget(t, f, tk, task)
 }
 
-func TestTheRunRecordHoldsTheUsageTotalWhileTheRunGoesOn(t *testing.T) {
+// The estimate of a running run does not count against a budget (spec
+// section 7.5): Usage stays empty until the run ends.
+func TestTheRunRecordHoldsTheEstimateButNoUsageWhileTheRunGoesOn(t *testing.T) {
 	t.Parallel()
 	f, _, _, s := budgetedImplementer(t, 104, 0)
 	defer s.Stop(0) //nolint:errcheck // the fake session's Stop always returns nil
@@ -558,11 +560,14 @@ func TestTheRunRecordHoldsTheUsageTotalWhileTheRunGoesOn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if run.Usage == want && run.State == runner.RunRunning {
+		if run.Usage != (harness.Usage{}) {
+			t.Fatalf("the running run %s has usage %+v, want none until it ends", id, run.Usage)
+		}
+		if run.Estimate == want && run.State == runner.RunRunning {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the running run %s has usage %+v, want the total of its usage events %+v", id, run.Usage, want)
+			t.Fatalf("the running run %s has estimate %+v, want the total of its usage events %+v", id, run.Estimate, want)
 		}
 	}
 }
