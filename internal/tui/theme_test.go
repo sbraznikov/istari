@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -126,6 +127,28 @@ func TestABadCustomThemeIsRefused(t *testing.T) {
 				t.Errorf("LoadTheme of %q gave no error", text)
 			}
 		})
+	}
+}
+
+func TestListThemesGivesTheBuiltinThenTheCustomThemesWithTheirLoadErrors(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTheme(t, dir, "mine", "extends = \"terminal\"\naccent = 9\n")
+	writeTheme(t, dir, "bad", "accent = \n")
+	list, err := tui.ListThemes(dir)
+	if err != nil {
+		t.Fatalf("ListThemes: %v", err)
+	}
+	var got []string
+	for _, l := range list {
+		got = append(got, l.Theme.Name+" "+strconv.FormatBool(l.Custom)+" "+strconv.FormatBool(l.Err != nil))
+	}
+	want := []string{"terminal false false", "istari-dark false false", "istari-light false false", "bad true true", "mine true false"}
+	if !slices.Equal(got, want) {
+		t.Errorf("ListThemes = %v, want %v", got, want)
+	}
+	if mine := list[4].Theme; mine.Colors["accent"] != "9" {
+		t.Errorf("mine accent = %q, want 9: the theme as it loads", mine.Colors["accent"])
 	}
 }
 

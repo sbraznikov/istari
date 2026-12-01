@@ -101,18 +101,33 @@ func builtinColors(name string) (map[Role]Color, bool) {
 	return nil, false
 }
 
-// CustomThemeNames returns the names of the custom themes in dir, the
-// <name>.toml files, sorted. A missing dir has none.
-func CustomThemeNames(dir string) ([]string, error) {
+// ListedTheme is a theme that ListThemes found. Theme.Name is set also when
+// Err tells why a custom theme does not load.
+type ListedTheme struct {
+	Theme  Theme
+	Custom bool
+	Err    error
+}
+
+// ListThemes returns the built-in themes, then the custom themes in dir, the
+// <name>.toml files, sorted. A missing dir has no custom themes. When dir
+// cannot be searched, the list has the built-in themes and err tells why.
+func ListThemes(dir string) (list []ListedTheme, err error) {
+	for _, name := range BuiltinNames() {
+		th, _ := Builtin(name) // a name from BuiltinNames is always found
+		list = append(list, ListedTheme{Theme: th})
+	}
 	files, err := filepath.Glob(filepath.Join(dir, "*.toml"))
 	if err != nil {
-		return nil, err
+		return list, err
 	}
-	var names []string
 	for _, f := range files {
-		names = append(names, strings.TrimSuffix(filepath.Base(f), ".toml"))
+		name := strings.TrimSuffix(filepath.Base(f), ".toml")
+		th, err := LoadTheme(dir, name)
+		th.Name = name
+		list = append(list, ListedTheme{Theme: th, Custom: true, Err: err})
 	}
-	return names, nil
+	return list, nil
 }
 
 // LoadTheme returns the theme with the name name: a built-in theme, or the

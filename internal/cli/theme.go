@@ -69,18 +69,18 @@ func newThemeListCommand(opts *Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			custom, err := tui.CustomThemeNames(dir)
+			themes, err := tui.ListThemes(dir)
 			if err != nil {
 				return err
 			}
 			var list []themeRow
-			for _, name := range tui.BuiltinNames() {
-				list = append(list, themeRow{Name: name, Kind: "built-in"})
-			}
-			for _, name := range custom {
-				r := themeRow{Name: name, Kind: "custom"}
-				if _, err := tui.LoadTheme(dir, name); err != nil {
-					r.Error = err.Error()
+			for _, l := range themes {
+				r := themeRow{Name: l.Theme.Name, Kind: "built-in"}
+				if l.Custom {
+					r.Kind = "custom"
+				}
+				if l.Err != nil {
+					r.Error = l.Err.Error()
 				}
 				list = append(list, r)
 			}

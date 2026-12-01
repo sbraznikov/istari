@@ -97,18 +97,14 @@ func colorProfile(w io.Writer) tui.Profile {
 // loadableThemes are the themes the T key goes through: the built-in ones,
 // then the custom ones that load.
 func loadableThemes(dir string) []tui.Theme {
-	var out []tui.Theme
-	for _, name := range tui.BuiltinNames() {
-		th, _ := tui.Builtin(name) // a name from BuiltinNames is always found
-		out = append(out, th)
-	}
 	// A custom theme that does not load is left out here: istari theme
-	// list marks it, and istari theme check says why. Without the list
-	// (a bad pattern only), T goes through the built-in themes.
-	custom, _ := tui.CustomThemeNames(dir)
-	for _, name := range custom {
-		if th, err := tui.LoadTheme(dir, name); err == nil {
-			out = append(out, th)
+	// list marks it, and istari theme check says why. When dir cannot be
+	// searched, the list has the built-in themes and T goes through them.
+	list, _ := tui.ListThemes(dir)
+	var out []tui.Theme
+	for _, l := range list {
+		if l.Err == nil {
+			out = append(out, l.Theme)
 		}
 	}
 	return out
