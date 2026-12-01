@@ -170,6 +170,9 @@ func (s *Server) rejectMerge(ctx context.Context, actor, id, reason string) (cor
 	// A human grants no round with a rejection: a ticket with no review
 	// round left is refused before any change.
 	if err := s.engine.ReviewRoundLeft(ctx, tk.Ref); err != nil {
+		if e, ok := errors.AsType[*core.Error](err); ok && e.Code == core.CodeLimitReached {
+			e.Message += "; istari gate reject grants no review round: approve the pull request or cancel the ticket"
+		}
 		return core.Ticket{}, err
 	}
 	if err := s.journal.Append(ctx, ref, rejectNote(actor, reason)); err != nil {
