@@ -679,3 +679,30 @@ func TestTheMergeQueueMergesOnePullRequestOfARepositoryAtATimeByPriority(t *test
 		t.Fatalf("on the next reconcile: merged %v, ticket %s; want %v and done", f.gh.mergedRefs, f.state(t, ref), want)
 	}
 }
+
+func TestTheMergeQueueOrdersATicketByThePriorityItInheritsFromATicketThatNeedsIt(t *testing.T) {
+	t.Parallel()
+	const other, waiter = "gh:acme/web#2", "gh:acme/web#3"
+	f := newMergeEngine(t, merging("after_approval"), nil)
+	f.awaitingApprovalOf(t, ref)
+	f.awaitingApprovalOf(t, other)
+	for k, p := range map[string]string{ref: "P3", other: "P2"} {
+		if _, err := f.tickets.SetPriority(ctx, "human:kim", k, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.tickets.Create(ctx, "human:kim", waiter, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.tickets.SetPriority(ctx, "human:kim", waiter, "P0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.tickets.SetNeeds(ctx, "system", waiter, []string{ref}); err != nil {
+		t.Fatal(err)
+	}
+	f.gh.approvedBy = "kim"
+	f.reconcile(t)
+	if want := []string{ref}; !slices.Equal(f.gh.mergedRefs, want) {
+		t.Fatalf("after one reconcile istari merged %v, want %v: the P3 ticket a P0 ticket needs goes as P0 (spec 4.9)", f.gh.mergedRefs, want)
+	}
+}

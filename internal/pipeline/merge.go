@@ -103,9 +103,16 @@ type queued struct {
 // mergeQueue lets the head of each repository's merge queue go on to its
 // merge (spec 4.9): the pull requests of one repository merge one at a time.
 func (e *Engine) mergeQueue(ctx context.Context) error {
+	if len(e.waiting) == 0 {
+		return nil
+	}
+	priorities, err := e.tasks.TicketPriorities(ctx)
+	if err != nil {
+		return err
+	}
 	var errs []error
 	for _, repo := range slices.Sorted(maps.Keys(e.waiting)) {
-		head := e.headOf(repo, e.waiting[repo])
+		head := e.headOf(repo, e.waiting[repo], priorities)
 		if err := e.mergeHead(ctx, head); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", head.tk.Ref, err))
 		}
@@ -115,19 +122,14 @@ func (e *Engine) mergeQueue(ctx context.Context) error {
 
 // headOf returns the head of a repository's merge queue. The head keeps its
 // turn while it is in the queue; otherwise the queue is ordered by priority,
-// then by age (spec 4.9).
-func (e *Engine) headOf(repo string, in []queued) queued {
+// then by age (spec 4.9). priorities holds each ticket's effective priority
+// (core.Tasks.TicketPriorities), as the scheduler hands out tasks by it.
+func (e *Engine) headOf(repo string, in []queued, priorities map[string]string) queued {
 	if i := slices.IndexFunc(in, func(q queued) bool { return q.tk.Ref == e.queue[repo] }); i >= 0 {
 		return in[i]
 	}
-	priority := func(tk core.Ticket) string {
-		if tk.Priority == "" {
-			return core.DefaultPriority
-		}
-		return tk.Priority
-	}
 	head := slices.MinFunc(in, func(a, b queued) int {
-		return cmp.Or(cmp.Compare(priority(a.tk), priority(b.tk)), a.tk.Updated.Compare(b.tk.Updated), cmp.Compare(a.tk.Ref, b.tk.Ref))
+		return cmp.Or(cmp.Compare(priorities[a.tk.Ref], priorities[b.tk.Ref]), a.tk.Updated.Compare(b.tk.Updated), cmp.Compare(a.tk.Ref, b.tk.Ref))
 	})
 	e.queue[repo] = head.tk.Ref
 	return head
