@@ -56,7 +56,6 @@ type Slot struct {
 
 // SlotRun is a run in a slot.
 type SlotRun struct {
-	ID     string
 	Ticket string
 	Stage  string
 	// Detail is the progress in the stage: "slice 3", "round 2 of 3".

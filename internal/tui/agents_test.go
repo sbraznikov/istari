@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,7 +21,7 @@ func clock() time.Time { return now }
 func oneBusyOneFree() tui.AgentsData {
 	return tui.AgentsData{Slots: []tui.Slot{
 		{Profile: "implementer-1", Run: &tui.SlotRun{
-			ID: "r_1", Ticket: "service#211", Stage: "implement", Detail: "slice 3",
+			Ticket: "service#211", Stage: "implement", Detail: "slice 3",
 			Started: now.Add(-12 * time.Minute), Lease: 5 * time.Minute, LeaseUntil: now.Add(4 * time.Minute),
 		}},
 		{Profile: "planner-1"},
@@ -152,7 +153,7 @@ func twoRuns() tui.AgentsData {
 	data.Slots[0].Run.Card = reportFormat()
 	data.Slots[0].Run.Activity = []tui.Activity{{At: at(23, 10, 2), Kind: tui.ActivitySay, Text: "reading the report"}}
 	data.Slots = append(data.Slots, tui.Slot{Profile: "implementer-2", Run: &tui.SlotRun{
-		ID: "r_2", Ticket: "core#57", Stage: "implement", Detail: "slice 1",
+		Ticket: "core#57", Stage: "implement", Detail: "slice 1",
 		Started: now.Add(-3 * time.Minute), Lease: 5 * time.Minute, LeaseUntil: now.Add(4 * time.Minute),
 		Card:     tui.TicketCard{Title: "Map the export fields", State: "in_progress", Priority: "P2", Size: "S", Attempt: 1, MaxAttempts: 3},
 		Activity: []tui.Activity{{At: at(23, 11, 0), Kind: tui.ActivitySay, Text: "mapping the fields"}},
@@ -212,6 +213,24 @@ func TestUnderOneHundredColumnsTheRightPanelsAreHidden(t *testing.T) {
 	}
 	if top := ls[1]; !regexp.MustCompile(`^  ╭─ Agents ─+ 2 of 3 busy ─╮  $`).MatchString(top) || len([]rune(top)) != 99 {
 		t.Errorf("the Agents border = %q, want it over the whole width of 99 columns", top)
+	}
+}
+
+func TestAFailedPollIsShownUntilAPollSucceeds(t *testing.T) {
+	t.Parallel()
+	pollErr := errors.New("istari daemon is not running")
+	m := newModel(t, tui.Options{
+		Profile: tui.ProfileNoColor, Height: 40, Agents: oneBusyOneFree(), Clock: clock,
+		Poll: func() (tui.AgentsData, error) { return oneBusyOneFree(), pollErr },
+	})
+	next, _ := m.Update(tui.PollMsg{})
+	if got := lines(next.(tui.Model))[1]; !strings.Contains(got, "✗ poll: istari daemon is not running") {
+		t.Errorf("after a failed poll the line under the header = %q, want the failure", got)
+	}
+	pollErr = nil
+	next, _ = next.Update(tui.PollMsg{})
+	if got := strings.Join(lines(next.(tui.Model)), "\n"); strings.Contains(got, "✗ poll:") {
+		t.Errorf("after a poll that succeeded the view still has the failure:\n%s", got)
 	}
 }
 

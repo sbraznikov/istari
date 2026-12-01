@@ -250,7 +250,7 @@ func (f *agentsFeed) poll(ctx context.Context) (tui.AgentsData, error) {
 func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]api.TicketView, spent map[string]float64) *tui.SlotRun {
 	tk := ticketOf[r.Ticket]
 	sr := &tui.SlotRun{
-		ID: r.ID, Ticket: shortRef(r.Ticket), Stage: stageOf(r.Role), Started: r.Started,
+		Ticket: shortRef(r.Ticket), Stage: stageOf(r.Role), Started: r.Started,
 		Lease: core.DefaultLease, LeaseUntil: task.LeaseUntil, Activity: f.acts[r.ID],
 	}
 	cps := f.checkpoints[r.Ticket]

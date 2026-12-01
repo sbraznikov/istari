@@ -70,6 +70,8 @@ type Model struct {
 	help bool
 	// failure is the last failure to show under the header, or "".
 	failure string
+	// pollFailure is why the last poll failed, or "" when it succeeded.
+	pollFailure string
 	// frame is the frame of the indicator of a working agent.
 	frame int
 	// sel is the index of the selected run among the busy slots.
@@ -141,10 +143,10 @@ func (m Model) poll() Model {
 	}
 	data, err := m.opts.Poll()
 	if err != nil {
-		m.failure = fmt.Sprintf("poll: %v", err)
+		m.pollFailure = fmt.Sprintf("poll: %v", err)
 		return m
 	}
-	m.opts.Agents = data
+	m.opts.Agents, m.pollFailure = data, ""
 	return m
 }
 
@@ -171,8 +173,10 @@ func (m Model) nextTheme() Model {
 func (m Model) View() string {
 	height := max(m.opts.Height-2, 1)
 	var body []string
-	if m.failure != "" {
-		body = append(body, m.st.space(2)+m.st.fg(RoleErr).Render("✗ "+m.failure))
+	for _, f := range []string{m.pollFailure, m.failure} {
+		if f != "" {
+			body = append(body, m.st.space(2)+m.st.fg(RoleErr).Render("✗ "+f))
+		}
 	}
 	switch {
 	case m.help:
