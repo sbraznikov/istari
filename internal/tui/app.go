@@ -26,6 +26,7 @@ type Status struct {
 }
 
 // Spend is the spend of the day against the daily budget, in dollars.
+// Budget 0 is no cap: the header shows the spend and no meter.
 type Spend struct {
 	Spent, Budget float64
 }

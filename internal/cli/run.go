@@ -62,6 +62,9 @@ func newRunCommand(opts *Options) *cobra.Command {
 				if err := opts.call(cmd, "run.logs", "", api.RunLogsRequest{ID: args[0], After: after}, &page); err != nil {
 					return err
 				}
+				if !page.Removed.IsZero() {
+					return printRemoved(cmd.OutOrStdout(), args[0], page.Removed, opts.JSON)
+				}
 				for _, line := range page.Lines {
 					fmt.Fprintln(cmd.OutOrStdout(), logLine(line, opts.JSON))
 				}
@@ -93,6 +96,16 @@ func newRunCommand(opts *Options) *cobra.Command {
 		return render(cmd.OutOrStdout(), opts, res, []string{"OK"}, [][]string{{"stopping " + args[0]}})
 	}))
 	return cmd
+}
+
+// printRemoved says that the retention pass removed the run's transcript
+// ([retention.transcripts], spec section 12): as JSON, or as a line.
+func printRemoved(w io.Writer, run string, removed time.Time, asJSON bool) error {
+	if asJSON {
+		return json.NewEncoder(w).Encode(map[string]any{"run": run, "removed": removed})
+	}
+	_, err := fmt.Fprintf(w, "the transcript of run %s was removed on %s (retention.transcripts)\n", run, timeOrDash(removed))
+	return err
 }
 
 // logLine renders one transcript event: as JSON, or as a short line.
