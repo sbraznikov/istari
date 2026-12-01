@@ -108,6 +108,46 @@ func TestATicketWhoseZoneDoesNotOverlapStartsBesideATicketInProgress(t *testing.
 	f.wantState(t, refB, core.TicketInProgress, "")
 }
 
+func TestOfTwoWaitingTicketsTheHigherPriorityStartsFirstThenTheOlder(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		first, second string // the order of the plans: the first is older
+		priority      map[string]string
+		want          string // the waiting ticket that starts first
+	}{
+		"priority": {first: refB, second: refC, priority: map[string]string{refC: "P1"}, want: refC},
+		"age":      {first: refC, second: refB, want: refC},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newZoneEngine(t, "serialize")
+			f.planned(t, refA, "a.go")
+			f.reconcile(t)
+			f.planned(t, c.first, "a.go")
+			f.planned(t, c.second, "a.go")
+			for r, p := range c.priority {
+				if _, err := f.tickets.SetPriority(ctx, "human:alex", r, p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.reconcile(t)
+			f.wantState(t, refB, core.TicketPlanning, "waiting_zone")
+			f.wantState(t, refC, core.TicketPlanning, "waiting_zone")
+			f.fire(t, refA, "pr_ready", "review_passed", "merged")
+			f.reconcile(t)
+			other := refB
+			if c.want == refB {
+				other = refC
+			}
+			f.wantState(t, c.want, core.TicketInProgress, "")
+			f.wantState(t, other, core.TicketPlanning, "waiting_zone")
+			f.fire(t, c.want, "pr_ready", "review_passed", "merged")
+			f.reconcile(t)
+			f.wantState(t, other, core.TicketInProgress, "")
+		})
+	}
+}
+
 func TestAWaitingTicketStartsWhenTheOverlappingTicketIsMergedOrCanceled(t *testing.T) {
 	t.Parallel()
 	for name, end := range map[string][]string{

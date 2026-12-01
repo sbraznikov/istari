@@ -374,10 +374,11 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		tk.Hold = ""
 	}
 	if tk.Hold == waitingZone {
-		// The hold goes when no ticket in progress overlaps any more: the
-		// other one was merged or canceled (spec 4.1). T4 then fires below.
-		lift, err := e.zoneFree(ctx, tk)
-		if err != nil || !lift {
+		// The hold goes when no ticket in progress overlaps any more (the
+		// other one was merged or canceled, spec 4.1) and no overlapping
+		// waiting ticket goes first. T4 then fires below.
+		blocked, err := e.zoneBlocked(ctx, tk, all)
+		if err != nil || blocked {
 			return err
 		}
 		if _, err := e.tickets.ClearHold(ctx, e.opts.Actor, tk.Ref, waitingZone); err != nil {
@@ -486,7 +487,7 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 				_, err := e.tickets.SetHold(ctx, e.opts.Actor, tk.Ref, "needs_input")
 				return err
 			}
-			held, err := e.zoneGate(ctx, tk)
+			held, err := e.zoneGate(ctx, tk, all)
 			if err != nil || held {
 				return err
 			}
