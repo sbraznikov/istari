@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -589,19 +590,31 @@ func TestRemoveBranchDeletesTheRemoteTrackingRefOnce(t *testing.T) {
 	if strings.TrimSpace(gitIn(t, clone, "for-each-ref", tracking)) == "" {
 		t.Fatalf("the clone has no %s before the removal", tracking)
 	}
-	got, err := f.ws.RemoveBranch(ctx, tk.Ref)
-	if err != nil || !got.BranchRemoved {
-		t.Fatalf("RemoveBranch = %+v, %v; want the branch removed", got, err)
+	var host codeHost
+	removed, err := f.ws.RemoveBranch(ctx, tk.Ref, host.delete)
+	if err != nil || !removed {
+		t.Fatalf("RemoveBranch = %v, %v; want the branch removed", removed, err)
 	}
 	if out := strings.TrimSpace(gitIn(t, clone, "for-each-ref", tracking)); out != "" {
 		t.Fatalf("the clone still has %s: %q", tracking, out)
 	}
-	if again, err := f.ws.RemoveBranch(ctx, tk.Ref); err != nil || !again.BranchRemoved {
-		t.Fatalf("a second RemoveBranch = %+v, %v; want no error", again, err)
+	if again, err := f.ws.RemoveBranch(ctx, tk.Ref, host.delete); err != nil || again {
+		t.Fatalf("a second RemoveBranch = %v, %v; want nothing removed, no error", again, err)
+	}
+	if want := []string{"acme/web istari/3/pushed-work"}; !slices.Equal(host.deleted, want) {
+		t.Fatalf("the code host was asked to delete %v, want %v once", host.deleted, want)
 	}
 	if n := len(f.events(t, runner.EventWorkspaceBranchRemoved)); n != 1 {
 		t.Fatalf("workspace.branch_removed events = %d, want 1", n)
 	}
+}
+
+// codeHost records the branches the code host is asked to delete.
+type codeHost struct{ deleted []string }
+
+func (h *codeHost) delete(_ context.Context, repo, branch string) error {
+	h.deleted = append(h.deleted, repo+" "+branch)
+	return nil
 }
 
 func TestRemoveBranchOfABranchTheCloneNeverFetchedIsNoError(t *testing.T) {
@@ -611,8 +624,42 @@ func TestRemoveBranchOfABranchTheCloneNeverFetchedIsNoError(t *testing.T) {
 	if _, err := f.ws.Ensure(ctx, tk); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := f.ws.RemoveBranch(ctx, tk.Ref); err != nil || !got.BranchRemoved {
-		t.Fatalf("RemoveBranch = %+v, %v; want the branch removed", got, err)
+	var host codeHost
+	if removed, err := f.ws.RemoveBranch(ctx, tk.Ref, host.delete); err != nil || !removed {
+		t.Fatalf("RemoveBranch = %v, %v; want the branch removed", removed, err)
+	}
+}
+
+func TestRemoveBranchKeepsTheDefaultBranchAndABranchWithoutTheIstariPrefix(t *testing.T) {
+	t.Parallel()
+	for n, branch := range map[int]string{6: "main", 7: "feature/x", 9: "istari/9/trunk"} {
+		f := newWorkspaces(t)
+		if branch == "istari/9/trunk" { // the default branch, with the prefix
+			remote := filepath.Join(f.root, "remotes", "acme", "web.git")
+			gitIn(t, filepath.Join(f.root, "seed"), "push", "-q", "origin", "HEAD:refs/heads/"+branch)
+			gitIn(t, remote, "symbolic-ref", "HEAD", "refs/heads/"+branch)
+		}
+		tk := f.ticket(t, n, "Other branch")
+		if _, err := f.ws.Ensure(ctx, tk); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.ws.Remove(ctx, tk); err != nil {
+			t.Fatal(err)
+		}
+		// A worktree on another branch is adopted with that branch.
+		clone := filepath.Join(f.data, "repos", "acme", "web.git")
+		gitIn(t, clone, "worktree", "add", "-q", "-b", branch, f.dir(n), "origin/main")
+		if w, err := f.ws.Ensure(ctx, tk); err != nil || w.Branch != branch {
+			t.Fatalf("Ensure = %+v, %v; want the worktree on %s", w, err, branch)
+		}
+		var host codeHost
+		removed, err := f.ws.RemoveBranch(ctx, tk.Ref, host.delete)
+		if err != nil || removed || len(host.deleted) != 0 {
+			t.Fatalf("RemoveBranch of %s = %v, %v, deleted %v; want it kept", branch, removed, err, host.deleted)
+		}
+		if strings.TrimSpace(gitIn(t, clone, "for-each-ref", "refs/remotes/origin/main")) == "" {
+			t.Fatal("the clone lost origin/main")
+		}
 	}
 }
 
@@ -626,7 +673,8 @@ func TestAWorktreeMadeAgainAfterRemoveBranchHasItsBranchAgain(t *testing.T) {
 	if _, err := f.ws.Remove(ctx, tk); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.ws.RemoveBranch(ctx, tk.Ref); err != nil {
+	var host codeHost
+	if _, err := f.ws.RemoveBranch(ctx, tk.Ref, host.delete); err != nil {
 		t.Fatal(err)
 	}
 	got, err := f.ws.Ensure(ctx, tk)

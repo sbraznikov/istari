@@ -274,26 +274,34 @@ func (w *Workspaces) remove(ctx context.Context, ref string, now bool) (Workspac
 	return ws, w.commit(ctx, &ws, EventWorkspaceRemoved, map[string]any{"dir": ws.Dir, "branch": ws.Branch})
 }
 
-// RemoveBranch deletes the remote-tracking ref of the ticket's branch in the
-// clone and records that the branch is removed (spec section 12). The caller
-// has removed the branch on the code host first. A ref the clone does not
-// have is no error; a branch recorded as removed is left as it is.
-func (w *Workspaces) RemoveBranch(ctx context.Context, ref string) (Workspace, error) {
+// RemoveBranch removes the ticket's branch: on the code host with
+// deleteOnHost, then its remote-tracking ref in the clone, and records the
+// removal (spec section 12). It returns true when it removed the branch now.
+// A branch without the prefix istari/, the remote's default branch and a
+// branch recorded as removed are left as they are. A ref the clone does not
+// have is no error.
+func (w *Workspaces) RemoveBranch(ctx context.Context, ref string, deleteOnHost func(ctx context.Context, repo, branch string) error) (bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	ws, err := w.get(ctx, ref)
-	if err != nil || ws.Ticket == "" || ws.BranchRemoved {
-		return ws, err
+	if err != nil || ws.Ticket == "" || ws.BranchRemoved || !strings.HasPrefix(ws.Branch, BranchPrefix) {
+		return false, err
 	}
 	clone := w.clonePath(ws.Repo)
+	if main, err := mainBranch(ctx, clone); err != nil || main == ws.Branch {
+		return false, err
+	}
+	if err := deleteOnHost(ctx, ws.Repo, ws.Branch); err != nil {
+		return false, err
+	}
 	tracking := "refs/remotes/origin/" + ws.Branch
 	if hasRef(ctx, clone, tracking) {
 		if _, err := gitOut(ctx, clone, "update-ref", "-d", tracking); err != nil {
-			return Workspace{}, err
+			return false, err
 		}
 	}
 	ws.BranchRemoved = true
-	return ws, w.commit(ctx, &ws, EventWorkspaceBranchRemoved, map[string]any{"branch": ws.Branch})
+	return true, w.commit(ctx, &ws, EventWorkspaceBranchRemoved, map[string]any{"branch": ws.Branch})
 }
 
 // unsaved says what removing would lose, or "": in dir, a worktree,
