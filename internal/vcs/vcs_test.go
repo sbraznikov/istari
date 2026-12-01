@@ -310,6 +310,55 @@ func TestAMergeMetByAServerErrorIsNoRefusal(t *testing.T) {
 	}
 }
 
+func TestUpdateBranchMergesMainIntoABranchBehindIt(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	pr, err := c.OpenPullRequest(ctx, vcs.NewPullRequest{Repo: githubtest.Repo, Ticket: "gh:" + githubtest.Repo + "#3", Head: "istari/3/x", Base: "main", Title: "X"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh.SetHeadSHA(pr.Number, "aaa")
+	gh.SetBehind(pr.Number, 2)
+	updated, err := c.UpdateBranch(ctx, githubtest.Repo, pr.Number)
+	if err != nil || !updated {
+		t.Fatalf("UpdateBranch of a branch 2 commits behind main = %v, %v; want updated", updated, err)
+	}
+	if head := gh.Issue(pr.Number).HeadSHA; head == "aaa" {
+		t.Fatalf("the head after the update is still %q", head)
+	}
+	if got := gh.Updates(); !slices.Equal(got, []int{pr.Number}) {
+		t.Fatalf("update-branch calls = %v, want one for #%d", got, pr.Number)
+	}
+	updated, err = c.UpdateBranch(ctx, githubtest.Repo, pr.Number)
+	if err != nil || updated {
+		t.Fatalf("UpdateBranch of an up-to-date branch = %v, %v; want not updated", updated, err)
+	}
+	if got := gh.Updates(); len(got) != 1 {
+		t.Fatalf("update-branch calls = %v, want none for an up-to-date branch", got)
+	}
+}
+
+func TestAnUpdateOfABranchInConflictIsAMergeRefusal(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	pr, err := c.OpenPullRequest(ctx, vcs.NewPullRequest{Repo: githubtest.Repo, Ticket: "gh:" + githubtest.Repo + "#3", Head: "istari/3/x", Base: "main", Title: "X"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh.SetHeadSHA(pr.Number, "aaa")
+	gh.SetBehind(pr.Number, 1)
+	gh.RefuseUpdate(pr.Number, "merge conflict between base and head")
+	updated, err := c.UpdateBranch(ctx, githubtest.Repo, pr.Number)
+	if updated || !errors.Is(err, vcs.ErrMergeRefused) || !strings.Contains(err.Error(), "merge conflict") {
+		t.Fatalf("UpdateBranch in conflict = %v, %v; want ErrMergeRefused with GitHub's message", updated, err)
+	}
+	if head := gh.Issue(pr.Number).HeadSHA; head != "aaa" {
+		t.Fatalf("the head after a refused update = %q, want aaa", head)
+	}
+}
+
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)

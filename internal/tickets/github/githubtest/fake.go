@@ -68,6 +68,7 @@ type Server struct {
 	statuses        map[string]string    // commit → combined status
 	reruns          int                  // jobs rerun through the API
 	deletedBranches []string
+	updates         []int // the pull requests whose branch was updated through the API
 	teams           map[string][]string // "org/slug" → active members
 	counted         []string            // "METHOD path" of the requests that count against the quota
 	remaining       int                 // the quota the answers report, with reset
@@ -107,6 +108,12 @@ type Issue struct {
 	// merges.
 	MergeRefusal        int
 	MergeRefusalMessage string
+	// BehindBy is how many commits of the base branch the pull request's
+	// head does not contain.
+	BehindBy int
+	// UpdateRefusal is GitHub's message when it refuses to update the
+	// branch (422); "" updates it.
+	UpdateRefusal string
 	Updated             time.Time
 	Events              []Event
 	Comments            []Comment
@@ -166,6 +173,8 @@ func New(t testing.TB, opts ...Option) *Server {
 	mux.HandleFunc("GET "+repo+"/pulls/{n}/reviews", s.reviews)
 	mux.HandleFunc("POST "+repo+"/pulls/{n}/reviews", s.createReview)
 	mux.HandleFunc("PUT "+repo+"/pulls/{n}/merge", s.mergePull)
+	mux.HandleFunc("PUT "+repo+"/pulls/{n}/update-branch", s.updateBranch)
+	mux.HandleFunc("GET "+repo+"/compare/{basehead}", s.compare)
 	mux.HandleFunc("GET "+repo+"/commits/{sha}/check-runs", s.checkRuns)
 	mux.HandleFunc("GET "+repo+"/commits/{sha}/status", s.combinedStatus)
 	mux.HandleFunc("GET "+repo+"/actions/jobs/{id}/logs", s.jobLogs)
