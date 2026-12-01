@@ -149,6 +149,55 @@ func TestAWorktreeThatRetentionKeepsIsNoOrphanUntilAfterHasGoneBy(t *testing.T) 
 	}
 }
 
+// clone makes a bare clone at <data_dir>/<kind>/<repo>.git whose last use
+// (its FETCH_HEAD) was at used.
+func (f *wsFixture) clone(t *testing.T, kind, repo string, used time.Time) string {
+	t.Helper()
+	dir := filepath.Join(f.data, kind, repo+".git")
+	gitIn(t, f.root, "init", "-q", "--bare", dir)
+	head := filepath.Join(dir, "FETCH_HEAD")
+	if err := os.WriteFile(head, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(head, used, used); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestRemoveUnusedClonesRemovesOldClonesOfRepositoriesThatNoProjectNames(t *testing.T) {
+	t.Parallel()
+	f, c := newRetainingWorkspaces(t, runner.WorkspaceRetention{})
+	f.fire(t, f.ticket(t, 5, "Active").Ref, "accept", "start")
+	f.reconcile(t) // repos/acme/web.git, with the worktree of #5
+	old, fresh := c.now.Add(-25*time.Hour), c.now.Add(-time.Hour)
+	gone := []string{f.clone(t, "repos", "acme/old", old), f.clone(t, "push", "acme/old", old)}
+	stay := []string{
+		f.clone(t, "repos", "acme/api", old), // configured
+		f.clone(t, "push", "acme/api", old),  // configured
+		f.clone(t, "repos", "acme/fresh", fresh),
+		filepath.Join(f.data, "repos", "acme", "web.git"), // not configured, but has a worktree
+	}
+	if err := os.Chtimes(filepath.Join(stay[3], "FETCH_HEAD"), old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := f.ws.RemoveUnusedClones(ctx, []string{"Acme/API"}, 24*time.Hour)
+	if err != nil || n != 2 {
+		t.Errorf("RemoveUnusedClones = %d, %v; want 2", n, err)
+	}
+	for _, dir := range gone {
+		if exists(dir) {
+			t.Errorf("%s is still there", dir)
+		}
+	}
+	for _, dir := range stay {
+		if !exists(dir) {
+			t.Errorf("%s was removed", dir)
+		}
+	}
+}
+
 func TestWithModeKeepAFinishedWorktreeIsNoOrphan(t *testing.T) {
 	t.Parallel()
 	f, c := newRetainingWorkspaces(t, runner.WorkspaceRetention{Keep: true})
