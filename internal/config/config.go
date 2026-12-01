@@ -41,6 +41,24 @@ type Retention struct {
 	Branches    RetentionRule `toml:"branches"`
 }
 
+// RetentionTable is one table of [retention] with its name.
+type RetentionTable struct {
+	Name string
+	Rule RetentionRule
+}
+
+// Tables returns the six tables in the order of spec section 12.
+func (r Retention) Tables() []RetentionTable {
+	return []RetentionTable{
+		{"events", r.Events},
+		{"transcripts", r.Transcripts},
+		{"daemon_log", r.DaemonLog},
+		{"workspaces", r.Workspaces},
+		{"repos", r.Repos},
+		{"branches", r.Branches},
+	}
+}
+
 // The modes of a RetentionRule.
 const (
 	RetentionKeep   = "keep"
@@ -247,7 +265,7 @@ func Default() Config {
 			},
 			BudgetUSD: map[string]float64{"XS": 2, "S": 5, "M": 15, "L": 30},
 		},
-		TUI:    TUI{Theme: "terminal"},
+		TUI:       TUI{Theme: "terminal"},
 		Report:    Report{At: "08:00"},
 		Retention: DefaultRetention(),
 	}
@@ -258,9 +276,12 @@ func Default() Config {
 func DefaultRetention() Retention {
 	keep := RetentionRule{Mode: RetentionKeep}
 	return Retention{
-		Events: keep, Transcripts: keep, DaemonLog: keep,
-		Workspaces: RetentionRule{Mode: RetentionDelete, After: "0m"},
-		Repos:      keep, Branches: keep,
+		Events:      keep,
+		Transcripts: keep,
+		DaemonLog:   keep,
+		Workspaces:  RetentionRule{Mode: RetentionDelete, After: "0m"},
+		Repos:       keep,
+		Branches:    keep,
 	}
 }
 
@@ -360,6 +381,9 @@ func (c *Config) validate() error {
 	}
 	if _, err := time.Parse("15:04", c.Report.At); err != nil {
 		fail("report.at", "%q is not a time of day HH:MM", c.Report.At)
+	}
+	for _, table := range c.Retention.Tables() {
+		oneOf("retention."+table.Name+".mode", table.Rule.Mode, []string{RetentionKeep, RetentionDelete})
 	}
 
 	names := map[string]bool{}

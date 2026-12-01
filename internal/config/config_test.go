@@ -100,6 +100,12 @@ func TestWithoutRetentionEachTableHasItsSpecDefault(t *testing.T) {
 	}
 }
 
+func TestAnUnknownRetentionModeIsRefused(t *testing.T) {
+	t.Parallel()
+	_, err := config.Load(writeConfig(t, "[retention.events]\nmode = \"archive\"\n"))
+	assertErrorNames(t, err, "retention.events.mode")
+}
+
 // writeConfig writes body to a temporary config file and returns its path.
 func writeConfig(t *testing.T, body string) string {
 	t.Helper()
