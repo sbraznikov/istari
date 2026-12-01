@@ -37,7 +37,7 @@ func serveRun(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	k := core.NewTickets(s, core.TicketOptions{})
-	for _, ref := range []string{"gh:acme/service#2", "gh:acme/service#211", "gh:acme/service#214"} {
+	for _, ref := range []string{"gh:acme/service#2", "gh:acme/service#211", "gh:acme/service#214", "gh:acme/service#215"} {
 		if _, err := k.Create(ctx, "human:alex", ref, "billing"); err != nil {
 			t.Fatal(err)
 		}
@@ -46,14 +46,14 @@ func serveRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	tasks := core.NewTasks(s, core.TaskOptions{})
-	impl, err := tasks.Create(ctx, "system", core.NewTask{ID: "s_211_r1_implement", Ticket: "gh:acme/service#211", Project: "billing", Role: "implementer"})
+	impl, err := tasks.Create(ctx, "system", core.NewTask{ID: "s_0000000211_r1_implement", Ticket: "gh:acme/service#211", Project: "billing", Role: "implementer"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tasks.Claim(ctx, "agent:implementer-1", impl.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tasks.Create(ctx, "system", core.NewTask{ID: "s_214_r1_plan", Ticket: "gh:acme/service#214", Project: "billing", Role: "planner"}); err != nil {
+	if _, err := tasks.Create(ctx, "system", core.NewTask{ID: "s_0000000214_r1_plan", Ticket: "gh:acme/service#214", Project: "billing", Role: "planner"}); err != nil {
 		t.Fatal(err)
 	}
 	transcript := filepath.Join(t.TempDir(), "r_1.jsonl")
@@ -63,18 +63,31 @@ func serveRun(t *testing.T) {
 	if err := os.WriteFile(transcript, []byte(lines), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	run := runner.Run{
-		ID: "r_1", Task: impl.ID, Ticket: "gh:acme/service#211", Project: "billing", Role: "implementer",
-		Profile: "implementer-1", Transcript: transcript, State: runner.RunRunning, Started: time.Now().UTC().Add(-12*time.Minute - 30*time.Second),
-	}
-	data, err := json.Marshal(run)
+	// The reviewer of service#215 works in its second round, a conflict
+	// round (the task ID has the marker "c").
+	review, err := tasks.Create(ctx, "system", core.NewTask{ID: "s_0000000215_r2c_review", Ticket: "gh:acme/service#215", Project: "billing", Role: "reviewer"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The run as runner.Runs records it at its start (run.started).
-	if _, err := s.Append(ctx, store.Event{Type: runner.EventRunStarted, Actor: run.Agent(), Ticket: run.Ticket, Run: run.ID},
-		store.Change{Kind: "run", ID: run.ID, Data: data}); err != nil {
+	if _, err := tasks.Claim(ctx, "agent:reviewer-1", review.ID); err != nil {
 		t.Fatal(err)
+	}
+	started := time.Now().UTC().Add(-12*time.Minute - 30*time.Second)
+	for _, run := range []runner.Run{
+		{ID: "r_1", Task: impl.ID, Ticket: "gh:acme/service#211", Project: "billing", Role: "implementer",
+			Profile: "implementer-1", Transcript: transcript, State: runner.RunRunning, Started: started},
+		{ID: "r_2", Task: review.ID, Ticket: "gh:acme/service#215", Project: "billing", Role: "reviewer",
+			Profile: "reviewer-1", Transcript: filepath.Join(t.TempDir(), "r_2.jsonl"), State: runner.RunRunning, Started: started},
+	} {
+		data, err := json.Marshal(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The run as runner.Runs records it at its start (run.started).
+		if _, err := s.Append(ctx, store.Event{Type: runner.EventRunStarted, Actor: run.Agent(), Ticket: run.Ticket, Run: run.ID},
+			store.Change{Kind: "run", ID: run.ID, Data: data}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	srv := api.NewServer(s, api.ServerOptions{})
 	t.Cleanup(srv.Close)
@@ -97,9 +110,11 @@ func TestTopShowsTheAgentsScreenWithTheRunItsQueueAndItsActivity(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	frame := sgrRe.ReplaceAllString(top(t, "--config", themeInstall(t, billingConfig, nil)), "")
 	for _, want := range []*regexp.Regexp{
-		regexp.MustCompile(`╭─ Agents ─+ 1 of \d+ busy ─╮`),
+		regexp.MustCompile(`╭─ Agents ─+ 2 of \d+ busy ─╮`),
 		regexp.MustCompile(`│ ⣾ implementer-1 +service#211  12m │`),
 		regexp.MustCompile(`│   implement · slice 1 +lease ━{8} │`),
+		// max_review_rounds is 3 by default.
+		regexp.MustCompile(`│   review · round 2 of 3 +lease ━{8} │`),
 		regexp.MustCompile(`│ ○ planner-1 +idle │`),
 		regexp.MustCompile(`╭─ Queue ─+ 1 ready · 1 on hold ─╮`),
 		regexp.MustCompile(`│ · service#214 +plan │`),

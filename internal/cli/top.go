@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"github.com/sbraznikov/istari/internal/api"
 	"github.com/sbraznikov/istari/internal/config"
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
@@ -165,12 +165,6 @@ func newAgentsFeed(c *client, cfg *config.Config, clock func() time.Time) *agent
 	}
 }
 
-// stages are the pipeline stages of the roles.
-var stages = map[string]string{"refiner": "refine", "planner": "plan", "implementer": "implement", "reviewer": "review"}
-
-// roundRe finds the review round in a task ID: s_…_r2_review.
-var roundRe = regexp.MustCompile(`_r(\d+)u?_`)
-
 // poll reads the runs, tasks and tickets of the daemon, the new lines of
 // each running run's transcript and the new checkpoint and lease events.
 func (f *agentsFeed) poll(ctx context.Context) (tui.AgentsData, error) {
@@ -235,7 +229,7 @@ func (f *agentsFeed) poll(ctx context.Context) (tui.AgentsData, error) {
 	}
 	for _, tk := range tasks {
 		if tk.State == core.TaskReady {
-			data.Queue = append(data.Queue, tui.QueueItem{Ticket: shortRef(tk.Ticket), Stage: stageOf(tk.Role)})
+			data.Queue = append(data.Queue, tui.QueueItem{Ticket: shortRef(tk.Ticket), Stage: stageOf(tk)})
 		}
 	}
 	for _, tk := range tickets {
@@ -250,7 +244,7 @@ func (f *agentsFeed) poll(ctx context.Context) (tui.AgentsData, error) {
 func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]api.TicketView, spent map[string]float64) *tui.SlotRun {
 	tk := ticketOf[r.Ticket]
 	sr := &tui.SlotRun{
-		Ticket: shortRef(r.Ticket), Stage: stageOf(r.Role), Started: r.Started,
+		Ticket: shortRef(r.Ticket), Stage: stageOf(task), Started: r.Started,
 		Lease: core.DefaultLease, LeaseUntil: task.LeaseUntil, Activity: f.acts[r.ID],
 	}
 	cps := f.checkpoints[r.Ticket]
@@ -258,8 +252,10 @@ func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]a
 	case "implementer":
 		sr.Detail = fmt.Sprintf("slice %d", len(cps)+1)
 	case "reviewer":
-		if m := roundRe.FindStringSubmatch(r.Task); m != nil {
-			sr.Detail = "round " + m[1]
+		if round := pipeline.RoundOf(task); round > 0 {
+			// The limit of the default pipeline settings: the client does
+			// not read the pipeline.toml of the repository.
+			sr.Detail = fmt.Sprintf("round %d of %d", round, f.cfg.Defaults.MaxReviewRounds+tk.GrantedRounds)
 		}
 	}
 	card := tui.TicketCard{
@@ -355,12 +351,10 @@ func (f *agentsFeed) addEvent(e store.Event, running []runner.Run) {
 // in the order of the roles. The daemon leaves out the slots whose harness
 // cannot run on its machine; this list has them.
 func (f *agentsFeed) profiles() []string {
-	roles := maps.Clone(stages)
-	for role := range f.cfg.Roles {
-		roles[role] = ""
-	}
+	roles := slices.Concat(pipeline.AgentRoles, slices.Collect(maps.Keys(f.cfg.Roles)))
+	slices.Sort(roles)
 	var out []string
-	for _, role := range slices.Sorted(maps.Keys(roles)) {
+	for _, role := range slices.Compact(roles) {
 		for i := 1; i <= max(f.cfg.Defaults.MaxConcurrentRunsByRole[role], 1); i++ {
 			out = append(out, fmt.Sprintf("%s-%d", role, i))
 		}
@@ -368,8 +362,9 @@ func (f *agentsFeed) profiles() []string {
 	return out
 }
 
-// stageOf is the pipeline stage of a role.
-func stageOf(role string) string { return cmp.Or(stages[role], role) }
+// stageOf is the pipeline stage of a task; the role for a task that the
+// engine did not make.
+func stageOf(task core.Task) string { return cmp.Or(pipeline.StageOf(task), task.Role) }
 
 // shortRef is a ticket ref as the screens show it: the repository name
 // and the number, "service#211" for gh:acme/service#211.
