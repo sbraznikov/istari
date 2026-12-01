@@ -86,6 +86,17 @@ type RunnerOptions struct {
 	// exceeding the cap blocks the task as budget_exceeded (spec section
 	// 7.5). A ticket without a size has the M budget. Empty: no caps.
 	Budgets map[string]float64
+	// MaxRunCostUSD caps one run ([defaults] max_run_cost_usd, spec section
+	// 7.5) where it is less than its ticket's budget left; 0: no own limit.
+	MaxRunCostUSD float64
+	// MaxRunTokens limits the input plus output tokens of one run ([defaults]
+	// max_run_tokens, spec section 7.5); a run that passes it ends as a
+	// budget stop. 0: no limit.
+	MaxRunTokens int
+	// DailyBudgetUSD caps what all runs that started on one day of the Clock's
+	// local time cost ([daemon] daily_budget_usd, spec section 7.5). At the
+	// cap no run starts: a claimed task goes back to ready. 0: no cap.
+	DailyBudgetUSD float64
 	// Guard is the command the harness runs before every shell command of
 	// an agent (istari hook git-guard, spec section 7.7); "" means none.
 	Guard         string
@@ -310,6 +321,49 @@ func (r *Runner) budgetLeft(ctx context.Context, tk core.Ticket) (left, full flo
 		}
 	}
 	return left, full, true, nil
+}
+
+// EventBudgetDailyExhausted records the first start the daily budget refused
+// on a day; Slack sends it to the ops channel (spec sections 5 and 7.5).
+const EventBudgetDailyExhausted = "budget.daily_exhausted"
+
+// dailyExhaustedKind is the record of a day whose budget is exhausted, by
+// the day; it lets EventBudgetDailyExhausted be recorded once a day.
+const dailyExhaustedKind = "daily_budget_exhausted"
+
+// dailyExhausted reports whether the runs that started today, in the local
+// time of the Clock, cost the daily budget or more (spec section 7.5). The
+// first time on a day it records EventBudgetDailyExhausted.
+func (r *Runner) dailyExhausted(ctx context.Context) (bool, error) {
+	limit := r.opts.DailyBudgetUSD
+	if limit <= 0 {
+		return false, nil
+	}
+	runs, err := r.runs.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	now := r.opts.Clock()
+	year, month, day := now.Date()
+	spent := 0.0
+	for _, run := range runs {
+		if y, m, d := run.Started.In(now.Location()).Date(); y == year && m == month && d == day {
+			spent += run.Usage.CostUSD
+		}
+	}
+	if spent < limit {
+		return false, nil
+	}
+	today := now.Format(time.DateOnly)
+	payload, _ := json.Marshal(map[string]any{"day": today, "spent_usd": spent, "cap_usd": limit}) // a map of a string and numbers cannot fail to marshal
+	// The record is created only once: a later refusal on the same day
+	// conflicts and records nothing.
+	_, err = r.store.Append(ctx, store.Event{Type: EventBudgetDailyExhausted, At: now.UTC(), Actor: "system", Payload: payload},
+		store.Change{Kind: dailyExhaustedKind, ID: today, Data: payload})
+	if err != nil && !errors.Is(err, store.ErrConflict) {
+		log.Printf("istari: runner: recording %s: %v", EventBudgetDailyExhausted, err)
+	}
+	return true, nil
 }
 
 // budgetWaiverKind is the record of a human's istari ticket unhold --anyway:
@@ -628,6 +682,21 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 		}
 		return err
 	}
+	// At the daily budget no run starts (spec section 7.5): the task goes
+	// back without spending an attempt, and the slot waits a poll before it
+	// claims again.
+	exhausted, err := r.dailyExhausted(bg)
+	if err != nil {
+		fail("daily budget: " + err.Error())
+		return nil
+	}
+	if exhausted {
+		if err := r.tasks.Release(bg, lease); err != nil {
+			log.Printf("istari: runner %s: release %s: %v", slot.Profile, lease.Task, err)
+		}
+		sleep(ctx, r.opts.Poll)
+		return nil
+	}
 	run := Run{
 		ID: "r_" + randomHex(12), Task: task.ID, Ticket: task.Ticket, Project: task.Project, Role: slot.Role,
 		Profile: slot.Profile, Harness: h.Name(), Timeout: r.opts.Timeout,
@@ -660,6 +729,9 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 			}
 			return nil
 		}
+	}
+	if limit := r.opts.MaxRunCostUSD; limit > 0 && (!capped || limit < budget) {
+		budget = limit
 	}
 	run.BudgetUSD = budget
 	var conflicts []string
@@ -790,7 +862,7 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 		return err
 	}
 
-	over := make(chan struct{}, 1) // the run budget is spent
+	over := make(chan string, 1) // why the run budget is spent
 	var seen streamed
 	streamDone := make(chan struct{})
 	go func() {
@@ -856,8 +928,7 @@ loop:
 		case <-timeout.C:
 			reason := fmt.Sprintf("timeout after %s", r.opts.Timeout)
 			stopWith(ending{reason: reason, outcome: r.failWith(reason), save: true})
-		case <-over:
-			reason := fmt.Sprintf("the run budget of $%.2f is spent", run.BudgetUSD)
+		case reason := <-over:
 			stopWith(ending{reason: reason, outcome: r.blockForBudget(tk.Ref), save: true})
 		case who := <-stop:
 			reason := "stopped by " + who
@@ -975,8 +1046,9 @@ type streamed struct {
 }
 
 // stream writes the harness's events to the transcript and the log, and
-// returns what it saw. It signals over when the run budget is spent.
-func (r *Runner) stream(ctx context.Context, run Run, events <-chan harness.Event, over chan<- struct{}) streamed {
+// returns what it saw. It sends over why, when the run passes its cost or its
+// token limit.
+func (r *Runner) stream(ctx context.Context, run Run, events <-chan harness.Event, over chan<- string) streamed {
 	t := &transcript{path: run.Transcript, max: r.opts.TranscriptMax}
 	defer func() {
 		if err := t.close(); err != nil {
@@ -1001,9 +1073,16 @@ func (r *Runner) stream(ctx context.Context, run Run, events <-chan harness.Even
 		case harness.EventUsage:
 			total = total.Add(e.Usage)
 			r.event(ctx, run, EventRunUsage, map[string]any{"run": run.ID, "usage": e.Usage, "total_usd": total.CostUSD})
-			if run.BudgetUSD > 0 && total.CostUSD > run.BudgetUSD {
+			var reason string
+			switch tokens := total.InputTokens + total.OutputTokens; {
+			case run.BudgetUSD > 0 && total.CostUSD > run.BudgetUSD:
+				reason = fmt.Sprintf("the run budget of $%.2f is spent", run.BudgetUSD)
+			case r.opts.MaxRunTokens > 0 && tokens > int64(r.opts.MaxRunTokens):
+				reason = fmt.Sprintf("the run used %d tokens, past its limit of %d", tokens, r.opts.MaxRunTokens)
+			}
+			if reason != "" {
 				select {
-				case over <- struct{}{}:
+				case over <- reason:
 				default:
 				}
 			}

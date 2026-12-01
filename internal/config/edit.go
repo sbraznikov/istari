@@ -24,6 +24,8 @@ var (
 	subtableRe = regexp.MustCompile(`^\s*\[\[?\s*project\s*\.`)
 	nameRe     = regexp.MustCompile(`^\s*name\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 	repoKeyRe  = regexp.MustCompile(`^\s*repo\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+	tuiRe      = regexp.MustCompile(`^\s*\[\s*tui\s*\]\s*(#.*)?$`)
+	themeRe    = regexp.MustCompile(`^(\s*theme\s*=\s*)(?:"[^"]*"|'[^']*')`)
 )
 
 // value returns the string a nameRe or repoKeyRe match captured, quoted
@@ -47,14 +49,20 @@ func parse(text string) document {
 
 func (d document) String() string { return strings.Join(d.lines, d.eol) }
 
+// appendTable adds a table, its header and its keys, at the end of d, after
+// a blank line and with a final line ending.
+func (d *document) appendTable(table ...string) {
+	if n := len(d.lines); n == 0 || d.lines[n-1] != "" {
+		d.lines = append(d.lines, "")
+	}
+	d.lines = append(append(d.lines, table...), "")
+}
+
 // AppendProject adds a single-repository project to the config file at path,
 // creating the file if needed.
 func AppendProject(path, name, repo string) error {
 	return update(path, func(d *document) error {
-		if n := len(d.lines); n > 0 && d.lines[n-1] != "" {
-			d.lines = append(d.lines, "")
-		}
-		d.lines = append(d.lines[:len(d.lines)-1], "", "[[project]]", "name = "+strconv.Quote(name), "repo = "+strconv.Quote(repo), "")
+		d.appendTable("[[project]]", "name = "+strconv.Quote(name), "repo = "+strconv.Quote(repo))
 		return nil
 	})
 }
@@ -127,6 +135,30 @@ func RemoveRepo(path, project, repo string) error {
 			}
 		}
 		return fmt.Errorf("project %s has no repository %s", project, repo)
+	})
+}
+
+// SetTUITheme sets [tui] theme in the config file at path: the theme that
+// the T key of istari top selected (spec section 10.6).
+func SetTUITheme(path, name string) error {
+	return update(path, func(d *document) error {
+		key := "theme = " + strconv.Quote(name)
+		for i, line := range d.lines {
+			if !tuiRe.MatchString(line) {
+				continue
+			}
+			for j := i + 1; j < len(d.lines) && !headerRe.MatchString(d.lines[j]); j++ {
+				if loc := themeRe.FindStringSubmatchIndex(d.lines[j]); loc != nil {
+					// Replace only the value, so that a comment after it stays.
+					d.lines[j] = d.lines[j][:loc[3]] + strconv.Quote(name) + d.lines[j][loc[1]:]
+					return nil
+				}
+			}
+			d.lines = append(d.lines[:i+1], append([]string{key}, d.lines[i+1:]...)...)
+			return nil
+		}
+		d.appendTable("[tui]", key)
+		return nil
 	})
 }
 

@@ -1,6 +1,7 @@
 package runner_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -39,6 +40,24 @@ func TestARunIsCappedAtWhatIsLeftOfItsTicketsBudget(t *testing.T) {
 	second := f.session(t)
 	if second.spec.MaxBudgetUSD != 3 {
 		t.Fatalf("after $2 spent the next run is capped at $%v, want $3", second.spec.MaxBudgetUSD)
+	}
+	second.Stop(0) //nolint:errcheck // the fake session's Stop always returns nil
+}
+
+func TestARunIsCappedAtTheSmallerOfItsOwnCostLimitAndItsTicketsBudgetLeft(t *testing.T) {
+	t.Parallel()
+	f := newRunner(t, runner.RunnerOptions{Budgets: budgets, MaxRunCostUSD: 3}, harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{CostUSD: 2.5}})
+	tk, _ := f.readyTask(t, 5)
+	sized(t, f, tk.Ref, "S")
+	f.start(t)
+	first := f.session(t)
+	if first.spec.MaxBudgetUSD != 3 {
+		t.Fatalf("the first run of an S ticket ($5) is capped at $%v, want the run limit of $3", first.spec.MaxBudgetUSD)
+	}
+	first.finish <- harness.Result{ExitCode: 1} // spent $2.50, failed
+	second := f.session(t)
+	if second.spec.MaxBudgetUSD != 2.5 {
+		t.Fatalf("after $2.50 spent the next run is capped at $%v, want the $2.50 left of the ticket's budget", second.spec.MaxBudgetUSD)
 	}
 	second.Stop(0) //nolint:errcheck // the fake session's Stop always returns nil
 }
@@ -481,13 +500,15 @@ func TestAFiledTicketNoHumanAdmittedIsBlockedByTheSharedBudget(t *testing.T) {
 // budgetedImplementer starts the run of an XS ticket ($2) #n with stop
 // checkpoints and a live session, and writes a file in its worktree, as an
 // agent at work does.
-func budgetedImplementer(t *testing.T, n int) (*runFixture, core.Ticket, core.Task, fakeSession) {
+// maxRunTokens is the token limit of a run ([defaults] max_run_tokens); 0:
+// none.
+func budgetedImplementer(t *testing.T, n int, maxRunTokens int) (*runFixture, core.Ticket, core.Task, fakeSession) {
 	t.Helper()
 	f := newRunner(t, runner.RunnerOptions{})
 	f.h.live = true
 	ws := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
 	f.runner = runner.New(f.store, f.tasks, f.tickets, ws, runner.RunnerOptions{
-		Budgets: budgets, DataDir: f.data, Projects: []string{"web"}, Lease: time.Minute,
+		Budgets: budgets, MaxRunTokens: maxRunTokens, DataDir: f.data, Projects: []string{"web"}, Lease: time.Minute,
 		Slots:       []runner.Slot{{Profile: "implementer-1", Role: "implementer", Harness: harness.Profile{Harness: f.h.name}}},
 		Checkpoints: runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil),
 	})
@@ -519,14 +540,24 @@ func stoppedForBudget(t *testing.T, f *runFixture, tk core.Ticket, task core.Tas
 func TestARunWhoseUsagePassesItsBudgetIsStoppedWithACheckpoint(t *testing.T) {
 	t.Parallel()
 	// $3 reported while the run goes on, past the XS budget of $2.
-	f, tk, task, s := budgetedImplementer(t, 100)
+	f, tk, task, s := budgetedImplementer(t, 100, 0)
 	s.out <- harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{CostUSD: 3}}
+	stoppedForBudget(t, f, tk, task)
+}
+
+func TestARunWhoseTokensPassItsTokenLimitEndsAsABudgetStop(t *testing.T) {
+	t.Parallel()
+	// 600 + 500 input and output tokens pass the limit of 1000; the $0.20
+	// they cost leave the XS budget of $2.
+	f, tk, task, s := budgetedImplementer(t, 103, 1000)
+	s.out <- harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{InputTokens: 600, CostUSD: 0.1}}
+	s.out <- harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{OutputTokens: 500, CostUSD: 0.1}}
 	stoppedForBudget(t, f, tk, task)
 }
 
 func TestTheHarnesssFinalCostCountsAgainstTheBudgetEvenBelowTheEstimate(t *testing.T) {
 	t.Parallel()
-	f, tk, task, s := budgetedImplementer(t, 101)
+	f, tk, task, s := budgetedImplementer(t, 101, 0)
 	s.out <- harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{CostUSD: 1.5}} // the estimate
 	if _, err := f.runner.Runs().Complete(ctx, s.spec.Env["ISTARI_RUN"], "done"); err != nil {
 		t.Fatal(err)
@@ -543,7 +574,7 @@ func TestTheHarnesssFinalCostCountsAgainstTheBudgetEvenBelowTheEstimate(t *testi
 
 func TestARunTheHarnessEndsAtItsOwnBudgetCapEndsAsABudgetStop(t *testing.T) {
 	t.Parallel()
-	f, tk, task, s := budgetedImplementer(t, 102)
+	f, tk, task, s := budgetedImplementer(t, 102, 0)
 	// Claude Code ends the run at --max-budget-usd; istari stopped nothing.
 	s.finish <- harness.Result{ExitCode: 1, Failed: true, Reason: "error_max_budget_usd", BudgetSpent: true, Usage: harness.Usage{CostUSD: 2.01}}
 	stoppedForBudget(t, f, tk, task)
@@ -564,5 +595,103 @@ func (f *runFixture) waitHold(t *testing.T, ref, want string) {
 			t.Fatalf("hold of %s = %q, want %q", ref, tk.Hold, want)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// dayClock is a clock a test moves by hand, from noon on 1 December 2026 in
+// the daemon's local time.
+type dayClock struct{ now atomic.Int64 }
+
+func newDayClock() *dayClock {
+	c := &dayClock{}
+	c.now.Store(time.Date(2026, 12, 1, 12, 0, 0, 0, time.Local).UnixNano())
+	return c
+}
+
+func (c *dayClock) Now() time.Time      { return time.Unix(0, c.now.Load()) }
+func (c *dayClock) add(d time.Duration) { c.now.Add(int64(d)) }
+
+// spendTheDay runs ticket #n to completion at a cost of $2, the whole daily
+// budget of the fixture.
+func spendTheDay(t *testing.T, f *runFixture, n int) {
+	t.Helper()
+	_, task := f.readyTask(t, n)
+	f.start(t)
+	s := f.session(t)
+	if _, err := f.runner.Runs().Complete(ctx, s.spec.Env["ISTARI_RUN"], "done"); err != nil {
+		t.Fatal(err)
+	}
+	s.finish <- harness.Result{ExitCode: 0}
+	f.waitTask(t, task.ID, core.TaskCompleted)
+}
+
+// dailyCapped is a runner with a daily budget of $2 whose every run costs $2.
+func dailyCapped(t *testing.T, clock *dayClock) *runFixture {
+	t.Helper()
+	return newRunner(t, runner.RunnerOptions{DailyBudgetUSD: 2, Clock: clock.Now, Poll: 20 * time.Millisecond}, harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{CostUSD: 2}})
+}
+
+func TestNoRunStartsWhenTheDaysSpendReachesTheDailyBudget(t *testing.T) {
+	t.Parallel()
+	f := dailyCapped(t, newDayClock())
+	spendTheDay(t, f, 1)
+	tk, task := f.readyTask(t, 2)
+	released := f.waitEvent(t, "task.released")
+	if released.Task != task.ID {
+		t.Fatalf("task.released is of %q, want %q", released.Task, task.ID)
+	}
+	select {
+	case s := <-f.h.started:
+		t.Fatalf("a run of %s started with the day's budget spent", s.spec.Env["ISTARI_TASK"])
+	default:
+	}
+	if got, _ := f.tasks.Get(ctx, task.ID); got.Attempts != 0 {
+		t.Fatalf("attempts = %d after a start refused by the daily budget, want 0", got.Attempts)
+	}
+	if held, _ := f.tickets.Get(ctx, tk.Ref); held.Hold != "" {
+		t.Fatalf("hold = %q, want none: the daily budget holds no ticket", held.Hold)
+	}
+}
+
+func TestRunsStartAgainOnTheNextDayWithoutAHuman(t *testing.T) {
+	t.Parallel()
+	clock := newDayClock()
+	f := dailyCapped(t, clock)
+	spendTheDay(t, f, 1)
+	_, task := f.readyTask(t, 2)
+	f.waitEvent(t, "task.released")
+	clock.add(12 * time.Hour) // midnight: the next day
+	s := f.session(t)
+	defer s.Stop(0) //nolint:errcheck // the fake session's Stop always returns nil
+	if s.spec.Env["ISTARI_TASK"] != task.ID {
+		t.Fatalf("the run on the next day is of task %q, want %q", s.spec.Env["ISTARI_TASK"], task.ID)
+	}
+}
+
+func TestTheFirstStartRefusedOnADayRecordsTheDailyBudgetExhaustedOnce(t *testing.T) {
+	t.Parallel()
+	f := dailyCapped(t, newDayClock())
+	spendTheDay(t, f, 1)
+	f.readyTask(t, 2)
+	// The slot claims again after each poll; wait for three refusals.
+	for deadline := time.Now().Add(waitFor); len(f.events(t, "task.released")) < 3; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d task.released events, want 3 refused starts", len(f.events(t, "task.released")))
+		}
+	}
+	exhausted := f.events(t, runner.EventBudgetDailyExhausted)
+	if len(exhausted) != 1 {
+		t.Fatalf("%d %s events after three refused starts, want 1", len(exhausted), runner.EventBudgetDailyExhausted)
+	}
+	var payload struct {
+		Day      string  `json:"day"`
+		SpentUSD float64 `json:"spent_usd"`
+		CapUSD   float64 `json:"cap_usd"`
+	}
+	if err := json.Unmarshal(exhausted[0].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Day != "2026-12-01" || payload.SpentUSD != 2 || payload.CapUSD != 2 {
+		t.Fatalf("%s = %s, want day 2026-12-01, spent $2 and cap $2", runner.EventBudgetDailyExhausted, exhausted[0].Payload)
 	}
 }

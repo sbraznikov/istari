@@ -1,0 +1,304 @@
+package tui_test
+
+import (
+	"errors"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/sbraznikov/istari/internal/tui"
+)
+
+// sgrRe matches a Select Graphic Rendition sequence: ESC [ params m.
+var sgrRe = regexp.MustCompile("\x1b\\[([0-9;]*)m")
+
+// plain removes the SGR sequences, so that only the text is left.
+func plain(s string) string { return sgrRe.ReplaceAllString(s, "") }
+
+// billing is the project of docs/tui/agents.png.
+func billing() tui.Status {
+	return tui.Status{Project: "billing", Repos: []string{"service", "core"}, Running: 3, OnHold: 2, Waiting: 6, Spend: &tui.Spend{Spent: 18.40, Budget: 50}}
+}
+
+func TestAnUnknownSpendShowsADash(t *testing.T) {
+	t.Parallel()
+	st := billing()
+	st.Spend = nil
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}})
+	if got := lines(m)[0]; !strings.HasSuffix(got, "◐ 2 on hold  $—") {
+		t.Errorf("header = %q, want it to end with the spend as $—", got)
+	}
+}
+
+func newModel(t *testing.T, o tui.Options) tui.Model {
+	t.Helper()
+	if o.Theme.Name == "" {
+		o.Theme, _ = tui.Builtin("istari-dark")
+	}
+	if o.Projects == nil {
+		o.Projects = []tui.Status{billing()}
+	}
+	if o.Width == 0 {
+		o.Width = 160
+	}
+	if o.Height == 0 {
+		o.Height = 5
+	}
+	return tui.New(o)
+}
+
+func lines(m tui.Model) []string { return strings.Split(plain(m.View()), "\n") }
+
+func TestTheHeaderHasTheContentAndOrderOfTheAgentsMockup(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor})
+	// docs/tui/agents.png: the istari chip, the project and its
+	// repositories; the tabs; the counters, the spend and the budget meter
+	// (18.40 of 50 is 37%: 4 of 10 cells).
+	want := " istari  billing service · core" + strings.Repeat(" ", 15) +
+		" 1 Agents   2 Tickets   3 Events   4 Decisions 6 " + strings.Repeat(" ", 16) +
+		"● 3 running  ◐ 2 on hold  $18.40 / $50 ━━━━──────"
+	if got := lines(m)[0]; got != want {
+		t.Errorf("header =\n%q, want\n%q", got, want)
+	}
+}
+
+func TestTheFooterHasTheKeyHintsOfTheAgentsMockupAndHelpOnTheRight(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor})
+	want := " ⏎  ticket   l  full log   s  stop run   p  pause ticket   /  filter   P  project" +
+		strings.Repeat(" ", 71) + " ?  help"
+	ls := lines(m)
+	if got := ls[len(ls)-1]; got != want {
+		t.Errorf("footer =\n%q, want\n%q", got, want)
+	}
+}
+
+func TestTheViewFillsTheHeightWithTheFooterOnTheLastLine(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 7})
+	ls := lines(m)
+	if len(ls) != 7 {
+		t.Fatalf("the view has %d lines, want 7", len(ls))
+	}
+	for i, l := range ls {
+		if len([]rune(l)) != 160 {
+			t.Errorf("line %d is %d columns wide, want 160", i, len([]rune(l)))
+		}
+	}
+}
+
+// press sends keys to m: "esc" is the Escape key, any other string its runes.
+func press(m tui.Model, keys ...string) tui.Model {
+	for _, k := range keys {
+		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		if k == "esc" {
+			msg = tea.KeyMsg{Type: tea.KeyEsc}
+		}
+		next, _ := m.Update(msg)
+		m = next.(tui.Model)
+	}
+	return m
+}
+
+func footerOf(m tui.Model) string {
+	ls := lines(m)
+	return ls[len(ls)-1]
+}
+
+func TestTheDigitKeysSwitchTheTab(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor})
+	// Each screen has the key hints of its mockup.
+	cases := map[string]string{
+		"2": " ⏎  open   r  resume   p  pause",
+		"3": " /  filter   f  follow   ⏎  details",
+		"4": " ⏎  open in Slack   o  tracker",
+		"1": " ⏎  ticket   l  full log",
+	}
+	for _, key := range []string{"2", "3", "4", "1"} {
+		m = press(m, key)
+		if got := footerOf(m); !strings.HasPrefix(got, cases[key]) {
+			t.Errorf("after %s the footer = %q, want it to start with %q", key, got, cases[key])
+		}
+	}
+}
+
+func TestTheActiveTabIsBoldAndUnderlined(t *testing.T) {
+	t.Parallel()
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor}), "3")
+	header := strings.Split(m.View(), "\n")[0]
+	// The label "Events" of the active tab comes as underlined, bold runes.
+	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mE").FindStringSubmatch(header)
+	if m3 == nil {
+		t.Fatalf("the header has no styled Events tab:\n%q", header)
+	}
+	if ps := strings.Split(m3[1], ";"); !slices.Contains(ps, "1") || !slices.Contains(ps, "4") {
+		t.Errorf("the Events tab has the SGR %q, want bold (1) and underline (4)", m3[1])
+	}
+}
+
+func TestTheActiveTabHasTheAccentColor(t *testing.T) {
+	t.Parallel()
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileTrueColor}), "3")
+	header := strings.Split(m.View(), "\n")[0]
+	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mE").FindStringSubmatch(header)
+	if m3 == nil {
+		t.Fatalf("the header has no styled Events tab:\n%q", header)
+	}
+	// accent of istari-dark is #8ab4ff; termenv shows it as 138;179;255
+	// (see TestInTrueColorTheThemeColorsAreUsedAsTheyAre).
+	if !strings.Contains(m3[1], "38;2;138;179;255") {
+		t.Errorf("the Events tab has the SGR %q, want the accent foreground 38;2;138;179;255", m3[1])
+	}
+}
+
+func TestPSwitchesToTheNextProjectAndBackToTheFirst(t *testing.T) {
+	t.Parallel()
+	other := tui.Status{Project: "website", Repos: []string{"web"}}
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{billing(), other}})
+	for i, want := range []string{" istari  website web", " istari  billing service · core"} {
+		m = press(m, "P")
+		if got := lines(m)[0]; !strings.HasPrefix(got, want) {
+			t.Errorf("after P number %d the header = %q, want it to start with %q", i+1, got, want)
+		}
+	}
+}
+
+func TestQuestionMarkOpensTheHelpAndEscapeClosesIt(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 20})
+	closed := m.View()
+	m = press(m, "?")
+	help := strings.Join(lines(m), "\n")
+	for _, want := range []string{"Keys", "1-4", "switch tab", "P", "switch project", "T", "next theme", "esc", "close help", "q", "quit", "stop run"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("the help has no %q:\n%s", want, help)
+		}
+	}
+	if got := press(m, "esc").View(); got != closed {
+		t.Errorf("after esc the view =\n%s\nwant the view without help\n%s", plain(got), plain(closed))
+	}
+}
+
+func builtins(t *testing.T) []tui.Theme {
+	t.Helper()
+	var out []tui.Theme
+	for _, name := range tui.BuiltinNames() {
+		th, _ := tui.Builtin(name)
+		out = append(out, th)
+	}
+	return out
+}
+
+func TestTSelectsTheNextThemeChangesOnlyColorsAndSavesTheChoice(t *testing.T) {
+	t.Parallel()
+	var saved []string
+	m := newModel(t, tui.Options{
+		Themes:    builtins(t),
+		SaveTheme: func(name string) error { saved = append(saved, name); return nil },
+	})
+	before := m.View()
+	m = press(m, "T")
+	after := m.View()
+	if after == before {
+		t.Error("after T the view has the same colors")
+	}
+	if plain(after) != plain(before) {
+		t.Errorf("after T the text =\n%s\nwant the same text as before\n%s", plain(after), plain(before))
+	}
+	press(m, "T")
+	if want := []string{"istari-light", "terminal"}; !slices.Equal(saved, want) {
+		t.Errorf("saved themes = %v, want %v", saved, want)
+	}
+}
+
+func TestATThemeThatCannotBeSavedIsShownAsAFailure(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{
+		Profile:   tui.ProfileNoColor,
+		Themes:    builtins(t),
+		SaveTheme: func(string) error { return errors.New("config is read-only") },
+	})
+	m = press(m, "T")
+	if got := lines(m)[1]; !strings.Contains(got, "✗ theme istari-light not saved: config is read-only") {
+		t.Errorf("the line under the header = %q, want the save failure", got)
+	}
+}
+
+// sgrParams returns the parameters of all SGR sequences in s, split at ";".
+func sgrParams(s string) [][]string {
+	var out [][]string
+	for _, m := range sgrRe.FindAllStringSubmatch(s, -1) {
+		out = append(out, strings.Split(m[1], ";"))
+	}
+	return out
+}
+
+// isColorParam reports whether an SGR parameter sets a foreground or
+// background color: 30-38, 40-48, 90-97, 100-107.
+func isColorParam(p string) bool {
+	n, err := strconv.Atoi(p)
+	return err == nil && (n >= 30 && n <= 38 || n >= 40 && n <= 48 || n >= 90 && n <= 97 || n >= 100 && n <= 107)
+}
+
+func TestWithoutColorsTheViewHasNoColorSequencesButKeepsBoldAndDimming(t *testing.T) {
+	t.Parallel()
+	view := newModel(t, tui.Options{Profile: tui.ProfileNoColor}).View()
+	var bold, faint bool
+	for _, ps := range sgrParams(view) {
+		if isColorParam(ps[0]) {
+			t.Fatalf("the view has the color sequence %q", strings.Join(ps, ";"))
+		}
+		bold = bold || slices.Contains(ps, "1")
+		faint = faint || slices.Contains(ps, "2")
+	}
+	if !bold || !faint {
+		t.Errorf("bold = %v, dimmed = %v; want both", bold, faint)
+	}
+}
+
+func TestInTrueColorTheThemeColorsAreUsedAsTheyAre(t *testing.T) {
+	t.Parallel()
+	view := newModel(t, tui.Options{Profile: tui.ProfileTrueColor}).View()
+	// The screen background is bg #14161b: red 20, green 22, blue 27.
+	// termenv truncates a channel it converts to float and back, so some
+	// colors show 1 lower (#8ab4ff as 138;179;255); this one does not.
+	if !strings.Contains(view, "48;2;20;22;27m") {
+		t.Errorf("the view has no screen background 48;2;20;22;27:\n%q", view)
+	}
+}
+
+func TestIn256ColorsTheThemeColorsAreMappedToAColorNumber(t *testing.T) {
+	t.Parallel()
+	view := newModel(t, tui.Options{Profile: tui.Profile256}).View()
+	if strings.Contains(view, "8;2;") {
+		t.Errorf("the view has an RGB color in 256 colors:\n%q", view)
+	}
+	if !strings.Contains(view, "38;5;") || !strings.Contains(view, "48;5;") {
+		t.Errorf("the view has no 256-color sequences:\n%q", view)
+	}
+}
+
+func TestIn16ColorsTheThemeColorsAreMappedToTheSixteenColors(t *testing.T) {
+	t.Parallel()
+	view := newModel(t, tui.Options{Profile: tui.Profile16}).View()
+	colors := 0
+	for _, ps := range sgrParams(view) {
+		for _, p := range ps {
+			if p == "38" || p == "48" {
+				t.Fatalf("the view has an extended color %q in 16 colors", strings.Join(ps, ";"))
+			}
+			if isColorParam(p) {
+				colors++
+			}
+		}
+	}
+	if colors == 0 {
+		t.Error("the view has no 16-color sequences")
+	}
+}
