@@ -419,10 +419,7 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 			return err
 		}
 		if merged {
-			if err := e.notifyMerged(ctx, tk.Ref); err != nil {
-				return err
-			}
-			return fire("merged") // T11: a human merged first
+			return e.finishMerged(ctx, tk.Ref, fire) // a human merged first
 		}
 	}
 	if tk.State == core.TicketInReview || tk.State == core.TicketAwaitingApproval {

@@ -16,12 +16,23 @@ import (
 // note (spec 4.9).
 const MergedNotePrefix = "main changed in this ticket's change zone: "
 
-// notifyMerged notes the commits of the ticket's merged pull request in the
+// finishMerged fires T11 for the ticket after it tells the tickets in work
+// of the merge. A failed notification fires nothing, so the next reconcile
+// tries both again.
+func (e *Engine) finishMerged(ctx context.Context, ref string, fire func(string) error) error {
+	if err := e.NotifyMerged(ctx, ref); err != nil {
+		return err
+	}
+	return fire("merged") // T11
+}
+
+// NotifyMerged notes the commits of the ticket's merged pull request in the
 // journal of each other ticket in work of the same repository whose change
 // zone shares a path with the merged files (spec 4.9, post-merge
-// notification). GitHub is asked only when such a ticket can exist; a merge
-// without known commits notes nothing.
-func (e *Engine) notifyMerged(ctx context.Context, merged string) error {
+// notification). Every T11 calls it first: the engine's and the Syncer's.
+// GitHub is asked only when such a ticket exists; a merge without known
+// commits notes nothing. A ticket gets the note once.
+func (e *Engine) NotifyMerged(ctx context.Context, merged string) error {
 	if e.opts.Changes == nil || e.opts.MergedCommits == nil {
 		return nil
 	}
@@ -38,9 +49,9 @@ func (e *Engine) notifyMerged(ctx context.Context, merged string) error {
 		return err
 	}
 	note := mergedNote(merged, commits)
-	for _, other := range e.batch {
-		if zone, ok := zones[other.Ref]; ok && overlap(zone, changes.Paths) {
-			if err := e.noteOnce(ctx, other.Ref, note); err != nil {
+	for _, z := range zones {
+		if overlap(z.paths, changes.Paths) {
+			if err := e.noteOnce(ctx, z.ref, note); err != nil {
 				return err
 			}
 		}
@@ -48,29 +59,40 @@ func (e *Engine) notifyMerged(ctx context.Context, merged string) error {
 	return nil
 }
 
-// zonesInWork returns the change zones of the other tickets of this
-// reconcile in the merged ticket's repository that are in work and have a
-// zone, by ticket. A zone path is relative to the ticket's repository.
-func (e *Engine) zonesInWork(ctx context.Context, merged string) (map[string][]string, error) {
+// zone is the change zone of a ticket; a path is relative to the ticket's
+// repository.
+type zone struct {
+	ref   string
+	paths []string
+}
+
+// zonesInWork returns the change zones of the other tickets in work in the
+// merged ticket's repository that have a zone. It reads the tickets from
+// the store, not from a reconcile: the Syncer calls it too.
+func (e *Engine) zonesInWork(ctx context.Context, merged string) ([]zone, error) {
 	own, err := tickets.ParseRef(merged)
 	if err != nil {
 		return nil, err
 	}
-	zones := map[string][]string{}
-	for _, other := range e.batch {
+	all, err := e.tickets.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var zones []zone
+	for _, other := range all {
 		ref, err := tickets.ParseRef(other.Ref)
 		if err != nil {
 			return nil, err
 		}
-		if other.Ref == merged || ref.Repo != own.Repo || !inWork(e.state(ctx, other.Ref)) {
+		if other.Ref == merged || ref.Repo != own.Repo || !inWork(other.State) {
 			continue
 		}
-		zone, err := e.zoneOf(ctx, other.Ref)
+		paths, err := e.zoneOf(ctx, other.Ref)
 		if err != nil {
 			return nil, err
 		}
-		if len(zone) > 0 {
-			zones[other.Ref] = zone
+		if len(paths) > 0 {
+			zones = append(zones, zone{ref: other.Ref, paths: paths})
 		}
 	}
 	return zones, nil
