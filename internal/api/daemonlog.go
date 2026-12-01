@@ -39,7 +39,7 @@ type DaemonLog struct {
 	maxSize int64
 	clock   func() time.Time
 
-	mu   sync.Mutex
+	mu   sync.Mutex // serializes the writes, the rotation and Close of f
 	f    *os.File
 	size int64
 }
@@ -78,29 +78,39 @@ func (l *DaemonLog) open() error {
 
 // Write appends p to daemon.log. When p would take a log that is not empty
 // past MaxSize, Write rotates the log first, so one write never spans two
-// files.
+// files. A failed rotation does not lose p: Write still writes it.
 func (l *DaemonLog) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	var rotateErr error
 	if l.size > 0 && l.size+int64(len(p)) > l.maxSize {
-		if err := l.rotate(); err != nil {
-			return 0, err
-		}
+		rotateErr = l.rotate()
 	}
 	n, err := l.f.Write(p)
 	l.size += int64(n)
-	return n, err
+	return n, errors.Join(rotateErr, err)
 }
 
+// rotate renames daemon.log to a rotated log file and opens a new
+// daemon.log. When a rotated file of the same second is there, it does not
+// rotate: a rename would replace that file. When it fails, the writes go on
+// to the old file.
 func (l *DaemonLog) rotate() error {
-	if err := l.f.Close(); err != nil {
-		return fmt.Errorf("daemon log: %w", err)
-	}
 	rotated := l.path() + "." + l.clock().UTC().Format(daemonLogStamp)
+	if _, err := os.Lstat(rotated); err == nil {
+		return nil
+	}
 	if err := os.Rename(l.path(), rotated); err != nil {
 		return fmt.Errorf("daemon log: %w", err)
 	}
-	return l.open()
+	old := l.f
+	if err := l.open(); err != nil {
+		return err
+	}
+	if err := old.Close(); err != nil {
+		return fmt.Errorf("daemon log: %w", err)
+	}
+	return nil
 }
 
 // removeRotatedBefore removes the rotated log files whose rotation time is

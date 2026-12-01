@@ -23,26 +23,22 @@ func TestTheDaemonWritesItsLogToDaemonLogInTheDataDir(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- api.RunDaemon(ctx, api.DaemonOptions{DataDir: dataDir, Stepped: true}) }()
-	socket := filepath.Join(dataDir, api.SocketName)
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(socket); err == nil {
-			break
-		}
+
+	// The daemon logs that it serves after its start: canceled before, the
+	// start fails.
+	want := "istari: the daemon serves on " + filepath.Join(dataDir, api.SocketName)
+	logged := func() string {
+		got, _ := os.ReadFile(filepath.Join(dataDir, "daemon.log")) // no file yet: nothing logged
+		return string(got)
+	}
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(logged(), want); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			cancel()
-			t.Fatalf("no socket %s after 10s: %v", socket, <-done)
+			t.Fatalf("daemon.log = %q after 10s, want a line with %q; the daemon returned %v", logged(), want, <-done)
 		}
 	}
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
-	}
-
-	got, err := os.ReadFile(filepath.Join(dataDir, "daemon.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "istari: the daemon serves on " + socket; !strings.Contains(string(got), want) {
-		t.Errorf("daemon.log = %q, want a line with %q", got, want)
 	}
 }
