@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/sbraznikov/istari/internal/store"
 )
 
 // Status is what the header shows of a project (spec section 10).
@@ -47,6 +50,15 @@ type Options struct {
 	// SaveTheme saves the theme that T selected (spec section 10.6); nil:
 	// the choice is not saved.
 	SaveTheme func(name string) error
+	// Events reads a page of the events of the log after a cursor, in the
+	// order of the log; the empty cursor reads from the start, an empty
+	// page is the end. nil: the Events screen stays empty.
+	Events func(after store.Cursor) ([]store.Event, error)
+	// Copy puts text on the clipboard of the terminal; nil: c on the
+	// Events screen copies nothing.
+	Copy func(text string) error
+	// Clock is the clock of the TUI; nil: time.Now.
+	Clock func() time.Time
 }
 
 // Model is the Bubble Tea model of istari top.
@@ -59,22 +71,46 @@ type Model struct {
 	help bool
 	// failure is the last failure to show under the header, or "".
 	failure string
+	// log is the state of the Events screen.
+	log eventLog
+	// ticket is the ticket that t selected on the Events screen.
+	ticket string
 }
+
+// Ticket returns the ticket that t selected on the Events screen, or ""
+// when t was not pressed. The Tickets screen opens it.
+func (m Model) Ticket() string { return m.ticket }
 
 // New returns the TUI on the first tab and the first project.
 func New(o Options) Model {
+	if o.Clock == nil {
+		o.Clock = time.Now
+	}
 	return Model{opts: o, st: newStyles(o.Theme, o.Profile)}
 }
 
-// Init starts nothing: the status comes with the options.
-func (m Model) Init() tea.Cmd { return nil }
+// Init starts the first read of the event log; the status comes with the
+// options.
+func (m Model) Init() tea.Cmd { return m.loadEvents() }
 
 // Update handles a key or a window size message.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.opts.Width, m.opts.Height = msg.Width, msg.Height
+	case eventsMsg:
+		return m.eventsRead(msg)
+	case followMsg:
+		if msg.chain != m.log.chain {
+			return m, nil // the tick of a chain that f ended
+		}
+		return m.follow()
 	case tea.KeyMsg:
+		if m.tab == tabEvents && !m.help {
+			if next, cmd, ok := m.eventsKey(msg); ok {
+				return next, cmd
+			}
+		}
 		switch k := msg.String(); k {
 		case "q", "ctrl+c":
 			return m, tea.Quit
@@ -121,8 +157,11 @@ func (m Model) View() string {
 	if m.failure != "" {
 		body = append(body, m.st.space(2)+m.st.fg(RoleErr).Render("✗ "+m.failure))
 	}
-	if m.help {
+	switch {
+	case m.help:
 		body = append(body, m.helpLines()...)
+	case m.tab == tabEvents:
+		body = append(body, m.eventsPanel(height-len(body))...)
 	}
 	out := make([]string, 0, height+2)
 	out = append(out, m.header())
