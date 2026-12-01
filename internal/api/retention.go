@@ -125,7 +125,8 @@ func (s *Server) branchExpired(ctx context.Context, repo, branch string, after t
 		return false, err
 	}
 	finished, err := s.finishedAt(ctx, tk)
-	if err != nil || s.clock().Sub(finished) <= after {
+	// Without a recorded finish the age is unknown: the branch stays.
+	if err != nil || finished.IsZero() || s.clock().Sub(finished) <= after {
 		return false, err
 	}
 	// Removing the branch would close an open pull request.
@@ -133,7 +134,8 @@ func (s *Server) branchExpired(ctx context.Context, repo, branch string, after t
 	return err == nil && (!ok || pr.Done), err
 }
 
-// finishedAt returns when the finished ticket last moved into its state.
+// finishedAt returns when the finished ticket last moved into its state; the
+// zero time when no ticket.transitioned event records it.
 func (s *Server) finishedAt(ctx context.Context, tk core.Ticket) (time.Time, error) {
 	events, err := s.store.Read(ctx, "", store.Filter{Ticket: tk.Ref, TypePrefix: core.EventTicketTransitioned}, 0)
 	if err != nil {
