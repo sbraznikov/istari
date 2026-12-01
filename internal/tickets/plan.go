@@ -65,7 +65,10 @@ type Creator interface {
 // CreatePlan validates the whole plan before it writes anything, then creates
 // its tickets so that a ticket's needs and parent exist before it: keys in
 // the bodies become references, the needs and the parent are written to the
-// Dependencies section, and children are linked to their parent. If a write
+// Dependencies section, and children are linked to their parent. The Needs
+// line is written from needs; it replaces the body's own Needs line and keeps
+// that line's ticket references, so a bare key there cannot hide a need (spec
+// 7.6). If a write
 // fails, the tickets already created are canceled: all or nothing.
 func CreatePlan(ctx context.Context, t Creator, p Plan, defaultRepo string) (map[string]Ref, error) {
 	repo := p.Repo
@@ -258,7 +261,7 @@ func validatePlan(ctx context.Context, t Creator, p Plan) ([]int, error) {
 			if item == "none" || isKey && inPlan || isTicketRef(item) || slices.Contains(pt.Needs, item) {
 				continue
 			}
-			return nil, fmt.Errorf("plan: the Needs line of %s names %q, which is no #key of the plan and no ticket: name it in needs", pt.Key, item)
+			return nil, fmt.Errorf("plan: the Needs line of %s names %q, which is no #key of the plan and no ticket: write it as #key or name it in needs", pt.Key, item)
 		}
 		names := slices.Clone(pt.Needs)
 		if pt.Parent != "" {

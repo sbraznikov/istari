@@ -193,6 +193,29 @@ func TestAChildsOwnNeedsLineIsWrittenFromItsNeedsAndKeepsItsTicketReferences(t *
 	}
 }
 
+func TestANeedsLineNamesTheTicketOfANeedOnceAndWithoutNone(t *testing.T) {
+	t.Parallel()
+	for name, own := range map[string]string{
+		"#key and needs": "#spec",
+		"none and needs": "none",
+	} {
+		gh := githubtest.New(t)
+		tracker := github.New(github.Options{BaseURL: gh.URL, Token: gh.Token})
+		p, err := tickets.ParsePlan([]byte("tickets:\n  - key: spec\n    title: Spec\n  - key: events\n    title: Events\n    needs: [spec]\n    body: \"## Dependencies\\n\\n- Needs: " + own + "\\n\"\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs, err := tickets.CreatePlan(ctx, tracker, p, "acme/web")
+		if err != nil {
+			t.Fatalf("%s: CreatePlan: %v", name, err)
+		}
+		body := gh.Issue(refs["events"].Number).Body
+		if want := "- Needs: #" + strconv.Itoa(refs["spec"].Number) + "\n"; strings.Count(body, "- Needs:") != 1 || !strings.Contains(body, want) {
+			t.Errorf("%s: the body of events:\n%s\nwant the line %q", name, body, want)
+		}
+	}
+}
+
 func TestANeedsLineWithABareKeyThatIsNoNeedRefusesThePlanBeforeAnyWrite(t *testing.T) {
 	t.Parallel()
 	gh := githubtest.New(t)
