@@ -120,6 +120,7 @@ type Engine struct {
 	mergedAt map[string]string
 
 	states map[string]core.TicketState // of this reconcile's tickets
+	batch  []core.Ticket               // this reconcile's tickets
 }
 
 type cached struct {
@@ -320,6 +321,7 @@ func (e *Engine) Reconcile(ctx context.Context, all []core.Ticket) error {
 		return err
 	}
 	e.states = map[string]core.TicketState{}
+	e.batch = all
 	for _, tk := range all {
 		e.states[tk.Ref] = tk.State
 	}
@@ -367,6 +369,19 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 			return err
 		}
 		if _, err := e.tickets.ClearHold(ctx, e.opts.Actor, tk.Ref, "needs_input"); err != nil {
+			return err
+		}
+		tk.Hold = ""
+	}
+	if tk.Hold == waitingZone {
+		// The hold goes when no ticket in progress overlaps any more (the
+		// other one was merged or canceled, spec 4.1) and no overlapping
+		// waiting ticket goes first. T4 then fires below.
+		blocked, err := e.zoneBlocked(ctx, tk, all)
+		if err != nil || blocked {
+			return err
+		}
+		if _, err := e.tickets.ClearHold(ctx, e.opts.Actor, tk.Ref, waitingZone); err != nil {
 			return err
 		}
 		tk.Hold = ""
@@ -472,7 +487,14 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 				_, err := e.tickets.SetHold(ctx, e.opts.Actor, tk.Ref, "needs_input")
 				return err
 			}
-			return fire("plan_accepted") // T4
+			held, err := e.zoneGate(ctx, tk, all)
+			if err != nil || held {
+				return err
+			}
+			if err := fire("plan_accepted"); err != nil { // T4
+				return err
+			}
+			e.states[tk.Ref] = core.TicketInProgress // its zone now counts for the next tickets
 		}
 	case core.TicketInProgress:
 		if e.opts.Checks != nil && len(tk.Children) == 0 {
