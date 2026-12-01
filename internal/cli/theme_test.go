@@ -1,12 +1,21 @@
 package cli_test
 
 import (
+	"context"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/sbraznikov/istari/internal/api"
 	"github.com/sbraznikov/istari/internal/cli"
+	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/store"
 )
 
 // themeInstall makes a config file with body and custom themes next to it,
@@ -75,6 +84,129 @@ func TestThemeCheckOfABadThemeFails(t *testing.T) {
 	code, _, stderr := run(t, "theme", "check", filepath.Join(filepath.Dir(cfg), "themes", "bad.toml"))
 	if code != cli.ExitFailure || !strings.Contains(stderr, "background is not a color role") {
 		t.Errorf("istari theme check = %d, stderr %q; want 1 and the unknown role", code, stderr)
+	}
+}
+
+const billingConfig = `[[project]]
+name = "billing"
+
+[[project.repos]]
+repo = "acme/service"
+primary = true
+
+[[project.repos]]
+repo = "acme/core"
+`
+
+// serveDaemon serves the istari API on a socket of its own, with the
+// project billing: two tickets, one of them on hold. ISTARI_SOCKET points
+// the CLI at it.
+func serveDaemon(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	// A short directory: a socket path has a limit of about 100 bytes.
+	dir, err := os.MkdirTemp("", "itop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	s, err := store.Open(filepath.Join(dir, "istari.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	k := core.NewTickets(s, core.TicketOptions{})
+	for _, ref := range []string{"gh:acme/service#1", "gh:acme/service#2"} {
+		if _, err := k.Create(ctx, "human:alex", ref, "billing"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := k.SetHold(ctx, "system", "gh:acme/service#2", "needs_input"); err != nil {
+		t.Fatal(err)
+	}
+	srv := api.NewServer(s, api.ServerOptions{})
+	t.Cleanup(srv.Close)
+	socket := filepath.Join(dir, api.SocketName)
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: srv}
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = hs.Serve(l) })
+	t.Cleanup(func() { _ = hs.Close(); wg.Wait() })
+	t.Setenv("ISTARI_SOCKET", socket)
+	t.Setenv("ISTARI_TOKEN", "")
+}
+
+// top runs istari top without a terminal, which prints one frame.
+func top(t *testing.T, args ...string) string {
+	t.Helper()
+	code, stdout, stderr := run(t, append([]string{"top"}, args...)...)
+	if code != cli.ExitOK {
+		t.Fatalf("istari top: exit code %d; stderr:\n%s", code, stderr)
+	}
+	return stdout
+}
+
+var sgrRe = regexp.MustCompile("\x1b\\[[0-9;]*m")
+
+func TestTopShowsTheProjectWithItsCountersInTheHeader(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	serveDaemon(t)
+	t.Setenv("NO_COLOR", "1")
+	cfg := themeInstall(t, billingConfig, nil)
+	header := strings.Split(sgrRe.ReplaceAllString(top(t, "--config", cfg), ""), "\n")[0]
+	for _, want := range []string{" istari  billing service · core ", " 4 Decisions 1 ", "● 0 running  ◐ 1 on hold  $—"} {
+		if !strings.Contains(header, want) {
+			t.Errorf("header = %q, want %q in it", header, want)
+		}
+	}
+}
+
+func TestWithNOCOLORTopPrintsNoColorSequences(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET, NO_COLOR and COLORTERM.
+	serveDaemon(t)
+	t.Setenv("NO_COLOR", "1")
+	t.Setenv("COLORTERM", "truecolor")
+	frame := top(t, "--config", themeInstall(t, billingConfig, nil), "--theme", "istari-dark")
+	// A color is an SGR parameter 30-38, 40-48, 90-97 or 100-107; bold (1),
+	// dimming (2), underline (4) and reverse (7) may stay.
+	for _, sgr := range sgrRe.FindAllString(frame, -1) {
+		for p := range strings.SplitSeq(strings.TrimSuffix(strings.TrimPrefix(sgr, "\x1b["), "m"), ";") {
+			if n, err := strconv.Atoi(p); err == nil && (n >= 30 && n <= 48 || n >= 90 && n <= 107) {
+				t.Fatalf("the frame has the color sequence %q:\n%q", sgr, frame)
+			}
+		}
+	}
+}
+
+// Screen backgrounds: istari-dark bg #14161b, istari-light bg #f6f7f9.
+const (
+	darkBg  = "48;2;20;22;27m"
+	lightBg = "48;2;246;247;249m"
+)
+
+func TestTheThemeFlagWinsOverTheConfig(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET, NO_COLOR and COLORTERM.
+	serveDaemon(t)
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("COLORTERM", "truecolor")
+	cfg := themeInstall(t, billingConfig+"\n[tui]\ntheme = \"istari-light\"\n", nil)
+	if frame := top(t, "--config", cfg, "--theme", "istari-dark"); !strings.Contains(frame, darkBg) || strings.Contains(frame, lightBg) {
+		t.Errorf("with --theme istari-dark the frame has not the istari-dark background:\n%q", frame)
+	}
+	if frame := top(t, "--config", cfg); !strings.Contains(frame, lightBg) {
+		t.Errorf("without --theme the frame has not the istari-light background of the config:\n%q", frame)
+	}
+}
+
+func TestTopWithAThemeThatDoesNotExistFails(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET.
+	serveDaemon(t)
+	code, _, stderr := run(t, "top", "--config", themeInstall(t, billingConfig, nil), "--theme", "solarized")
+	if code != cli.ExitFailure || !strings.Contains(stderr, "solarized") {
+		t.Errorf("istari top --theme solarized = %d, stderr %q; want 1 and the theme name", code, stderr)
 	}
 }
 
