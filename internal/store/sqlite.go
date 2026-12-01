@@ -192,10 +192,6 @@ func (s *SQLite) Read(ctx context.Context, after Cursor, f Filter, limit int) ([
 	return events, nil
 }
 
-// likePrefix escapes the wildcards of a LIKE pattern, so that a keep prefix
-// of DeleteEvents matches only its literal text.
-var likePrefix = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-
 // DeleteEvents implements Store.
 func (s *SQLite) DeleteEvents(ctx context.Context, before time.Time, keep []string) (int, error) {
 	query := `DELETE FROM events WHERE at < ?
@@ -203,8 +199,9 @@ func (s *SQLite) DeleteEvents(ctx context.Context, before time.Time, keep []stri
 		AND seq NOT IN (SELECT max(seq) FROM events WHERE task != '' GROUP BY task)`
 	args := []any{before.UTC().UnixNano()}
 	for _, prefix := range keep {
-		query += ` AND type NOT LIKE ? ESCAPE '\'`
-		args = append(args, likePrefix.Replace(prefix)+"%")
+		// substr instead of LIKE, as in Read: '_' and '%' in a prefix are literal.
+		query += ` AND substr(type, 1, length(?)) != ?`
+		args = append(args, prefix, prefix)
 	}
 	res, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
