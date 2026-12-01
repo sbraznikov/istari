@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
 // The indexes of the screens in tabNames.
@@ -145,7 +146,7 @@ func (m Model) eventsPanel(height int) []string {
 	if ev, ok := m.selectedEvent(); ok && m.log.details {
 		rows = m.detailLines(ev)
 	} else {
-		rows = []string{m.filterRow(), m.inside("", RoleBg), m.tableRow(head, []lipgloss.Style{s.fg(RoleTextDim)}, RoleBg)}
+		rows = []string{m.filterRow(), m.inside("", RoleBg), m.tableRow(head, []lipgloss.Style{s.fg(RoleTextDim)}, RoleBg, "")}
 		// The table scrolls so that the selected row stays in view: the
 		// panel less its two borders and the three lines above the table.
 		top := max(m.log.selected-max(height-2-len(rows), 1)+1, 0)
@@ -381,13 +382,13 @@ func (m Model) inside(content string, bg Role) string {
 }
 
 // tableRow is a row of the table: the texts in their columns, each in its
-// style; the last style is for the remaining columns.
-func (m Model) tableRow(texts []string, styles []lipgloss.Style, bg Role) string {
+// style, and then tail; the last style is for the remaining columns.
+func (m Model) tableRow(texts []string, styles []lipgloss.Style, bg Role, tail string) string {
 	var b strings.Builder
 	for i, c := range eventColumns {
 		b.WriteString(styles[min(i, len(styles)-1)].Render(cell(texts[i], c.width)))
 	}
-	return m.inside(b.String(), bg)
+	return m.inside(b.String()+tail, bg)
 }
 
 // border is the top or bottom border of the panel, with the title on the
@@ -423,25 +424,119 @@ func (m Model) eventRow(ev store.Event, selected bool) string {
 		text, actor = RoleTextDim, RoleTextDim
 	}
 	on := m.st.on
-	return m.tableRow(eventTexts(ev), []lipgloss.Style{on(RoleTextDim, bg), on(typ, bg).Bold(selected), on(RoleAccent, bg), on(actor, bg), on(text, bg)}, bg)
+	texts := eventTexts(ev)
+	var tail string
+	if d, ref := eventDetail(ev); ref != "" {
+		texts[len(texts)-1], tail = d, on(RoleTextDim, bg).Render(refSep+ref)
+	}
+	return m.tableRow(texts, []lipgloss.Style{on(RoleTextDim, bg), on(typ, bg).Bold(selected), on(RoleAccent, bg), on(actor, bg), on(text, bg)}, bg, tail)
 }
+
+// refSep separates the DETAIL text from its commit.
+const refSep = " · "
 
 // eventTexts are the texts of the columns of ev.
 func eventTexts(ev store.Event) []string {
-	return []string{ev.At.UTC().Format("15:04:05"), ev.Type, ticketRef(ev.Ticket), actorName(ev.Actor), detail(ev)}
+	d, ref := eventDetail(ev)
+	if ref != "" {
+		d += refSep + ref
+	}
+	return []string{ev.At.UTC().Format("15:04:05"), ev.Type, ticketRef(ev.Ticket), actorName(ev.Actor), d}
 }
 
-// detail is the DETAIL column: "from → to" of a transition, else the
-// fields of the payload as key=value, sorted by key.
-func detail(ev store.Event) string {
+// eventDetail is the DETAIL column: a short text for each type of
+// docs/tui/events.png and ref, a commit that shows dimmed after it; else
+// the fields of the payload as key=value, sorted by key.
+func eventDetail(ev store.Event) (text, ref string) {
+	if kind, ok := entryKind(ev.Type); ok {
+		var e journal.Entry
+		if json.Unmarshal(ev.Payload, &e) == nil {
+			if text, ref, ok := entryDetail(kind, e); ok {
+				return text, ref
+			}
+		}
+	}
 	var p map[string]any
 	if json.Unmarshal(ev.Payload, &p) != nil {
 		// A payload that is not an object shows as it is.
-		return string(ev.Payload)
+		return string(ev.Payload), ""
 	}
-	if from, to := p["from"], p["to"]; ev.Type == "ticket.transitioned" && from != nil && to != nil {
-		return fmt.Sprintf("%v → %v", from, to)
+	switch ev.Type {
+	case "ticket.transitioned":
+		if from, to := p["from"], p["to"]; from != nil && to != nil {
+			return fmt.Sprintf("%v → %v", from, to), ""
+		}
+	case "task.claimed", "task.renewed":
+		var until time.Time
+		if s, ok := p["lease_until"].(string); ok && until.UnmarshalText([]byte(s)) == nil {
+			return "lease +" + shortDuration(until.Sub(ev.At)), ""
+		}
+	case "task.expired":
+		return "lease lost, task back to ready", ""
+	case "ticket.hold_set":
+		if reason, ok := p["reason"].(string); ok {
+			return "on hold: " + strings.ReplaceAll(reason, "_", " "), ""
+		}
 	}
+	return payloadFields(p), ""
+}
+
+// entryKind is the kind of the journal entry that an event of type typ
+// records: the log names it "journal.<kind>", docs/tui/events.png
+// "ticket.<kind>".
+func entryKind(typ string) (journal.Kind, bool) {
+	for _, prefix := range []string{journal.EventPrefix, "ticket."} {
+		if kind, ok := strings.CutPrefix(typ, prefix); ok {
+			return journal.Kind(kind), true
+		}
+	}
+	return "", false
+}
+
+// entryDetail is the DETAIL text of a journal entry; ok is false for a
+// kind without its own text or an entry without its part.
+func entryDetail(kind journal.Kind, e journal.Entry) (text, ref string, ok bool) {
+	switch {
+	case kind == journal.Checkpoint && e.Checkpoint != nil:
+		c := e.Checkpoint
+		return c.Done, c.Commit[:min(len(c.Commit), 7)], true
+	case kind == journal.Plan && e.Plan != nil:
+		return fmt.Sprintf("%d slices, %d seams", len(e.Plan.Slices), len(e.Plan.Seams)), "", true
+	case kind == journal.Decision && e.Decision != nil:
+		d := e.Decision
+		switch d.Status {
+		case "proposed":
+			return fmt.Sprintf("%d options, recommends %s", len(d.Options), d.Recommended), "", true
+		case "chosen":
+			for _, o := range d.Options {
+				if o.Letter == d.Chosen {
+					return fmt.Sprintf("option %s, %s", o.Letter, o.Gist), "", true
+				}
+			}
+			return "option " + d.Chosen, "", true
+		}
+		return d.Status, "", true
+	case kind == journal.Question, kind == journal.Answer, kind == journal.Assumption:
+		return e.Text, "", true
+	}
+	return "", "", false
+}
+
+// shortDuration is d as "5m" or "10m30s": without the zero parts of
+// time.Duration.String.
+func shortDuration(d time.Duration) string {
+	s := d.Round(time.Second).String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
+// payloadFields are the fields of a payload as key=value, sorted by key.
+func payloadFields(p map[string]any) string {
 	var out []string
 	for _, k := range slices.Sorted(maps.Keys(p)) {
 		v, ok := p[k].(string)
@@ -514,12 +609,16 @@ var typeRoles = map[string]Role{
 }
 
 // typeRole is the color role of an event type: by the type, then by its
-// family; text for any other type.
+// family; text for any other type. journal.<kind> has the role of
+// ticket.<kind>.
 func typeRole(typ string) Role {
+	if kind, ok := strings.CutPrefix(typ, journal.EventPrefix); ok {
+		typ = "ticket." + kind
+	}
 	if r, ok := typeRoles[typ]; ok {
 		return r
 	}
-	if strings.HasPrefix(typ, "decision.") {
+	if typ == "ticket.decision" || strings.HasPrefix(typ, "decision.") {
 		return RoleWarn
 	}
 	return RoleText

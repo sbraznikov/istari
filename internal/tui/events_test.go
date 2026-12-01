@@ -15,6 +15,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
@@ -24,8 +25,9 @@ func at(h, m, s int) time.Time {
 	return time.Date(2026, 12, 1, h+2, m, s, 0, time.FixedZone("UTC+2", 2*60*60))
 }
 
-// event is one event of the log, with a payload made from p.
-func event(t *testing.T, cursor, typ string, when time.Time, actor, project, ticket string, p map[string]any) store.Event {
+// event is one event of the log, with the JSON of p as its payload; nil:
+// no payload.
+func event(t *testing.T, cursor, typ string, when time.Time, actor, project, ticket string, p any) store.Event {
 	t.Helper()
 	ev := store.Event{Cursor: store.Cursor(cursor), Type: typ, At: when, Actor: actor, Project: project, Ticket: ticket}
 	if p != nil {
@@ -170,6 +172,10 @@ func TestTheEventTypeIsColoredByFamily(t *testing.T) {
 		"task.expired":        "38;2;240;138;138", // err #f08a8a
 		"ticket.question":     "38;2;127;214;208", // info #7fd6d0
 		"ticket.assumption":   "38;2;240;168;117", // note #f0a875
+		// The log records a journal entry as journal.<kind>.
+		"journal.checkpoint": "38;2;143;214;147",
+		"journal.decision":   "38;2;230;195;105",
+		"journal.question":   "38;2;127;214;208",
 	}
 	for typ, want := range cases {
 		t.Run(typ, func(t *testing.T) {
@@ -487,21 +493,54 @@ func TestACursorThatCannotBeCopiedIsShownAsAFailure(t *testing.T) {
 	}
 }
 
-func TestTheDetailShowsTheTransitionOrThePayloadFields(t *testing.T) {
+func TestTheDetailIsAShortTextForEachType(t *testing.T) {
 	t.Parallel()
-	log := []store.Event{
-		event(t, "c1", "ticket.transitioned", at(23, 1, 0), "system", "billing", "gh:acme/service#198", map[string]any{"from": "in_progress", "to": "in_review", "trigger": "pr"}),
-		event(t, "c2", "task.claimed", at(23, 2, 0), "agent:reviewer-1", "billing", "gh:acme/service#198", map[string]any{"role": "reviewer", "lease_until": "23:07"}),
+	ref := "gh:acme/service#211"
+	entry := func(e journal.Entry) journal.Entry { e.Actor = "agent:implementer-1"; return e }
+	cases := []struct {
+		typ     string
+		payload any
+		want    string
+	}{
+		{"journal.checkpoint", entry(journal.Entry{Kind: journal.Checkpoint, Checkpoint: &journal.CheckpointEntry{Done: "slice 3 green", Commit: "c09d2aa1f3e4b5"}}), "slice 3 green · c09d2aa"},
+		{"ticket.checkpoint", entry(journal.Entry{Kind: journal.Checkpoint, Checkpoint: &journal.CheckpointEntry{Done: "slice 2 green", Commit: "a41c9e2"}}), "slice 2 green · a41c9e2"},
+		{"task.renewed", map[string]any{"lease_until": at(23, 7, 0)}, "lease +5m"},
+		{"task.claimed", map[string]any{"lease_until": at(23, 12, 30)}, "lease +10m30s"},
+		{"task.expired", map[string]any{"owner": "agent:implementer-2"}, "lease lost, task back to ready"},
+		{"ticket.transitioned", map[string]any{"from": "in_progress", "to": "in_review", "trigger": "pr"}, "in_progress → in_review"},
+		{"ticket.hold_set", map[string]any{"reason": "needs_input", "state": "planning"}, "on hold: needs input"},
+		{"journal.decision", entry(journal.Entry{Kind: journal.Decision, Decision: &journal.DecisionEntry{Status: "proposed", Recommended: "B", Options: []journal.Option{{Letter: "A"}, {Letter: "B"}, {Letter: "C"}}}}), "3 options, recommends B"},
+		{"journal.decision", entry(journal.Entry{Kind: journal.Decision, Decision: &journal.DecisionEntry{Status: "chosen", Chosen: "B", Options: []journal.Option{{Letter: "A", Gist: "drop v1"}, {Letter: "B", Gist: "keep v1 exporter behind a flag"}}}}), "option B, keep v1 exporter behind a flag"},
+		{"journal.assumption", entry(journal.Entry{Kind: journal.Assumption, Text: "cache size taken from current config"}), "cache size taken from current config"},
+		{"journal.question", entry(journal.Entry{Kind: journal.Question, ID: "q1", Text: "Is reverse format needed for v1 API?"}), "Is reverse format needed for v1 API?"},
+		{"journal.answer", entry(journal.Entry{Kind: journal.Answer, ID: "q1", Text: "reverse format for v1 is not needed"}), "reverse format for v1 is not needed"},
+		{"journal.plan", entry(journal.Entry{Kind: journal.Plan, Plan: &journal.PlanEntry{Summary: "x", Slices: []string{"a", "b", "c"}, Seams: []string{"s", "t"}}}), "3 slices, 2 seams"},
+		{"vcs.pushed", map[string]any{"sha": "77b0f13", "branch": "istari/211/x"}, `branch=istari/211/x sha=77b0f13`},
 	}
-	m := eventsScreen(t, tui.Options{Profile: tui.ProfileNoColor, Events: logOf(&log)})
-	want := map[string]string{
-		"23:01:00": "in_progress → in_review",
-		"23:02:00": "lease_until=23:07 role=reviewer",
+	for _, c := range cases {
+		t.Run(c.typ+" "+c.want, func(t *testing.T) {
+			t.Parallel()
+			log := []store.Event{event(t, "c1", c.typ, at(23, 2, 0), "agent:implementer-1", "billing", ref, c.payload)}
+			m := eventsScreen(t, tui.Options{Profile: tui.ProfileNoColor, Events: logOf(&log)})
+			row := lines(m)[indexOf(lines(m), "TIME")+1]
+			if !strings.HasSuffix(strings.TrimRight(row, " │"), "implementer-1     "+c.want) {
+				t.Errorf("the row = %q, want the detail %q", row, c.want)
+			}
+		})
 	}
-	for _, l := range lines(m) {
-		if hms := timeRe.FindString(l); want[hms] != "" && !strings.HasSuffix(strings.TrimRight(l, " │"), want[hms]) {
-			t.Errorf("the row of %s = %q, want the detail %q", hms, l, want[hms])
-		}
+}
+
+func TestTheCommitOfACheckpointIsDimmed(t *testing.T) {
+	t.Parallel()
+	log := []store.Event{event(t, "c1", "journal.checkpoint", at(23, 2, 0), "agent:implementer-1", "billing", "gh:acme/service#211",
+		journal.Entry{Kind: journal.Checkpoint, Actor: "agent:implementer-1", Checkpoint: &journal.CheckpointEntry{Done: "slice 3 green", Commit: "c09d2aa"}})}
+	m := eventsScreen(t, tui.Options{Profile: tui.ProfileTrueColor, Events: logOf(&log)})
+	const dim = "38;2;139;147;161" // text_dim #8b93a1
+	if got := sgrBefore(m, "23:02:00", "slice 3 green"); strings.Contains(got, dim) {
+		t.Errorf("the text of the checkpoint has the SGR %q, want text, not text_dim", got)
+	}
+	if got := sgrBefore(m, "23:02:00", " · c09d2aa"); !strings.Contains(got, dim) {
+		t.Errorf("the commit of the checkpoint has the SGR %q, want text_dim %s", got, dim)
 	}
 }
 
