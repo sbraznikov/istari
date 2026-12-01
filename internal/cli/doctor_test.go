@@ -109,3 +109,54 @@ func TestDoctorListsTheRetentionOfEachKindOfDataWithItsSize(t *testing.T) {
 		t.Fatalf("retention rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestDoctorWarnsAndDoesNotFailWhenARetentionSizeCannotBeRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory without permissions")
+	}
+	code, out := retentionDoctor(t, "", func(dataDir, _ string) {
+		locked := filepath.Join(dataDir, "runs", "r_1")
+		writeSized(t, filepath.Join(locked, "result.yaml"), 7)
+		if err := os.Chmod(locked, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	})
+	row := tableRow(out, "retention transcripts")
+	if !strings.Contains(row, " warn ") || !strings.Contains(row, "permission denied") {
+		t.Fatalf("row = %q, want warn with the read error; stdout:\n%s", row, out)
+	}
+	if !strings.Contains(out, " FAIL ") && code != cli.ExitOK {
+		t.Fatalf("istari doctor: exit code = %d with no FAIL row, want %d; stdout:\n%s", code, cli.ExitOK, out)
+	}
+}
+
+// tableRow returns the line of out whose first column is name.
+func tableRow(out, name string) string {
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.HasPrefix(line, name+" ") {
+			return line
+		}
+	}
+	return ""
+}
+
+func TestDoctorTableShowsEachRetentionSizeInAReadableUnit(t *testing.T) {
+	_, out := retentionDoctor(t, "", func(dataDir, _ string) {
+		writeSized(t, filepath.Join(dataDir, "istari.db"), 1536)
+		writeSized(t, filepath.Join(dataDir, "runs", "r_1.jsonl"), 3*1024*1024)
+		writeSized(t, filepath.Join(dataDir, "workspaces", "a"), 512)
+	})
+	for name, want := range map[string]string{
+		"retention events":      "keep, 1.5 KiB",
+		"retention transcripts": "keep, 3.0 MiB",
+		"retention workspaces":  "delete after 0m, 512 B",
+		"retention repos":       "keep, 0 B",
+		"retention branches":    "keep, remote",
+	} {
+		row := tableRow(out, name)
+		if !strings.Contains(row, " ok ") || !strings.HasSuffix(strings.TrimSpace(row), want) {
+			t.Errorf("row %q = %q, want ok and %q; stdout:\n%s", name, row, want, out)
+		}
+	}
+}

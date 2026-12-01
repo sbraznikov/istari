@@ -13,36 +13,45 @@ import (
 
 // retentionPaths returns the files and directories on disk of each table of
 // [retention] (spec section 12). branches are remote, so they have none.
-func retentionPaths(dataDir, home string) map[string][]string {
-	logs, _ := filepath.Glob(filepath.Join(home, "Library", "Logs", "istari.log.*"))
+// Without a home directory, daemon_log has none either.
+func retentionPaths(dataDir string) map[string][]string {
 	db := filepath.Join(dataDir, api.DatabaseName)
-	return map[string][]string{
+	paths := map[string][]string{
 		"events":      {db, db + "-wal", db + "-shm"},
 		"transcripts": {filepath.Join(dataDir, "runs")},
-		"daemon_log":  append([]string{filepath.Join(home, "Library", "Logs", "istari.log")}, logs...),
 		"workspaces":  {filepath.Join(dataDir, "workspaces")},
 		"repos":       {filepath.Join(dataDir, "repos")},
 	}
+	// The launchd log of istari daemon install (cli/daemon.go) and its
+	// rotated files.
+	if home, err := os.UserHomeDir(); err == nil {
+		log := filepath.Join(home, "Library", "Logs", "istari.log")
+		rotated, _ := filepath.Glob(log + ".*")
+		paths["daemon_log"] = append([]string{log}, rotated...)
+	}
+	return paths
 }
 
 // retentionChecks returns one doctor row per table of [retention]: its mode,
 // its after and the size of its data on disk. A row never fails doctor.
 func retentionChecks(cfg *config.Config, dataDir string) []doctorCheck {
-	home, _ := os.UserHomeDir()
-	paths := retentionPaths(dataDir, home)
+	paths := retentionPaths(dataDir)
 	var checks []doctorCheck
 	for _, table := range cfg.Retention.Tables() {
 		c := doctorCheck{Name: "retention " + table.Name, OK: true, Detail: table.Rule.Mode}
 		if table.Rule.After != "" {
 			c.Detail += " after " + table.Rule.After
 		}
-		files, local := paths[table.Name]
-		if !local {
+		if table.Name == "branches" {
 			c.Detail += ", remote"
 			checks = append(checks, c)
 			continue
 		}
+		files, known := paths[table.Name]
 		size, err := sizeOf(files)
+		if !known {
+			err = errors.New("no home directory")
+		}
 		if err != nil {
 			c.OK, c.Warn = false, true
 			c.Detail += ", size not known: " + err.Error()
@@ -80,7 +89,18 @@ func sizeOf(paths []string) (int64, error) {
 	return total, nil
 }
 
-// formatSize returns n bytes as a number and a unit.
+// formatSize returns n bytes in the largest binary unit that keeps the number
+// at 1 or more: 512 B, 1.5 KiB, 3.0 MiB.
 func formatSize(n int64) string {
-	return fmt.Sprintf("%d B", n)
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	size, unit := float64(n)/1024, 0
+	for size >= 1024 && unit < len(sizeUnits)-1 {
+		size, unit = size/1024, unit+1
+	}
+	return fmt.Sprintf("%.1f %s", size, sizeUnits[unit])
 }
+
+// sizeUnits are the binary units of formatSize above the byte.
+var sizeUnits = []string{"KiB", "MiB", "GiB", "TiB"}
