@@ -323,15 +323,25 @@ func (r *Runner) budgetLeft(ctx context.Context, tk core.Ticket) (left, full flo
 	return left, full, true, nil
 }
 
-// dailySpent is the cost of the runs that started today, in the local time
-// of the Clock (spec section 7.5). It is 0 without a daily budget.
-func (r *Runner) dailySpent(ctx context.Context) (float64, error) {
-	if r.opts.DailyBudgetUSD <= 0 {
-		return 0, nil
+// EventBudgetDailyExhausted records the first start the daily budget refused
+// on a day; Slack sends it to the ops channel (spec sections 5 and 7.5).
+const EventBudgetDailyExhausted = "budget.daily_exhausted"
+
+// dailyExhaustedKind is the record of a day whose budget is exhausted, by
+// the day; it lets EventBudgetDailyExhausted be recorded once a day.
+const dailyExhaustedKind = "daily_budget_exhausted"
+
+// dailyExhausted reports whether the runs that started today, in the local
+// time of the Clock, cost the daily budget or more (spec section 7.5). The
+// first time on a day it records EventBudgetDailyExhausted.
+func (r *Runner) dailyExhausted(ctx context.Context) (bool, error) {
+	limit := r.opts.DailyBudgetUSD
+	if limit <= 0 {
+		return false, nil
 	}
 	runs, err := r.runs.List(ctx)
 	if err != nil {
-		return 0, err
+		return false, err
 	}
 	now := r.opts.Clock()
 	year, month, day := now.Date()
@@ -341,7 +351,19 @@ func (r *Runner) dailySpent(ctx context.Context) (float64, error) {
 			spent += run.Usage.CostUSD
 		}
 	}
-	return spent, nil
+	if spent < limit {
+		return false, nil
+	}
+	today := now.Format(time.DateOnly)
+	payload, _ := json.Marshal(map[string]any{"day": today, "spent_usd": spent, "cap_usd": limit}) // a map of a string and numbers cannot fail to marshal
+	// The record is created only once: a later refusal on the same day
+	// conflicts and records nothing.
+	_, err = r.store.Append(ctx, store.Event{Type: EventBudgetDailyExhausted, At: now.UTC(), Actor: "system", Payload: payload},
+		store.Change{Kind: dailyExhaustedKind, ID: today, Data: payload})
+	if err != nil && !errors.Is(err, store.ErrConflict) {
+		log.Printf("istari: runner: recording %s: %v", EventBudgetDailyExhausted, err)
+	}
+	return true, nil
 }
 
 // budgetWaiverKind is the record of a human's istari ticket unhold --anyway:
@@ -663,10 +685,12 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 	// At the daily budget no run starts (spec section 7.5): the task goes
 	// back without spending an attempt, and the slot waits a poll before it
 	// claims again.
-	if spent, err := r.dailySpent(bg); err != nil {
+	exhausted, err := r.dailyExhausted(bg)
+	if err != nil {
 		fail("daily budget: " + err.Error())
 		return nil
-	} else if r.opts.DailyBudgetUSD > 0 && spent >= r.opts.DailyBudgetUSD {
+	}
+	if exhausted {
 		if err := r.tasks.Release(bg, lease); err != nil {
 			log.Printf("istari: runner %s: release %s: %v", slot.Profile, lease.Task, err)
 		}

@@ -1,6 +1,7 @@
 package runner_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -626,7 +627,7 @@ func spendTheDay(t *testing.T, f *runFixture, n int) {
 // dailyCapped is a runner with a daily budget of $2 whose every run costs $2.
 func dailyCapped(t *testing.T, clock *dayClock) *runFixture {
 	t.Helper()
-	return newRunner(t, runner.RunnerOptions{DailyBudgetUSD: 2, Clock: clock.Now}, harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{CostUSD: 2}})
+	return newRunner(t, runner.RunnerOptions{DailyBudgetUSD: 2, Clock: clock.Now, Poll: 20 * time.Millisecond}, harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{CostUSD: 2}})
 }
 
 func TestNoRunStartsWhenTheDaysSpendReachesTheDailyBudget(t *testing.T) {
@@ -648,5 +649,33 @@ func TestNoRunStartsWhenTheDaysSpendReachesTheDailyBudget(t *testing.T) {
 	}
 	if held, _ := f.tickets.Get(ctx, tk.Ref); held.Hold != "" {
 		t.Fatalf("hold = %q, want none: the daily budget holds no ticket", held.Hold)
+	}
+}
+
+func TestTheFirstStartRefusedOnADayRecordsTheDailyBudgetExhaustedOnce(t *testing.T) {
+	t.Parallel()
+	f := dailyCapped(t, newDayClock())
+	spendTheDay(t, f, 1)
+	f.readyTask(t, 2)
+	// The slot claims again after each poll; wait for three refusals.
+	for deadline := time.Now().Add(waitFor); len(f.events(t, "task.released")) < 3; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d task.released events, want 3 refused starts", len(f.events(t, "task.released")))
+		}
+	}
+	exhausted := f.events(t, runner.EventBudgetDailyExhausted)
+	if len(exhausted) != 1 {
+		t.Fatalf("%d %s events after three refused starts, want 1", len(exhausted), runner.EventBudgetDailyExhausted)
+	}
+	var payload struct {
+		Day      string  `json:"day"`
+		SpentUSD float64 `json:"spent_usd"`
+		CapUSD   float64 `json:"cap_usd"`
+	}
+	if err := json.Unmarshal(exhausted[0].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Day != "2026-12-01" || payload.SpentUSD != 2 || payload.CapUSD != 2 {
+		t.Fatalf("%s = %s, want day 2026-12-01, spent $2 and cap $2", runner.EventBudgetDailyExhausted, exhausted[0].Payload)
 	}
 }
