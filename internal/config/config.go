@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,7 +27,103 @@ type Config struct {
 	Slack     Slack           `toml:"slack"`
 	TUI       TUI             `toml:"tui"`
 	Report    Report          `toml:"report"`
+	Retention Retention       `toml:"retention"`
 	Projects  []Project       `toml:"project"`
+}
+
+// Retention sets, per kind of data, how long istari keeps it (spec sections
+// 8 and 12). The retention pass of the daemon reads it.
+type Retention struct {
+	Events      RetentionRule `toml:"events"`
+	Transcripts RetentionRule `toml:"transcripts"`
+	DaemonLog   RetentionRule `toml:"daemon_log"`
+	Workspaces  RetentionRule `toml:"workspaces"`
+	Repos       RetentionRule `toml:"repos"`
+	Branches    RetentionRule `toml:"branches"`
+}
+
+// RetentionTable is one table of [retention] with its name.
+type RetentionTable struct {
+	Name string
+	Rule RetentionRule
+}
+
+// Tables returns the six tables in the order of spec section 12.
+func (r Retention) Tables() []RetentionTable {
+	rules := r.rules()
+	tables := make([]RetentionTable, len(rules))
+	for i, rule := range rules {
+		tables[i] = RetentionTable{Name: rule.name, Rule: *rule.rule}
+	}
+	return tables
+}
+
+// rules gives each table's name and a pointer to its rule.
+func (r *Retention) rules() []struct {
+	name string
+	rule *RetentionRule
+} {
+	return []struct {
+		name string
+		rule *RetentionRule
+	}{
+		{"events", &r.Events},
+		{"transcripts", &r.Transcripts},
+		{"daemon_log", &r.DaemonLog},
+		{"workspaces", &r.Workspaces},
+		{"repos", &r.Repos},
+		{"branches", &r.Branches},
+	}
+}
+
+// fill gives each table that the file does not have its default, and each
+// table without a mode the mode keep: a present table replaces its default.
+func (r *Retention) fill(defined func(table string) bool) {
+	defaults := DefaultRetention()
+	defaultRules := defaults.rules()
+	for i, table := range r.rules() {
+		switch {
+		case !defined(table.name):
+			*table.rule = *defaultRules[i].rule
+		case table.rule.Mode == "":
+			table.rule.Mode = RetentionKeep
+		}
+	}
+}
+
+// Age returns after as a duration; 0 when after is absent. Load has
+// validated it.
+func (r RetentionRule) Age() time.Duration {
+	age, _ := parseAfter(r.After)
+	return age
+}
+
+// parseAfter reads a time such as "30d", "12h" or "90m": a whole number that
+// is not negative, then the unit d, h or m.
+func parseAfter(s string) (time.Duration, error) {
+	units := map[string]time.Duration{"d": 24 * time.Hour, "h": time.Hour, "m": time.Minute}
+	if len(s) < 2 {
+		return 0, fmt.Errorf("%q is not a time such as \"30d\", \"12h\" or \"90m\"", s)
+	}
+	unit, ok := units[s[len(s)-1:]]
+	n, err := strconv.ParseUint(s[:len(s)-1], 10, 32)
+	if !ok || err != nil {
+		return 0, fmt.Errorf("%q is not a time such as \"30d\", \"12h\" or \"90m\"", s)
+	}
+	return time.Duration(n) * unit, nil
+}
+
+// The modes of a RetentionRule.
+const (
+	RetentionKeep   = "keep"
+	RetentionDelete = "delete"
+)
+
+// RetentionRule is one table of [retention]: keep the data, or delete it
+// after a time such as "30d", "12h" or "90m".
+type RetentionRule struct {
+	Mode  string `toml:"mode"`
+	After string `toml:"after"`
 }
 
 // GitHubApp is the GitHub App istari pushes, opens pull requests and reads
@@ -222,8 +319,23 @@ func Default() Config {
 			},
 			BudgetUSD: map[string]float64{"XS": 2, "S": 5, "M": 15, "L": 30},
 		},
-		TUI:    TUI{Theme: "terminal"},
-		Report: Report{At: "08:00"},
+		TUI:       TUI{Theme: "terminal"},
+		Report:    Report{At: "08:00"},
+		Retention: DefaultRetention(),
+	}
+}
+
+// DefaultRetention returns the [retention] of spec section 12: worktrees go
+// at once when their ticket finishes (T11, T13), all other data is kept.
+func DefaultRetention() Retention {
+	keep := RetentionRule{Mode: RetentionKeep}
+	return Retention{
+		Events:      keep,
+		Transcripts: keep,
+		DaemonLog:   keep,
+		Workspaces:  RetentionRule{Mode: RetentionDelete, After: "0m"},
+		Repos:       keep,
+		Branches:    keep,
 	}
 }
 
@@ -231,10 +343,12 @@ func Default() Config {
 // defaults; a [defaults.budget_usd] table overrides only the sizes it names.
 func Load(path string) (*Config, error) {
 	cfg := Default()
+	cfg.Retention = Retention{}
 	md, err := toml.DecodeFile(path, &cfg)
 	if err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
+	cfg.Retention.fill(func(table string) bool { return md.IsDefined("retention", table) })
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
 		keys := make([]string, len(undecoded))
 		for i, k := range undecoded {
@@ -323,6 +437,20 @@ func (c *Config) validate() error {
 	}
 	if _, err := time.Parse("15:04", c.Report.At); err != nil {
 		fail("report.at", "%q is not a time of day HH:MM", c.Report.At)
+	}
+	for _, table := range c.Retention.Tables() {
+		key := "retention." + table.Name
+		oneOf(key+".mode", table.Rule.Mode, []string{RetentionKeep, RetentionDelete})
+		switch after := table.Rule.After; {
+		case table.Rule.Mode == RetentionDelete && after == "":
+			fail(key+".after", "is required with mode %s", RetentionDelete)
+		case table.Rule.Mode == RetentionKeep && after != "":
+			fail(key+".after", "is not allowed with mode %s", RetentionKeep)
+		case after != "":
+			if _, err := parseAfter(after); err != nil {
+				fail(key+".after", "%v", err)
+			}
+		}
 	}
 
 	names := map[string]bool{}
