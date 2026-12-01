@@ -156,6 +156,9 @@ func runnerOf(ctx context.Context, cfg *config.Config, profiles map[string]harne
 		return runner.RunnerOptions{}
 	}
 	opts.Budgets = cfg.Defaults.BudgetUSD // every run is capped by its ticket's budget
+	opts.MaxRunCostUSD = cfg.Defaults.MaxRunCostUSD
+	opts.MaxRunTokens = cfg.Defaults.MaxRunTokens
+	opts.DailyBudgetUSD = cfg.Daemon.DailyBudgetUSD
 	opts.StopCheckpoint = cfg.Daemon.StopCheckpoint()
 	opts.Guard = "'" + strings.ReplaceAll(exe, "'", `'\''`) + "' hook git-guard"
 	slots, refused := runner.SlotsOf(ctx, profiles, cfg.Defaults.MaxConcurrentRunsByRole)
