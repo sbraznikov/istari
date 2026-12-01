@@ -1467,6 +1467,19 @@ type conflictFixture struct {
 
 func inReviewWithConflicts(t *testing.T, defaults config.Defaults) *conflictFixture {
 	t.Helper()
+	c := implementedWithConflicts(t, defaults)
+	c.ci[ref] = "success"
+	c.reconcile(t)
+	if st := c.state(t, ref); st != core.TicketInReview {
+		t.Fatalf("the ticket is %s, want in_review", st)
+	}
+	return c
+}
+
+// implementedWithConflicts is a conflictFixture whose ticket is in_progress
+// with round 1's implement completed and not yet reconciled.
+func implementedWithConflicts(t *testing.T, defaults config.Defaults) *conflictFixture {
+	t.Helper()
 	c := &conflictFixture{dirty: map[string]pipeline.PRConflict{}, ci: map[string]string{}, reports: reports{}}
 	c.engineFixture = newEngine(t, defaults, nil)
 	c.journal = journal.New(nil, c.store, nil)
@@ -1481,11 +1494,6 @@ func inReviewWithConflicts(t *testing.T, defaults config.Defaults) *conflictFixt
 	c.finish(t, ref, "plan", "agent:planner-1")
 	c.reconcile(t)
 	c.finish(t, ref, "implement", "agent:implementer-1")
-	c.ci[ref] = "success"
-	c.reconcile(t)
-	if st := c.state(t, ref); st != core.TicketInReview {
-		t.Fatalf("the ticket is %s, want in_review", st)
-	}
 	return c
 }
 
@@ -1590,6 +1598,33 @@ func TestAPullRequestInConflictReturnsAnInReviewTicketAndEndsItsReview(t *testin
 		t.Fatalf("the open review is %s, want canceled", task.State)
 	}
 	c.assertConflictRound(t, "h1")
+}
+
+func TestAPullRequestInConflictWhenItOpensGetsAConflictRoundAndNoHold(t *testing.T) {
+	t.Parallel()
+	c := implementedWithConflicts(t, config.Defaults{})
+	verify := c.stage(t, ref, pipeline.StageVerify)
+	c.ci[ref] = "none" // GitHub Actions starts no run on a dirty pull request
+	c.dirty[ref] = pipeline.PRConflict{PR: 7, Head: "h1"}
+	c.reconcile(t)
+	if st, hold := c.state(t, ref), c.hold(t, ref); st != core.TicketInProgress || hold != "" {
+		t.Fatalf("a dirty pull request without checks: %s, hold %q; want in_progress without a hold", st, hold)
+	}
+	if task, _ := c.tasks.Get(ctx, verify.ID); task.State != core.TaskCanceled {
+		t.Fatalf("round 1's verify is %s, want canceled", task.State)
+	}
+	impl := c.stage(t, ref, "implement")
+	if pipeline.RoundOf(impl) != 2 || !pipeline.InConflictRound(impl) || impl.State != core.TaskReady || len(impl.Needs) != 1 || pipeline.RoundOf(core.Task{ID: impl.Needs[0]}) != 1 {
+		t.Fatalf("implement = %+v, want a ready conflict round 2 after round 1's", impl)
+	}
+	if notes := c.notesNaming(t, "h1"); len(notes) != 1 || !strings.Contains(notes[0], "pull request #7") {
+		t.Fatalf("notes naming h1 = %q, want one that names pull request #7", notes)
+	}
+	tasks := c.taskCount(t)
+	c.reconcile(t)
+	if st, hold, n, notes := c.state(t, ref), c.hold(t, ref), c.taskCount(t), c.notesNaming(t, "h1"); st != core.TicketInProgress || hold != "" || n != tasks || len(notes) != 1 {
+		t.Fatalf("a second reconcile: %s, hold %q, %d tasks (was %d), %d notes; want nothing new", st, hold, n, tasks, len(notes))
+	}
 }
 
 func TestAConflictRoundDoesNotCountAgainstMaxReviewRounds(t *testing.T) {
