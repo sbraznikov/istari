@@ -95,6 +95,31 @@ func (m Model) footer() string {
 	return left + s.space(m.opts.Width-lipgloss.Width(left)-lipgloss.Width(right)) + right
 }
 
+// globalKeys work on every screen (spec section 10).
+var globalKeys = []hint{
+	{"1-4", "switch tab"}, {"P", "switch project"}, {"T", "next theme"},
+	{"?", "help"}, {"esc", "close help"}, {"q", "quit"},
+}
+
+// helpLines is the full list of keys that ? opens (spec section 10.0):
+// the keys of every screen, then the keys of the current screen.
+func (m Model) helpLines() []string {
+	s := m.st
+	title := func(t string) string { return s.space(2) + s.fg(RoleText).Bold(true).Render(t) }
+	key := func(h hint) string {
+		return s.space(2) + s.fg(RoleAccent).Bold(true).Render(fmt.Sprintf("%-5s", h.key)) + s.space(1) + s.fg(RoleText).Render(h.label)
+	}
+	out := []string{"", title("Keys")}
+	for _, h := range globalKeys {
+		out = append(out, key(h))
+	}
+	out = append(out, "", title(tabNames[m.tab]))
+	for _, h := range footers[m.tab] {
+		out = append(out, key(h))
+	}
+	return out
+}
+
 // hint is a key on a chip and its label.
 func (m Model) hint(h hint) string {
 	return m.st.chip(RoleText, RoleSurface, h.key) + m.st.fg(RoleTextDim).Render(" "+h.label)

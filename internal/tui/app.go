@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 // Status is what the header shows of a project (spec section 10).
@@ -42,6 +43,8 @@ type Model struct {
 	st      styles
 	tab     int
 	project int
+	// help reports whether the help with all keys is open.
+	help bool
 }
 
 // New returns the TUI on the first tab and the first project.
@@ -58,22 +61,40 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.opts.Width, m.opts.Height = msg.Width, msg.Height
 	case tea.KeyMsg:
-		switch msg.String() {
+		switch k := msg.String(); k {
 		case "q", "ctrl+c":
 			return m, tea.Quit
+		case "1", "2", "3", "4":
+			m.tab = int(k[0] - '1')
+		case "P":
+			if len(m.opts.Projects) > 0 {
+				m.project = (m.project + 1) % len(m.opts.Projects)
+			}
+		case "?":
+			m.help = true
+		case "esc":
+			m.help = false
 		}
 	}
 	return m, nil
 }
 
-// View draws the header, an empty body and the footer: the content of the
-// screens is not part of the shell.
+// View draws the header, the body and the footer. The body is empty or the
+// help: the content of the screens is not part of the shell.
 func (m Model) View() string {
-	body := max(m.opts.Height-2, 1)
-	out := make([]string, 0, body+2)
+	height := max(m.opts.Height-2, 1)
+	var body []string
+	if m.help {
+		body = m.helpLines()
+	}
+	out := make([]string, 0, height+2)
 	out = append(out, m.header())
-	for range body {
-		out = append(out, m.st.space(m.opts.Width))
+	for i := range height {
+		line := ""
+		if i < len(body) {
+			line = body[i]
+		}
+		out = append(out, line+m.st.space(m.opts.Width-lipgloss.Width(line)))
 	}
 	out = append(out, m.footer())
 	return strings.Join(out, "\n")

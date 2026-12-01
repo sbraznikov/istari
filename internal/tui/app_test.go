@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
@@ -76,6 +78,84 @@ func TestTheViewFillsTheHeightWithTheFooterOnTheLastLine(t *testing.T) {
 		if len([]rune(l)) != 160 {
 			t.Errorf("line %d is %d columns wide, want 160", i, len([]rune(l)))
 		}
+	}
+}
+
+// press sends keys to m: "esc" is the Escape key, any other string its runes.
+func press(m tui.Model, keys ...string) tui.Model {
+	for _, k := range keys {
+		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		if k == "esc" {
+			msg = tea.KeyMsg{Type: tea.KeyEsc}
+		}
+		next, _ := m.Update(msg)
+		m = next.(tui.Model)
+	}
+	return m
+}
+
+func footerOf(m tui.Model) string {
+	ls := lines(m)
+	return ls[len(ls)-1]
+}
+
+func TestTheDigitKeysSwitchTheTab(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor})
+	// Each screen has the key hints of its mockup.
+	cases := map[string]string{
+		"2": " ⏎  open   r  resume   p  pause",
+		"3": " /  filter   f  follow   ⏎  details",
+		"4": " ⏎  open in Slack   o  tracker",
+		"1": " ⏎  ticket   l  full log",
+	}
+	for _, key := range []string{"2", "3", "4", "1"} {
+		m = press(m, key)
+		if got := footerOf(m); !strings.HasPrefix(got, cases[key]) {
+			t.Errorf("after %s the footer = %q, want it to start with %q", key, got, cases[key])
+		}
+	}
+}
+
+func TestTheActiveTabIsBoldAndUnderlined(t *testing.T) {
+	t.Parallel()
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor}), "3")
+	header := strings.Split(m.View(), "\n")[0]
+	// The label "Events" of the active tab comes as underlined, bold runes.
+	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mE").FindStringSubmatch(header)
+	if m3 == nil {
+		t.Fatalf("the header has no styled Events tab:\n%q", header)
+	}
+	if ps := strings.Split(m3[1], ";"); !slices.Contains(ps, "1") || !slices.Contains(ps, "4") {
+		t.Errorf("the Events tab has the SGR %q, want bold (1) and underline (4)", m3[1])
+	}
+}
+
+func TestPSwitchesToTheNextProjectAndBackToTheFirst(t *testing.T) {
+	t.Parallel()
+	other := tui.Status{Project: "website", Repos: []string{"web"}}
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{billing(), other}})
+	for i, want := range []string{" istari  website web", " istari  billing service · core"} {
+		m = press(m, "P")
+		if got := lines(m)[0]; !strings.HasPrefix(got, want) {
+			t.Errorf("after P number %d the header = %q, want it to start with %q", i+1, got, want)
+		}
+	}
+}
+
+func TestQuestionMarkOpensTheHelpAndEscapeClosesIt(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 20})
+	closed := m.View()
+	m = press(m, "?")
+	help := strings.Join(lines(m), "\n")
+	for _, want := range []string{"Keys", "1-4", "switch tab", "P", "switch project", "T", "next theme", "esc", "close help", "q", "quit", "stop run"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("the help has no %q:\n%s", want, help)
+		}
+	}
+	if got := press(m, "esc").View(); got != closed {
+		t.Errorf("after esc the view =\n%s\nwant the view without help\n%s", plain(got), plain(closed))
 	}
 }
 
