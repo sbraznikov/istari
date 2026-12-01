@@ -108,6 +108,9 @@ type ServerOptions struct {
 	// retention pass with it once an hour (spec sections 8 and 12). nil: no
 	// retention pass.
 	Retention *config.Retention
+	// DaemonLog is the daemon's log: the retention pass removes its rotated
+	// log files by retention.daemon_log. nil: there are none to remove.
+	DaemonLog *DaemonLog
 }
 
 // NewServer returns the API on top of a store. Every append made through the
@@ -130,7 +133,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	}
 	schedOpts := scheduler.Options{Clock: opts.Clock, Tick: opts.Tick, Prepare: srv.Prepare}
 	if opts.Retention != nil {
-		schedOpts.Retention = srv.retentionPass(*opts.Retention)
+		schedOpts.Retention = srv.retentionPass(*opts.Retention, opts.DaemonLog)
 	}
 	srv.sched = scheduler.New(ns, srv.tasks, srv.Do, schedOpts)
 	// One journal for the syncer, the runner and the watcher, so a ticket's

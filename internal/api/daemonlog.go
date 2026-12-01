@@ -1,9 +1,11 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -99,6 +101,32 @@ func (l *DaemonLog) rotate() error {
 		return fmt.Errorf("daemon log: %w", err)
 	}
 	return l.open()
+}
+
+// removeRotatedBefore removes the rotated log files whose rotation time is
+// before cutoff and returns how many it removed. The rotation time comes
+// from the file's name, not from its mtime. It does not remove daemon.log,
+// or a file whose name has no valid rotation time.
+func (l *DaemonLog) removeRotatedBefore(cutoff time.Time) (int, error) {
+	rotated, err := filepath.Glob(filepath.Join(l.dir, DaemonLogName+".*"))
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	var errs []error
+	for _, path := range rotated {
+		stamp := strings.TrimPrefix(filepath.Base(path), DaemonLogName+".")
+		at, err := time.Parse(daemonLogStamp, stamp)
+		if err != nil || !at.Before(cutoff) {
+			continue
+		}
+		if err := os.Remove(path); err != nil {
+			errs = append(errs, fmt.Errorf("daemon log: %w", err))
+			continue
+		}
+		removed++
+	}
+	return removed, errors.Join(errs...)
 }
 
 // Close closes daemon.log.
