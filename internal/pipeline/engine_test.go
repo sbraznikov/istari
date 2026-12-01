@@ -1693,6 +1693,34 @@ func TestAReopenedTicketIsNotHeldForTheTasksOfItsWorkBeforeTheCancel(t *testing.
 	}
 }
 
+func TestTheRefinesBeforeTheCancelDoNotCountAgainstTheRefineLimitOfAReopenedTicket(t *testing.T) {
+	t.Parallel()
+	s := func(ctx context.Context, tk core.Ticket) (bool, error) { return true, nil }
+	f := newEngine(t, config.Defaults{}, nil)
+	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{NeedsRefine: s})
+	if _, err := f.tickets.Create(ctx, "human:bob", ref, "web"); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 3; attempt++ {
+		f.reconcile(t)
+		f.finish(t, ref, fmt.Sprintf("refine-%d", attempt), "agent:refiner-1")
+	}
+	f.cancelAndReopen(t, ref)
+	f.reconcile(t)
+	if hold := f.hold(t, ref); hold != "" {
+		t.Fatalf("hold = %q after the reopen, want none: the refines before the cancel do not count", hold)
+	}
+	var ready []core.Task
+	for _, task := range f.tasksOf(t, ref, "refine-1") {
+		if task.State == core.TaskReady {
+			ready = append(ready, task)
+		}
+	}
+	if len(ready) != 1 {
+		t.Fatalf("refine-1 tasks = %+v, want a new ready one beside the completed one", f.tasksOf(t, ref, "refine-1"))
+	}
+}
+
 // tasksOf returns the ticket's tasks of a stage, of every round and work.
 func (f *engineFixture) tasksOf(t *testing.T, ref, stage string) []core.Task {
 	t.Helper()
