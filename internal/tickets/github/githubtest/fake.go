@@ -68,11 +68,14 @@ type Server struct {
 	statuses        map[string]string    // commit → combined status
 	reruns          int                  // jobs rerun through the API
 	deletedBranches []string
-	updates         []int               // the pull requests whose branch was updated through the API
 	teams           map[string][]string // "org/slug" → active members
 	counted         []string            // "METHOD path" of the requests that count against the quota
 	remaining       int                 // the quota the answers report, with reset
 	reset           time.Time           // zero: no X-RateLimit-* headers
+
+	updates    []int                 // the pull requests whose branch was updated through the API
+	protection map[string]Protection // branch → its classic protection
+	rulesets   []Ruleset
 }
 
 // Label is a repository label.
@@ -145,7 +148,7 @@ func New(t testing.TB, opts ...Option) *Server {
 		subIssues: map[int][]int64{}, perms: map[string]string{"alex": "admin"}, pageSize: 100,
 		moved: map[int]bool{}, deleted: map[int]bool{}, files: map[string]string{},
 		issued: map[string]time.Time{}, checks: map[string][]Check{}, statuses: map[string]string{},
-		teams: map[string][]string{}}
+		teams: map[string][]string{}, protection: map[string]Protection{}}
 	for _, o := range opts {
 		o(s)
 	}
@@ -176,6 +179,10 @@ func New(t testing.TB, opts ...Option) *Server {
 	mux.HandleFunc("PUT "+repo+"/pulls/{n}/merge", s.mergePull)
 	mux.HandleFunc("PUT "+repo+"/pulls/{n}/update-branch", s.updateBranch)
 	mux.HandleFunc("GET "+repo+"/compare/{basehead}", s.compare)
+	mux.HandleFunc("GET "+repo, s.getRepo)
+	mux.HandleFunc("GET "+repo+"/branches/{branch}/protection", s.branchProtection)
+	mux.HandleFunc("GET "+repo+"/rules/branches/{branch}", s.branchRules)
+	mux.HandleFunc("GET "+repo+"/rulesets/{id}", s.getRuleset)
 	mux.HandleFunc("GET "+repo+"/commits/{sha}/check-runs", s.checkRuns)
 	mux.HandleFunc("GET "+repo+"/commits/{sha}/status", s.combinedStatus)
 	mux.HandleFunc("GET "+repo+"/actions/jobs/{id}/logs", s.jobLogs)
