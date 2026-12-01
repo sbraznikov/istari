@@ -363,7 +363,8 @@ func (w *Workspaces) List(ctx context.Context) ([]Workspace, error) {
 
 // Orphans returns the worktrees that should not exist: of a ticket istari does
 // not know, or of a done or canceled ticket that a removal left behind (spec
-// section 7.2: istari doctor finds them).
+// section 7.2: istari doctor finds them). A worktree that retention keeps
+// (spec section 12) is no orphan.
 func (w *Workspaces) Orphans(ctx context.Context, all []core.Ticket) ([]Workspace, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -387,9 +388,20 @@ func (w *Workspaces) orphans(ctx context.Context, all []core.Ticket) ([]Workspac
 		}
 		recorded[ws.Dir] = true
 		st, known := state[ws.Ticket]
-		if !known || st == core.TicketDone || st == core.TicketCanceled {
-			out = append(out, ws)
+		if known && st != core.TicketDone && st != core.TicketCanceled {
+			continue
 		}
+		if known {
+			// A finished ticket's worktree that retention keeps is no orphan.
+			retained, err := w.retained(ctx, ws.Ticket)
+			if err != nil {
+				return nil, err
+			}
+			if retained {
+				continue
+			}
+		}
+		out = append(out, ws)
 	}
 	// Directories istari has no record of, e.g. after its database was lost.
 	// No record keeps their kept state, so it is checked here: a prune would
