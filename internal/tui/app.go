@@ -20,11 +20,14 @@ type Status struct {
 	// Waiting is the number of items waiting for a human: the number on
 	// the Decisions tab.
 	Waiting int
-	// Spent is the spend of the day in dollars.
-	Spent float64
-	// Budget is the daily budget in dollars; 0: no daily budget, and no
-	// meter.
-	Budget float64
+	// Spend is the spend of the day against the daily budget; nil: not
+	// known, the header shows "$—".
+	Spend *Spend
+}
+
+// Spend is the spend of the day against the daily budget, in dollars.
+type Spend struct {
+	Spent, Budget float64
 }
 
 // Options configures the TUI.

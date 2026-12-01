@@ -21,7 +21,17 @@ func plain(s string) string { return sgrRe.ReplaceAllString(s, "") }
 
 // billing is the project of docs/tui/agents.png.
 func billing() tui.Status {
-	return tui.Status{Project: "billing", Repos: []string{"service", "core"}, Running: 3, OnHold: 2, Waiting: 6, Spent: 18.40, Budget: 50}
+	return tui.Status{Project: "billing", Repos: []string{"service", "core"}, Running: 3, OnHold: 2, Waiting: 6, Spend: &tui.Spend{Spent: 18.40, Budget: 50}}
+}
+
+func TestAnUnknownSpendShowsADash(t *testing.T) {
+	t.Parallel()
+	st := billing()
+	st.Spend = nil
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}})
+	if got := lines(m)[0]; !strings.HasSuffix(got, "◐ 2 on hold  $—") {
+		t.Errorf("header = %q, want it to end with the spend as $—", got)
+	}
 }
 
 func newModel(t *testing.T, o tui.Options) tui.Model {

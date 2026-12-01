@@ -53,10 +53,14 @@ func (m Model) header() string {
 
 	right := s.fg(RoleOK).Render("●") + s.fg(RoleText).Render(fmt.Sprintf(" %d running", st.Running)) + s.space(2) +
 		s.fg(RoleWarn).Render("◐") + s.fg(RoleText).Render(fmt.Sprintf(" %d on hold", st.OnHold)) + s.space(2)
-	if st.Budget > 0 {
-		right += s.fg(RoleTextDim).Render("$"+money(st.Spent)+" / $"+money(st.Budget)) + s.space(1) + m.meter(st.Spent/st.Budget)
+	if sp := st.Spend; sp != nil {
+		share := 1.0 // a budget of 0 is spent
+		if sp.Budget > 0 {
+			share = sp.Spent / sp.Budget
+		}
+		right += s.fg(RoleTextDim).Render("$"+money(sp.Spent)+" / $"+money(sp.Budget)) + s.space(1) + m.meter(share)
 	} else {
-		right += s.fg(RoleTextDim).Render("$" + money(st.Spent))
+		right += s.fg(RoleTextDim).Render("$—")
 	}
 
 	gap := max(m.opts.Width-lipgloss.Width(left)-lipgloss.Width(middle)-lipgloss.Width(right), 2)
