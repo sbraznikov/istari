@@ -265,7 +265,7 @@ func (p *Plans) Record(ctx context.Context, run Run, res PlanResult, s PlanSetti
 // askSpecApproval raises the question "spec approval" for the owner and
 // holds the ticket needs_input until a human answers it (spec 4.3).
 func (p *Plans) askSpecApproval(ctx context.Context, run Run, ref tickets.Ref, change string) error {
-	q := journal.Entry{Kind: journal.Question, Actor: run.Agent(), ID: run.ID + "-spec", Text: "spec approval: " + change}
+	q := journal.Entry{Kind: journal.Question, Actor: run.Agent(), ID: run.ID + "-spec", Text: journal.SpecApproval + change}
 	if err := p.journal.Append(ctx, ref, q); err != nil {
 		return err
 	}

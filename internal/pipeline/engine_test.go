@@ -231,6 +231,44 @@ func TestReviewRoundsAreCountedUpToTheLimit(t *testing.T) {
 	}
 }
 
+func TestAReplanRoundRunsFromPlanAndDoesNotCountAgainstMaxReviewRounds(t *testing.T) {
+	t.Parallel()
+	f := newEngine(t, config.Defaults{}, files{"acme/web": "[limits]\nmax_review_rounds = 2\n\n[[stage]]\nname = \"plan\"\nrole = \"planner\"\n\n[[stage]]\nname = \"implement\"\nrole = \"implementer\"\nneeds = [\"plan\"]\n\n[[stage]]\nname = \"review\"\nrole = \"reviewer\"\nneeds = [\"implement\", \"verify\"]\n"})
+	f.readyTicket(t, ref)
+	f.reconcile(t)
+	f.finish(t, ref, "plan", "agent:planner-1")
+	rejected := f.stage(t, ref, "implement")
+	if err := f.engine.Replan(ctx, ref, "human:alex"); err != nil {
+		t.Fatalf("Replan: %v", err)
+	}
+	if err := f.engine.Replan(ctx, ref, "human:alex"); err != nil { // a repeat makes nothing new
+		t.Fatalf("Replan again: %v", err)
+	}
+	if task, _ := f.tasks.Get(ctx, rejected.ID); task.State != core.TaskCanceled {
+		t.Fatalf("the implement task of the rejected plan is %s, want canceled", task.State)
+	}
+	plan := f.stage(t, ref, "plan")
+	if !strings.HasSuffix(plan.ID, "_r2p_plan") || plan.State != core.TaskReady {
+		t.Fatalf("the plan task after the replan is %s (%s), want r2p_plan, ready", plan.ID, plan.State)
+	}
+	f.reconcile(t)
+	if st := f.state(t, ref); st != core.TicketPlanning {
+		t.Fatalf("before the new plan is done the ticket is %s, want planning", st)
+	}
+	f.finish(t, ref, "plan", "agent:planner-1")
+	f.reconcile(t)
+	if st := f.state(t, ref); st != core.TicketInProgress {
+		t.Fatalf("after the new plan the ticket is %s, want in_progress (T4)", st)
+	}
+	if err := f.engine.RequestChanges(ctx, ref, "agent:reviewer-1"); err != nil {
+		t.Fatalf("a review round after the replan round: %v, want it opened: the replan round does not count", err)
+	}
+	err := f.engine.RequestChanges(ctx, ref, "agent:reviewer-1")
+	if err == nil || !strings.Contains(err.Error(), "max_review_rounds") {
+		t.Fatalf("a third review round: %v, want refused by max_review_rounds", err)
+	}
+}
+
 func TestAHumanGrantsOneMoreReviewRoundAfterTheLimit(t *testing.T) {
 	t.Parallel()
 	f := newEngine(t, config.Defaults{}, files{"acme/web": "[limits]\nmax_review_rounds = 2\n\n[[stage]]\nname = \"plan\"\nrole = \"planner\"\n\n[[stage]]\nname = \"implement\"\nrole = \"implementer\"\nneeds = [\"plan\"]\n\n[[stage]]\nname = \"review\"\nrole = \"reviewer\"\nneeds = [\"implement\", \"verify\"]\n"})
