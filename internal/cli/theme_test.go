@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/sbraznikov/istari/internal/api"
 	"github.com/sbraznikov/istari/internal/cli"
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 )
 
@@ -103,7 +105,50 @@ repo = "acme/core"
 // the CLI at it.
 func serveDaemon(t *testing.T) {
 	t.Helper()
+	serveDaemonWith(t, api.ServerOptions{})
+}
+
+// serveDaemonWith is serveDaemon with the server options opts and the
+// records of runs.
+func serveDaemonWith(t *testing.T, opts api.ServerOptions, runs ...runner.Run) {
+	t.Helper()
+	serveDaemonSeeded(t, opts, func(ctx context.Context, k *core.Tickets) {
+		for _, ref := range []string{"gh:acme/service#1", "gh:acme/service#2"} {
+			if _, err := k.Create(ctx, "human:alex", ref, "billing"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := k.SetHold(ctx, "system", "gh:acme/service#2", "needs_input"); err != nil {
+			t.Fatal(err)
+		}
+	}, runs...)
+}
+
+// serveDaemonSeeded serves the istari API on a socket of its own, with the
+// server options opts, the tickets that seed makes and the records of runs.
+// ISTARI_SOCKET points the CLI at it.
+func serveDaemonSeeded(t *testing.T, opts api.ServerOptions, seed func(context.Context, *core.Tickets), runs ...runner.Run) {
+	t.Helper()
 	ctx := context.Background()
+	s := serveStore(t, opts)
+	seed(ctx, core.NewTickets(s, core.TicketOptions{}))
+	for _, run := range runs {
+		data, err := json.Marshal(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Append(ctx, store.Event{Type: "run.started", At: run.Started, Actor: "system"},
+			store.Change{Kind: "run", ID: run.ID, Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// serveStore serves the istari API with the server options opts over a new
+// store on a socket of its own and returns the store. ISTARI_SOCKET points
+// the CLI at it.
+func serveStore(t *testing.T, opts api.ServerOptions) store.Store {
+	t.Helper()
 	// A short directory: a socket path has a limit of about 100 bytes.
 	dir, err := os.MkdirTemp("", "itop")
 	if err != nil {
@@ -115,16 +160,7 @@ func serveDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	k := core.NewTickets(s, core.TicketOptions{})
-	for _, ref := range []string{"gh:acme/service#1", "gh:acme/service#2"} {
-		if _, err := k.Create(ctx, "human:alex", ref, "billing"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := k.SetHold(ctx, "system", "gh:acme/service#2", "needs_input"); err != nil {
-		t.Fatal(err)
-	}
-	srv := api.NewServer(s, api.ServerOptions{})
+	srv := api.NewServer(s, opts)
 	t.Cleanup(srv.Close)
 	socket := filepath.Join(dir, api.SocketName)
 	l, err := net.Listen("unix", socket)
@@ -137,6 +173,7 @@ func serveDaemon(t *testing.T) {
 	t.Cleanup(func() { _ = hs.Close(); wg.Wait() })
 	t.Setenv("ISTARI_SOCKET", socket)
 	t.Setenv("ISTARI_TOKEN", "")
+	return s
 }
 
 // top runs istari top without a terminal, which prints one frame.
@@ -157,7 +194,59 @@ func TestTopShowsTheProjectWithItsCountersInTheHeader(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	cfg := themeInstall(t, billingConfig, nil)
 	header := strings.Split(sgrRe.ReplaceAllString(top(t, "--config", cfg), ""), "\n")[0]
-	for _, want := range []string{" istari  billing service · core ", " 4 Decisions 1 ", "● 0 running  ◐ 1 on hold  $—"} {
+	for _, want := range []string{" istari  billing service · core ", " 4 Decisions 1 ", "● 0 running  ◐ 1 on hold  $0"} {
+		if !strings.Contains(header, want) {
+			t.Errorf("header = %q, want %q in it", header, want)
+		}
+	}
+}
+
+func TestTheDecisionsNumberCountsOnlyTheItemsThatWaitForAHuman(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	serveDaemonSeeded(t, api.ServerOptions{}, func(ctx context.Context, k *core.Tickets) {
+		tickets := []struct {
+			ref   string
+			state core.TicketState
+			hold  string
+		}{
+			{"gh:acme/service#1", core.TicketReady, "waiting_dependency"},
+			{"gh:acme/service#2", core.TicketInProgress, "needs_input"},
+			{"gh:acme/service#3", core.TicketAwaitingApproval, ""},
+		}
+		for _, tk := range tickets {
+			if _, err := k.Recover(ctx, "system", core.NewTicket{Ref: tk.ref, Project: "billing"}, tk.state, tk.hold); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	t.Setenv("NO_COLOR", "1")
+	cfg := themeInstall(t, billingConfig, nil)
+	header := strings.Split(sgrRe.ReplaceAllString(top(t, "--config", cfg), ""), "\n")[0]
+	for _, want := range []string{" 4 Decisions 2 ", "◐ 2 on hold"} {
+		if !strings.Contains(header, want) {
+			t.Errorf("header = %q, want %q in it", header, want)
+		}
+	}
+}
+
+func TestAHoldThatTheSystemLiftsIsOnHoldButNotADecision(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	serveDaemonSeeded(t, api.ServerOptions{}, func(ctx context.Context, k *core.Tickets) {
+		holds := map[string]string{
+			"gh:acme/service#1": "waiting_dependency",
+			"gh:acme/service#2": "waiting_zone",
+			"gh:acme/service#3": "paused",
+		}
+		for ref, hold := range holds {
+			if _, err := k.Recover(ctx, "system", core.NewTicket{Ref: ref, Project: "billing"}, core.TicketReady, hold); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	t.Setenv("NO_COLOR", "1")
+	cfg := themeInstall(t, billingConfig, nil)
+	header := strings.Split(sgrRe.ReplaceAllString(top(t, "--config", cfg), ""), "\n")[0]
+	for _, want := range []string{" 4 Decisions 1 ", "◐ 3 on hold"} {
 		if !strings.Contains(header, want) {
 			t.Errorf("header = %q, want %q in it", header, want)
 		}

@@ -41,6 +41,16 @@ func HoldReasons() []string {
 	return []string{"needs_input", "attempts_exhausted", "budget_exceeded", "paused", "waiting_dependency", "waiting_zone"}
 }
 
+// HumanHold reports whether a human lifts the hold (the hold table of spec
+// section 4.1). The system lifts waiting_dependency and waiting_zone.
+func HumanHold(reason string) bool {
+	switch reason {
+	case "needs_input", "attempts_exhausted", "budget_exceeded", "paused":
+		return true
+	}
+	return false
+}
+
 // Event types of the ticket machine.
 const (
 	EventTicketTransitioned = "ticket.transitioned"
@@ -94,8 +104,14 @@ type Ticket struct {
 	Children []string `json:"children,omitempty"`
 	// GrantedRounds are the review rounds humans granted on top of
 	// max_review_rounds (spec section 7.6).
-	GrantedRounds int       `json:"granted_rounds,omitempty"`
-	Updated       time.Time `json:"updated"`
+	GrantedRounds int `json:"granted_rounds,omitempty"`
+	// Reopens counts the reopens (T14) of the ticket, and ReopenedAt is when
+	// the last one was. A reopen starts a new work: the tasks and the plan
+	// from before the cancel do not count for it (spec section 4.1). Zero:
+	// the ticket was never reopened.
+	Reopens    int       `json:"reopens,omitempty"`
+	ReopenedAt time.Time `json:"reopened_at,omitzero"`
+	Updated    time.Time `json:"updated"`
 
 	version int64
 }
@@ -298,7 +314,18 @@ func (m *Tickets) Recover(ctx context.Context, actor string, nt NewTicket, state
 	return ticket, nil
 }
 
-const triggerRecover = "recover"
+const (
+	triggerRecover = "recover"
+	triggerReopen  = "reopen"
+)
+
+// reopen starts a new work of the ticket at the time at (T14, spec section
+// 4.1): the rounds humans granted before the cancel are not kept.
+func (t *Ticket) reopen(at time.Time) {
+	t.Reopens++
+	t.ReopenedAt = at
+	t.GrantedRounds = 0
+}
 
 // endTriggers end a ticket whatever its hold, and clear it (spec section 4.1).
 var endTriggers = []string{"cancel", "merged", "complete"}
@@ -347,6 +374,9 @@ func (m *Tickets) FireWith(ctx context.Context, actor, ref, trigger string, more
 			ticket.Hold = ""
 		}
 		ticket.Updated = m.opts.Clock()
+		if trigger == triggerReopen {
+			ticket.reopen(ticket.Updated)
+		}
 		var ended []store.Change
 		if ticket.State.Finished() {
 			// A finished ticket has no open tasks (spec 4.1).
@@ -653,6 +683,9 @@ func ReplayTicket(events []store.Event) (Ticket, error) {
 			ticket.State = row.to
 			if row.to.Finished() {
 				ticket.Hold = ""
+			}
+			if p.Trigger == triggerReopen {
+				ticket.reopen(e.At)
 			}
 		case EventTicketHoldSet:
 			ticket.Hold = p.Reason

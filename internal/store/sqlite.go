@@ -192,6 +192,32 @@ func (s *SQLite) Read(ctx context.Context, after Cursor, f Filter, limit int) ([
 	return events, nil
 }
 
+// DeleteEvents implements Store.
+func (s *SQLite) DeleteEvents(ctx context.Context, before time.Time) (int, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM events WHERE at < ?
+		AND seq NOT IN (SELECT max(seq) FROM events WHERE ticket != '' GROUP BY ticket)
+		AND seq NOT IN (SELECT max(seq) FROM events WHERE task != '' GROUP BY task)`,
+		before.UTC().UnixNano())
+	if err != nil {
+		return 0, fmt.Errorf("store: delete events: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("store: delete events: %w", err)
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	// The removed pages stay in the WAL file until a checkpoint copies them
+	// into the database; TRUNCATE then makes the WAL file empty. A reader
+	// that holds the WAL makes it busy: the next delete tries again.
+	var busy, frames, done int
+	if err := s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &done); err != nil {
+		return int(n), fmt.Errorf("store: delete events: checkpoint the WAL: %w", err)
+	}
+	return int(n), nil
+}
+
 // stampCursor sets the change's CursorField of its Data to the cursor.
 func stampCursor(c Change, cursor Cursor) (Change, error) {
 	if c.CursorField == "" {

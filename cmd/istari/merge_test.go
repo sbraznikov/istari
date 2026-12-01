@@ -56,6 +56,7 @@ func newApprovalWaitWith(t *testing.T, extra string, setup func(gh *githubtest.S
 		}
 		gh.SetFile(".github/CODEOWNERS", "* @kim\n")
 		gh.SetHeadSHA(pr, "h1")
+		gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"}) // the merge queue merges a green head (spec 4.9)
 		w.branch = gh.Issue(pr).Branch
 		need := strings.Split(w.branch, "/")[1]
 		body := strings.Replace(strings.SplitN(conforming, "\n", 2)[1], "- Needs: none", "- Needs: #"+need, 1)
@@ -126,6 +127,34 @@ func TestAfterApprovalAnOwnersApprovalOfTheHeadMergesAndFinishesTheTicket(t *tes
 	}
 }
 
+func TestAnApprovedPullRequestBehindMainIsUpdatedAndMergesAfterTheFreshCIRun(t *testing.T) {
+	t.Parallel()
+	w := newApprovalWait(t)
+	w.gh.SetBehind(w.pr, 1) // another pull request merged into main
+	w.gh.AddReview(w.pr, "kim", "APPROVED")
+	w.d.step(t, "watch")
+	w.d.step(t, "pipeline") // approve completes; the merge queue updates the branch
+	if got := w.gh.Updates(); !slices.Equal(got, []int{w.pr}) || w.gh.Issue(w.pr).Merged {
+		t.Fatalf("updates %v, merged %v; want the branch updated from main and nothing merged\n%s", got, w.gh.Issue(w.pr).Merged, w.d.stderr)
+	}
+	updated := w.gh.Issue(w.pr).HeadSHA
+	w.gh.SetChecks(updated, githubtest.Check{Name: "test", Status: "in_progress"})
+	w.d.step(t, "watch")
+	w.d.step(t, "pipeline")
+	if w.gh.Issue(w.pr).Merged {
+		t.Fatalf("istari merged %s while its CI runs", updated)
+	}
+	w.gh.SetCheck(updated, "test", "completed", "success")
+	w.d.step(t, "watch")
+	w.d.step(t, "pipeline")
+	if pr := w.gh.Issue(w.pr); !pr.Merged || w.state(t, w.ref.String()) != "done" {
+		t.Fatalf("with the updated head green: merged %v, ticket %s; want merged and done\n%s", pr.Merged, w.state(t, w.ref.String()), w.d.stderr)
+	}
+	if got := w.gh.Updates(); len(got) != 1 {
+		t.Fatalf("updates = %v, want one", got)
+	}
+}
+
 func TestAnApprovalOfAnOlderHeadMergesNothing(t *testing.T) {
 	t.Parallel()
 	w := newApprovalWait(t)
@@ -189,6 +218,7 @@ func TestWithoutAGitHubAppThePullRequestsTrustedAuthorApprovesWithGateApprove(t 
 		t.Fatalf("gate list shows no approve gate of %s awaiting approval\n%s", w.ref, w.d.stderr)
 	}
 	w.d.mustCLI(t, nil, "gate", "approve", id, "--actor", "human:bob")
+	w.d.step(t, "watch")    // the watch reads the green CI of h1
 	w.d.step(t, "pipeline") // the approval at h1 completes approve; istari merges
 	if pr := w.gh.Issue(w.pr); !pr.Merged {
 		t.Fatalf("after the author's gate approve the pull request is not merged\n%s", w.d.stderr)

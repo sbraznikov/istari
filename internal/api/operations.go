@@ -156,6 +156,9 @@ type (
 		Ref      string `json:"ref"`
 		Question string `json:"question,omitempty"` // the question's id; "" = the one the text names, else the oldest open one
 		Text     string `json:"text"`
+		// Reject, when set, rejects the spec change of the plan with this
+		// reason instead of an answer text (spec 4.3).
+		Reject string `json:"reject,omitempty"`
 	}
 	TicketPriorityRequest struct {
 		Actor    string `json:"actor"`
@@ -164,6 +167,23 @@ type (
 	}
 	Empty struct{}
 )
+
+// TicketJournal is the answer of ticket.journal: the stored journal entries
+// of a ticket in order, and the work state they give (spec section 4.6), the
+// source of the ticket's work state block in the tracker.
+type TicketJournal struct {
+	Entries   []journal.Entry   `json:"entries"`
+	WorkState journal.WorkState `json:"work_state"`
+}
+
+// DailyBudget is the answer of budget.daily: what the runs that started on
+// the day of the daemon's local time cost, and the daily budget of the
+// installation (spec section 7.5). BudgetUSD 0: no cap.
+type DailyBudget struct {
+	Day       string  `json:"day"` // YYYY-MM-DD
+	SpentUSD  float64 `json:"spent_usd"`
+	BudgetUSD float64 `json:"budget_usd"`
+}
 
 var errNoActor = errors.New("the request names no actor")
 
@@ -306,6 +326,22 @@ func (s *Server) operations() map[string]operation {
 			}
 			return views[0], nil
 		}),
+		// ticket.journal is for the operator (istari top, spec section
+		// 10.2): an agent reads its journal in its brief.
+		"ticket.journal": read(func(ctx context.Context, r TicketShowRequest) (any, error) {
+			if _, err := k.Get(ctx, r.Ref); err != nil {
+				return nil, err
+			}
+			ref, err := tickets.ParseRef(r.Ref)
+			if err != nil {
+				return nil, &core.Error{Code: core.CodeInvalidTicket, Message: err.Error()}
+			}
+			entries, err := s.journal.Stored(ctx, ref)
+			if err != nil {
+				return nil, err
+			}
+			return TicketJournal{Entries: entries, WorkState: journal.Summarize(entries)}, nil
+		}),
 		"ticket.create": write(ticketAgain, func(ctx context.Context, r TicketCreateRequest) (any, error) {
 			return k.Create(ctx, r.Actor, r.Ref, r.Project)
 		}),
@@ -420,6 +456,20 @@ func (s *Server) operations() map[string]operation {
 				return nil, nil
 			}
 			return s.github.Stats(), nil
+		}),
+		// The merge mode and the review rules of the main branch of each
+		// repository, for istari doctor (spec 11).
+		"merge.rules": read(func(ctx context.Context, _ Empty) (any, error) {
+			return s.mergeRules(ctx), nil
+		}),
+		// The spend of the day against the daily budget (spec sections 7.5 and 10).
+		"budget.daily": read(func(ctx context.Context, _ Empty) (any, error) {
+			runs, err := s.runs.List(ctx)
+			if err != nil {
+				return nil, err
+			}
+			now := s.clock()
+			return DailyBudget{Day: now.Format(time.DateOnly), SpentUSD: runner.DailySpend(runs, now), BudgetUSD: s.daily}, nil
 		}),
 		"run.show": read(func(ctx context.Context, r RunRequest) (any, error) { return s.runs.Get(ctx, r.ID) }),
 		"run.logs": read(func(ctx context.Context, r RunLogsRequest) (any, error) { return s.runLogs(ctx, r) }),

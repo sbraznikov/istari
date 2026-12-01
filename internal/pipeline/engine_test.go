@@ -231,6 +231,44 @@ func TestReviewRoundsAreCountedUpToTheLimit(t *testing.T) {
 	}
 }
 
+func TestAReplanRoundRunsFromPlanAndDoesNotCountAgainstMaxReviewRounds(t *testing.T) {
+	t.Parallel()
+	f := newEngine(t, config.Defaults{}, files{"acme/web": "[limits]\nmax_review_rounds = 2\n\n[[stage]]\nname = \"plan\"\nrole = \"planner\"\n\n[[stage]]\nname = \"implement\"\nrole = \"implementer\"\nneeds = [\"plan\"]\n\n[[stage]]\nname = \"review\"\nrole = \"reviewer\"\nneeds = [\"implement\", \"verify\"]\n"})
+	f.readyTicket(t, ref)
+	f.reconcile(t)
+	f.finish(t, ref, "plan", "agent:planner-1")
+	rejected := f.stage(t, ref, "implement")
+	if err := f.engine.Replan(ctx, ref, "human:alex"); err != nil {
+		t.Fatalf("Replan: %v", err)
+	}
+	if err := f.engine.Replan(ctx, ref, "human:alex"); err != nil { // a repeat makes nothing new
+		t.Fatalf("Replan again: %v", err)
+	}
+	if task, _ := f.tasks.Get(ctx, rejected.ID); task.State != core.TaskCanceled {
+		t.Fatalf("the implement task of the rejected plan is %s, want canceled", task.State)
+	}
+	plan := f.stage(t, ref, "plan")
+	if !strings.HasSuffix(plan.ID, "_r2p_plan") || plan.State != core.TaskReady {
+		t.Fatalf("the plan task after the replan is %s (%s), want r2p_plan, ready", plan.ID, plan.State)
+	}
+	f.reconcile(t)
+	if st := f.state(t, ref); st != core.TicketPlanning {
+		t.Fatalf("before the new plan is done the ticket is %s, want planning", st)
+	}
+	f.finish(t, ref, "plan", "agent:planner-1")
+	f.reconcile(t)
+	if st := f.state(t, ref); st != core.TicketInProgress {
+		t.Fatalf("after the new plan the ticket is %s, want in_progress (T4)", st)
+	}
+	if err := f.engine.RequestChanges(ctx, ref, "agent:reviewer-1"); err != nil {
+		t.Fatalf("a review round after the replan round: %v, want it opened: the replan round does not count", err)
+	}
+	err := f.engine.RequestChanges(ctx, ref, "agent:reviewer-1")
+	if err == nil || !strings.Contains(err.Error(), "max_review_rounds") {
+		t.Fatalf("a third review round: %v, want refused by max_review_rounds", err)
+	}
+}
+
 func TestAHumanGrantsOneMoreReviewRoundAfterTheLimit(t *testing.T) {
 	t.Parallel()
 	f := newEngine(t, config.Defaults{}, files{"acme/web": "[limits]\nmax_review_rounds = 2\n\n[[stage]]\nname = \"plan\"\nrole = \"planner\"\n\n[[stage]]\nname = \"implement\"\nrole = \"implementer\"\nneeds = [\"plan\"]\n\n[[stage]]\nname = \"review\"\nrole = \"reviewer\"\nneeds = [\"implement\", \"verify\"]\n"})
@@ -1467,6 +1505,19 @@ type conflictFixture struct {
 
 func inReviewWithConflicts(t *testing.T, defaults config.Defaults) *conflictFixture {
 	t.Helper()
+	c := implementedWithConflicts(t, defaults)
+	c.ci[ref] = "success"
+	c.reconcile(t)
+	if st := c.state(t, ref); st != core.TicketInReview {
+		t.Fatalf("the ticket is %s, want in_review", st)
+	}
+	return c
+}
+
+// implementedWithConflicts is a conflictFixture whose ticket is in_progress
+// with round 1's implement completed and not yet reconciled.
+func implementedWithConflicts(t *testing.T, defaults config.Defaults) *conflictFixture {
+	t.Helper()
 	c := &conflictFixture{dirty: map[string]pipeline.PRConflict{}, ci: map[string]string{}, reports: reports{}}
 	c.engineFixture = newEngine(t, defaults, nil)
 	c.journal = journal.New(nil, c.store, nil)
@@ -1481,11 +1532,6 @@ func inReviewWithConflicts(t *testing.T, defaults config.Defaults) *conflictFixt
 	c.finish(t, ref, "plan", "agent:planner-1")
 	c.reconcile(t)
 	c.finish(t, ref, "implement", "agent:implementer-1")
-	c.ci[ref] = "success"
-	c.reconcile(t)
-	if st := c.state(t, ref); st != core.TicketInReview {
-		t.Fatalf("the ticket is %s, want in_review", st)
-	}
 	return c
 }
 
@@ -1592,6 +1638,67 @@ func TestAPullRequestInConflictReturnsAnInReviewTicketAndEndsItsReview(t *testin
 	c.assertConflictRound(t, "h1")
 }
 
+func TestAPullRequestInConflictWhenItOpensGetsAConflictRoundAndNoHold(t *testing.T) {
+	t.Parallel()
+	c := implementedWithConflicts(t, config.Defaults{})
+	verify := c.stage(t, ref, pipeline.StageVerify)
+	c.ci[ref] = "none" // GitHub Actions starts no run on a dirty pull request
+	c.dirty[ref] = pipeline.PRConflict{PR: 7, Head: "h1"}
+	c.reconcile(t)
+	if st, hold := c.state(t, ref), c.hold(t, ref); st != core.TicketInProgress || hold != "" {
+		t.Fatalf("a dirty pull request without checks: %s, hold %q; want in_progress without a hold", st, hold)
+	}
+	if task, _ := c.tasks.Get(ctx, verify.ID); task.State != core.TaskCanceled {
+		t.Fatalf("round 1's verify is %s, want canceled", task.State)
+	}
+	impl := c.stage(t, ref, "implement")
+	if pipeline.RoundOf(impl) != 2 || !pipeline.InConflictRound(impl) || impl.State != core.TaskReady || len(impl.Needs) != 1 || pipeline.RoundOf(core.Task{ID: impl.Needs[0]}) != 1 {
+		t.Fatalf("implement = %+v, want a ready conflict round 2 after round 1's", impl)
+	}
+	if notes := c.notesNaming(t, "h1"); len(notes) != 1 || !strings.Contains(notes[0], "pull request #7") {
+		t.Fatalf("notes naming h1 = %q, want one that names pull request #7", notes)
+	}
+	tasks := c.taskCount(t)
+	c.reconcile(t)
+	if st, hold, n, notes := c.state(t, ref), c.hold(t, ref), c.taskCount(t), c.notesNaming(t, "h1"); st != core.TicketInProgress || hold != "" || n != tasks || len(notes) != 1 {
+		t.Fatalf("a second reconcile: %s, hold %q, %d tasks (was %d), %d notes; want nothing new", st, hold, n, tasks, len(notes))
+	}
+}
+
+func TestAPullRequestWithoutConflictAndWithoutChecksIsStillHeldNeedsInput(t *testing.T) {
+	t.Parallel()
+	c := implementedWithConflicts(t, config.Defaults{})
+	c.ci[ref] = "none" // no CI 10 minutes after the last push, and no conflict
+	c.reconcile(t)
+	if st, hold := c.state(t, ref), c.hold(t, ref); st != core.TicketInProgress || hold != "needs_input" {
+		t.Fatalf("a clean pull request without checks: %s, hold %q; want in_progress held needs_input", st, hold)
+	}
+	if v := c.stage(t, ref, pipeline.StageVerify); pipeline.RoundOf(v) != 1 || v.State != core.TaskReady {
+		t.Fatalf("verify = %+v, want round 1's still ready", v)
+	}
+	if notes := c.notesNaming(t, "in conflict"); len(notes) != 0 {
+		t.Fatalf("conflict notes = %q, want none", notes)
+	}
+}
+
+func TestAConflictRoundStartedInProgressGoesOnToReviewOnAGreenHead(t *testing.T) {
+	t.Parallel()
+	c := implementedWithConflicts(t, config.Defaults{})
+	c.ci[ref] = "none"
+	c.dirty[ref] = pipeline.PRConflict{PR: 7, Head: "h1"}
+	c.reconcile(t) // round 2, a conflict round
+	delete(c.dirty, ref)
+	c.ci[ref] = "success"
+	c.finish(t, ref, "implement", "agent:implementer-1") // the conflict is resolved and pushed
+	c.reconcile(t)
+	if st, tr := c.state(t, ref), c.lastTrigger(t); st != core.TicketInReview || tr != "pr_ready" {
+		t.Fatalf("after the conflict round on a green head the ticket is %s by %s, want in_review by pr_ready (T6)", st, tr)
+	}
+	if v := c.stage(t, ref, pipeline.StageVerify); pipeline.RoundOf(v) != 2 || v.State != core.TaskCompleted {
+		t.Fatalf("verify = %+v, want round 2's completed", v)
+	}
+}
+
 func TestAConflictRoundDoesNotCountAgainstMaxReviewRounds(t *testing.T) {
 	t.Parallel()
 	c := inReviewWithConflicts(t, config.Defaults{MaxReviewRounds: 2})
@@ -1663,6 +1770,124 @@ func TestAFinishedTicketWithAnExhaustedTaskIsNotHeld(t *testing.T) {
 	f.reconcile(t) // fails if the engine tries to hold a canceled ticket
 	if hold := f.hold(t, ref); hold != "" {
 		t.Fatalf("hold = %q on a canceled ticket, want none", hold)
+	}
+}
+
+// cancelAndReopen cancels the ticket (T13) and reopens it (T14).
+func (f *engineFixture) cancelAndReopen(t *testing.T, ref string) {
+	t.Helper()
+	for _, trigger := range []string{"cancel", "reopen"} {
+		if _, err := f.tickets.Fire(ctx, "human:alex", ref, trigger); err != nil {
+			t.Fatalf("%s: %v", trigger, err)
+		}
+	}
+}
+
+func TestAReopenedTicketIsNotHeldForTheTasksOfItsWorkBeforeTheCancel(t *testing.T) {
+	t.Parallel()
+	f := newEngine(t, config.Defaults{}, nil)
+	f.readyTicket(t, ref)
+	f.reconcile(t)
+	f.fail(t, ref, "plan", core.DefaultMaxAttempts)
+	f.reconcile(t)
+	if hold := f.hold(t, ref); hold != "attempts_exhausted" {
+		t.Fatalf("hold = %q after the last failed attempt, want attempts_exhausted", hold)
+	}
+	f.cancelAndReopen(t, ref)
+	f.reconcile(t)
+	if st, hold := f.state(t, ref), f.hold(t, ref); st != core.TicketNew || hold != "" {
+		t.Fatalf("the reopened ticket is %s, hold %q; want new without a hold (spec 4.1, T14)", st, hold)
+	}
+}
+
+func TestTheRefinesBeforeTheCancelDoNotCountAgainstTheRefineLimitOfAReopenedTicket(t *testing.T) {
+	t.Parallel()
+	s := func(ctx context.Context, tk core.Ticket) (bool, error) { return true, nil }
+	f := newEngine(t, config.Defaults{}, nil)
+	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{NeedsRefine: s})
+	if _, err := f.tickets.Create(ctx, "human:bob", ref, "web"); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 3; attempt++ {
+		f.reconcile(t)
+		f.finish(t, ref, fmt.Sprintf("refine-%d", attempt), "agent:refiner-1")
+	}
+	f.cancelAndReopen(t, ref)
+	f.reconcile(t)
+	if hold := f.hold(t, ref); hold != "" {
+		t.Fatalf("hold = %q after the reopen, want none: the refines before the cancel do not count", hold)
+	}
+	var ready []core.Task
+	for _, task := range f.tasksOf(t, ref, "refine-1") {
+		if task.State == core.TaskReady {
+			ready = append(ready, task)
+		}
+	}
+	if len(ready) != 1 {
+		t.Fatalf("refine-1 tasks = %+v, want a new ready one beside the completed one", f.tasksOf(t, ref, "refine-1"))
+	}
+}
+
+// tasksOf returns the ticket's tasks of a stage, of every round and work.
+func (f *engineFixture) tasksOf(t *testing.T, ref, stage string) []core.Task {
+	t.Helper()
+	all, err := f.tasks.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.DeleteFunc(all, func(task core.Task) bool { return task.Ticket != ref || pipeline.StageOf(task) != stage })
+}
+
+func TestAReopenedTicketNeedsANewPlanBeforeT4(t *testing.T) {
+	t.Parallel()
+	f := newEngine(t, config.Defaults{PlanGate: true}, nil)
+	f.readyTicket(t, ref)
+	f.reconcile(t)
+	f.finish(t, ref, "plan", "agent:planner-1")
+	f.finish(t, ref, pipeline.PlanApproval, "human:alex")
+	f.reconcile(t)
+	if st := f.state(t, ref); st != core.TicketInProgress {
+		t.Fatalf("after the plan the ticket is %s, want in_progress", st)
+	}
+	old := f.stage(t, ref, "plan")
+	f.cancelAndReopen(t, ref)
+	if _, err := f.tickets.Fire(ctx, "human:alex", ref, "accept"); err != nil {
+		t.Fatal(err)
+	}
+	f.reconcile(t)
+	f.reconcile(t)
+	if st := f.state(t, ref); st != core.TicketPlanning {
+		t.Fatalf("the reopened ticket is %s after its start, want planning: the plan before the cancel does not count (T14)", st)
+	}
+	plans := f.tasksOf(t, ref, "plan")
+	if len(plans) != 2 {
+		t.Fatalf("plan tasks = %+v, want the old one and a new one", plans)
+	}
+	fresh := plans[0]
+	if fresh.ID == old.ID {
+		fresh = plans[1]
+	}
+	if fresh.ID == old.ID || fresh.State != core.TaskReady || pipeline.RoundOf(fresh) != 1 {
+		t.Fatalf("the new plan task is %+v, want a ready round-1 task beside %s", fresh, old.ID)
+	}
+	for _, stage := range []string{"plan", pipeline.PlanApproval} {
+		var task core.Task
+		for _, c := range f.tasksOf(t, ref, stage) {
+			if c.State != core.TaskCompleted && c.State != core.TaskCanceled {
+				task = c
+			}
+		}
+		lease, err := f.tasks.Claim(ctx, "agent:planner-1", task.ID)
+		if err != nil {
+			t.Fatalf("claim the new %s task: %v", stage, err)
+		}
+		if err := f.tasks.Complete(ctx, lease); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.reconcile(t)
+	if st := f.state(t, ref); st != core.TicketInProgress {
+		t.Fatalf("after the new plan the ticket is %s, want in_progress (T4)", st)
 	}
 }
 

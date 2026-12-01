@@ -331,6 +331,19 @@ const EventBudgetDailyExhausted = "budget.daily_exhausted"
 // the day; it lets EventBudgetDailyExhausted be recorded once a day.
 const dailyExhaustedKind = "daily_budget_exhausted"
 
+// DailySpend is the cost of the runs that started on the day of now, in the
+// location of now: the spend the daily budget caps (spec section 7.5).
+func DailySpend(runs []Run, now time.Time) float64 {
+	year, month, day := now.Date()
+	spent := 0.0
+	for _, run := range runs {
+		if y, m, d := run.Started.In(now.Location()).Date(); y == year && m == month && d == day {
+			spent += run.Usage.CostUSD
+		}
+	}
+	return spent
+}
+
 // dailyExhausted reports whether the runs that started today, in the local
 // time of the Clock, cost the daily budget or more (spec section 7.5). The
 // first time on a day it records EventBudgetDailyExhausted.
@@ -344,13 +357,7 @@ func (r *Runner) dailyExhausted(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	now := r.opts.Clock()
-	year, month, day := now.Date()
-	spent := 0.0
-	for _, run := range runs {
-		if y, m, d := run.Started.In(now.Location()).Date(); y == year && m == month && d == day {
-			spent += run.Usage.CostUSD
-		}
-	}
+	spent := DailySpend(runs, now)
 	if spent < limit {
 		return false, nil
 	}
@@ -1147,13 +1154,32 @@ func (r *Runner) brief(ctx context.Context, task core.Task, tk core.Ticket, dir 
 				zone = e.Plan.Zone // the latest plan's
 			}
 		}
-		if review, err := r.ws.ReviewInput(ctx, tk.Ref, dir, zone); err != nil {
+		reviewed := ""
+		if pipeline.InConflictRound(task) {
+			reviewed = reviewedHead(in.Journal)
+		}
+		if review, err := r.ws.ReviewInput(ctx, tk.Ref, dir, zone, reviewed); err != nil {
 			log.Printf("istari: brief of %s: the review: %v", tk.Ref, err)
 		} else {
 			in.Review = &review
 		}
 	}
 	return Brief(in)
+}
+
+// reviewedHead is the head the latest review saw: the commit of the last
+// checkpoint before it. "" without a review or such a checkpoint.
+func reviewedHead(entries []journal.Entry) string {
+	head, reviewed := "", ""
+	for _, e := range entries {
+		switch {
+		case e.Kind == journal.Checkpoint && e.Checkpoint != nil && e.Checkpoint.Commit != "":
+			head = e.Checkpoint.Commit
+		case e.Kind == journal.Review:
+			reviewed = head
+		}
+	}
+	return reviewed
 }
 
 // installSkill writes the agent skill into the workspace when the

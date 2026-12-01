@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -65,6 +66,7 @@ type Server struct {
 	ops       map[string]operation
 	changed   *notifier
 	clock     func() time.Time
+	daily     float64 // the daily budget in dollars (ServerOptions.DailyBudgetUSD)
 	keys      keyLocks
 	mu        sync.Mutex // one POST /v1/step at a time
 	closing   chan struct{}
@@ -108,6 +110,12 @@ type ServerOptions struct {
 	// retention pass with it once an hour (spec sections 8 and 12). nil: no
 	// retention pass.
 	Retention *config.Retention
+	// DaemonLog is the daemon's log: the retention pass removes its rotated
+	// log files by retention.daemon_log. nil: there are none to remove.
+	DaemonLog *DaemonLog
+	// DailyBudgetUSD is the installation's [daemon] daily_budget_usd, which
+	// budget.daily shows; 0: no cap (spec section 7.5).
+	DailyBudgetUSD float64
 }
 
 // NewServer returns the API on top of a store. Every append made through the
@@ -124,13 +132,18 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		tickets:  core.NewTickets(ns, core.TicketOptions{Clock: opts.Clock}),
 		changed:  n,
 		clock:    opts.Clock,
+		daily:    opts.DailyBudgetUSD,
 		priority: opts.Priority,
 		closing:  make(chan struct{}),
 		mux:      http.NewServeMux(),
 	}
 	schedOpts := scheduler.Options{Clock: opts.Clock, Tick: opts.Tick, Prepare: srv.Prepare}
 	if opts.Retention != nil {
-		schedOpts.Retention = srv.retentionPass(*opts.Retention)
+		repos := make([]string, len(opts.Repos))
+		for i, r := range opts.Repos {
+			repos[i] = r.Repo
+		}
+		schedOpts.Retention = srv.retentionPass(*opts.Retention, repos, opts.DaemonLog)
 	}
 	srv.sched = scheduler.New(ns, srv.tasks, srv.Do, schedOpts)
 	// One journal for the syncer, the runner and the watcher, so a ticket's
@@ -153,6 +166,8 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 			return j.AnswerComment(ctx, srv.tickets, ref, c)
 		}
 		syncOpts := tickets.SyncOptions{Clock: opts.Clock, Standards: opts.Standards, Needs: standard.Needs, Parent: standard.Parent, Note: note, Comment: comment, Answer: answer, Merged: srv.merged}
+		// The engine is made below; a sync starts only after NewServer.
+		syncOpts.NotifyMerged = func(ctx context.Context, ref string) error { return srv.engine.NotifyMerged(ctx, ref) }
 		if opts.GitHub != nil {
 			syncOpts.Hold = opts.GitHub.Hold
 		}
@@ -179,7 +194,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		if opts.VCS != nil {
 			tokens = opts.VCS.Tokens()
 		}
-		srv.saves = runner.NewCheckpoints(srv.spaces, j, tokens)
+		srv.saves = runner.NewCheckpoints(srv.spaces, j, tokens, opts.Defaults.Zones)
 		if len(opts.Runner.Slots) > 0 {
 			ro := opts.Runner
 			ro.Clock = opts.Clock
@@ -224,13 +239,21 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 			srv.refines = runner.NewRefines(rt, journal.New(jt, ns, opts.Clock), srv.tickets, opts.Standards)
 		}
 	}
+	// hasPlan counts only a plan of the ticket's current work: one recorded
+	// before its last reopen does not satisfy T4 (spec 4.1, T14).
 	hasPlan := func(ctx context.Context, ref string) (bool, error) {
 		r, err := tickets.ParseRef(ref)
 		if err != nil {
 			return false, nil
 		}
+		tk, err := srv.tickets.Get(ctx, ref)
+		if err != nil {
+			return false, err
+		}
 		entries, err := journal.New(nil, ns, nil).Stored(ctx, r)
-		return slices.ContainsFunc(entries, func(e journal.Entry) bool { return e.Kind == journal.Plan }), err
+		return slices.ContainsFunc(entries, func(e journal.Entry) bool {
+			return e.Kind == journal.Plan && !e.At.Before(tk.ReopenedAt)
+		}), err
 	}
 	var merged func(ctx context.Context, ref string) (bool, error)
 	var checks func(ctx context.Context, ref string) (string, bool)
@@ -277,6 +300,8 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	eo := pipeline.EngineOptions{Defaults: opts.Defaults, Files: files, Clock: opts.Clock, NeedsRefine: needsRefine, HasPlan: hasPlan, Checks: checks, MainChecks: mainChecks, Rerun: rerun, Spent: spent, Ready: ready, Review: srv.reviewOf, Merged: merged, Conflict: conflict, Journal: j, Log: ns}
 	if srv.watch != nil {
 		eo.Approval, eo.Changes, eo.Merge = srv.mergeHooks()
+		eo.MergedCommits = srv.mergedCommits
+		eo.UpdateBranch = srv.updateBranch
 	}
 	srv.engine = pipeline.NewEngine(srv.tasks, srv.tickets, eo)
 	if srv.runner != nil {
@@ -468,6 +493,68 @@ func (s *Server) mergeHooks() (
 		return s.vcs.Merge(ctx, pr.Repo, pr.Number, method)
 	}
 	return approval, changes, merge
+}
+
+// mergedCommits reads the commits of the ticket's tracked pull request for
+// the post-merge notification (spec 4.9); none when istari tracks no pull
+// request of the ticket.
+func (s *Server) mergedCommits(ctx context.Context, ref string) ([]vcs.Commit, error) {
+	pr, err := s.watch.PullRequestOf(ctx, ref)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.vcs.Commits(ctx, pr.Repo, pr.Number)
+}
+
+// updateBranch brings the ticket's pull request up to date with the main
+// branch before the merge queue merges it (spec 4.9). current is true when
+// GitHub's head contains main and the PR watch has read that head, so the CI
+// state the watch keeps is the head's.
+func (s *Server) updateBranch(ctx context.Context, ref string) (current bool, err error) {
+	pr, err := s.watch.PullRequestOf(ctx, ref)
+	if err != nil {
+		return false, err
+	}
+	head, updated, err := s.vcs.UpdateBranch(ctx, pr.Repo, pr.Number)
+	if err != nil || updated {
+		return false, err
+	}
+	return head == pr.SHA, nil
+}
+
+// MergeRules is a repository's merge mode and the review rules of its main
+// branch, for istari doctor (spec 11). Error is why the rules could not be
+// read.
+type MergeRules struct {
+	Repo  string          `json:"repo"`
+	Mode  string          `json:"mode"`
+	Rules vcs.BranchRules `json:"rules"`
+	Error string          `json:"error,omitempty"`
+}
+
+// mergeRules reads the merge rules of each configured repository; none
+// without VCS.
+func (s *Server) mergeRules(ctx context.Context) []MergeRules {
+	if s.vcs == nil {
+		return nil
+	}
+	var out []MergeRules
+	for _, repo := range slices.Sorted(maps.Keys(s.repos)) {
+		r := MergeRules{Repo: repo}
+		settings, err := s.engine.SettingsOf(ctx, repo)
+		if err == nil {
+			r.Mode = settings.Merge.Mode
+			r.Rules, err = s.vcs.BranchRules(ctx, repo)
+		}
+		if err != nil {
+			r.Error = err.Error()
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // merged tells sync whether a ticket's pull request is merged (spec 4.8):

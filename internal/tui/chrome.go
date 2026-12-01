@@ -28,14 +28,75 @@ const meterCells = 10
 
 // header is the top line of docs/tui/agents.png: the istari chip, the
 // project and its repositories on the left, the tabs in the middle, the
-// counters and the spend of the day on the right (spec section 10).
+// counters and the spend of the day on the right (spec section 10). The
+// line is never wider than the terminal: when the parts do not fit, the left
+// part gets shorter first, then the budget meter goes. The tabs, the
+// counters and the spend stay.
 func (m Model) header() string {
-	s := m.st
 	st := m.status()
-	left := s.chip(RoleBg, RoleAccent, "istari") + s.space(1) +
-		s.fg(RoleText).Bold(true).Render(st.Project) + s.space(1) +
-		s.fg(RoleTextDim).Render(strings.Join(st.Repos, " · "))
+	middle := m.tabs(st)
+	counters, meter := m.counters(st)
+	room := m.opts.Width - lipgloss.Width(middle) - lipgloss.Width(counters) - 2
+	right := counters
+	if lipgloss.Width(meter) <= room {
+		right += meter
+		room -= lipgloss.Width(meter)
+	}
+	left := m.brand(st, room)
 
+	gap := max(m.opts.Width-lipgloss.Width(left)-lipgloss.Width(middle)-lipgloss.Width(right), 2)
+	line := left + m.st.space(gap/2) + middle + m.st.space(gap-gap/2) + right
+	if m.opts.Width > 0 && lipgloss.Width(line) > m.opts.Width {
+		// The last bound, when even the tabs and the counters do not fit.
+		line = lipgloss.NewStyle().MaxWidth(m.opts.Width).Render(line)
+	}
+	return line
+}
+
+// brand is the left part of the header: the istari chip, the project and
+// its repositories, in at most room cells. It shortens the repositories
+// first, then the project, then drops the chip.
+func (m Model) brand(st Status, room int) string {
+	s := m.st
+	chip := s.chip(RoleBg, RoleAccent, "istari")
+	repos := strings.Join(st.Repos, " · ")
+	project := st.Project
+	if full := lipgloss.Width(chip) + 1 + lipgloss.Width(project) + 1 + lipgloss.Width(repos); full <= room {
+		return chip + s.space(1) + s.fg(RoleText).Bold(true).Render(project) + s.space(1) + s.fg(RoleTextDim).Render(repos)
+	}
+	project = shorten(project, room-lipgloss.Width(chip)-1)
+	repos = shorten(repos, room-lipgloss.Width(chip)-1-lipgloss.Width(project)-1)
+	switch {
+	case project == "" && lipgloss.Width(chip) > room:
+		return ""
+	case project == "":
+		return chip
+	case repos == "":
+		return chip + s.space(1) + s.fg(RoleText).Bold(true).Render(project)
+	}
+	return chip + s.space(1) + s.fg(RoleText).Bold(true).Render(project) + s.space(1) + s.fg(RoleTextDim).Render(repos)
+}
+
+// shorten fits text in n cells: it cuts the end and marks the cut with
+// "…". There is no text when fewer than 2 cells are free.
+func shorten(text string, n int) string {
+	if lipgloss.Width(text) <= n {
+		return text
+	}
+	if n < 2 {
+		return ""
+	}
+	runes := []rune(text)
+	for len(runes) > 0 && lipgloss.Width(string(runes))+1 > n {
+		runes = runes[:len(runes)-1]
+	}
+	return string(runes) + "…"
+}
+
+// tabs are the middle part of the header: the screens, the active one
+// marked, and the Decisions number.
+func (m Model) tabs(st Status) string {
+	s := m.st
 	var tabs []string
 	for i, name := range tabNames {
 		label := fmt.Sprintf(" %d %s ", i+1, name)
@@ -51,22 +112,25 @@ func (m Model) header() string {
 		}
 		tabs = append(tabs, tab)
 	}
-	middle := strings.Join(tabs, s.space(1))
+	return strings.Join(tabs, s.space(1))
+}
 
+// counters are the right part of the header: the running and held counts
+// and the spend of the day. meter is the budget meter after the spend, or
+// empty when the spend is unknown or the daily budget has no cap.
+func (m Model) counters(st Status) (counters, meter string) {
+	s := m.st
 	right := s.fg(RoleOK).Render("●") + s.fg(RoleText).Render(fmt.Sprintf(" %d running", st.Running)) + s.space(2) +
 		s.fg(RoleWarn).Render("◐") + s.fg(RoleText).Render(fmt.Sprintf(" %d on hold", st.OnHold)) + s.space(2)
-	if sp := st.Spend; sp != nil {
-		share := 1.0 // a budget of 0 is spent
-		if sp.Budget > 0 {
-			share = sp.Spent / sp.Budget
-		}
-		right += s.fg(RoleTextDim).Render("$"+money(sp.Spent)+" / $"+money(sp.Budget)) + s.space(1) + m.meter(share)
-	} else {
-		right += s.fg(RoleTextDim).Render("$—")
+	switch sp := st.Spend; {
+	case sp != nil && sp.Budget > 0:
+		return right + s.fg(RoleTextDim).Render("$"+money(sp.Spent)+" / $"+money(sp.Budget)), s.space(1) + m.meter(sp.Spent/sp.Budget)
+	case sp != nil:
+		// A daily budget of 0 is no cap (spec section 7.5): no meter.
+		return right + s.fg(RoleTextDim).Render("$"+money(sp.Spent)), ""
+	default:
+		return right + s.fg(RoleTextDim).Render("$—"), ""
 	}
-
-	gap := max(m.opts.Width-lipgloss.Width(left)-lipgloss.Width(middle)-lipgloss.Width(right), 2)
-	return left + s.space(gap/2) + middle + s.space(gap-gap/2) + right
 }
 
 // meter is the budget spend indicator: filled cells "━" for the share

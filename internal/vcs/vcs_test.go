@@ -258,6 +258,35 @@ func TestChangesCountTheFilesAndLinesOfEveryPageAndReadTheMergeDanger(t *testing
 	}
 }
 
+func TestCommitsReadTheShaAndSubjectOfEveryCommitOnEveryPageOldestFirst(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	gh.SetPageSize(2)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	n := gh.SeedPull("istari/3/x", "Add the page\n\nThe page shows the title.", "Fix the page title", "Add the menu")
+	got, err := c.Commits(ctx, githubtest.Repo, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []vcs.Commit{
+		{SHA: "0000000000000000000000000000000000000001", Subject: "Add the page"},
+		{SHA: "0000000000000000000000000000000000000002", Subject: "Fix the page title"},
+		{SHA: "0000000000000000000000000000000000000003", Subject: "Add the menu"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Commits = %+v, want %+v", got, want)
+	}
+}
+
+func TestCommitsOfAPullRequestGitHubDoesNotKnowAreAnError(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	if got, err := c.Commits(ctx, githubtest.Repo, 404); err == nil {
+		t.Fatalf("Commits = %+v, want an error for an unknown pull request", got)
+	}
+}
+
 func TestWithoutCodeOwnersNoReviewApproves(t *testing.T) {
 	t.Parallel()
 	gh := githubtest.New(t)
@@ -307,6 +336,86 @@ func TestAMergeMetByAServerErrorIsNoRefusal(t *testing.T) {
 	gh.RefuseMerge(pr.Number, http.StatusBadGateway, "Bad Gateway")
 	if err := c.Merge(ctx, githubtest.Repo, pr.Number, "squash"); err == nil || errors.Is(err, vcs.ErrMergeRefused) {
 		t.Fatalf("Merge met a 502: err = %v, want an error that is no ErrMergeRefused", err)
+	}
+}
+
+func TestUpdateBranchMergesMainIntoABranchBehindIt(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	pr, err := c.OpenPullRequest(ctx, vcs.NewPullRequest{Repo: githubtest.Repo, Ticket: "gh:" + githubtest.Repo + "#3", Head: "istari/3/x", Base: "main", Title: "X"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh.SetHeadSHA(pr.Number, "aaa")
+	gh.SetBehind(pr.Number, 2)
+	head, updated, err := c.UpdateBranch(ctx, githubtest.Repo, pr.Number)
+	if err != nil || !updated || head != "aaa" {
+		t.Fatalf("UpdateBranch of a branch 2 commits behind main = %q, %v, %v; want aaa updated", head, updated, err)
+	}
+	newHead := gh.Issue(pr.Number).HeadSHA
+	if newHead == "aaa" {
+		t.Fatalf("the head after the update is still %q", newHead)
+	}
+	if got := gh.Updates(); !slices.Equal(got, []int{pr.Number}) {
+		t.Fatalf("update-branch calls = %v, want one for #%d", got, pr.Number)
+	}
+	head, updated, err = c.UpdateBranch(ctx, githubtest.Repo, pr.Number)
+	if err != nil || updated || head != newHead {
+		t.Fatalf("UpdateBranch of an up-to-date branch = %q, %v, %v; want %q not updated", head, updated, err, newHead)
+	}
+	if got := gh.Updates(); len(got) != 1 {
+		t.Fatalf("update-branch calls = %v, want none for an up-to-date branch", got)
+	}
+}
+
+func TestAnUpdateOfABranchInConflictIsAMergeRefusal(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	pr, err := c.OpenPullRequest(ctx, vcs.NewPullRequest{Repo: githubtest.Repo, Ticket: "gh:" + githubtest.Repo + "#3", Head: "istari/3/x", Base: "main", Title: "X"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh.SetHeadSHA(pr.Number, "aaa")
+	gh.SetBehind(pr.Number, 1)
+	gh.RefuseUpdate(pr.Number, "merge conflict between base and head")
+	_, updated, err := c.UpdateBranch(ctx, githubtest.Repo, pr.Number)
+	if updated || !errors.Is(err, vcs.ErrMergeRefused) || !strings.Contains(err.Error(), "merge conflict") {
+		t.Fatalf("UpdateBranch in conflict = %v, %v; want ErrMergeRefused with GitHub's message", updated, err)
+	}
+	if head := gh.Issue(pr.Number).HeadSHA; head != "aaa" {
+		t.Fatalf("the head after a refused update = %q, want aaa", head)
+	}
+}
+
+func TestBranchRulesReadTheReviewsTheDefaultBranchRequiresAndWhoBypassesThem(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	rules, err := c.BranchRules(ctx, githubtest.Repo)
+	if err != nil || len(rules.Reviews) != 0 || rules.Branch != "main" {
+		t.Fatalf("BranchRules of an unprotected main = %+v, %v; want main without review rules", rules, err)
+	}
+	gh.ProtectBranch("main", githubtest.Protection{Approvals: 1, BypassApps: []int64{77}})
+	gh.AddRuleset(githubtest.Ruleset{ID: 9, Name: "main rules", Branch: "main", Approvals: 2, CodeOwners: true})
+	gh.AddRuleset(githubtest.Ruleset{ID: 10, Name: "release", Branch: "release"})
+	rules, err = c.BranchRules(ctx, githubtest.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []vcs.ReviewRule{
+		{Source: "branch protection", Approvals: 1, BypassApps: []int64{77}},
+		{Source: `ruleset "main rules"`, Approvals: 2, CodeOwners: true},
+	}
+	if len(rules.Reviews) != len(want) {
+		t.Fatalf("review rules = %+v, want %+v", rules.Reviews, want)
+	}
+	for i, r := range rules.Reviews {
+		w := want[i]
+		if r.Source != w.Source || r.Approvals != w.Approvals || r.CodeOwners != w.CodeOwners || !slices.Equal(r.BypassApps, w.BypassApps) {
+			t.Fatalf("review rule %d = %+v, want %+v", i, r, w)
+		}
 	}
 }
 
@@ -448,6 +557,56 @@ func TestAForcedPushRefusesARemoteBranchItsCommitDoesNotContain(t *testing.T) {
 	assertRefused(t, vcs.Push(ctx, forced), "a forced push overwrote a commit its own did not contain")
 	if got := git(t, remote, "rev-parse", own); got != old {
 		t.Fatalf("remote %s, want their %s kept", got, old)
+	}
+}
+
+// branchFixture is a remote with main and the branches, and the vcs.Remote
+// istari reaches it with.
+func branchFixture(t *testing.T, branches ...string) (remote string, r vcs.Remote) {
+	t.Helper()
+	root, remote, work, _ := pushFixture(t)
+	for _, b := range branches {
+		git(t, work, "push", "-q", "origin", "main:refs/heads/"+b)
+	}
+	return remote, vcs.Remote{URL: remote, Private: filepath.Join(root, "push", "web.git")}
+}
+
+func TestDeletingABranchTheRemoteDoesNotHaveIsNoError(t *testing.T) {
+	t.Parallel()
+	remote, r := branchFixture(t, "istari/1/a")
+	if err := vcs.DeleteBranch(ctx, r, "istari/1/a"); err != nil {
+		t.Fatalf("first delete: %v", err)
+	}
+	// A host may refuse to delete a ref it does not have; a local git only
+	// warns.
+	hook := "#!/bin/sh\nzero=0000000000000000000000000000000000000000\nwhile read old new ref; do\n" +
+		"  if [ \"$old\" = $zero ] && [ \"$new\" = $zero ]; then echo \"$ref: remote ref does not exist\"; exit 1; fi\ndone\n"
+	if err := os.WriteFile(filepath.Join(remote, "hooks", "pre-receive"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := vcs.DeleteBranch(ctx, r, "istari/1/a"); err != nil {
+		t.Fatalf("delete of a branch the remote no longer has: %v", err)
+	}
+	if got := git(t, remote, "for-each-ref", "--format=%(refname)", "refs/heads/"); got != "refs/heads/main" {
+		t.Fatalf("remote branches = %q, want only refs/heads/main", got)
+	}
+}
+
+func TestDeleteBranchRefusesABranchWithoutTheIstariPrefixAndTheDefaultBranch(t *testing.T) {
+	t.Parallel()
+	remote, r := branchFixture(t, "feature/x", "istari/1/a")
+	git(t, remote, "symbolic-ref", "HEAD", "refs/heads/istari/1/a") // a default branch with the prefix
+	r.Token = "ghs_secret"
+	for _, branch := range []string{"feature/x", "main", "istari/1/a"} {
+		err := vcs.DeleteBranch(ctx, r, branch)
+		assertRefused(t, err, "delete of "+branch)
+		if strings.Contains(err.Error(), r.Token) {
+			t.Errorf("the refusal of %s shows the token: %v", branch, err)
+		}
+	}
+	want := "refs/heads/feature/x\nrefs/heads/istari/1/a\nrefs/heads/main"
+	if got := git(t, remote, "for-each-ref", "--format=%(refname)", "refs/heads/"); got != want {
+		t.Fatalf("remote branches = %q, want %q", got, want)
 	}
 }
 

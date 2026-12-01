@@ -89,6 +89,7 @@ func newDaemonCommand(opts *Options) *cobra.Command {
 			}
 			daemonOpts.Defaults = cfg.Defaults
 			daemonOpts.Retention = &cfg.Retention
+			daemonOpts.DailyBudgetUSD = cfg.Daemon.DailyBudgetUSD
 			daemonOpts.Stepped = stepped
 			if paused {
 				actor, err := opts.actor(cmd)
@@ -236,7 +237,7 @@ func newDaemonInstallCommand(opts *Options) *cobra.Command {
 			switch kind {
 			case "launchd":
 				path = filepath.Join(home, "Library", "LaunchAgents", "dev.istari.daemon.plist")
-				unit = launchdPlist(args, os.Getenv("PATH"), filepath.Join(home, "Library", "Logs", "istari.log"))
+				unit = launchdPlist(args, os.Getenv("PATH"), daemonLogPath(home))
 				enable = "launchctl bootstrap gui/$(id -u) " + shellQuote(path)
 			case "systemd":
 				path = filepath.Join(home, ".config", "systemd", "user", "istari.service")

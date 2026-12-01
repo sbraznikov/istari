@@ -8,6 +8,7 @@ import (
 
 	"github.com/sbraznikov/istari/internal/api"
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/pipeline"
 )
 
 var ticketHeader = []string{"TICKET", "STATE", "HOLD", "PROJECT", "UPDATED"}
@@ -156,7 +157,9 @@ func newTicketCommand(opts *Options) *cobra.Command {
 		if err := opts.call(cmd, "ticket.grant_round", subKey(key, "round"), api.TicketGrantRoundRequest{Actor: actor, Ref: ref, Reason: *reason}, &grant); err != nil {
 			return err
 		}
-		for _, task := range tasks {
+		// The tasks from before the last reopen do not count for the
+		// ticket: they stay failed (spec 4.1, T14).
+		for _, task := range pipeline.OfCurrentWork(ticket, tasks) {
 			if task.Ticket != ref || task.State != core.TaskFailed {
 				continue
 			}
@@ -192,18 +195,28 @@ func newTicketCommand(opts *Options) *cobra.Command {
 		return render(cmd.OutOrStdout(), opts, ticket, ticketHeader, ticketRows(ticket))
 	}))
 	answer := &cobra.Command{
-		Use:   "answer <ref> \"<text>\"",
-		Short: "Answer an open question of the ticket (a human only); the last answer lifts needs_input",
-		Args:  Args(cobra.ExactArgs(2)),
+		Use:   "answer <ref> (\"<text>\" | --reject \"<reason>\")",
+		Short: "Answer an open question of the ticket (a human only); the last answer lifts needs_input; --reject rejects a spec change",
 	}
 	question := answer.Flags().String("question", "", "the id of the question (default: the one the text names, else the oldest open one)")
+	reject := answer.Flags().String("reject", "", "reject the spec change of the plan, with this reason; no text then (spec 4.3)")
+	// With --reject the reason is the text, so the text argument is not given.
+	answer.Args = Args(func(cmd *cobra.Command, args []string) error {
+		if cmd.Flags().Changed("reject") {
+			return cobra.ExactArgs(1)(cmd, args)
+		}
+		return cobra.ExactArgs(2)(cmd, args)
+	})
 	cmd.AddCommand(writeCommand(opts, answer, func(cmd *cobra.Command, args []string, key string) error {
 		actor, err := opts.actor(cmd)
 		if err != nil {
 			return err
 		}
 		var ticket core.Ticket
-		req := api.TicketAnswerRequest{Actor: actor, Ref: args[0], Question: *question, Text: args[1]}
+		req := api.TicketAnswerRequest{Actor: actor, Ref: args[0], Question: *question, Reject: *reject}
+		if len(args) > 1 {
+			req.Text = args[1]
+		}
 		if err := opts.call(cmd, "ticket.answer", key, req, &ticket); err != nil {
 			return err
 		}
