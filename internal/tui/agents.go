@@ -317,4 +317,3 @@ func (s styles) leaseBar(r *SlotRun, now time.Time) string {
 	}
 	return s.fg(color).Render(strings.Repeat("━", filled)) + s.fg(RoleBorder).Render(strings.Repeat("─", leaseCells-filled))
 }
-
