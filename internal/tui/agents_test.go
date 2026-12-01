@@ -72,3 +72,45 @@ func TestAFreeSlotIsDimmed(t *testing.T) {
 		}
 	}
 }
+
+// leaseBar returns the lease bar on the second line of the card of
+// implementer-1.
+func leaseBar(t *testing.T, m tui.Model) string {
+	t.Helper()
+	ls := lines(m)
+	i := lineWith(ls, "implementer-1")
+	if i < 0 {
+		t.Fatalf("the view has no card of implementer-1:\n%s", strings.Join(ls, "\n"))
+	}
+	bar := regexp.MustCompile(`lease ([━─]+) │`).FindStringSubmatch(ls[i+1])
+	if bar == nil {
+		t.Fatalf("the second card line = %q, want a lease bar", ls[i+1])
+	}
+	return bar[1]
+}
+
+func TestTheLeaseBarDecreasesAndIsFullAgainAfterARenewal(t *testing.T) {
+	t.Parallel()
+	at := now
+	data := oneBusyOneFree()
+	data.Slots[0].Run.LeaseUntil = now.Add(5 * time.Minute)
+	polled := data
+	m := newModel(t, tui.Options{
+		Profile: tui.ProfileNoColor, Height: 40, Agents: data,
+		Clock: func() time.Time { return at },
+		Poll:  func() (tui.AgentsData, error) { return polled, nil },
+	})
+	if got, want := leaseBar(t, m), "━━━━━━━━"; got != want {
+		t.Errorf("with the full lease left the bar = %q, want %q", got, want)
+	}
+	at = now.Add(150 * time.Second)
+	if got, want := leaseBar(t, m), "━━━━────"; got != want {
+		t.Errorf("with half the lease left the bar = %q, want %q", got, want)
+	}
+	polled = oneBusyOneFree()
+	polled.Slots[0].Run.LeaseUntil = at.Add(5 * time.Minute)
+	next, _ := m.Update(tui.PollMsg{})
+	if got, want := leaseBar(t, next.(tui.Model)), "━━━━━━━━"; got != want {
+		t.Errorf("after the renewal the bar = %q, want %q", got, want)
+	}
+}

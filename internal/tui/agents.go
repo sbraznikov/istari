@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"math"
+	"strings"
 	"time"
 )
 
@@ -84,10 +86,32 @@ func (m Model) agentsPanel(width int) []string {
 		if r.Detail != "" {
 			stage += " · " + r.Detail
 		}
-		content = append(content, s.spread(s.fg(RoleTextDim).Render("  "+stage), s.fg(RoleTextDim).Render("lease "), inner))
+		content = append(content, s.spread(s.fg(RoleTextDim).Render("  "+stage), s.fg(RoleTextDim).Render("lease ")+m.leaseBar(r, now), inner))
 	}
 	counter := s.fg(RoleTextDim).Render(fmt.Sprintf("%d of %d busy", busy, len(m.opts.Agents.Slots)))
 	return s.panel("Agents", counter, true, width, len(content)+2, content)
+}
+
+// leaseCells is the width of the lease bar.
+const leaseCells = 8
+
+// leaseBar is the remaining lease of r: filled cells "━" for the share
+// left, so that it reads without color too (spec section 10.0). It is
+// yellow under half the lease and red under a fifth.
+func (m Model) leaseBar(r *SlotRun, now time.Time) string {
+	share := 0.0
+	if r.Lease > 0 {
+		share = float64(r.LeaseUntil.Sub(now)) / float64(r.Lease)
+	}
+	filled := min(max(int(math.Round(share*leaseCells)), 0), leaseCells)
+	color := RoleOK
+	switch {
+	case share < 0.2:
+		color = RoleErr
+	case share < 0.5:
+		color = RoleWarn
+	}
+	return m.st.fg(color).Render(strings.Repeat("━", filled)) + m.st.fg(RoleBorder).Render(strings.Repeat("─", leaseCells-filled))
 }
 
 // age is a duration as the mockups show it: "40s", "12m", "3h".

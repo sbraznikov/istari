@@ -51,7 +51,14 @@ type Options struct {
 	Agents AgentsData
 	// Clock gives the time for run times, ages and leases; nil: time.Now.
 	Clock func() time.Time
+	// Poll gives the content of the Agents screen again on each PollMsg;
+	// nil: the content stays as in Agents.
+	Poll func() (AgentsData, error)
 }
+
+// PollMsg asks the model to call Options.Poll. The model sends it to
+// itself every pollEvery.
+type PollMsg struct{}
 
 // Model is the Bubble Tea model of istari top.
 type Model struct {
@@ -84,6 +91,8 @@ func (m Model) Init() tea.Cmd { return nil }
 // Update handles a key or a window size message.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case PollMsg:
+		return m.poll(), nil
 	case tea.WindowSizeMsg:
 		m.opts.Width, m.opts.Height = msg.Width, msg.Height
 	case tea.KeyMsg:
@@ -105,6 +114,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// poll takes the content of the Agents screen from Options.Poll. When it
+// fails, the screen keeps the content it has and shows the failure.
+func (m Model) poll() Model {
+	if m.opts.Poll == nil {
+		return m
+	}
+	data, err := m.opts.Poll()
+	if err != nil {
+		m.failure = fmt.Sprintf("poll: %v", err)
+		return m
+	}
+	m.opts.Agents = data
+	return m
 }
 
 // nextTheme selects the theme after the current one in Options.Themes and
