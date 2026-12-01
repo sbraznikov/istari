@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -46,6 +47,10 @@ type Options struct {
 	// SaveTheme saves the theme that T selected (spec section 10.6); nil:
 	// the choice is not saved.
 	SaveTheme func(name string) error
+	// Agents is the content of the Agents screen.
+	Agents AgentsData
+	// Clock gives the time for run times, ages and leases; nil: time.Now.
+	Clock func() time.Time
 }
 
 // Model is the Bubble Tea model of istari top.
@@ -58,12 +63,20 @@ type Model struct {
 	help bool
 	// failure is the last failure to show under the header, or "".
 	failure string
+	// frame is the frame of the indicator of a working agent.
+	frame int
 }
 
 // New returns the TUI on the first tab and the first project.
 func New(o Options) Model {
+	if o.Clock == nil {
+		o.Clock = time.Now
+	}
 	return Model{opts: o, st: newStyles(o.Theme, o.Profile)}
 }
+
+// now is the time of the clock.
+func (m Model) now() time.Time { return m.opts.Clock() }
 
 // Init starts nothing: the status comes with the options.
 func (m Model) Init() tea.Cmd { return nil }
@@ -112,16 +125,19 @@ func (m Model) nextTheme() Model {
 	return m
 }
 
-// View draws the header, the body and the footer. The body is empty or the
-// help: the content of the screens is not part of the shell.
+// View draws the header, the body and the footer. The body is the help
+// when it is open, else the screen of the tab.
 func (m Model) View() string {
 	height := max(m.opts.Height-2, 1)
 	var body []string
 	if m.failure != "" {
 		body = append(body, m.st.space(2)+m.st.fg(RoleErr).Render("✗ "+m.failure))
 	}
-	if m.help {
+	switch {
+	case m.help:
 		body = append(body, m.helpLines()...)
+	case m.tab == 0:
+		body = append(body, m.agentsBody(height-len(body))...)
 	}
 	out := make([]string, 0, height+2)
 	out = append(out, m.header())
