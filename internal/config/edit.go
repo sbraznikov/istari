@@ -49,14 +49,20 @@ func parse(text string) document {
 
 func (d document) String() string { return strings.Join(d.lines, d.eol) }
 
+// appendTable adds a table, its header and its keys, at the end of d, after
+// a blank line and with a final line ending.
+func (d *document) appendTable(table ...string) {
+	if n := len(d.lines); n == 0 || d.lines[n-1] != "" {
+		d.lines = append(d.lines, "")
+	}
+	d.lines = append(append(d.lines, table...), "")
+}
+
 // AppendProject adds a single-repository project to the config file at path,
 // creating the file if needed.
 func AppendProject(path, name, repo string) error {
 	return update(path, func(d *document) error {
-		if n := len(d.lines); n > 0 && d.lines[n-1] != "" {
-			d.lines = append(d.lines, "")
-		}
-		d.lines = append(d.lines[:len(d.lines)-1], "", "[[project]]", "name = "+strconv.Quote(name), "repo = "+strconv.Quote(repo), "")
+		d.appendTable("[[project]]", "name = "+strconv.Quote(name), "repo = "+strconv.Quote(repo))
 		return nil
 	})
 }
@@ -151,10 +157,7 @@ func SetTUITheme(path, name string) error {
 			d.lines = append(d.lines[:i+1], append([]string{key}, d.lines[i+1:]...)...)
 			return nil
 		}
-		if n := len(d.lines); n > 0 && d.lines[n-1] != "" {
-			d.lines = append(d.lines, "")
-		}
-		d.lines = append(d.lines[:len(d.lines)-1], "", "[tui]", key, "")
+		d.appendTable("[tui]", key)
 		return nil
 	})
 }
