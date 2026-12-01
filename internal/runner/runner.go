@@ -1084,16 +1084,16 @@ func (r *Runner) brief(ctx context.Context, task core.Task, tk core.Ticket, dir 
 // reviewedHead is the head the latest review saw: the commit of the last
 // checkpoint before it. "" without a review or such a checkpoint.
 func reviewedHead(entries []journal.Entry) string {
-	head := ""
+	head, reviewed := "", ""
 	for _, e := range entries {
 		switch {
 		case e.Kind == journal.Checkpoint && e.Checkpoint != nil && e.Checkpoint.Commit != "":
 			head = e.Checkpoint.Commit
 		case e.Kind == journal.Review:
-			return head
+			reviewed = head
 		}
 	}
-	return ""
+	return reviewed
 }
 
 // installSkill writes the agent skill into the workspace when the

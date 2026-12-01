@@ -246,7 +246,7 @@ func StageOf(task core.Task) string {
 	return stage
 }
 
-// InConflictRound tells whether a task the engine made belongs to a conflict
+// InConflictRound reports whether a task the engine made belongs to a conflict
 // round (spec 4.8): its review covers only the conflict resolution.
 func InConflictRound(task core.Task) bool {
 	_, kind, _ := parseID(task.ID)
