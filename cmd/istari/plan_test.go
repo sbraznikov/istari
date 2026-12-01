@@ -303,6 +303,78 @@ func TestAPlanWithASpecChangeHoldsTheTicketForTheSpecApprovalWithoutALostAttempt
 	}
 }
 
+// replanner submits a plan in its first run; a later run submits one again
+// only when its third argument is "yes", else it completes without a plan.
+const replanner = `#!/bin/sh
+[ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }
+istari=%[1]q
+log=%[2]q
+if [ "$ISTARI_ROLE" = planner ]; then
+  if [ -e "$log.planned" ] && [ %[3]q != yes ]; then
+    "$istari" complete "no new plan" >> "$log" 2>&1
+  else
+    : > "$log.planned"
+    "$istari" plan submit --file - >> "$log" 2>&1 <<'PLAN'
+summary: Write the feature file
+slices: [the feature file]
+seams: [{name: feature.txt, catches: its presence, misses: its content}]
+zone: [feature.txt (new)]
+PLAN
+    "$istari" complete "planned" >> "$log" 2>&1
+  fi
+fi
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+`
+
+// reopenedAfterAPlan runs a ticket through a plan to in_progress, cancels
+// and reopens it, and returns once the plan task of its new work is done and
+// a pipeline pass has run; replan tells whether that task submits a plan.
+func reopenedAfterAPlan(t *testing.T, replan string) (state, hold, log string) {
+	t.Helper()
+	d, _, n, log := pipelineDaemon(t, planOnlyPipeline, func(log string) string { return fmt.Sprintf(replanner, binary, log, replan) })
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	ticket := func() (string, string) {
+		var tk struct{ State, Hold string }
+		d.mustCLI(t, &tk, "ticket", "show", ref)
+		return tk.State, tk.Hold
+	}
+	endedRuns(t, d, log, "planner", 1)
+	d.waitForEvents(t, ref, "task.completed", 1)
+	d.step(t, "pipeline")
+	if st, _ := ticket(); st != "in_progress" {
+		out, _ := os.ReadFile(log)
+		t.Fatalf("after the first plan the ticket is %s, want in_progress\nagent log:\n%s", st, out)
+	}
+	d.mustCLI(t, nil, "ticket", "cancel", ref)
+	d.mustCLI(t, nil, "ticket", "reopen", ref)
+	d.step(t, "sync")     // admitted again
+	d.step(t, "pipeline") // started, with a new plan task
+	if st, h := ticket(); st != "planning" || h != "" {
+		t.Fatalf("the reopened ticket is %s, hold %q after its start; want planning: the plan before the cancel does not count (T14)", st, h)
+	}
+	endedRuns(t, d, log, "planner", 2)
+	d.waitForEvents(t, ref, "task.completed", 2)
+	d.step(t, "pipeline")
+	state, hold = ticket()
+	return state, hold, log
+}
+
+func TestAReopenedTicketDoesNotTakeThePlanFromBeforeTheCancel(t *testing.T) {
+	t.Parallel()
+	if st, hold, log := reopenedAfterAPlan(t, "no"); st != "planning" || hold != "needs_input" {
+		out, _ := os.ReadFile(log)
+		t.Fatalf("after a plan task done without a new plan the ticket is %s, hold %q; want planning, held needs_input (T4)\nagent log:\n%s", st, hold, out)
+	}
+}
+
+func TestAReopenedTicketGoesToInProgressWithANewPlan(t *testing.T) {
+	t.Parallel()
+	if st, hold, log := reopenedAfterAPlan(t, "yes"); st != "in_progress" || hold != "" {
+		out, _ := os.ReadFile(log)
+		t.Fatalf("after a new plan the reopened ticket is %s, hold %q; want in_progress (T4)\nagent log:\n%s", st, hold, out)
+	}
+}
+
 // filingPlanner files a ticket with istari ticket create, then ends its run.
 const filingPlanner = `#!/bin/sh
 [ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }
