@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
@@ -69,6 +70,30 @@ func TestAPullRequestInConflictReturnsItsInReviewTicketAndCancelsTheReview(t *te
 		if tk.Role == "reviewer" && (tk.State == "ready" || tk.State == "claimed" || tk.State == "blocked") {
 			t.Fatalf("review task %s is %s, want the open one canceled and only the conflict round's waiting", tk.ID, tk.State)
 		}
+	}
+}
+
+func TestAPullRequestInConflictWhenItsImplementCompletesGetsAConflictRoundAndNoHold(t *testing.T) {
+	t.Parallel()
+	h := recoveredWithPullRequest(t, "in_progress")
+	var l struct{ Task, Owner, Token string }
+	h.d.mustCLI(t, &l, "task", "claim", "--ready", "--role", "implementer", "--actor", "agent:implementer-1")
+	h.d.mustCLI(t, nil, "task", "complete", l.Task, "--actor", l.Owner, "--token", l.Token)
+	h.gh.SetMergeable(h.pr, new(false), "dirty") // main moved before the pull request opened: GitHub starts no CI run
+	h.d.step(t, "watch")
+	h.d.step(t, "pipeline")
+	if conflicts := h.d.eventTypes(t, h.ref, "vcs.conflicted"); len(conflicts) != 1 {
+		t.Fatalf("the watch recorded %d conflicts, want 1\n%s", len(conflicts), h.evidence(t))
+	}
+	var tk struct{ State, Hold string }
+	h.d.mustCLI(t, &tk, "ticket", "show", h.ref)
+	if tk.State != "in_progress" || tk.Hold != "" {
+		t.Fatalf("the ticket of a pull request in conflict is %s, hold %q; want in_progress without a hold\n%s", tk.State, tk.Hold, h.evidence(t))
+	}
+	if all := h.tasks(t); !slices.ContainsFunc(all, func(tk task) bool {
+		return tk.Role == "implementer" && strings.Contains(tk.ID, "_r2c_") && (tk.State == "ready" || tk.State == "claimed")
+	}) {
+		t.Fatalf("tasks %+v, want a ready or claimed implement of conflict round r2c", all)
 	}
 }
 
