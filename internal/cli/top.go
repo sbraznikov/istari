@@ -70,7 +70,7 @@ func newTopCommand(opts *Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			feed := newAgentsFeed(c, cfg, time.Now)
+			feed := newAgentsFeed(c, cfg)
 			agents, err := feed.poll(cmd.Context())
 			if err != nil {
 				return err
@@ -146,9 +146,8 @@ func loadableThemes(dir string) []tui.Theme {
 // section 10.1). Between polls it keeps its place in each run's transcript
 // and in the event log, so that a poll reads only what is new.
 type agentsFeed struct {
-	c     *client
-	cfg   *config.Config
-	clock func() time.Time
+	c   *client
+	cfg *config.Config
 	// polled reports whether a poll was made: the transcript lines of the
 	// first poll were written before it, at a time not known.
 	polled bool
@@ -166,9 +165,9 @@ type checkpointEvent struct {
 	Checkpoint *journal.CheckpointEntry `json:"checkpoint"`
 }
 
-func newAgentsFeed(c *client, cfg *config.Config, clock func() time.Time) *agentsFeed {
+func newAgentsFeed(c *client, cfg *config.Config) *agentsFeed {
 	return &agentsFeed{
-		c: c, cfg: cfg, clock: clock,
+		c: c, cfg: cfg,
 		pos: map[string]runner.TranscriptPos{}, acts: map[string][]tui.Activity{},
 		after: map[string]store.Cursor{}, checkpoints: map[string][]checkpointEvent{},
 	}
@@ -214,9 +213,8 @@ func (f *agentsFeed) poll(ctx context.Context) (tui.AgentsData, error) {
 		}
 	}
 
-	now := f.clock()
 	for _, r := range running {
-		if err := f.readTranscript(ctx, r, now); err != nil {
+		if err := f.readTranscript(ctx, r); err != nil {
 			return tui.AgentsData{}, err
 		}
 	}
@@ -286,20 +284,15 @@ func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]a
 }
 
 // readTranscript adds the new lines of the run's transcript to its
-// activity. A line read after the first poll is stamped with the time of
-// the poll: the transcript has no times.
-func (f *agentsFeed) readTranscript(ctx context.Context, r runner.Run, now time.Time) error {
+// activity, each at the time the runner wrote it.
+func (f *agentsFeed) readTranscript(ctx context.Context, r runner.Run) error {
 	var logs api.RunLogs
 	if err := f.c.call(ctx, "run.logs", "", api.RunLogsRequest{ID: r.ID, After: f.pos[r.ID]}, &logs); err != nil {
 		return err
 	}
 	f.pos[r.ID] = logs.Next
-	at := now
-	if !f.polled {
-		at = time.Time{}
-	}
 	for _, line := range logs.Lines {
-		if a, ok := tui.ParseActivity(at, line); ok {
+		if a, ok := tui.ParseActivity(line); ok {
 			f.acts[r.ID] = append(f.acts[r.ID], a)
 		}
 	}

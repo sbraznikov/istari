@@ -46,14 +46,19 @@ type Activity struct {
 	Red bool
 }
 
-// ParseActivity reads a line of a run's transcript (a harness event as
-// JSON) seen at a time. It reports false for a line that is no activity:
-// usage, or a line it cannot read.
-func ParseActivity(at time.Time, line []byte) (Activity, bool) {
-	var e harness.Event
+// ParseActivity reads a line of a run's transcript: a harness event as
+// JSON, with "at", the time at which the runner wrote it. A line of the old
+// format has no "at": its activity has a zero At, a blank time. It reports
+// false for a line that is no activity: usage, or a line it cannot read.
+func ParseActivity(line []byte) (Activity, bool) {
+	var e struct {
+		harness.Event
+		At time.Time `json:"at"`
+	}
 	if err := json.Unmarshal(line, &e); err != nil {
 		return Activity{}, false
 	}
+	at := e.At
 	switch e.Kind {
 	case harness.EventMessage:
 		text, _, _ := strings.Cut(strings.TrimSpace(e.Text), "\n")
