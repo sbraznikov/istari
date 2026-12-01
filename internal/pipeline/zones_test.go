@@ -43,6 +43,19 @@ func (f *zoneFixture) planned(t *testing.T, ref string, zone ...string) {
 	f.finish(t, ref, "plan", "agent:planner-1")
 }
 
+// extended records a checkpoint that extends the ticket's zone by the paths.
+func (f *zoneFixture) extended(t *testing.T, ref string, paths ...string) {
+	t.Helper()
+	r, err := tickets.ParseRef(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := journal.Entry{Kind: journal.Checkpoint, Actor: "agent:implementer-1", Checkpoint: &journal.CheckpointEntry{Done: "a slice", Zone: paths}}
+	if err := f.journal.Append(ctx, r, cp); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // fire fires the triggers on the ticket, as a human or an agent would.
 func (f *zoneFixture) fire(t *testing.T, ref string, triggers ...string) {
 	t.Helper()
@@ -209,6 +222,74 @@ func TestAWaitingTicketStartsWhenTheOverlappingTicketIsMergedOrCanceled(t *testi
 			f.wantState(t, refB, core.TicketPlanning, "waiting_zone")
 			f.fire(t, refA, end...)
 			f.reconcile(t)
+			f.wantState(t, refB, core.TicketInProgress, "")
+		})
+	}
+}
+
+func TestAZoneExtendedAtACheckpointHoldsAnOverlappingTicketAtT4(t *testing.T) {
+	t.Parallel()
+	f := newZoneEngine(t, "serialize")
+	f.planned(t, refA, "a.go")
+	f.reconcile(t)
+	f.extended(t, refA, "b.go")
+	f.planned(t, refB, "b.go")
+	f.reconcile(t)
+	f.wantState(t, refB, core.TicketPlanning, "waiting_zone")
+}
+
+func TestAnExtensionOntoATicketInProgressHoldsTheLowerPriorityThenTheYoungerTicket(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		extends  string            // the ticket whose checkpoint extends its zone
+		priority map[string]string // A's plan is older than B's
+		held     string
+	}{
+		"the higher priority extends":       {extends: refA, priority: map[string]string{refA: "P1", refB: "P2"}, held: refB},
+		"the lower priority extends":        {extends: refB, priority: map[string]string{refA: "P1", refB: "P2"}, held: refB},
+		"the priority goes before the age":  {extends: refA, priority: map[string]string{refA: "P2", refB: "P1"}, held: refA},
+		"at equal priority the older first": {extends: refA, held: refB},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newZoneEngine(t, "serialize")
+			f.planned(t, refA, "a.go")
+			f.reconcile(t)
+			f.planned(t, refB, "b.go")
+			f.reconcile(t)
+			for r, p := range c.priority {
+				if _, err := f.tickets.SetPriority(ctx, "human:alex", r, p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			onto := map[string]string{refA: "b.go", refB: "a.go"}[c.extends]
+			f.extended(t, c.extends, onto)
+			f.reconcile(t)
+			other := map[string]string{refA: refB, refB: refA}[c.held]
+			f.wantState(t, c.held, core.TicketInProgress, "waiting_zone")
+			f.wantState(t, other, core.TicketInProgress, "")
+			f.reconcile(t)
+			f.wantState(t, c.held, core.TicketInProgress, "waiting_zone")
+			f.fire(t, other, "pr_ready", "review_passed", "merged")
+			f.reconcile(t)
+			f.wantState(t, c.held, core.TicketInProgress, "")
+		})
+	}
+}
+
+func TestInOffAndWarnModeAnExtensionOntoATicketInProgressStopsNothing(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"off", "warn"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			f := newZoneEngine(t, mode)
+			f.planned(t, refA, "a.go")
+			f.reconcile(t)
+			f.planned(t, refB, "b.go")
+			f.reconcile(t)
+			f.extended(t, refA, "b.go")
+			f.reconcile(t)
+			f.wantState(t, refA, core.TicketInProgress, "")
 			f.wantState(t, refB, core.TicketInProgress, "")
 		})
 	}
