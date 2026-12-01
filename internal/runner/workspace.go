@@ -60,7 +60,20 @@ type WorkspaceOptions struct {
 	// <Server>/<repo>.git.
 	Remote func(repo string) string
 	Clock  func() time.Time
+	// Retention is retention.workspaces (spec section 12); the zero value
+	// is the default: remove the worktree at once at done and canceled.
+	Retention WorkspaceRetention
 }
+
+// WorkspaceRetention is how long a worktree stays after its ticket is done or
+// canceled (spec section 12, retention.workspaces).
+type WorkspaceRetention struct {
+	Keep  bool          // mode keep: istari does not remove the worktree
+	After time.Duration // mode delete: the retention pass removes it after this time; 0: at once
+}
+
+// atOnce tells whether a done or canceled ticket loses its worktree at once.
+func (r WorkspaceRetention) atOnce() bool { return !r.Keep && r.After == 0 }
 
 // Workspaces keeps the worktrees of tickets. Every repository has one clone
 // of istari's own in <data_dir>/repos, fetched from its remote; the worktrees
@@ -319,7 +332,9 @@ func (w *Workspaces) Reconcile(ctx context.Context, all []core.Ticket) error {
 				}
 			}
 		case core.TicketDone, core.TicketCanceled:
-			_, err = w.Remove(ctx, tk)
+			if w.opts.Retention.atOnce() {
+				_, err = w.Remove(ctx, tk)
+			}
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", tk.Ref, err))
