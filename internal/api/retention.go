@@ -26,24 +26,32 @@ type retentionTable struct {
 	Removed int    `json:"removed"`
 }
 
-// retentionPass returns the retention pass of the scheduler. It removes what
-// each table with mode delete allows, then records one retention.passed
-// event with each table of r. Only the branches of the repos have their
-// removal yet (the other child tickets of #318 add the rest); the other
-// tables remove 0 items, also with mode delete.
+// retentionPass returns the retention pass of the scheduler. It removes the
+// data of each table with mode delete that has its removal, and records one
+// retention.passed event with each table of r. Only transcripts and the
+// branches of the repos have their removal yet (the other child tickets of
+// #318 add theirs); the other tables remove 0 items, also with mode delete.
 func (s *Server) retentionPass(r config.Retention, repos []string) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		rules := r.Tables()
 		tables := make([]retentionTable, len(rules))
 		for i, table := range rules {
 			tables[i] = retentionTable{Table: table.Name, Mode: table.Rule.Mode}
-			if table.Name == "branches" && table.Rule.Mode == config.RetentionDelete {
-				removed, err := s.removeBranches(ctx, repos, table.Rule.Age())
-				if err != nil {
-					return err
-				}
-				tables[i].Removed = removed
+			if table.Rule.Mode != config.RetentionDelete {
+				continue
 			}
+			var removed int
+			var err error
+			switch table.Name {
+			case "transcripts":
+				removed, err = s.runs.RemoveTranscripts(ctx, s.clock().Add(-table.Rule.Age()))
+			case "branches":
+				removed, err = s.removeBranches(ctx, repos, table.Rule.Age())
+			}
+			if err != nil {
+				return err
+			}
+			tables[i].Removed = removed
 		}
 		payload, err := json.Marshal(map[string]any{"tables": tables})
 		if err != nil {
