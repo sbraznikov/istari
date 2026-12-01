@@ -88,6 +88,7 @@ func newDaemonCommand(opts *Options) *cobra.Command {
 				daemonOpts.Runner.Tickets = daemonOpts.Tracker // the ticket text of the brief
 			}
 			daemonOpts.Defaults = cfg.Defaults
+			daemonOpts.Retention = &cfg.Retention
 			daemonOpts.Stepped = stepped
 			if paused {
 				actor, err := opts.actor(cmd)
