@@ -99,6 +99,20 @@ func builtinColors(name string) (map[Role]Color, bool) {
 	return nil, false
 }
 
+// CustomThemeNames returns the names of the custom themes in dir, the
+// <name>.toml files, sorted. A missing dir has none.
+func CustomThemeNames(dir string) ([]string, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "*.toml"))
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, f := range files {
+		names = append(names, strings.TrimSuffix(filepath.Base(f), ".toml"))
+	}
+	return names, nil
+}
+
 // LoadTheme returns the theme with the name name: a built-in theme, or the
 // custom theme in the file dir/<name>.toml (spec section 10.6).
 func LoadTheme(dir, name string) (Theme, error) {
