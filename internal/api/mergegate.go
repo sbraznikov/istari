@@ -49,6 +49,26 @@ func (s *Server) gateApproval(ctx context.Context, pr vcs.Tracked) (string, erro
 	return "", nil
 }
 
+// isOpenApproveTask reports whether task is an approve task (role
+// github_review) that waits for a human (spec 4.3).
+func isOpenApproveTask(task core.Task) bool {
+	return task.Role == pipeline.RoleGitHubReview && task.State == core.TaskReady
+}
+
+// requireGateTrusted refuses login with not_trusted unless it is a trusted
+// member of the ticket's repository (spec 4.5). command names the gate
+// command in the refusal, and instead says what to do without a ticket sync.
+func (s *Server) requireGateTrusted(ctx context.Context, ref tickets.Ref, login, command, instead string) error {
+	if s.syncer == nil {
+		return &core.Error{Code: tickets.CodeNotTrusted, Message: fmt.Sprintf("without a ticket sync nobody is trusted to use %s; %s", command, instead)}
+	}
+	err := s.syncer.RequireTrusted(ctx, ref, login)
+	if e, ok := errors.AsType[*core.Error](err); ok {
+		e.Message = fmt.Sprintf("only a trusted member uses %s: %s", command, e.Message)
+	}
+	return err
+}
+
 // mergeGate is the approve task of a ticket awaiting approval as a gate
 // (spec 4.3), with the ticket and its tracked pull request.
 type mergeGate struct {
@@ -61,7 +81,7 @@ type mergeGate struct {
 // configured, the ticket awaits approval in a merge mode other than manual
 // and no gate approval stands at its pull request's head.
 func (s *Server) openMergeGate(ctx context.Context, task core.Task) (g mergeGate, open bool, err error) {
-	if task.Role != pipeline.RoleGitHubReview || task.State != core.TaskReady || s.githubApp || s.watch == nil {
+	if !isOpenApproveTask(task) || s.githubApp || s.watch == nil {
 		return mergeGate{}, false, nil
 	}
 	if g.ticket, err = s.tickets.Get(ctx, task.Ticket); err != nil || g.ticket.State != core.TicketAwaitingApproval {
@@ -101,13 +121,7 @@ func (s *Server) approveMerge(ctx context.Context, actor string, task core.Task)
 		return core.Task{}, &core.Error{Code: core.CodeInvalidState, Message: fmt.Sprintf("%s is no open gate: its ticket does not await an approval istari gate approve may give, or the pull request's head is approved already; istari gate list shows the open gates", task.ID)}
 	}
 	login := strings.TrimPrefix(actor, "human:")
-	if s.syncer == nil {
-		return core.Task{}, &core.Error{Code: tickets.CodeNotTrusted, Message: "without a ticket sync nobody is trusted to approve a merge with istari gate approve; approve with a GitHub review"}
-	}
-	if err := s.syncer.RequireTrusted(ctx, g.ref, login); err != nil {
-		if e, ok := errors.AsType[*core.Error](err); ok {
-			e.Message = "only a trusted member approves a merge with istari gate approve: " + e.Message
-		}
+	if err := s.requireGateTrusted(ctx, g.ref, login, "istari gate approve", "approve with a GitHub review"); err != nil {
 		return core.Task{}, err
 	}
 	author, head, err := s.vcs.Author(ctx, g.pr.Repo, g.pr.Number)
@@ -151,20 +165,14 @@ func (s *Server) rejectMerge(ctx context.Context, actor, id, reason string) (cor
 	if err != nil {
 		return core.Ticket{}, err
 	}
-	if task.Role != pipeline.RoleGitHubReview || task.State != core.TaskReady || tk.State != core.TicketAwaitingApproval {
+	if !isOpenApproveTask(task) || tk.State != core.TicketAwaitingApproval {
 		return core.Ticket{}, &core.Error{Code: core.CodeInvalidState, Message: fmt.Sprintf("%s is not the open approve task of a ticket in awaiting_approval: istari gate reject returns only such a ticket for rework", id)}
 	}
 	ref, err := tickets.ParseRef(task.Ticket)
 	if err != nil {
 		return core.Ticket{}, &core.Error{Code: core.CodeInvalidTicket, Message: err.Error()}
 	}
-	if s.syncer == nil {
-		return core.Ticket{}, &core.Error{Code: tickets.CodeNotTrusted, Message: "without a ticket sync nobody is trusted to return a ticket with istari gate reject; request changes with a GitHub review"}
-	}
-	if err := s.syncer.RequireTrusted(ctx, ref, strings.TrimPrefix(actor, "human:")); err != nil {
-		if e, ok := errors.AsType[*core.Error](err); ok {
-			e.Message = "only a trusted member returns a ticket with istari gate reject: " + e.Message
-		}
+	if err := s.requireGateTrusted(ctx, ref, strings.TrimPrefix(actor, "human:"), "istari gate reject", "request changes with a GitHub review"); err != nil {
 		return core.Ticket{}, err
 	}
 	// A human grants no round with a rejection: a ticket with no review
@@ -193,9 +201,7 @@ func (s *Server) returnForRework(ctx context.Context, actor, ref string) (core.T
 	if err != nil {
 		return core.Ticket{}, err
 	}
-	if slices.ContainsFunc(all, func(t core.Task) bool {
-		return t.Ticket == ref && t.Role == pipeline.RoleGitHubReview && t.State == core.TaskReady
-	}) {
+	if slices.ContainsFunc(all, func(t core.Task) bool { return t.Ticket == ref && isOpenApproveTask(t) }) {
 		if err := s.engine.RequestChanges(ctx, ref, actor); err != nil {
 			return core.Ticket{}, err
 		}
