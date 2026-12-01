@@ -73,13 +73,9 @@ func (m Model) eventsPanel(height int) []string {
 	for i, c := range eventColumns {
 		head[i] = c.title
 	}
-	rows := []string{m.inside("", RoleBg), m.inside("", RoleBg), m.tableRow(head, []Role{RoleTextDim}, RoleBg)}
+	rows := []string{m.inside("", RoleBg), m.inside("", RoleBg), m.tableRow(head, []lipgloss.Style{s.fg(RoleTextDim)}, RoleBg)}
 	for i, ev := range m.shown() {
-		bg := RoleBg
-		if i == m.log.selected {
-			bg = RoleSurface
-		}
-		rows = append(rows, m.eventRow(ev, bg))
+		rows = append(rows, m.eventRow(ev, i == m.log.selected))
 	}
 
 	edge := s.fg(RoleAccent).Render("│")
@@ -128,11 +124,11 @@ func (m Model) inside(content string, bg Role) string {
 }
 
 // tableRow is a row of the table: the texts in their columns, each in its
-// role; the last role is for the remaining columns.
-func (m Model) tableRow(texts []string, roles []Role, bg Role) string {
+// style; the last style is for the remaining columns.
+func (m Model) tableRow(texts []string, styles []lipgloss.Style, bg Role) string {
 	var b strings.Builder
 	for i, c := range eventColumns {
-		b.WriteString(m.st.on(roles[min(i, len(roles)-1)], bg).Render(cell(texts[i], c.width)))
+		b.WriteString(styles[min(i, len(styles)-1)].Render(cell(texts[i], c.width)))
 	}
 	return m.inside(b.String(), bg)
 }
@@ -150,9 +146,63 @@ func (m Model) border(left, right, title string) string {
 }
 
 // eventRow is one row of the table.
-func (m Model) eventRow(ev store.Event, bg Role) string {
+// The selected row has the surface fill and a bold type (spec section
+// 10.0); a housekeeping row is dimmed except its ticket (spec section
+// 10.3).
+func (m Model) eventRow(ev store.Event, selected bool) string {
+	bg := RoleBg
+	if selected {
+		bg = RoleSurface
+	}
+	text, actor := RoleText, RoleText
+	if ev.Actor == "system" {
+		actor = RoleTextDim
+	}
+	typ := typeRole(ev.Type)
+	if typ == RoleTextDim {
+		text, actor = RoleTextDim, RoleTextDim
+	}
 	texts := []string{ev.At.Local().Format("15:04:05"), ev.Type, ticketRef(ev.Ticket), actorName(ev.Actor), ""}
-	return m.tableRow(texts, []Role{RoleTextDim, RoleText, RoleAccent, RoleText}, bg)
+	on := m.st.on
+	return m.tableRow(texts, []lipgloss.Style{on(RoleTextDim, bg), on(typ, bg).Bold(selected), on(RoleAccent, bg), on(actor, bg), on(text, bg)}, bg)
+}
+
+// typeRoles are the colors of event types by meaning (spec sections 10.0
+// and 10.6, docs/tui/mockups.html). Housekeeping, the lease renewal, is
+// text_dim.
+var typeRoles = map[string]Role{
+	"ticket.checkpoint":       RoleOK,
+	"task.completed":          RoleOK,
+	"run.completed":           RoleOK,
+	"task.claimed":            RoleAccent,
+	"ticket.transitioned":     RoleReview,
+	"ticket.plan":             RoleReview,
+	"ticket.plan_created":     RoleReview,
+	"ticket.hold":             RoleWarn,
+	"ticket.hold_set":         RoleWarn,
+	"ticket.question":         RoleInfo,
+	"ticket.answer":           RoleInfo,
+	"ticket.refined":          RoleInfo,
+	"ticket.assumption":       RoleNote,
+	"task.expired":            RoleErr,
+	"task.failed":             RoleErr,
+	"task.attempts_exhausted": RoleErr,
+	"task.revoked":            RoleErr,
+	"run.rejected":            RoleErr,
+	"harness.limited":         RoleErr,
+	"task.renewed":            RoleTextDim,
+}
+
+// typeRole is the color role of an event type: by the type, then by its
+// family; text for any other type.
+func typeRole(typ string) Role {
+	if r, ok := typeRoles[typ]; ok {
+		return r
+	}
+	if strings.HasPrefix(typ, "decision.") {
+		return RoleWarn
+	}
+	return RoleText
 }
 
 // on is text in the color of role on the background of the role bg.

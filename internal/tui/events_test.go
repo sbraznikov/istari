@@ -2,6 +2,8 @@ package tui_test
 
 import (
 	"encoding/json"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -132,6 +134,82 @@ func TestTheEventsScreenShowsTheLogAsATableNewestFirst(t *testing.T) {
 	last := ls[len(ls)-2]
 	if !strings.HasPrefix(last, "╰") || !strings.HasSuffix(last, "╯") {
 		t.Errorf("the line above the footer = %q, want the bottom border of the panel", last)
+	}
+}
+
+// sgrBefore returns the SGR parameters right before the first text in the
+// row of the event at time hms, or "" when there is no such row.
+func sgrBefore(m tui.Model, hms, text string) string {
+	for _, l := range strings.Split(m.View(), "\n") {
+		if !strings.Contains(plain(l), hms) {
+			continue
+		}
+		re := regexp.MustCompile("\x1b\\[([0-9;]*)m" + regexp.QuoteMeta(text))
+		if s := re.FindStringSubmatch(l); s != nil {
+			return s[1]
+		}
+	}
+	return ""
+}
+
+func TestTheEventTypeIsColoredByFamily(t *testing.T) {
+	t.Parallel()
+	// The colors of istari-dark (theme.go), as termenv writes them: it
+	// truncates a channel it converts to float and back.
+	cases := map[string]string{
+		"ticket.checkpoint":   "38;2;143;214;147", // ok #8fd694
+		"task.claimed":        "38;2;138;179;255", // accent #8ab4ff
+		"ticket.transitioned": "38;2;195;166;255", // review #c3a6ff
+		"ticket.hold_set":     "38;2;230;195;105", // warn #e6c36a
+		"decision.proposed":   "38;2;230;195;105",
+		"task.expired":        "38;2;240;138;138", // err #f08a8a
+		"ticket.question":     "38;2;127;214;208", // info #7fd6d0
+		"ticket.assumption":   "38;2;240;168;117", // note #f0a875
+	}
+	for typ, want := range cases {
+		t.Run(typ, func(t *testing.T) {
+			t.Parallel()
+			// The event is the second row: the selected first row is bold.
+			log := []store.Event{
+				event(t, "c1", typ, at(22, 0, 0), "agent:planner-1", "billing", "gh:acme/service#211", nil),
+				event(t, "c2", "task.created", at(23, 0, 0), "system", "billing", "gh:acme/service#211", nil),
+			}
+			m := eventsScreen(t, tui.Options{Profile: tui.ProfileTrueColor, Events: logOf(&log)})
+			if got := sgrBefore(m, "22:00:00", typ); !strings.Contains(got, want) {
+				t.Errorf("the type %s has the SGR %q, want the foreground %s", typ, got, want)
+			}
+		})
+	}
+}
+
+func TestALeaseRenewalIsDimmedExceptItsTicket(t *testing.T) {
+	t.Parallel()
+	log := []store.Event{
+		event(t, "c1", "task.renewed", at(23, 14, 2), "agent:implementer-1", "billing", "gh:acme/service#211", nil),
+		event(t, "c2", "task.created", at(23, 15, 0), "system", "billing", "gh:acme/service#211", nil),
+	}
+	m := eventsScreen(t, tui.Options{Profile: tui.ProfileTrueColor, Events: logOf(&log)})
+	const dim = "38;2;139;147;161" // text_dim #8b93a1
+	for _, text := range []string{"23:14:02", "task.renewed", "implementer-1"} {
+		if got := sgrBefore(m, "23:14:02", text); !strings.Contains(got, dim) {
+			t.Errorf("%s in the renewal row has the SGR %q, want text_dim %s", text, got, dim)
+		}
+	}
+	// docs/tui/mockups.html keeps the ticket of a renewal in accent.
+	if got := sgrBefore(m, "23:14:02", "service#211"); !strings.Contains(got, "38;2;138;179;255") {
+		t.Errorf("the ticket of the renewal has the SGR %q, want accent", got)
+	}
+}
+
+func TestTheSystemActorIsDimmedAndTheSelectedTypeIsBold(t *testing.T) {
+	t.Parallel()
+	log := threeEvents(t)
+	m := eventsScreen(t, tui.Options{Profile: tui.ProfileTrueColor, Events: logOf(&log)})
+	if got := sgrBefore(m, "23:11:38", "system"); !strings.Contains(got, "38;2;139;147;161") {
+		t.Errorf("the actor system has the SGR %q, want text_dim", got)
+	}
+	if got := strings.Split(sgrBefore(m, "23:14:05", "ticket.checkpoint"), ";"); !slices.Contains(got, "1") {
+		t.Errorf("the type of the selected row has the SGR %q, want bold", got)
 	}
 }
 
