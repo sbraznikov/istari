@@ -27,27 +27,31 @@ type retentionTable struct {
 }
 
 // retentionPass returns the retention pass of the scheduler. It removes the
-// data of each table with mode delete that has its removal, and records one
-// retention.passed event with each table of r. Only transcripts and the
-// branches of the repos have their removal yet (the other child tickets of
-// #318 add theirs); the other tables remove 0 items, also with mode delete.
+// old data of each table with mode delete that has its removal, then records
+// one retention.passed event with each table of r. Only the events, the
+// transcripts and the branches of the repos have their removal yet (the other
+// child tickets of #318 add theirs); the other tables remove 0 items, also
+// with mode delete.
 func (s *Server) retentionPass(r config.Retention, repos []string) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
+		// The server sets s.runs after it makes this pass, so the pass reads
+		// the removals when it runs.
+		removals := map[string]func(ctx context.Context, before time.Time) (int, error){
+			"events":      s.store.DeleteEvents,
+			"transcripts": s.runs.RemoveTranscripts,
+			"branches": func(ctx context.Context, before time.Time) (int, error) {
+				return s.removeBranches(ctx, repos, before)
+			},
+		}
 		rules := r.Tables()
 		tables := make([]retentionTable, len(rules))
 		for i, table := range rules {
 			tables[i] = retentionTable{Table: table.Name, Mode: table.Rule.Mode}
-			if table.Rule.Mode != config.RetentionDelete {
+			remove, ok := removals[table.Name]
+			if !ok || table.Rule.Mode != config.RetentionDelete {
 				continue
 			}
-			var removed int
-			var err error
-			switch table.Name {
-			case "transcripts":
-				removed, err = s.runs.RemoveTranscripts(ctx, s.clock().Add(-table.Rule.Age()))
-			case "branches":
-				removed, err = s.removeBranches(ctx, repos, table.Rule.Age())
-			}
+			removed, err := remove(ctx, s.clock().Add(-table.Rule.Age()))
 			if err != nil {
 				return err
 			}
@@ -63,10 +67,10 @@ func (s *Server) retentionPass(r config.Retention, repos []string) func(ctx cont
 }
 
 // removeBranches removes, on the code host, the ticket branches of repos
-// whose tickets finished more than after ago (spec section 12). It returns
-// how many it removed. Without workspaces istari does not reach the code host
-// with git, and removes none.
-func (s *Server) removeBranches(ctx context.Context, repos []string, after time.Duration) (int, error) {
+// whose tickets finished before before (spec section 12). It returns how many
+// it removed. Without workspaces istari does not reach the code host with
+// git, and removes none.
+func (s *Server) removeBranches(ctx context.Context, repos []string, before time.Time) (int, error) {
 	if s.spaces == nil {
 		return 0, nil
 	}
@@ -90,7 +94,7 @@ func (s *Server) removeBranches(ctx context.Context, repos []string, after time.
 			if branch == defaultBranch {
 				continue
 			}
-			expired, err := s.branchExpired(ctx, repo, branch, after)
+			expired, err := s.branchExpired(ctx, repo, branch, before)
 			if err != nil {
 				return removed, err
 			}
@@ -111,10 +115,10 @@ func (s *Server) removeBranches(ctx context.Context, repos []string, after time.
 }
 
 // branchExpired tells whether branch of repo is the branch of a ticket that
-// finished more than after ago, whose pull request is merged or closed or
-// that has none. A branch without the istari/ prefix or without a ticket in
-// istari is not.
-func (s *Server) branchExpired(ctx context.Context, repo, branch string, after time.Duration) (bool, error) {
+// finished before before, whose pull request is merged or closed or that has
+// none. A branch without the istari/ prefix or without a ticket in istari is
+// not.
+func (s *Server) branchExpired(ctx context.Context, repo, branch string, before time.Time) (bool, error) {
 	rest, ok := strings.CutPrefix(branch, runner.BranchPrefix)
 	if !ok {
 		return false, nil
@@ -134,7 +138,7 @@ func (s *Server) branchExpired(ctx context.Context, repo, branch string, after t
 	}
 	finished, err := s.finishedAt(ctx, tk)
 	// Without a recorded finish the age is unknown: the branch stays.
-	if err != nil || finished.IsZero() || s.clock().Sub(finished) <= after {
+	if err != nil || finished.IsZero() || !finished.Before(before) {
 		return false, err
 	}
 	// Removing the branch would close an open pull request.

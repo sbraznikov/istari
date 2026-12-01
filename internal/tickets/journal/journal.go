@@ -54,10 +54,11 @@ type Entry struct {
 	Kind       Kind             `json:"kind"`
 	At         time.Time        `json:"at"`
 	Actor      string           `json:"actor"`
-	ID         string           `json:"id,omitempty"`      // a question's id; its answer names it
-	Text       string           `json:"text,omitempty"`    // the question, the answer verbatim, the assumption
-	Link       string           `json:"link,omitempty"`    // where the answer was given
-	Comment    int64            `json:"comment,omitempty"` // the tracker comment the entry was posted as, not in its marker; 0 without a tracker
+	ID         string           `json:"id,omitempty"`       // a question's id; its answer names it
+	Text       string           `json:"text,omitempty"`     // the question, the answer verbatim, the assumption
+	Link       string           `json:"link,omitempty"`     // where the answer was given
+	Rejected   bool             `json:"rejected,omitempty"` // the answer rejects a spec change; Text is the reason (spec 4.3)
+	Comment    int64            `json:"comment,omitempty"`  // the tracker comment the entry was posted as, not in its marker; 0 without a tracker
 	Decision   *DecisionEntry   `json:"decision,omitempty"`
 	Plan       *PlanEntry       `json:"plan,omitempty"`
 	Checkpoint *CheckpointEntry `json:"checkpoint,omitempty"`
@@ -127,6 +128,9 @@ type CheckpointEntry struct {
 	Notes    []string          `json:"notes,omitempty"` // what code found, e.g. a slice without a test change
 	Files    []string          `json:"files,omitempty"`
 	PR       string            `json:"pr,omitempty"`
+	// Zone is the zone extension: the changed files outside the ticket's
+	// change zone, which the checkpoint added to it (spec 4.9).
+	Zone []string `json:"zone,omitempty"`
 	// Main is the red check run again on the main branch's tip, to tell
 	// whose failure it is (spec section 7.7).
 	Main *MainCheck `json:"main,omitempty"`
@@ -299,6 +303,9 @@ func Text(e Entry) string {
 	case Question:
 		return "**Question** " + e.ID + by + "\n\n" + e.Text
 	case Answer:
+		if e.Rejected {
+			return "**Rejection** of " + e.ID + by + "\n\nThe spec change is rejected: " + e.Text + linkLine(e.Link)
+		}
 		return "**Answer** to " + e.ID + by + "\n\n" + e.Text + linkLine(e.Link)
 	case Assumption:
 		return "**Assumption**" + by + "\n\n" + e.Text
@@ -376,6 +383,9 @@ func Text(e Entry) string {
 		for _, n := range c.Notes {
 			s += "\n- " + n
 		}
+		if len(c.Zone) > 0 {
+			s += "\n\nZone extended:" + bullets(c.Zone)
+		}
 		return s
 	case Review:
 		s := "**Review**" + by + ": " + e.Review.Verdict + "\n\n" + e.Review.Summary
@@ -444,6 +454,39 @@ func LatestReview(entries []Entry) (r ReviewEntry, ok bool) {
 		}
 	}
 	return ReviewEntry{}, false
+}
+
+// Zone returns the ticket's change zone (spec 4.9): the paths of the latest
+// plan's zone without the "(new)" mark, then the zone extensions of the
+// checkpoints after that plan, each path once; nil without a plan or when
+// the zone is empty.
+func Zone(entries []Entry) []string {
+	var zone []string
+	planned := false
+	for _, e := range entries {
+		switch {
+		case e.Kind == Plan && e.Plan != nil:
+			planned = true
+			zone = nil
+			for _, p := range e.Plan.Zone {
+				p, _ = strings.CutSuffix(strings.TrimSpace(p), "(new)")
+				zone = appendNew(zone, strings.TrimSpace(p))
+			}
+		case e.Kind == Checkpoint && e.Checkpoint != nil && planned:
+			for _, p := range e.Checkpoint.Zone {
+				zone = appendNew(zone, p)
+			}
+		}
+	}
+	return zone
+}
+
+// appendNew appends p to the paths when they do not have it.
+func appendNew(paths []string, p string) []string {
+	if slices.Contains(paths, p) {
+		return paths
+	}
+	return append(paths, p)
 }
 
 // oldSeamsPrefix begins the text of the seams entry in a journal written
