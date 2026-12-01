@@ -44,7 +44,7 @@ func exportV2(t *testing.T) []tui.Activity {
 	return append(acts,
 		tui.Activity{At: at(23, 14, 0), Kind: tui.ActivityTest, Text: "unit, vet", Red: true},
 		tui.Activity{At: at(23, 14, 1), Kind: tui.ActivityCheckpoint, Text: "slice 2 green · a41c9e2"},
-		tui.Activity{At: at(23, 14, 2), Kind: tui.ActivityLease, Text: "renewed +5m"},
+		tui.Activity{At: at(23, 14, 2), Kind: tui.ActivityLease, Renewed: 5 * time.Minute},
 	)
 }
 

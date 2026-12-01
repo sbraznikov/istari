@@ -328,7 +328,7 @@ func (f *agentsFeed) addEvent(e store.Event, running []runner.Run) {
 	if e.Type == "task.renewed" {
 		for _, r := range running {
 			if f.polled && r.Task == e.Task {
-				f.acts[r.ID] = append(f.acts[r.ID], tui.Activity{At: e.At, Kind: tui.ActivityLease, Text: "renewed +" + core.DefaultLease.String()})
+				f.acts[r.ID] = append(f.acts[r.ID], tui.Activity{At: e.At, Kind: tui.ActivityLease, Renewed: core.DefaultLease})
 			}
 		}
 		return

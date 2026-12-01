@@ -35,9 +35,11 @@ type Activity struct {
 	Kind ActivityKind
 	// Tool is the name of the tool of an ActivityTool.
 	Tool string
-	// Text is the argument of the tool, the text said, the checks, the
-	// checkpoint or the renewal.
+	// Text is the argument of the tool, the text said, the checks or the
+	// checkpoint.
 	Text string
+	// Renewed is the time an ActivityLease added to the lease.
+	Renewed time.Duration
 	// Detail is dimmed text after Text: the changed lines of an edit.
 	Detail string
 	// Red reports whether an ActivityTest failed.
@@ -192,5 +194,5 @@ func (m Model) activityLine(a Activity, width int) string {
 		rule := s.fg(RoleBorder)
 		return rule.Render(strings.Repeat("─", rest/2)) + label + rule.Render(strings.Repeat("─", rest-rest/2))
 	}
-	return head + dim.Render("lease") + s.space(1) + dim.Render(a.Text)
+	return head + dim.Render("lease") + s.space(1) + dim.Render("renewed +"+age(a.Renewed))
 }
