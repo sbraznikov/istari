@@ -18,6 +18,7 @@ import (
 	"github.com/sbraznikov/istari/internal/harness"
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
 // serveRun serves the istari API on a socket of its own, as serveDaemon
@@ -95,6 +96,19 @@ func serveRun(t *testing.T) time.Time {
 			t.Fatal(err)
 		}
 	}
+	// A checkpoint of an earlier run of service#211, then, between the Read
+	// and the last message, a checkpoint and a lease renewal of this run.
+	for _, e := range []store.Event{
+		{Type: journal.EventPrefix + string(journal.Checkpoint), At: started.Add(-time.Hour), Ticket: "gh:acme/service#211",
+			Payload: json.RawMessage(`{"checkpoint":{"done":"slice of an earlier run","commit":"0123456789ab","checks":{"unit":"green"}}}`)},
+		{Type: journal.EventPrefix + string(journal.Checkpoint), At: started.Add(2 * time.Minute), Ticket: "gh:acme/service#211",
+			Payload: json.RawMessage(`{"checkpoint":{"done":"slice 1 green","commit":"a41c9e2f0000","checks":{"unit":"green"}}}`)},
+		{Type: "task.renewed", At: started.Add(2*time.Minute + 30*time.Second), Ticket: "gh:acme/service#211", Task: impl.ID},
+	} {
+		if _, err := s.Append(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
 	srv := api.NewServer(s, api.ServerOptions{})
 	t.Cleanup(srv.Close)
 	socket := filepath.Join(dir, api.SocketName)
@@ -119,7 +133,8 @@ func TestTopShowsTheAgentsScreenWithTheRunItsQueueAndItsActivity(t *testing.T) {
 	for _, want := range []*regexp.Regexp{
 		regexp.MustCompile(`╭─ Agents ─+ 2 of \d+ busy ─╮`),
 		regexp.MustCompile(`│ ⣾ implementer-1 +service#211  12m │`),
-		regexp.MustCompile(`│   implement · slice 1 +lease ━{8} │`),
+		// Two checkpoints of service#211: the implementer works on slice 3.
+		regexp.MustCompile(`│   implement · slice 3 +lease ━{8} │`),
 		// max_review_rounds is 3 by default.
 		regexp.MustCompile(`│   review · round 2 of 3 +lease ━{8} │`),
 		regexp.MustCompile(`│ ○ planner-1 +idle │`),
@@ -146,6 +161,24 @@ func TestTopShowsTheTimeOfEachTranscriptLineOfARunningRun(t *testing.T) {
 		`│ `+started.Add(time.Minute).Format("15:04:05")+` Read  src/report/format\.go +│`,
 		`│ `+started.Add(3*time.Minute).Format("15:04:05")+` say   Writing the format test\. ▍ +│`,
 	)
+}
+
+func TestTopPutsACheckpointAndALeaseRenewalBeforeTheFirstPollInTimeOrder(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	started := serveRun(t)
+	t.Setenv("NO_COLOR", "1")
+	frame := sgrRe.ReplaceAllString(top(t, "--config", themeInstall(t, billingConfig, nil)), "")
+	inOrder(t, frame,
+		`╭─ Activity `,
+		`│ `+started.Add(time.Minute).Format("15:04:05")+` Read  src/report/format\.go +│`,
+		`│ {10}✓ +green unit +│`,
+		`│ ─+ checkpoint · slice 1 green · a41c9e2 ─+ │`,
+		`│ `+started.Add(2*time.Minute+30*time.Second).Format("15:04:05")+` lease renewed \+\S+ +│`,
+		`│ `+started.Add(3*time.Minute).Format("15:04:05")+` say   Writing the format test\. ▍ +│`,
+	)
+	if strings.Contains(frame, "slice of an earlier run") {
+		t.Errorf("the activity has the checkpoint of an earlier run:\n%s", frame)
+	}
 }
 
 // inOrder fails the test unless the frame has a line that matches each of
