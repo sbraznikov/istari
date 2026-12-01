@@ -49,6 +49,10 @@ func newDoctorCommand(opts *Options) *cobra.Command {
 				for _, p := range cfg.Projects {
 					checks = append(checks, check{Name: "admission " + p.Name, OK: true, Detail: string(p.Admission.OrDefault())})
 				}
+				// The retention of each kind of data and its size (spec 12).
+				if dataDir != "" {
+					checks = append(checks, retentionChecks(cfg, dataDir)...)
+				}
 			}
 			if cfgErr == nil && len(syncRepos(cfg)) > 0 {
 				c := check{Name: "tracker github", OK: true}
