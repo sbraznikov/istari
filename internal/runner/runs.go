@@ -66,6 +66,9 @@ type Run struct {
 	Yielded    string        `json:"yielded,omitempty"`   // why code refused a submission for the ticket's state: the run ends without a result
 	ExitCode   int           `json:"exit_code"`
 	Reason     string        `json:"reason,omitempty"` // how the run ended
+	// TranscriptRemoved is when the retention pass removed the transcript
+	// (spec sections 8 and 12); zero: the transcript is kept.
+	TranscriptRemoved time.Time `json:"transcript_removed,omitzero"`
 
 	version int64
 }
@@ -214,6 +217,36 @@ func (r *Runs) EndLeftRunning(ctx context.Context, reason string) error {
 	return nil
 }
 
+// EventRunTranscriptRemoved records that the retention pass removed a run's
+// transcript.
+const EventRunTranscriptRemoved = "run.transcript_removed"
+
+// RemoveTranscripts removes every part of the transcript of each run that
+// ended before endedBefore, and records the time of the removal on the run.
+// The transcript of a running run is never removed (spec sections 8 and 12).
+// It returns the number of runs whose transcript it removed.
+func (r *Runs) RemoveTranscripts(ctx context.Context, endedBefore time.Time) (int, error) {
+	runs, err := r.List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, run := range runs {
+		if run.State != RunEnded || !run.Ended.Before(endedBefore) || !run.TranscriptRemoved.IsZero() || run.Transcript == "" {
+			continue
+		}
+		if err := removeTranscript(run.Transcript); err != nil {
+			return removed, fmt.Errorf("run %s: %w", run.ID, err)
+		}
+		now := r.clock().UTC()
+		if _, err := r.updateAs(ctx, "system", run.ID, EventRunTranscriptRemoved, map[string]any{"run": run.ID}, func(run *Run) { run.TranscriptRemoved = now }); err != nil {
+			return removed, err
+		}
+		removed++
+	}
+	return removed, nil
+}
+
 // runExit is how a run's process exited.
 type runExit struct {
 	code  int
@@ -246,15 +279,25 @@ func (r *Runs) create(ctx context.Context, run *Run, more ...store.Change) (toke
 		append([]store.Change{{Kind: runTokenKind, ID: tokenHash(token), Data: data}}, more...)...)
 }
 
-// update reloads the run, applies change and records it with an event.
+// update reloads the run, applies change and records it with an event of the
+// run's agent.
 func (r *Runs) update(ctx context.Context, id, typ string, payload map[string]any, change func(*Run)) (Run, error) {
+	return r.updateAs(ctx, "", id, typ, payload, change)
+}
+
+// updateAs is update with the event's actor; "" is the run's agent.
+func (r *Runs) updateAs(ctx context.Context, actor, id, typ string, payload map[string]any, change func(*Run)) (Run, error) {
 	for {
 		run, err := r.Get(ctx, id)
 		if err != nil {
 			return Run{}, err
 		}
 		change(&run)
-		err = r.commit(ctx, &run, typ, run.Agent(), payload)
+		by := actor
+		if by == "" {
+			by = run.Agent()
+		}
+		err = r.commit(ctx, &run, typ, by, payload)
 		if !errors.Is(err, store.ErrConflict) {
 			return run, err
 		}
