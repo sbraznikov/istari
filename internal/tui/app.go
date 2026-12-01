@@ -100,6 +100,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case eventsMsg:
 		return m.eventsRead(msg)
 	case followMsg:
+		if msg.chain != m.log.chain {
+			return m, nil // the tick of a chain that f ended
+		}
 		return m.follow()
 	case tea.KeyMsg:
 		if m.tab == tabEvents && !m.help {

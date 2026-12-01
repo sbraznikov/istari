@@ -387,6 +387,28 @@ func TestInFollowModeANewEventAppearsOnTopWithinOneSecond(t *testing.T) {
 	})
 }
 
+func TestFOffAndOnWithinOneTickKeepsOneChainOfReads(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		log := threeEvents(t)
+		m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 30, Events: logOf(&log)})
+		m, next := update(m, m.Init()())
+		// The empty read after the last page waits for a tick: chain A.
+		m, tickA := update(m, next())
+		m, _ = update(press(m, "3"), runes("f"))
+		m, readB := update(m, runes("f"))
+		if readB == nil {
+			t.Fatal("f that starts following gives no read of the log")
+		}
+		if _, readA := update(m, tickA()); readA != nil {
+			t.Error("the tick of the chain before f and f gives a read: two chains read the log")
+		}
+		if _, tickB := update(m, readB()); tickB == nil {
+			t.Error("the empty read of the chain after f gives no tick: follow mode stops")
+		}
+	})
+}
+
 func TestTheLogIsReadPageByPageWithoutWaitingForTheFollowTick(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

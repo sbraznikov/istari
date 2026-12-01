@@ -38,6 +38,9 @@ type eventLog struct {
 	typing bool
 	// paused reports whether follow mode is off: new events are not read.
 	paused bool
+	// chain is the number of the chain of reads; f starts a new chain and
+	// the messages of an older chain are dropped.
+	chain int
 	// details reports whether the details of the selected event are open.
 	details bool
 	// failed reports whether the failure under the header is of the last
@@ -47,8 +50,8 @@ type eventLog struct {
 
 // eventsMsg is the result of one read of the log.
 type eventsMsg struct {
-	// after is the cursor that the read started after.
-	after  store.Cursor
+	// chain is the chain of reads that the read is part of.
+	chain  int
 	events []store.Event
 	err    error
 }
@@ -56,13 +59,13 @@ type eventsMsg struct {
 // loadEvents reads the events after the last one read; nil without
 // Options.Events.
 func (m Model) loadEvents() tea.Cmd {
-	read, after := m.opts.Events, m.log.after
+	read, after, chain := m.opts.Events, m.log.after, m.log.chain
 	if read == nil {
 		return nil
 	}
 	return func() tea.Msg {
 		evs, err := read(after)
-		return eventsMsg{after: after, events: evs, err: err}
+		return eventsMsg{chain: chain, events: evs, err: err}
 	}
 }
 
@@ -70,16 +73,15 @@ func (m Model) loadEvents() tea.Cmd {
 // appears within a second (ticket #46).
 const followEvery = 500 * time.Millisecond
 
-// followMsg asks for the next read in follow mode.
-type followMsg struct{}
+// followMsg asks for the next read of the chain in follow mode.
+type followMsg struct{ chain int }
 
 // eventsRead adds the events of a read to the log of the screen. The
 // selection stays on its event; in follow mode the next read comes after
 // followEvery.
 func (m Model) eventsRead(msg eventsMsg) (Model, tea.Cmd) {
-	if msg.after != m.log.after {
-		// Another read came first: f off and on again within one tick
-		// starts a second chain of reads. This read ends it.
+	if msg.chain != m.log.chain {
+		// f started a new chain of reads: its read gives these events.
 		return m, nil
 	}
 	switch {
@@ -109,7 +111,8 @@ func (m Model) eventsRead(msg eventsMsg) (Model, tea.Cmd) {
 		// A read gives one page: the next page may wait already.
 		return m, m.loadEvents()
 	}
-	return m, tea.Tick(followEvery, func(time.Time) tea.Msg { return followMsg{} })
+	chain := m.log.chain
+	return m, tea.Tick(followEvery, func(time.Time) tea.Msg { return followMsg{chain: chain} })
 }
 
 // follow reads the log again, unless follow mode is off.
@@ -184,6 +187,7 @@ func (m Model) eventsKey(msg tea.KeyMsg) (next Model, cmd tea.Cmd, ok bool) {
 		return m, nil, true
 	case "f":
 		m.log.paused = !m.log.paused
+		m.log.chain++
 		next, cmd := m.follow()
 		return next, cmd, true
 	case "t":
