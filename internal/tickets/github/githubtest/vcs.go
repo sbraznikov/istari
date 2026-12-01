@@ -507,6 +507,63 @@ func (s *Server) mergePull(w http.ResponseWriter, r *http.Request) {
 	s.write(w, http.StatusOK, map[string]any{"merged": true, "sha": "merge-" + i.HeadSHA})
 }
 
+// SetBehind sets how many commits of the base branch a pull request's head
+// does not contain.
+func (s *Server) SetBehind(n, commits int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.issues[n].BehindBy = commits
+}
+
+// RefuseUpdate makes every update of a pull request's branch answer 422 with
+// message, as GitHub refuses one in conflict; RefuseUpdate(n, "") lifts it.
+func (s *Server) RefuseUpdate(n int, message string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.issues[n].UpdateRefusal = message
+}
+
+// Updates returns the pull requests whose branch was updated through the
+// API, in order.
+func (s *Server) Updates() []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.updates)
+}
+
+// updateBranch merges the base branch into the pull request's branch: the
+// head moves to a new commit that contains the base.
+func (s *Server) updateBranch(w http.ResponseWriter, r *http.Request) {
+	i := s.pull(w, r)
+	if i == nil {
+		return
+	}
+	if i.UpdateRefusal != "" {
+		s.write(w, http.StatusUnprocessableEntity, map[string]string{"message": i.UpdateRefusal})
+		return
+	}
+	s.updates = append(s.updates, i.Number)
+	i.HeadSHA, i.BehindBy = fmt.Sprintf("%s-update%d", i.HeadSHA, len(s.updates)), 0
+	s.write(w, http.StatusAccepted, map[string]string{"message": "Updating pull request branch.", "url": fmt.Sprintf("https://github.com/%s/pull/%d", Repo, i.Number)})
+}
+
+// compare answers how far the head of basehead ("<base>...<head>") is
+// behind its base: as far as the pull request with that head is.
+func (s *Server) compare(w http.ResponseWriter, r *http.Request) {
+	_, head, ok := strings.Cut(r.PathValue("basehead"), "...")
+	if !ok {
+		s.write(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
+		return
+	}
+	behind := 0
+	for _, i := range s.issues {
+		if i.PullRequest && i.HeadSHA == head {
+			behind = i.BehindBy
+		}
+	}
+	s.write(w, http.StatusOK, map[string]any{"behind_by": behind, "ahead_by": 1})
+}
+
 func (s *Server) deleteRef(w http.ResponseWriter, r *http.Request) {
 	s.deletedBranches = append(s.deletedBranches, strings.TrimPrefix(r.PathValue("ref"), "heads/"))
 	w.WriteHeader(http.StatusNoContent)

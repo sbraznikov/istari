@@ -58,12 +58,26 @@ func (e *Engine) zoneBlocked(ctx context.Context, tk core.Ticket, tasks []core.T
 	return len(overlaps) > 0, err
 }
 
+// zoneStop is the zone condition of a ticket in progress (spec 4.9): a
+// checkpoint extended its zone, and in serialize mode it stops with the hold
+// waiting_zone when the zone overlaps a ticket in work that goes first. held
+// tells whether it stopped.
+func (e *Engine) zoneStop(ctx context.Context, tk core.Ticket, tasks []core.Task) (held bool, err error) {
+	blocked, err := e.zoneBlocked(ctx, tk, tasks)
+	if err != nil || !blocked {
+		return false, err
+	}
+	_, err = e.tickets.SetHold(ctx, e.opts.Actor, tk.Ref, waitingZone)
+	return true, err
+}
+
 // zoneOverlaps returns the tickets whose change zone keeps the ticket from
 // development: those of the same repository in progress, in review or
 // awaiting approval whose zone overlaps, and the overlapping tickets held
-// waiting_zone that go first by priority, then by age (spec 4.9). A zone path
-// is relative to the ticket's repository, so tickets of other repositories
-// never overlap.
+// waiting_zone that go first by priority, then by age (spec 4.9). For a
+// ticket in progress, whose zone a checkpoint extended, only the tickets in
+// work that go first count. A zone path is relative to the ticket's
+// repository, so tickets of other repositories never overlap.
 func (e *Engine) zoneOverlaps(ctx context.Context, tk core.Ticket, tasks []core.Task) ([]string, error) {
 	zone, err := e.zoneOf(ctx, tk.Ref)
 	if err != nil || len(zone) == 0 {
@@ -87,8 +101,11 @@ func (e *Engine) zoneOverlaps(ctx context.Context, tk core.Ticket, tasks []core.
 		}
 		switch e.state(ctx, other.Ref) {
 		case core.TicketInProgress, core.TicketInReview, core.TicketAwaitingApproval:
+			if tk.State == core.TicketInProgress && !e.goesFirst(other, tk, tasks) {
+				continue
+			}
 		case core.TicketPlanning:
-			if other.Hold != waitingZone || !e.goesFirst(other, tk, tasks) {
+			if tk.State == core.TicketInProgress || other.Hold != waitingZone || !e.goesFirst(other, tk, tasks) {
 				continue
 			}
 		default:
@@ -138,25 +155,15 @@ func planCreated(ref string, tasks []core.Task) time.Time {
 	return time.Time{}
 }
 
-// zoneOf returns the change zone of the ticket's latest plan in its journal,
-// each path without the "(new)" mark; nil without a journal or a plan.
+// zoneOf returns the ticket's change zone in its journal: its latest plan's
+// zone with the extensions of the checkpoints after it (journal.Zone); nil
+// without a journal or a plan.
 func (e *Engine) zoneOf(ctx context.Context, ref string) ([]string, error) {
 	entries, err := e.entries(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
-	var zone []string
-	for _, en := range entries {
-		if en.Kind == journal.Plan && en.Plan != nil {
-			zone = en.Plan.Zone
-		}
-	}
-	paths := make([]string, 0, len(zone))
-	for _, p := range zone {
-		p, _, _ = strings.Cut(p, " (new)")
-		paths = append(paths, strings.TrimSpace(p))
-	}
-	return paths, nil
+	return journal.Zone(entries), nil
 }
 
 // overlap tells whether two zones share a path.
