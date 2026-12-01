@@ -275,6 +275,13 @@ func newHumanMerge(t *testing.T) *humanMerge {
 // with the messages.
 func recoveredWithPullRequest(t *testing.T, state string, messages ...string) *humanMerge {
 	t.Helper()
+	return recoveredWithPullRequestAndConfig(t, state, "", messages...)
+}
+
+// recoveredWithPullRequestAndConfig is recoveredWithPullRequest with extra
+// appended to the daemon's config.
+func recoveredWithPullRequestAndConfig(t *testing.T, state, extra string, messages ...string) *humanMerge {
+	t.Helper()
 	h := &humanMerge{gh: githubtest.New(t), dataDir: newDataDir(t)}
 	h.issue = h.gh.Seed("Add limits", "## Context\n\nLimits.\n", "alex", "istari:"+state)
 	h.pr = h.gh.SeedPull(fmt.Sprintf("istari/%d/limits", h.issue), messages...)
@@ -289,7 +296,7 @@ func recoveredWithPullRequest(t *testing.T, state string, messages ...string) *h
 		t.Fatal(err)
 	}
 	h.config = filepath.Join(t.TempDir(), "config.toml")
-	cfg := fmt.Sprintf("[daemon]\ndata_dir = %q\n\n[[project]]\nname = \"web\"\nrepo = %q\n", h.dataDir, githubtest.Repo)
+	cfg := fmt.Sprintf("[daemon]\ndata_dir = %q\n\n[[project]]\nname = \"web\"\nrepo = %q\n", h.dataDir, githubtest.Repo) + extra
 	if err := os.WriteFile(h.config, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}

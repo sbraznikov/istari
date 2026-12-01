@@ -450,6 +450,25 @@ func TestAGateRejectOfATaskThatIsNotTheOpenApproveTaskIsRefused(t *testing.T) {
 	h.refusedReject(t, 1, "invalid_state", all[i].ID, "main does not build", "--actor", "human:bob")
 }
 
+// Round 1 is a review round: with max_review_rounds = 1 the ticket has used
+// up its rounds, and gate reject grants none.
+func TestAGateRejectWhenTheReviewRoundsAreUsedUpIsRefusedAndChangesNothing(t *testing.T) {
+	t.Parallel()
+	h := recoveredWithPullRequestAndConfig(t, "awaiting_approval", "\n[defaults]\nmax_review_rounds = 1\n")
+	h.gh.SetPermission("bob", "write")
+	h.refusedReject(t, 1, "limit_reached", h.approveTask(t).ID, "main does not build", "--actor", "human:bob")
+	var tk struct{ Hold string }
+	h.d.mustCLI(t, &tk, "ticket", "show", h.ref)
+	if tk.Hold != "" {
+		t.Errorf("after a refused gate reject the hold is %q, want none", tk.Hold)
+	}
+	var notes []struct{ Actor string }
+	h.d.mustCLI(t, &notes, "tail", "--ticket", h.ref, "--type", "journal.note")
+	if slices.ContainsFunc(notes, func(n struct{ Actor string }) bool { return n.Actor == "human:bob" }) {
+		t.Errorf("journal notes = %+v, want no note of a refused gate reject", notes)
+	}
+}
+
 func TestAGateRejectWithoutAReasonIsAUsageError(t *testing.T) {
 	t.Parallel()
 	h := recoveredWithPullRequest(t, "awaiting_approval")
