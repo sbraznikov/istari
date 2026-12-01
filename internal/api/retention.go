@@ -19,16 +19,24 @@ type retentionTable struct {
 	Removed int    `json:"removed"`
 }
 
-// retentionPass returns the retention pass of the scheduler. It records one
-// retention.passed event with each table of r. No kind of data has its
-// removal yet (the child tickets of #318 add them), so each table removes 0
-// items, also with mode delete.
+// retentionPass returns the retention pass of the scheduler. It removes the
+// old data of each table with mode delete that has its removal, then records
+// one retention.passed event with each table of r. Only the events table has
+// its removal yet (the other child tickets of #318 add theirs); the other
+// tables remove 0 items, also with mode delete.
 func (s *Server) retentionPass(r config.Retention) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		rules := r.Tables()
 		tables := make([]retentionTable, len(rules))
 		for i, table := range rules {
 			tables[i] = retentionTable{Table: table.Name, Mode: table.Rule.Mode}
+			if table.Name == "events" && table.Rule.Mode == config.RetentionDelete {
+				removed, err := s.store.DeleteEvents(ctx, s.clock().Add(-table.Rule.Age()))
+				if err != nil {
+					return err
+				}
+				tables[i].Removed = removed
+			}
 		}
 		payload, err := json.Marshal(map[string]any{"tables": tables})
 		if err != nil {
