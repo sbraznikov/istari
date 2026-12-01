@@ -195,7 +195,7 @@ any unfinished state ──► canceled ──► new (reopen)
 | T6 | `in_progress` | `pr_ready` | `in_review` | system | the PR is open, CI is green, and the PR is marked ready for review (no longer a draft); while marking fails, T6 does not fire and is retried |
 | T7 | `in_review` | `changes_requested` | `in_progress` | system, based on reviewer findings | the accepted reviewer report contains findings; there have been fewer than `max_review_rounds` rounds plus the rounds humans granted (section 4.3), otherwise hold |
 | T8 | `in_review` | `review_passed` | `awaiting_approval` | system, based on reviewer findings | the accepted reviewer report contains no findings; CI is green |
-| T9 | `awaiting_approval` | `changes_requested` | `in_progress` | human via GitHub review | — |
+| T9 | `awaiting_approval` | `changes_requested` | `in_progress` | human via GitHub review, or `istari gate reject` (section 4.3) | — |
 | T10 | `in_review`, `awaiting_approval` | `merge_failed` | `in_progress` | system | the PR watch sees GitHub report the PR `mergeable: false` (`dirty`) at istari's head, or the merge queue meets a conflict or red CI after the branch is updated (section 4.9), or GitHub refuses istari's own merge of the PR (a conflict, a red or missing required check; section 4.8), which is not retried blindly. The round's open tasks are canceled and a conflict round starts from `implement`; a `mergeable` that is still unknown (`null`) changes nothing until GitHub answers. The journal records the conflict once. The repeat review is limited to the conflict resolution (sections 4.8, 4.9) |
 | T11 | `in_progress`, `in_review`, `awaiting_approval`, `canceled` | `merged` | `done` | system or human, depending on the merge mode (section 4.8); from `in_progress`, `in_review` and `canceled` only the system, after a human merged the PR | istari's own merge: required checks have passed and human approval, if the mode requires it. A human's merge: istari sees that the ticket's PR is merged (section 4.8). From `canceled`: a repair of a ticket canceled because the merge closed its issue. Applies while a hold is set, and clears it |
 | T12 | `in_progress` | `children_done` | `done` | system | the ticket has child tickets, and all of them are in `done` |
@@ -261,7 +261,7 @@ canceled — from any open state
 | 2 | implement | implementer | `in_progress` | branch, commits, draft PR | — |
 | 3 | verify | (no agent) | `in_progress` | CI status; on green CI the PR is marked ready for review, which ends the draft | CI is green |
 | 4 | review | reviewer | `in_review` | a review with comments, or an approval | — |
-| 5 | approve | human; skipped in `auto` mode | `awaiting_approval` | GitHub review; `istari gate approve` only when GitHub refuses the author's own review (rules below) | depending on the merge mode (section 4.8) |
+| 5 | approve | human; skipped in `auto` mode | `awaiting_approval` | GitHub review; `istari gate approve` only when GitHub refuses the author's own review; `istari gate reject` returns the ticket for rework (rules below) | depending on the merge mode (section 4.8) |
 | 6 | merge | (no agent) | `awaiting_approval` → `done` | merge, closing the ticket, removing the worktree | — |
 
 Rules:
@@ -282,6 +282,7 @@ Rules:
   - Only a trusted member approves this way (section 4.5, `trusted`); anyone else is refused (`not_trusted`), and the message names who may approve. A trusted member who is not the pull request's author is refused and pointed to a GitHub review, which GitHub accepts from them. With `[github_app]` the pull request's author is the App, every human can review on GitHub, and `gate approve` on the approve task is refused, pointing to the GitHub review by a CODEOWNERS member.
   - The approval binds to the pull request's head commit: it is the event `gate.approved` (payload: the approver and the head) and a journal note naming the approver and the head. The merge stage goes on only while the approval names the current head; a push after it voids it, as a GitHub review of an older head does not count (section 4.9, step 5), and the gate shows again.
   - A GitHub review stays the way whenever it is possible: a GitHub review that approves the head completes the approve task as before.
+- A human's rejection. `istari gate reject <approve task> "<reason>"` returns a ticket in `awaiting_approval` for rework (T9), as a GitHub review "Request changes" does. GitHub refuses that review from the pull request's author, so without the command the author cannot return the ticket. Only a human uses it: an agent's actor is refused with `human_only`. Only a trusted member uses it (section 4.5, `trusted`); anyone else is refused with `not_trusted`. It applies with or without `[github_app]`, and from any trusted member, not only the author. The reason is mandatory. Code ends the open tasks of the round, the approve task too, and starts a review round from `implement`. The round counts against `max_review_rounds`. When the ticket has used up its review rounds, the command is refused with `limit_reached` and changes nothing; a human grants no round with it. The reason goes to the journal as a note by that human: "returned for rework at the approve gate: <reason>". The brief of the next implementer lists it (section 4.6). The command is refused with `invalid_state` for a task that is not the open approve task of a ticket in `awaiting_approval`.
 - The pipeline is defined declaratively in the repository's `.istari/pipeline.toml`; stages can be removed, added and made parallel.
 
 If a ticket is too large, planner splits it into child tickets (sub-issues). Each of them goes through the check against the standard and its own pipeline. A child carries a key, a title, a body, its type and size, its needs and, if it belongs to another repository, that repository (section 7.6). The planner writes the body; code writes the table at its end: the child's type and size, the parent's priority, and the parent's repository unless the child names another. Before any child is created, code checks every child's body against the structural standard, with the same check as `istari ticket check` (section 4.5); a child that fails refuses the whole plan, naming the child's key and its deviations, and the planner fixes it in the same run. The parent stays in `in_progress` and moves to `done` when all child tickets are completed (T5, T12).
@@ -405,7 +406,7 @@ Work on a ticket can be interrupted at any moment and for any reason. Another ag
 | Review result | the review stage is complete | reviewer; details stay in the PR |
 | Reply | the implementer answers a finding of the latest review: why it is not a flaw in this place (section 7.6) | implementer — `istari review reply --finding <n> "<why>"`; code adds the review task, and refuses a number that is not a finding of the latest review |
 | Transition | the state or the hold changed | istari |
-| Note | istari noticed something that cost no attempt, e.g. a review handed out before its ticket was in review (section 4.2) | istari |
+| Note | istari noticed something that cost no attempt, e.g. a review handed out before its ticket was in review (section 4.2); also a human's rejection at the approve gate, with its reason (`istari gate reject`, section 4.3), recorded as that human's note | istari |
 | CI failure | verify saw a failed check on the pull request's head (section 4.3); once more when the rerun of that head fails too | istari: the check's name, the commit, a link to the run and the end of the failure output, with a mark when it was cut; or why the log could not be read; for a failed rerun, that the rerun failed too |
 | Comment | a trusted member commented on the issue while the ticket is in work (`planning` up to `awaiting_approval`) and the comment is not the answer to an open question; the comment of anyone else is not an entry | istari: the comment verbatim, with its author and a link |
 
@@ -455,7 +456,7 @@ Directly, without confirmation, the agent records only assumptions (`istari assu
 
 1. istari reads the ticket state and the summary from the tracker.
 2. It creates a workspace from the ticket branch and pulls the main branch into it. Conflicts become the worker's first step. A failed fetch of the remote is tried once more; when it fails again, the run starts on the branch as it is, and the journal records that the main branch was not merged and why.
-3. It assembles the brief from the ticket text, the journal and the PR using a template. If the journal is long, code takes all decisions and assumptions, the last plan and the latest checkpoints; the model is not used to compress the journal.
+3. It assembles the brief from the ticket text, the journal and the PR using a template. If the journal is long, code takes all decisions and assumptions, the last plan, the latest checkpoints, and the comments and humans' notes newer than the latest checkpoint; the model is not used to compress the journal.
 4. The new run continues from the next step of the last checkpoint.
 
 When a lease expires, this happens automatically. Manually — `istari ticket resume` for any unfinished ticket.
@@ -1122,7 +1123,8 @@ istari ticket priority <ref> <P0..P3>
 istari ticket deps [ref]             # dependency graph and zone overlaps
 istari task list|show|claim|renew|release|complete|fail|block|unblock
 istari run list|show|logs [-f]|attach|stop
-istari gate list|approve|reject
+istari gate list|approve
+istari gate reject <gate> "<reason>"  # a human returns a ticket in awaiting_approval for rework; the round counts against max_review_rounds (section 4.3)
 istari plan submit --file plan.yaml  # plan: slices, seams, change zone; spec_change for the owner's spec approval (section 4.3)
 istari review submit --file r.yaml   # review report: findings on two axes
 istari review reply --finding <n> "<why>"  # implementer: reply to a finding of the latest review
