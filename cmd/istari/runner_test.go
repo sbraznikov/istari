@@ -40,6 +40,7 @@ pwd > "$out/pwd"
 "$istari" whoami --json > "$out/whoami" 2>&1
 "$istari" ticket show gh:acme/web#99 > /dev/null 2> "$out/scope"; echo "exit $?" >> "$out/scope"
 "$istari" ticket priority gh:acme/web#5 P0 > /dev/null 2> "$out/priority"; echo "exit $?" >> "$out/priority"
+"$istari" ticket unhold gh:acme/web#5 > /dev/null 2> "$out/unhold"; echo "exit $?" >> "$out/unhold"
 echo '{"type":"system","subtype":"init","session_id":"s1","model":"m","cwd":"/w","tools":[]}'
 echo '{"type":"assistant","session_id":"s1","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"working on it"}],"usage":{"input_tokens":1,"output_tokens":1}}}'
 sleep 2
@@ -197,6 +198,10 @@ func TestTheRunnerRunsAnAgentInTheTicketWorktreeWithItsToken(t *testing.T) {
 	}
 	if p := read("priority"); !strings.Contains(p, "token_forbidden") || !strings.Contains(p, "exit 1") {
 		t.Errorf("an agent setting a priority: %s", p)
+	}
+	// Only a human raises a budget (spec section 7.5).
+	if u := read("unhold"); !strings.Contains(u, "token_forbidden") || !strings.Contains(u, "exit 1") {
+		t.Errorf("an agent lifting a hold: %s", u)
 	}
 	// After the run the token is dead.
 	var token string
