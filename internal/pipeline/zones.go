@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
@@ -58,17 +59,20 @@ func (e *Engine) zoneBlocked(ctx context.Context, tk core.Ticket, tasks []core.T
 }
 
 // zoneOverlaps returns the tickets whose change zone keeps the ticket from
-// development: those in progress, in review or awaiting approval whose zone
-// overlaps, and the overlapping tickets held waiting_zone that go first by
-// priority, then by age (spec 4.9).
+// development: those of the same repository in progress, in review or
+// awaiting approval whose zone overlaps, and the overlapping tickets held
+// waiting_zone that go first by priority, then by age (spec 4.9). A zone path
+// is relative to the ticket's repository, so tickets of other repositories
+// never overlap.
 func (e *Engine) zoneOverlaps(ctx context.Context, tk core.Ticket, tasks []core.Task) ([]string, error) {
 	zone, err := e.zoneOf(ctx, tk.Ref)
 	if err != nil || len(zone) == 0 {
 		return nil, err
 	}
+	repo := repoOf(tk.Ref)
 	var overlaps []string
 	for _, other := range e.batch {
-		if other.Ref == tk.Ref {
+		if other.Ref == tk.Ref || repoOf(other.Ref) != repo {
 			continue
 		}
 		switch e.state(ctx, other.Ref) {
@@ -89,6 +93,16 @@ func (e *Engine) zoneOverlaps(ctx context.Context, tk core.Ticket, tasks []core.
 		}
 	}
 	return overlaps, nil
+}
+
+// repoOf returns the repository of the ticket reference, as the planner
+// reads it when it checks the zone paths; "" for a reference it cannot parse.
+func repoOf(ref string) string {
+	r, err := tickets.ParseRef(ref)
+	if err != nil {
+		return ""
+	}
+	return r.Repo
 }
 
 // goesFirst tells whether ticket a starts before ticket b when their zones

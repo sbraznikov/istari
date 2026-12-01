@@ -108,6 +108,25 @@ func TestATicketWhoseZoneDoesNotOverlapStartsBesideATicketInProgress(t *testing.
 	f.wantState(t, refB, core.TicketInProgress, "")
 }
 
+func TestTheSamePathInTwoRepositoriesIsNoOverlap(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"serialize", "warn"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			f := newZoneEngine(t, mode)
+			f.planned(t, refA, "README.md")
+			f.reconcile(t)
+			const api = "gh:acme/api#5"
+			f.planned(t, api, "README.md")
+			f.reconcile(t)
+			f.wantState(t, api, core.TicketInProgress, "")
+			if notes := f.zoneNotes(t, api); len(notes) != 0 {
+				t.Fatalf("zone notes of %s = %q; want none", api, notes)
+			}
+		})
+	}
+}
+
 func TestOfTwoWaitingTicketsTheHigherPriorityStartsFirstThenTheOlder(t *testing.T) {
 	t.Parallel()
 	// In both cases C goes first: B comes first in the list the engine
