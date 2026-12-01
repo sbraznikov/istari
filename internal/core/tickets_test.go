@@ -221,8 +221,14 @@ func TestAReopenStartsANewWorkWithoutTheGrantedRounds(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	clock := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
-	stored, _ := tickets.Get(ctx, ref)
-	events, _ := s.Read(ctx, "", store.Filter{Ticket: ref}, 0)
+	stored, err := tickets.Get(ctx, ref)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	events, err := s.Read(ctx, "", store.Filter{Ticket: ref}, 0)
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
 	replayed, err := core.ReplayTicket(events)
 	if err != nil {
 		t.Fatalf("ReplayTicket: %v", err)

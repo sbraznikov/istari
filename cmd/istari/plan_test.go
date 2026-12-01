@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/exectest"
 	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
 )
@@ -372,6 +373,57 @@ func TestAReopenedTicketGoesToInProgressWithANewPlan(t *testing.T) {
 	if st, hold, log := reopenedAfterAPlan(t, "yes"); st != "in_progress" || hold != "" {
 		out, _ := os.ReadFile(log)
 		t.Fatalf("after a new plan the reopened ticket is %s, hold %q; want in_progress (T4)\nagent log:\n%s", st, hold, out)
+	}
+}
+
+// failingPlanner ends each run without istari complete: the runner fails
+// the run's task.
+const failingPlanner = `#!/bin/sh
+[ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }
+echo "run of $ISTARI_TASK" >> %q
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+`
+
+func TestRetryAfterAReopenDoesNotRestartTheTasksFromBeforeTheCancel(t *testing.T) {
+	t.Parallel()
+	d, _, n, log := pipelineDaemon(t, planOnlyPipeline, func(log string) string { return fmt.Sprintf(failingPlanner, log) })
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	// exhausted waits until the plan task of the ticket's nth work used up
+	// its attempts, and returns the tasks of the ended runs once the ticket
+	// is held for it.
+	exhausted := func(work int) []string {
+		runs := endedRuns(t, d, log, "planner", work*core.DefaultMaxAttempts)
+		d.step(t, "pipeline")
+		var tk struct{ Hold string }
+		d.mustCLI(t, &tk, "ticket", "show", ref)
+		if tk.Hold != "attempts_exhausted" {
+			t.Fatalf("hold = %q after %d failed runs, want attempts_exhausted", tk.Hold, len(runs))
+		}
+		var tasks []string
+		for _, r := range runs {
+			if !slices.Contains(tasks, r.Task) {
+				tasks = append(tasks, r.Task)
+			}
+		}
+		return tasks
+	}
+	old := exhausted(1)[0]
+	d.mustCLI(t, nil, "ticket", "cancel", ref)
+	d.mustCLI(t, nil, "ticket", "reopen", ref)
+	d.step(t, "sync")     // admitted again
+	d.step(t, "pipeline") // started, with a new plan task
+	tasks := slices.DeleteFunc(exhausted(2), func(id string) bool { return id == old })
+	if len(tasks) != 1 {
+		t.Fatalf("the plan tasks after the reopen are %v, want one new task besides %s (T14)", tasks, old)
+	}
+	current := tasks[0]
+
+	d.mustCLI(t, nil, "ticket", "retry", ref)
+	if st := showTask(t, d, old).State; st != "failed" {
+		t.Fatalf("after retry the plan task from before the cancel is %s, want failed: it does not count for the ticket (T14)", st)
+	}
+	if st := showTask(t, d, current).State; st == "failed" {
+		t.Fatalf("after retry the plan task of the new work is still failed, want it restarted")
 	}
 }
 

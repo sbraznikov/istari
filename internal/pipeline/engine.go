@@ -238,28 +238,27 @@ const (
 	unrelatedRound roundKind = "u"
 )
 
-// ticketPrefix starts the IDs of the tasks of a ticket's work: generation 0
-// is the work before the first reopen, generation n the work after the nth
-// (T14, spec 4.1). Generation 0 keeps the prefix of the tasks made before
-// reopens were counted.
-func ticketPrefix(ref string, generation int) string {
+// ticketPrefix starts the IDs of the tasks of the ticket's work after
+// reopens reopens (T14, spec 4.1). The work before the first reopen keeps
+// the prefix of the tasks made before reopens were counted.
+func ticketPrefix(ref string, reopens int) string {
 	key := ref
-	if generation > 0 {
-		key = fmt.Sprintf("%s#reopen-%d", ref, generation)
+	if reopens > 0 {
+		key = fmt.Sprintf("%s#reopen-%d", ref, reopens)
 	}
 	sum := sha256.Sum256([]byte(key))
 	return "s_" + hex.EncodeToString(sum[:])[:10]
 }
 
-// ofWork drops from all the tasks of tk's work before its last reopen: they
-// do not count for the ticket (spec 4.1, T14).
-func ofWork(tk core.Ticket, all []core.Task) []core.Task {
+// OfCurrentWork returns all without the tasks of tk's work before its last
+// reopen: they do not count for the ticket (spec 4.1, T14).
+func OfCurrentWork(tk core.Ticket, all []core.Task) []core.Task {
 	if tk.Reopens == 0 {
 		return all
 	}
 	earlier := make([]string, tk.Reopens)
-	for g := range earlier {
-		earlier[g] = ticketPrefix(tk.Ref, g) + "_"
+	for reopens := range earlier {
+		earlier[reopens] = ticketPrefix(tk.Ref, reopens) + "_"
 	}
 	return slices.DeleteFunc(slices.Clone(all), func(t core.Task) bool {
 		return t.Ticket == tk.Ref && slices.ContainsFunc(earlier, func(p string) bool { return strings.HasPrefix(t.ID, p) })
@@ -325,7 +324,7 @@ func roundOf(tk core.Ticket, all []core.Task) round {
 	r := round{tasks: map[string]core.Task{}}
 	prefix := ticketPrefix(tk.Ref, tk.Reopens) + "_"
 	uncounted := map[int]bool{}
-	for _, t := range ofWork(tk, all) {
+	for _, t := range OfCurrentWork(tk, all) {
 		if t.Ticket != tk.Ref {
 			continue
 		}
@@ -385,7 +384,7 @@ func (e *Engine) Reconcile(ctx context.Context, all []core.Ticket) error {
 }
 
 func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task) error {
-	all = ofWork(tk, all)
+	all = OfCurrentWork(tk, all)
 	if beforeReview(tk.State) && (tk.Hold == "" || tk.Hold == waitingDependency) {
 		// T3 needs the tickets in needs completed, and so does the work
 		// after it when needs appear later (spec 4.1). A ticket that waits
@@ -1035,7 +1034,7 @@ func (e *Engine) GrantRound(ctx context.Context, refText, actor, reason string) 
 		return 0, false, err
 	}
 	r := roundOf(tk, all)
-	if limit := reviewLimit(s, tk); tk.Hold != "attempts_exhausted" || limit == 0 || r.n-r.uncounted < limit || exhausted(refText, ofWork(tk, all)) {
+	if limit := reviewLimit(s, tk); tk.Hold != "attempts_exhausted" || limit == 0 || r.n-r.uncounted < limit || exhausted(refText, OfCurrentWork(tk, all)) {
 		return 0, false, nil
 	}
 	if _, err := e.tickets.GrantRound(ctx, actor, refText, reason, r.n+1); err != nil {

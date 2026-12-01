@@ -8,6 +8,7 @@ import (
 
 	"github.com/sbraznikov/istari/internal/api"
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/pipeline"
 )
 
 var ticketHeader = []string{"TICKET", "STATE", "HOLD", "PROJECT", "UPDATED"}
@@ -156,7 +157,9 @@ func newTicketCommand(opts *Options) *cobra.Command {
 		if err := opts.call(cmd, "ticket.grant_round", subKey(key, "round"), api.TicketGrantRoundRequest{Actor: actor, Ref: ref, Reason: *reason}, &grant); err != nil {
 			return err
 		}
-		for _, task := range tasks {
+		// The tasks from before the last reopen do not count for the
+		// ticket: they stay failed (spec 4.1, T14).
+		for _, task := range pipeline.OfCurrentWork(ticket, tasks) {
 			if task.Ticket != ref || task.State != core.TaskFailed {
 				continue
 			}
