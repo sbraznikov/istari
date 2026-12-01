@@ -110,6 +110,14 @@ func TestARejectedSpecChangeLiftsTheHoldAndReadiesANewPlanTask(t *testing.T) {
 			t.Fatalf("an implementer run started by the rejected plan: %+v", r)
 		}
 	}
+	out, _ := os.ReadFile(log)
+	briefs := strings.Split(string(out), "PLANNER BRIEF START")
+	brief := briefs[len(briefs)-1]
+	for _, want := range []string{"spec approval", "SPEC-TEXT: 4.3 says a feature file exists.", "Rejection", "wrong section"} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("the next planner's brief lacks %q:\n%s", want, brief)
+		}
+	}
 }
 
 func TestAnswersInACommentAndFromTheCLILiftNeedsInputAndReachTheNextRefinersBrief(t *testing.T) {
@@ -173,6 +181,12 @@ func TestAnswersInACommentAndFromTheCLILiftNeedsInputAndReachTheNextRefinersBrie
 	if _, stderr, code := d.cli(t, "ticket", "answer", "--actor", "agent:refiner-1", ref, "--question", second, "AGENT: requests."); code == 0 || !strings.Contains(stderr, "human_only") {
 		t.Fatalf("an agent's answer: exit %d, %s; want human_only", code, stderr)
 	}
+	if _, stderr, code := d.cli(t, "ticket", "answer", ref, "--question", second, "--reject", "REJECTED: no spec here."); code != 1 || !strings.Contains(stderr, "invalid_state") {
+		t.Fatalf("a rejection of a question that is no spec approval: exit %d, %s; want invalid_state", code, stderr)
+	}
+	if h := hold(); h != "needs_input" {
+		t.Fatalf("after the refused rejection the hold is %q, want needs_input", h)
+	}
 	before := len(actors(t, d, ref))
 	var answered struct{ Hold string }
 	d.mustCLI(t, &answered, "ticket", "answer", ref, "--question", second, "ANSWER-TWO: requests per minute.")
@@ -193,7 +207,7 @@ func TestAnswersInACommentAndFromTheCLILiftNeedsInputAndReachTheNextRefinersBrie
 			t.Errorf("the next refiner's brief lacks %q:\n%s", want, next)
 		}
 	}
-	for _, not := range []string{"MALLORY", "AGENT: requests."} {
+	for _, not := range []string{"MALLORY", "AGENT: requests.", "REJECTED"} {
 		if strings.Contains(string(out), not) {
 			t.Errorf("a refiner's brief has %q, which is no answer", not)
 		}

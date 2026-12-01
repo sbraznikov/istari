@@ -171,7 +171,9 @@ func (s *Server) replan(ctx context.Context, actor, refText string) (core.Ticket
 // first write, and the key records it; when the hold clear after it failed,
 // the ticket keeps needs_input without an open question, and the repeat
 // clears the hold. When that clear fails again, the repeat reports it. A hold
-// event after the answer is a later decision: the repeat leaves it.
+// event after the answer is a later decision: the repeat leaves it. After a
+// rejection the repeat starts the replan round first, as the first call did,
+// so a hold lifted by a repeat never hands out the rejected plan (spec 4.3).
 func (s *Server) answerAgain(ctx context.Context, done requestRecord) (any, error) {
 	tk, err := s.tickets.Get(ctx, done.Ticket)
 	if err != nil || tk.Hold != "needs_input" {
@@ -180,10 +182,11 @@ func (s *Server) answerAgain(ctx context.Context, done requestRecord) (any, erro
 	if later, err := s.holdChangedSince(ctx, done); err != nil || later {
 		return tk, err
 	}
-	if rejected, err := s.lastAnswerRejects(ctx, done.Ticket); err != nil || rejected {
-		if err != nil {
-			return tk, err
-		}
+	rejected, err := s.lastAnswerRejects(ctx, done.Ticket)
+	if err != nil {
+		return tk, err
+	}
+	if rejected {
 		return s.replan(ctx, done.Actor, done.Ticket) // the replan may be what failed
 	}
 	open, cleared, err := s.clearUnasked(ctx, done.Actor, done.Ticket)

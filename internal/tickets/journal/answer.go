@@ -66,7 +66,7 @@ func (j *Journal) Answer(ctx context.Context, holds *core.Tickets, ref tickets.R
 		}
 	}
 	if r.Rejected && !specApproval(entries, id) {
-		return Entry{}, &core.Error{Code: core.CodeInvalidState, Message: fmt.Sprintf("%s of %s is not a spec approval: --reject rejects only a spec change", id, ref)}
+		return Entry{}, &core.Error{Code: core.CodeInvalidState, Message: fmt.Sprintf("%s of %s is not a spec approval: --reject rejects only a spec change; answer the question with a text instead", id, ref)}
 	}
 	e := Entry{Kind: Answer, Actor: r.Actor, ID: id, Text: r.Text, Link: r.Link, Rejected: r.Rejected}
 	if err := j.append(ctx, ref, e); err != nil {
