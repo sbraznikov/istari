@@ -104,6 +104,22 @@ repo = "acme/core"
 func serveDaemon(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
+	s := serveStore(t)
+	k := core.NewTickets(s, core.TicketOptions{})
+	for _, ref := range []string{"gh:acme/service#1", "gh:acme/service#2"} {
+		if _, err := k.Create(ctx, "human:alex", ref, "billing"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := k.SetHold(ctx, "system", "gh:acme/service#2", "needs_input"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// serveStore serves the istari API over a new store on a socket of its
+// own and returns the store. ISTARI_SOCKET points the CLI at it.
+func serveStore(t *testing.T) store.Store {
+	t.Helper()
 	// A short directory: a socket path has a limit of about 100 bytes.
 	dir, err := os.MkdirTemp("", "itop")
 	if err != nil {
@@ -115,15 +131,6 @@ func serveDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	k := core.NewTickets(s, core.TicketOptions{})
-	for _, ref := range []string{"gh:acme/service#1", "gh:acme/service#2"} {
-		if _, err := k.Create(ctx, "human:alex", ref, "billing"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := k.SetHold(ctx, "system", "gh:acme/service#2", "needs_input"); err != nil {
-		t.Fatal(err)
-	}
 	srv := api.NewServer(s, api.ServerOptions{})
 	t.Cleanup(srv.Close)
 	socket := filepath.Join(dir, api.SocketName)
@@ -137,6 +144,7 @@ func serveDaemon(t *testing.T) {
 	t.Cleanup(func() { _ = hs.Close(); wg.Wait() })
 	t.Setenv("ISTARI_SOCKET", socket)
 	t.Setenv("ISTARI_TOKEN", "")
+	return s
 }
 
 // top runs istari top without a terminal, which prints one frame.
