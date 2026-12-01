@@ -134,14 +134,24 @@ func topStatus(cmd *cobra.Command, opts *Options, cfg *config.Config) ([]tui.Sta
 				st.Running++
 			}
 		}
+		// The Decisions number is the sum of the items that wait for a
+		// human (spec section 10.4): the pull requests that wait for an
+		// approval and the holds that a human lifts. The daemon has no
+		// decision cards yet.
 		for _, tk := range tickets {
-			if tk.Project == p.Name && tk.Hold != "" && tk.State != core.TicketDone && tk.State != core.TicketCanceled {
+			if tk.Project != p.Name || tk.State.Finished() {
+				continue
+			}
+			if tk.Hold != "" {
 				st.OnHold++
 			}
+			if core.HumanHold(tk.Hold) {
+				st.Waiting++
+			}
+			if tk.State == core.TicketAwaitingApproval {
+				st.Waiting++
+			}
 		}
-		// The holds are the part of the Decisions items that the daemon
-		// knows today (spec section 10.4).
-		st.Waiting = st.OnHold
 		out = append(out, st)
 	}
 	return out, nil
