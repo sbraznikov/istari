@@ -310,6 +310,40 @@ func TestAMergeMetByAServerErrorIsNoRefusal(t *testing.T) {
 	}
 }
 
+func TestDeleteBranchRemovesTheBranchOnGitHub(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	if err := c.DeleteBranch(ctx, githubtest.Repo, "istari/7/add-limits"); err != nil {
+		t.Fatalf("DeleteBranch: %v", err)
+	}
+	if got := gh.DeletedBranches(); !slices.Equal(got, []string{"istari/7/add-limits"}) {
+		t.Fatalf("deleted = %v, want [istari/7/add-limits]", got)
+	}
+}
+
+func TestDeleteBranchOfABranchGitHubDoesNotHaveIsNoError(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusNotFound, http.StatusUnprocessableEntity} {
+		gh := githubtest.New(t)
+		c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+		gh.FailNextWith(1, status)
+		if err := c.DeleteBranch(ctx, githubtest.Repo, "istari/7/add-limits"); err != nil {
+			t.Fatalf("DeleteBranch met a %d: %v, want no error", status, err)
+		}
+	}
+}
+
+func TestDeleteBranchReturnsAnotherError(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token)).WithBackoff(nil)
+	gh.FailNextWith(1, http.StatusForbidden)
+	if err := c.DeleteBranch(ctx, githubtest.Repo, "istari/7/add-limits"); err == nil {
+		t.Fatal("DeleteBranch met a 403: no error, want one")
+	}
+}
+
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)

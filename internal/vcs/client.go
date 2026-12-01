@@ -346,9 +346,15 @@ func (c *Client) Merge(ctx context.Context, repo string, n int, method string) e
 	if !strings.EqualFold(pr.Head.Repo.FullName, repo) {
 		return nil // a fork's branch is not ours to delete
 	}
-	err := c.do(ctx, repo, http.MethodDelete, "/repos/"+repo+"/git/refs/heads/"+pr.Head.Ref, nil, nil)
-	if err != nil && strings.Contains(err.Error(), ": 422 ") {
-		return nil // deleted already, e.g. by the repository's auto-delete
+	return c.DeleteBranch(ctx, repo, pr.Head.Ref)
+}
+
+// DeleteBranch deletes the branch on GitHub. A branch GitHub does not have
+// (404 or 422) counts as deleted, e.g. by the repository's auto-delete.
+func (c *Client) DeleteBranch(ctx context.Context, repo, branch string) error {
+	err := c.do(ctx, repo, http.MethodDelete, "/repos/"+repo+"/git/refs/heads/"+branch, nil, nil)
+	if s := status(err); s == http.StatusNotFound || s == http.StatusUnprocessableEntity {
+		return nil
 	}
 	return err
 }
