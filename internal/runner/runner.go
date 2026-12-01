@@ -86,6 +86,9 @@ type RunnerOptions struct {
 	// exceeding the cap blocks the task as budget_exceeded (spec section
 	// 7.5). A ticket without a size has the M budget. Empty: no caps.
 	Budgets map[string]float64
+	// MaxRunCostUSD caps one run ([defaults] max_run_cost_usd, spec section
+	// 7.5) where it is less than its ticket's budget left; 0: no own limit.
+	MaxRunCostUSD float64
 	// Guard is the command the harness runs before every shell command of
 	// an agent (istari hook git-guard, spec section 7.7); "" means none.
 	Guard         string
@@ -660,6 +663,9 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 			}
 			return nil
 		}
+	}
+	if limit := r.opts.MaxRunCostUSD; limit > 0 && (!capped || limit < budget) {
+		budget = limit
 	}
 	run.BudgetUSD = budget
 	var conflicts []string

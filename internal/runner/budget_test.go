@@ -43,6 +43,24 @@ func TestARunIsCappedAtWhatIsLeftOfItsTicketsBudget(t *testing.T) {
 	second.Stop(0) //nolint:errcheck // the fake session's Stop always returns nil
 }
 
+func TestARunIsCappedAtTheSmallerOfItsOwnCostLimitAndItsTicketsBudgetLeft(t *testing.T) {
+	t.Parallel()
+	f := newRunner(t, runner.RunnerOptions{Budgets: budgets, MaxRunCostUSD: 3}, harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{CostUSD: 2.5}})
+	tk, _ := f.readyTask(t, 5)
+	sized(t, f, tk.Ref, "S")
+	f.start(t)
+	first := f.session(t)
+	if first.spec.MaxBudgetUSD != 3 {
+		t.Fatalf("the first run of an S ticket ($5) is capped at $%v, want the run limit of $3", first.spec.MaxBudgetUSD)
+	}
+	first.finish <- harness.Result{ExitCode: 1} // spent $2.50, failed
+	second := f.session(t)
+	if second.spec.MaxBudgetUSD != 2.5 {
+		t.Fatalf("after $2.50 spent the next run is capped at $%v, want the $2.50 left of the ticket's budget", second.spec.MaxBudgetUSD)
+	}
+	second.Stop(0) //nolint:errcheck // the fake session's Stop always returns nil
+}
+
 func TestNoRunStartsWhenTheTicketsBudgetIsSpent(t *testing.T) {
 	t.Parallel()
 	f := newRunner(t, runner.RunnerOptions{Budgets: budgets}, harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{CostUSD: 2}})
