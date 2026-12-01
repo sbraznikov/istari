@@ -130,17 +130,7 @@ func serveDaemonWith(t *testing.T, opts api.ServerOptions, runs ...runner.Run) {
 func serveDaemonSeeded(t *testing.T, opts api.ServerOptions, seed func(context.Context, *core.Tickets), runs ...runner.Run) {
 	t.Helper()
 	ctx := context.Background()
-	// A short directory: a socket path has a limit of about 100 bytes.
-	dir, err := os.MkdirTemp("", "itop")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	s, err := store.Open(filepath.Join(dir, "istari.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := serveStore(t, opts)
 	seed(ctx, core.NewTickets(s, core.TicketOptions{}))
 	for _, run := range runs {
 		data, err := json.Marshal(run)
@@ -152,6 +142,24 @@ func serveDaemonSeeded(t *testing.T, opts api.ServerOptions, seed func(context.C
 			t.Fatal(err)
 		}
 	}
+}
+
+// serveStore serves the istari API with the server options opts over a new
+// store on a socket of its own and returns the store. ISTARI_SOCKET points
+// the CLI at it.
+func serveStore(t *testing.T, opts api.ServerOptions) store.Store {
+	t.Helper()
+	// A short directory: a socket path has a limit of about 100 bytes.
+	dir, err := os.MkdirTemp("", "itop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	s, err := store.Open(filepath.Join(dir, "istari.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
 	srv := api.NewServer(s, opts)
 	t.Cleanup(srv.Close)
 	socket := filepath.Join(dir, api.SocketName)
@@ -165,6 +173,7 @@ func serveDaemonSeeded(t *testing.T, opts api.ServerOptions, seed func(context.C
 	t.Cleanup(func() { _ = hs.Close(); wg.Wait() })
 	t.Setenv("ISTARI_SOCKET", socket)
 	t.Setenv("ISTARI_TOKEN", "")
+	return s
 }
 
 // top runs istari top without a terminal, which prints one frame.

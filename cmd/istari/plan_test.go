@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/exectest"
 	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
 )
@@ -301,6 +302,129 @@ func TestAPlanWithASpecChangeHoldsTheTicketForTheSpecApprovalWithoutALostAttempt
 	}
 	if !strings.Contains(question, "spec approval") || !strings.Contains(question, "SPEC-TEXT: 4.3 says a feature file exists.") {
 		t.Fatalf("the question in the ticket = %q, want the spec approval with the spec change\ncomments: %+v", question, gh.Issue(n).Comments)
+	}
+}
+
+// replanner submits a plan in its first run; a later run submits one again
+// only when its third argument is "yes", else it completes without a plan.
+const replanner = `#!/bin/sh
+[ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }
+istari=%[1]q
+log=%[2]q
+if [ "$ISTARI_ROLE" = planner ]; then
+  if [ -e "$log.planned" ] && [ %[3]q != yes ]; then
+    "$istari" complete "no new plan" >> "$log" 2>&1
+  else
+    : > "$log.planned"
+    "$istari" plan submit --file - >> "$log" 2>&1 <<'PLAN'
+summary: Write the feature file
+slices: [the feature file]
+seams: [{name: feature.txt, catches: its presence, misses: its content}]
+zone: [feature.txt (new)]
+PLAN
+    "$istari" complete "planned" >> "$log" 2>&1
+  fi
+fi
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+`
+
+// reopenedAfterAPlan runs a ticket through a plan to in_progress, cancels
+// and reopens it, and returns once the plan task of its new work is done and
+// a pipeline pass has run; replan tells whether that task submits a plan.
+func reopenedAfterAPlan(t *testing.T, replan string) (state, hold, log string) {
+	t.Helper()
+	d, _, n, log := pipelineDaemon(t, planOnlyPipeline, func(log string) string { return fmt.Sprintf(replanner, binary, log, replan) })
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	ticket := func() (string, string) {
+		var tk struct{ State, Hold string }
+		d.mustCLI(t, &tk, "ticket", "show", ref)
+		return tk.State, tk.Hold
+	}
+	endedRuns(t, d, log, "planner", 1)
+	d.waitForEvents(t, ref, "task.completed", 1)
+	d.step(t, "pipeline")
+	if st, _ := ticket(); st != "in_progress" {
+		out, _ := os.ReadFile(log)
+		t.Fatalf("after the first plan the ticket is %s, want in_progress\nagent log:\n%s", st, out)
+	}
+	d.mustCLI(t, nil, "ticket", "cancel", ref)
+	d.mustCLI(t, nil, "ticket", "reopen", ref)
+	d.step(t, "sync")     // admitted again
+	d.step(t, "pipeline") // started, with a new plan task
+	if st, h := ticket(); st != "planning" || h != "" {
+		t.Fatalf("the reopened ticket is %s, hold %q after its start; want planning: the plan before the cancel does not count (T14)", st, h)
+	}
+	endedRuns(t, d, log, "planner", 2)
+	d.waitForEvents(t, ref, "task.completed", 2)
+	d.step(t, "pipeline")
+	state, hold = ticket()
+	return state, hold, log
+}
+
+func TestAReopenedTicketDoesNotTakeThePlanFromBeforeTheCancel(t *testing.T) {
+	t.Parallel()
+	if st, hold, log := reopenedAfterAPlan(t, "no"); st != "planning" || hold != "needs_input" {
+		out, _ := os.ReadFile(log)
+		t.Fatalf("after a plan task done without a new plan the ticket is %s, hold %q; want planning, held needs_input (T4)\nagent log:\n%s", st, hold, out)
+	}
+}
+
+func TestAReopenedTicketGoesToInProgressWithANewPlan(t *testing.T) {
+	t.Parallel()
+	if st, hold, log := reopenedAfterAPlan(t, "yes"); st != "in_progress" || hold != "" {
+		out, _ := os.ReadFile(log)
+		t.Fatalf("after a new plan the reopened ticket is %s, hold %q; want in_progress (T4)\nagent log:\n%s", st, hold, out)
+	}
+}
+
+// failingPlanner ends each run without istari complete: the runner fails
+// the run's task.
+const failingPlanner = `#!/bin/sh
+[ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }
+echo "run of $ISTARI_TASK" >> %q
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+`
+
+func TestRetryAfterAReopenDoesNotRestartTheTasksFromBeforeTheCancel(t *testing.T) {
+	t.Parallel()
+	d, _, n, log := pipelineDaemon(t, planOnlyPipeline, func(log string) string { return fmt.Sprintf(failingPlanner, log) })
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	// exhausted waits until the plan task of the ticket's nth work used up
+	// its attempts, and returns the tasks of the ended runs once the ticket
+	// is held for it.
+	exhausted := func(work int) []string {
+		runs := endedRuns(t, d, log, "planner", work*core.DefaultMaxAttempts)
+		d.step(t, "pipeline")
+		var tk struct{ Hold string }
+		d.mustCLI(t, &tk, "ticket", "show", ref)
+		if tk.Hold != "attempts_exhausted" {
+			t.Fatalf("hold = %q after %d failed runs, want attempts_exhausted", tk.Hold, len(runs))
+		}
+		var tasks []string
+		for _, r := range runs {
+			if !slices.Contains(tasks, r.Task) {
+				tasks = append(tasks, r.Task)
+			}
+		}
+		return tasks
+	}
+	old := exhausted(1)[0]
+	d.mustCLI(t, nil, "ticket", "cancel", ref)
+	d.mustCLI(t, nil, "ticket", "reopen", ref)
+	d.step(t, "sync")     // admitted again
+	d.step(t, "pipeline") // started, with a new plan task
+	tasks := slices.DeleteFunc(exhausted(2), func(id string) bool { return id == old })
+	if len(tasks) != 1 {
+		t.Fatalf("the plan tasks after the reopen are %v, want one new task besides %s (T14)", tasks, old)
+	}
+	current := tasks[0]
+
+	d.mustCLI(t, nil, "ticket", "retry", ref)
+	if st := showTask(t, d, old).State; st != "failed" {
+		t.Fatalf("after retry the plan task from before the cancel is %s, want failed: it does not count for the ticket (T14)", st)
+	}
+	if st := showTask(t, d, current).State; st == "failed" {
+		t.Fatalf("after retry the plan task of the new work is still failed, want it restarted")
 	}
 }
 
