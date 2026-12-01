@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
@@ -98,11 +99,13 @@ func stageRows() []tui.TicketRow {
 	}
 }
 
-// lineOf returns the line of the view that holds text.
+// lineOf returns the line of the view that holds text in the Tickets panel:
+// before column 108.
 func lineOf(t *testing.T, view, text string) string {
 	t.Helper()
 	for _, l := range strings.Split(view, "\n") {
-		if strings.Contains(plain(l), text) {
+		left := []rune(plain(l))
+		if strings.Contains(string(left[:min(len(left), 108)]), text) {
 			return l
 		}
 	}
@@ -207,6 +210,120 @@ func TestTheTicketsPanelCountsTheOpenTicketsByStateAndTheDoneOfToday(t *testing.
 	want := "new 1  ready 2  planning 1  in_progress 1  in_review 1  awaiting 1"
 	if !strings.Contains(ls[2], "│ "+want+" ") {
 		t.Errorf("the first panel line = %q, want the counters %q", ls[2], want)
+	}
+}
+
+// reportFormat are the tickets of docs/tui/tickets.png around service#211,
+// with its journal.
+func reportFormat() []tui.TicketRow {
+	at := func(hh, mm int) time.Time { return time.Date(2026, 12, 1, hh, mm, 0, 0, time.UTC) }
+	return []tui.TicketRow{
+		{
+			Ref: "gh:acme/service#210", Size: "L", Title: "New report format", State: "in_progress", Age: 2 * time.Hour,
+			Children: []string{"gh:acme/service#211"},
+		},
+		{
+			Ref: "gh:acme/service#211", Priority: "P1", Size: "M", Title: "Use new report format", State: "in_progress",
+			Age: 35 * time.Minute, Spent: 4.10, Budget: 15, Needs: []string{"gh:o/core#57 soft"},
+			WorkState: journal.WorkState{
+				Stage: "in_progress", Branch: "istari/service-211/report-format",
+				LastCheckpoint: "slice 2 green (a41c9e2)", Next: "slice 3 export v2",
+			},
+			Journal: []journal.Entry{
+				{Kind: journal.Transition, At: at(21, 58), Actor: "system", Transition: &journal.TransitionEntry{From: "ready", To: "planning"}},
+				{Kind: journal.Plan, At: at(22, 5), Actor: "agent:planner-1", Plan: &journal.PlanEntry{Summary: "Report v2.", Slices: []string{"a", "b", "c"}, Seams: []string{"x", "y"}}},
+				{Kind: journal.Question, At: at(22, 20), Actor: "agent:implementer-1", ID: "q1", Text: "reverse format for v1?"},
+				{Kind: journal.Answer, At: at(22, 25), Actor: "human:alex", ID: "q1", Text: "no"},
+				{Kind: journal.Decision, At: at(22, 31), Actor: "agent:implementer-1", Decision: &journal.DecisionEntry{
+					Problem: "v1 exporter", Options: []journal.Option{{Letter: "A", Gist: "drop v1"}, {Letter: "B", Gist: "keep v1 exporter"}},
+					Status: "chosen", Chosen: "B", ChosenBy: "human:alex",
+				}},
+				{Kind: journal.Assumption, At: at(22, 40), Actor: "agent:implementer-1", Text: "cache size from config"},
+				{Kind: journal.Checkpoint, At: at(22, 47), Actor: "agent:implementer-1", Checkpoint: &journal.CheckpointEntry{Done: "slice 2 green", Commit: "a41c9e2"}},
+			},
+		},
+	}
+}
+
+// previewOf returns the right part of each line of the view: the preview
+// panel, from column 108 on.
+func previewOf(m tui.Model) []string {
+	var out []string
+	for _, l := range lines(m) {
+		if r := []rune(l); len(r) > 108 {
+			out = append(out, strings.TrimSpace(string(r[108:])))
+		}
+	}
+	return out
+}
+
+func TestTheSelectedTicketsPreviewShowsItsLinksWorkStateAndJournalNewestFirst(t *testing.T) {
+	t.Parallel()
+	m := press(ticketsScreen(t, reportFormat()...), "j")
+	preview := strings.Join(previewOf(m), "\n")
+	want := []string{
+		"service#211", "P1 · size M · $4.10 / $15",
+		"Use new report format",
+		"parent service#210 · needs core#57 soft",
+		"branch istari/service-211/report-format",
+		"WORK STATE",
+		"Stage            in_progress",
+		"Branch           istari/service-211/report-fo…", // cut at the panel's width
+		"PR               —",
+		"Last checkpoint  slice 2 green (a41c9e2)",
+		"Open questions   —",
+		"Next step        slice 3 export v2",
+		"JOURNAL",
+		"22:47 ● checkpoint slice 2 green · a41c9e2",
+		"22:40 ● assumption cache size from config",
+		"22:31 ● decision v1 exporter",
+		"│ chosen B: keep v1 exporter · alex",
+		"22:20 ● question reverse format for v1?",
+		"│ answer: no · alex",
+		"22:05 ● plan 3 slices · 2 seams",
+		"21:58 ● ready → planning",
+	}
+	at := 0
+	for _, w := range want {
+		i := strings.Index(preview[at:], w)
+		if i < 0 {
+			t.Fatalf("the preview has no %q after the text before it:\n%s", w, preview)
+		}
+		at += i + len(w)
+	}
+}
+
+func TestJAndKMoveTheSelectionFill(t *testing.T) {
+	t.Parallel()
+	theme := signalTheme()
+	theme.Colors[tui.RoleSurface] = "#0000ff"
+	st := billing()
+	st.Tickets = reportFormat()
+	m := press(newModel(t, tui.Options{Theme: theme, Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "2")
+	const surface = "48;2;0;0;255"
+	selected := func(m tui.Model) []bool {
+		view := m.View()
+		return []bool{
+			strings.Contains(lineOf(t, view, "service#210 "), surface),
+			strings.Contains(lineOf(t, view, "service#211 "), surface),
+		}
+	}
+	steps := []struct {
+		key  string
+		want []bool
+	}{
+		{"", []bool{true, false}},
+		{"j", []bool{false, true}},
+		{"j", []bool{false, true}}, // the last row stays selected
+		{"k", []bool{true, false}},
+	}
+	for _, s := range steps {
+		if s.key != "" {
+			m = press(m, s.key)
+		}
+		if got := selected(m); !slices.Equal(got, s.want) {
+			t.Errorf("after %q the rows with the surface fill = %v, want %v", s.key, got, s.want)
+		}
 	}
 }
 

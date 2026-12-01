@@ -63,6 +63,8 @@ type Model struct {
 	help bool
 	// failure is the last failure to show under the header, or "".
 	failure string
+	// sel is the selected line of the Tickets table.
+	sel int
 }
 
 // New returns the TUI on the first tab and the first project.
@@ -79,6 +81,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.opts.Width, m.opts.Height = msg.Width, msg.Height
 	case tea.KeyMsg:
+		if m.tab == tabTickets && !m.help {
+			if next, ok := m.ticketsKey(msg.String()); ok {
+				return next, nil
+			}
+		}
 		switch k := msg.String(); k {
 		case "q", "ctrl+c":
 			return m, tea.Quit
@@ -87,6 +94,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "P":
 			if len(m.opts.Projects) > 0 {
 				m.project = (m.project + 1) % len(m.opts.Projects)
+				m.sel = 0
 			}
 		case "?":
 			m.help = true

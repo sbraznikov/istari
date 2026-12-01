@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
 // TicketRow is an open ticket on the Tickets screen (spec section 10.2).
@@ -30,9 +32,19 @@ type TicketRow struct {
 	Age time.Duration
 	// Spent is the spend of the ticket's runs, in dollars.
 	Spent float64
+	// Budget is the ticket's budget, in dollars; 0: none, the preview
+	// shows "$—".
+	Budget float64
+	// Needs are the tickets this one waits for, as its text names them.
+	Needs []string
 	// Children are the references of the tickets a split made of this one
 	// (spec section 4.5); the table shows them under it.
 	Children []string
+	// Journal is the ticket journal in order, and WorkState the work state
+	// it gives: the preview shows what the ticket in the tracker shows
+	// (spec sections 4.6 and 10.2).
+	Journal   []journal.Entry
+	WorkState journal.WorkState
 }
 
 // entry is a line of the table: a ticket, its depth in the tree of
@@ -129,8 +141,14 @@ func (m Model) ticketsScreen(h int) []string {
 	w := m.opts.Width
 	right := w * 5 / 16
 	left := w - right - 6
-	panel := m.ticketsPanel(left, h)
-	preview := m.panel("", "", nil, right, h, false)
+	entries := m.entries()
+	panel := m.ticketsPanel(entries, left, h)
+	var preview []string
+	if sel := m.selected(entries); sel >= 0 {
+		preview = m.preview(entries[sel], right, h)
+	} else {
+		preview = m.panel("", "", nil, right, h, false)
+	}
 	out := make([]string, h)
 	for i := range h {
 		out[i] = m.st.space(2) + panel[i] + m.st.space(2) + preview[i] + m.st.space(w-left-right-4)
@@ -140,7 +158,7 @@ func (m Model) ticketsScreen(h int) []string {
 
 // ticketsPanel is the Tickets panel: the column titles and a row for each
 // open ticket.
-func (m Model) ticketsPanel(w, h int) []string {
+func (m Model) ticketsPanel(entries []entry, w, h int) []string {
 	s := m.st
 	inner := w - 4
 	title := inner - colTicket - colSize - colStage - colHold - colAge - colSpend - 2
@@ -152,8 +170,16 @@ func (m Model) ticketsPanel(w, h int) []string {
 		dim.Render(pad("TICKET", colTicket) + pad("SZ", colSize) + pad("TITLE", title) + pad("STAGE", colStage) + pad("HOLD", colHold) +
 			padLeft("AGE", colAge) + padLeft("$", colSpend+2)),
 	}
-	for _, e := range m.entries() {
-		body = append(body, m.ticketLine(e, title, RoleBg))
+	// The table scrolls so that the selected row stays in the panel.
+	sel := m.selected(entries)
+	shown := max(h-2-len(body), 1)
+	from := max(sel-shown+1, 0)
+	for i, e := range entries[from:] {
+		bg := RoleBg
+		if from+i == sel {
+			bg = RoleSurface
+		}
+		body = append(body, m.ticketLine(e, title, bg))
 	}
 	note := strconv.Itoa(len(rows)) + " open · " + strconv.Itoa(m.status().DoneToday) + " done today"
 	return m.panel("Tickets", note, body, w, h, true)
@@ -223,9 +249,12 @@ func (m Model) ticketLine(e entry, title int, bg Role) string {
 		}
 		tree = strings.Repeat("  ", e.depth-1) + mark
 	}
-	return s.on(RoleTextDim, bg).Render(tree) + s.on(RoleAccent, bg).Render(pad(shortRef(r.Ref), colTicket-lipgloss.Width(tree))) +
+	// The selected row is a fill; its reference and title are bold too, so
+	// that it shows without colors.
+	selected := bg == RoleSurface
+	return s.on(RoleTextDim, bg).Render(tree) + s.on(RoleAccent, bg).Bold(selected).Render(pad(shortRef(r.Ref), colTicket-lipgloss.Width(tree))) +
 		s.on(RoleTextDim, bg).Render(pad(size, colSize)) +
-		s.on(RoleText, bg).Render(pad(r.Title, title)) +
+		s.on(RoleText, bg).Bold(selected).Render(pad(r.Title, title)) +
 		m.stageBar(r.State, bg) + s.on(RoleText, bg).Render(" "+state) +
 		s.on(RoleTextDim, bg).Render(pad(round, colStage-stageCells-1-lipgloss.Width(state))) +
 		s.on(holdRole, bg).Render(pad(hold, colHold)) +
@@ -349,4 +378,207 @@ func (m Model) panel(title, note string, body []string, w, h int, focused bool) 
 		out = append(out, border.Render("│")+s.space(1)+line+s.space(w-4-lipgloss.Width(line))+s.space(1)+border.Render("│"))
 	}
 	return append(out, border.Render("╰"+strings.Repeat("─", max(w-2, 0))+"╯"))
+}
+
+// selected is the index of the selected entry, or -1 without entries.
+func (m Model) selected(entries []entry) int {
+	if len(entries) == 0 {
+		return -1
+	}
+	return min(m.sel, len(entries)-1)
+}
+
+// ticketsKey handles a key of the Tickets screen; ok reports whether the
+// key was one.
+func (m Model) ticketsKey(k string) (_ Model, ok bool) {
+	switch k {
+	case "j", "down":
+		m.sel = max(min(m.sel+1, len(m.entries())-1), 0)
+	case "k", "up":
+		m.sel = max(m.sel-1, 0)
+	default:
+		return m, false
+	}
+	return m, true
+}
+
+// seg is text in a style: a part of a line that fit cuts.
+type seg struct {
+	style lipgloss.Style
+	text  string
+}
+
+// fit joins the parts and cuts them at w columns, with "…" where it cut.
+func fit(w int, parts ...seg) string {
+	var b strings.Builder
+	for _, p := range parts {
+		if w <= 0 {
+			break
+		}
+		if pw := lipgloss.Width(p.text); pw > w {
+			b.WriteString(p.style.Render(pad(p.text, w)))
+			break
+		}
+		b.WriteString(p.style.Render(p.text))
+		w -= lipgloss.Width(p.text)
+	}
+	return b.String()
+}
+
+// workStateLabel is the width of the labels of the work state rows.
+const workStateLabel = 17
+
+// preview is the panel of the selected ticket (spec section 10.2): its
+// links, branch, work state and journal, the newest entry first.
+func (m Model) preview(e entry, w, h int) []string {
+	s := m.st
+	r := e.row
+	inner := w - 4
+	dim, text, accent := s.fg(RoleTextDim), s.fg(RoleText), s.fg(RoleAccent)
+	budget := "$—"
+	if r.Budget > 0 {
+		budget = "$" + money(r.Budget)
+	}
+	note := r.priority() + " · size " + cmp.Or(r.Size, "—") + " · $" + strconv.FormatFloat(r.Spent, 'f', 2, 64) + " / " + budget
+
+	body := []string{fit(inner, seg{text.Bold(true), r.Title})}
+	var links []seg
+	if e.parent != "" {
+		links = append(links, seg{dim, "parent "}, seg{accent, shortRef(e.parent)})
+	}
+	if len(r.Needs) > 0 {
+		if len(links) > 0 {
+			links = append(links, seg{dim, " · "})
+		}
+		needs := make([]string, len(r.Needs))
+		for i, n := range r.Needs {
+			needs[i] = shortRef(n)
+		}
+		links = append(links, seg{dim, "needs "}, seg{accent, strings.Join(needs, ", ")})
+	}
+	if len(links) > 0 {
+		body = append(body, fit(inner, links...))
+	}
+	if r.WorkState.Branch != "" {
+		body = append(body, fit(inner, seg{dim, "branch "}, seg{text, r.WorkState.Branch}))
+	}
+
+	ws := r.WorkState
+	stage := ws.Stage
+	if ws.Hold != "" {
+		stage += " (hold: " + ws.Hold + ")"
+	}
+	body = append(body, "", dim.Bold(true).Render("WORK STATE"))
+	for _, row := range [][2]string{
+		{"Stage", stage}, {"Branch", ws.Branch}, {"PR", ws.PR}, {"Last checkpoint", ws.LastCheckpoint},
+		{"Open questions", strings.Join(ws.OpenQuestions, "; ")}, {"Next step", ws.Next},
+	} {
+		body = append(body, fit(inner, seg{dim, pad(row[0], workStateLabel)}, seg{text, cmp.Or(row[1], "—")}))
+	}
+
+	body = append(body, "", dim.Bold(true).Render("JOURNAL"))
+	body = append(body, m.timeline(r.Journal, inner)...)
+	return m.panel(shortRef(r.Ref), note, body, w, h, false)
+}
+
+// timeline is the journal as the preview shows it, the newest entry first:
+// the time, a sign in the color of the entry's kind, the kind and its text.
+// An answer shows under its question, a choice under its decision.
+func (m Model) timeline(entries []journal.Entry, w int) []string {
+	s := m.st
+	dim := s.fg(RoleTextDim)
+	answers := map[string]journal.Entry{}
+	asked := map[string]bool{}
+	for _, e := range entries {
+		switch e.Kind {
+		case journal.Answer:
+			answers[e.ID] = e
+		case journal.Question:
+			asked[e.ID] = true
+		}
+	}
+	var out []string
+	for _, e := range slices.Backward(entries) {
+		if e.Kind == journal.Answer && asked[e.ID] {
+			continue
+		}
+		label, text, role := entryText(e)
+		line := []seg{{dim, e.At.UTC().Format("15:04") + " "}, {s.fg(role), "●"}, {dim, " "}}
+		if label != "" {
+			line = append(line, seg{s.fg(RoleText).Bold(true), label + " "})
+		}
+		out = append(out, fit(w, append(line, seg{s.fg(RoleText), text})...))
+		under := ""
+		if a, ok := answers[e.ID]; ok && e.Kind == journal.Question {
+			under = "answer: " + a.Text + " · " + actorName(a.Actor)
+		}
+		if e.Kind == journal.Decision && e.Decision != nil {
+			under = choice(*e.Decision)
+		}
+		if under != "" {
+			out = append(out, fit(w, seg{dim, "      │ " + under}))
+		}
+	}
+	return out
+}
+
+// entryText is the label, the text and the color role of the sign of a
+// journal entry (spec section 10.6: ok checkpoint, warn decision, info
+// question, note assumption, review transition and review).
+func entryText(e journal.Entry) (label, text string, role Role) {
+	switch {
+	case e.Kind == journal.Checkpoint && e.Checkpoint != nil:
+		c := e.Checkpoint
+		text, role = c.Done, RoleOK
+		if c.Commit != "" {
+			text += " · " + c.Commit[:min(len(c.Commit), 7)]
+		}
+		if c.Red {
+			text, role = text+", red", RoleErr
+		}
+		return "checkpoint", text, role
+	case e.Kind == journal.Decision && e.Decision != nil:
+		return "decision", e.Decision.Problem, RoleWarn
+	case e.Kind == journal.Plan && e.Plan != nil:
+		return "plan", strconv.Itoa(len(e.Plan.Slices)) + " slices · " + strconv.Itoa(len(e.Plan.Seams)) + " seams", RoleReview
+	case e.Kind == journal.Review && e.Review != nil:
+		return "review", e.Review.Verdict, RoleReview
+	case e.Kind == journal.Transition && e.Transition != nil:
+		t := e.Transition
+		text = t.From + " → " + t.To
+		if t.Hold != "" {
+			text += " · hold " + t.Hold
+		}
+		return "", text, RoleReview
+	case e.Kind == journal.CI && e.CI != nil:
+		return "ci", e.CI.Check + " · " + e.CI.Commit[:min(len(e.CI.Commit), 7)], RoleErr
+	case e.Kind == journal.Question || e.Kind == journal.Answer || e.Kind == journal.Comment:
+		return string(e.Kind), e.Text, RoleInfo
+	case e.Kind == journal.Assumption || e.Kind == journal.Size || e.Kind == journal.FindingReply:
+		return string(e.Kind), e.Text, RoleNote
+	}
+	return string(e.Kind), e.Text, RoleTextDim
+}
+
+// choice is what became of a decision card: the option chosen and by
+// whom, or its status.
+func choice(d journal.DecisionEntry) string {
+	if d.Chosen == "" {
+		return d.Status + ", recommends " + d.Recommended
+	}
+	gist := ""
+	for _, o := range d.Options {
+		if o.Letter == d.Chosen {
+			gist = ": " + o.Gist
+		}
+	}
+	return "chosen " + d.Chosen + gist + " · " + actorName(d.ChosenBy)
+}
+
+// actorName is an actor without its kind: human:alex is alex.
+func actorName(actor string) string {
+	if _, name, ok := strings.Cut(actor, ":"); ok {
+		return name
+	}
+	return actor
 }
