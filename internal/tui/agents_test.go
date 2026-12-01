@@ -146,6 +146,59 @@ func TestTheTicketPanelShowsTheTicketOfTheSelectedRun(t *testing.T) {
 	}
 }
 
+// twoRuns has two busy slots, each with its own ticket and activity.
+func twoRuns() tui.AgentsData {
+	data := oneBusyOneFree()
+	data.Slots[0].Run.Card = reportFormat()
+	data.Slots[0].Run.Activity = []tui.Activity{{At: at(23, 10, 2), Kind: tui.ActivitySay, Text: "reading the report"}}
+	data.Slots = append(data.Slots, tui.Slot{Profile: "implementer-2", Run: &tui.SlotRun{
+		ID: "r_2", Ticket: "core#57", Stage: "implement", Detail: "slice 1",
+		Started: now.Add(-3 * time.Minute), Lease: 5 * time.Minute, LeaseUntil: now.Add(4 * time.Minute),
+		Card:     tui.TicketCard{Title: "Map the export fields", State: "in_progress", Priority: "P2", Size: "S", Attempt: 1, MaxAttempts: 3},
+		Activity: []tui.Activity{{At: at(23, 11, 0), Kind: tui.ActivitySay, Text: "mapping the fields"}},
+	}})
+	return data
+}
+
+func TestJSelectsTheNextRunAndTheRightPanelsShowIt(t *testing.T) {
+	t.Parallel()
+	m := agentsModel(t, tui.ProfileNoColor, twoRuns())
+	for _, step := range []struct {
+		key                     string
+		ticket, title, activity string
+	}{
+		{"j", "core#57", "Map the export fields", "mapping the fields"},
+		{"k", "service#211", "Use new report format", "reading the report"},
+		{"down", "core#57", "Map the export fields", "mapping the fields"},
+		{"up", "service#211", "Use new report format", "reading the report"},
+	} {
+		m = press(m, step.key)
+		view := strings.Join(lines(m), "\n")
+		for _, want := range []string{"╭─ " + step.ticket + " ", step.title, step.activity} {
+			if !strings.Contains(view, want) {
+				t.Errorf("after %s the view has no %q:\n%s", step.key, want, view)
+			}
+		}
+	}
+}
+
+func TestTheCardOfTheSelectedRunIsFilled(t *testing.T) {
+	t.Parallel()
+	m := press(agentsModel(t, tui.ProfileTrueColor, twoRuns()), "j")
+	ls := strings.Split(m.View(), "\n")
+	// surface of istari-dark is #262b36: 38;43;54.
+	const fill = "48;2;38;43;54"
+	for profile, filled := range map[string]bool{"implementer-1": false, "implementer-2": true} {
+		i := lineWith(ls, profile)
+		if i < 0 {
+			t.Fatalf("the view has no card of %s", profile)
+		}
+		if got := strings.Contains(ls[i], fill) && strings.Contains(ls[i+1], fill); got != filled {
+			t.Errorf("the card of %s is filled = %v, want %v", profile, got, filled)
+		}
+	}
+}
+
 // leaseBar returns the lease bar on the second line of the card of
 // implementer-1.
 func leaseBar(t *testing.T, m tui.Model) string {

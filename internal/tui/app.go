@@ -113,6 +113,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.help = false
 		case "T":
 			m = m.nextTheme()
+		case "j", "down":
+			m.sel = min(m.sel+1, max(m.busy()-1, 0))
+		case "k", "up":
+			m.sel = max(min(m.sel, m.busy()-1)-1, 0)
 		}
 	}
 	return m, nil

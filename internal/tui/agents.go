@@ -136,14 +136,24 @@ func (m Model) agentsBody(height int) []string {
 	return out
 }
 
-// selected is the selected run; nil: no slot is busy.
-func (m Model) selected() *SlotRun {
-	var runs []*SlotRun
+// runs are the runs of the busy slots, in the order of the slots.
+func (m Model) runs() []*SlotRun {
+	var out []*SlotRun
 	for _, sl := range m.opts.Agents.Slots {
 		if sl.Run != nil {
-			runs = append(runs, sl.Run)
+			out = append(out, sl.Run)
 		}
 	}
+	return out
+}
+
+// busy is the number of busy slots.
+func (m Model) busy() int { return len(m.runs()) }
+
+// selected is the selected run; nil: no slot is busy. A selection past
+// the last run, after a run ended, selects the last run.
+func (m Model) selected() *SlotRun {
+	runs := m.runs()
 	if len(runs) == 0 {
 		return nil
 	}
@@ -226,19 +236,23 @@ func (m Model) agentsPanel(width int) []string {
 			continue
 		}
 		busy++
+		cs := s
+		if r == m.selected() {
+			cs = s.filled()
+		}
 		color := RoleOK
 		if r.Stage == "review" {
 			color = RoleReview
 		}
 		frame := spinner[(m.frame+i)%len(spinner)]
-		left := s.fg(color).Render(string(frame)) + s.space(1) + s.fg(RoleText).Bold(true).Render(sl.Profile)
-		right := s.fg(RoleAccent).Render(r.Ticket) + s.space(2) + s.fg(RoleTextDim).Render(age(now.Sub(r.Started)))
-		content = append(content, s.spread(left, right, inner))
+		left := cs.fg(color).Render(string(frame)) + cs.space(1) + cs.fg(RoleText).Bold(true).Render(sl.Profile)
+		right := cs.fg(RoleAccent).Render(r.Ticket) + cs.space(2) + cs.fg(RoleTextDim).Render(age(now.Sub(r.Started)))
+		content = append(content, cs.spread(left, right, inner))
 		stage := r.Stage
 		if r.Detail != "" {
 			stage += " · " + r.Detail
 		}
-		content = append(content, s.spread(s.fg(RoleTextDim).Render("  "+stage), s.fg(RoleTextDim).Render("lease ")+m.leaseBar(r, now), inner))
+		content = append(content, cs.spread(cs.fg(RoleTextDim).Render("  "+stage), cs.fg(RoleTextDim).Render("lease ")+cs.leaseBar(r, now), inner))
 	}
 	counter := s.fg(RoleTextDim).Render(fmt.Sprintf("%d of %d busy", busy, len(m.opts.Agents.Slots)))
 	return s.panel("Agents", counter, true, width, len(content)+2, content)
@@ -276,7 +290,7 @@ const leaseCells = 8
 // leaseBar is the remaining lease of r: filled cells "━" for the share
 // left, so that it reads without color too (spec section 10.0). It is
 // yellow under half the lease and red under a fifth.
-func (m Model) leaseBar(r *SlotRun, now time.Time) string {
+func (s styles) leaseBar(r *SlotRun, now time.Time) string {
 	share := 0.0
 	if r.Lease > 0 {
 		share = float64(r.LeaseUntil.Sub(now)) / float64(r.Lease)
@@ -289,7 +303,7 @@ func (m Model) leaseBar(r *SlotRun, now time.Time) string {
 	case share < 0.5:
 		color = RoleWarn
 	}
-	return m.st.fg(color).Render(strings.Repeat("━", filled)) + m.st.fg(RoleBorder).Render(strings.Repeat("─", leaseCells-filled))
+	return s.fg(color).Render(strings.Repeat("━", filled)) + s.fg(RoleBorder).Render(strings.Repeat("─", leaseCells-filled))
 }
 
 // age is a duration as the mockups show it: "40s", "12m", "3h".
