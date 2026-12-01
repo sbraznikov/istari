@@ -163,3 +163,49 @@ func TestAProjectWithBothRepoAndReposIsInvalid(t *testing.T) {
 	_, err := config.Load(path)
 	assertErrorNames(t, err, "project[0].repo")
 }
+
+func TestSetTUIThemeChangesTheThemeAndKeepsTheRest(t *testing.T) {
+	t.Parallel()
+	path := writeConfig(t, handwritten)
+	if err := config.SetTUITheme(path, "istari-dark"); err != nil {
+		t.Fatalf("SetTUITheme: %v", err)
+	}
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(handwritten, `theme = "terminal"          # keep this comment`, `theme = "istari-dark"          # keep this comment`, 1)
+	if string(text) != want {
+		t.Errorf("config =\n%s\nwant\n%s", text, want)
+	}
+}
+
+func TestSetTUIThemeAddsTheKeyToATUITableWithoutIt(t *testing.T) {
+	t.Parallel()
+	path := writeConfig(t, "[tui]\n# no theme yet\n\n[daemon]\nmax_concurrent_runs = 2\n")
+	if err := config.SetTUITheme(path, "istari-light"); err != nil {
+		t.Fatalf("SetTUITheme: %v", err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TUI.Theme != "istari-light" || cfg.Daemon.MaxConcurrentRuns != 2 {
+		t.Errorf("tui.theme = %q, daemon.max_concurrent_runs = %d; want istari-light, 2", cfg.TUI.Theme, cfg.Daemon.MaxConcurrentRuns)
+	}
+}
+
+func TestSetTUIThemeAddsATUITableToAConfigWithoutIt(t *testing.T) {
+	t.Parallel()
+	path := writeConfig(t, "[daemon]\nmax_concurrent_runs = 2\n")
+	if err := config.SetTUITheme(path, "mine"); err != nil {
+		t.Fatalf("SetTUITheme: %v", err)
+	}
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "[daemon]\nmax_concurrent_runs = 2\n\n[tui]\ntheme = \"mine\"\n"; string(text) != want {
+		t.Errorf("config =\n%q\nwant\n%q", text, want)
+	}
+}
