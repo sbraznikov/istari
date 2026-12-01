@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strconv"
@@ -351,6 +352,41 @@ func (c *Client) Merge(ctx context.Context, repo string, n int, method string) e
 		return nil // deleted already, e.g. by the repository's auto-delete
 	}
 	return err
+}
+
+// UpdateBranch merges the base branch into the pull request's branch when
+// the branch is behind it (spec 4.9, merge queue). head is the pull request's
+// head GitHub compared with the base; updated tells whether GitHub was asked
+// to update it. GitHub makes the merge commit later: the PR watch reads the
+// new head. A conflict is ErrMergeRefused; code does not resolve it.
+func (c *Client) UpdateBranch(ctx context.Context, repo string, n int) (head string, updated bool, err error) {
+	var pr struct {
+		Head struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+		Base struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
+	}
+	if err := c.do(ctx, repo, http.MethodGet, fmt.Sprintf("/repos/%s/pulls/%d", repo, n), nil, &pr); err != nil {
+		return "", false, err
+	}
+	var cmp struct {
+		BehindBy int `json:"behind_by"`
+	}
+	if err := c.do(ctx, repo, http.MethodGet, fmt.Sprintf("/repos/%s/compare/%s...%s", repo, url.PathEscape(pr.Base.Ref), pr.Head.SHA), nil, &cmp); err != nil {
+		return "", false, err
+	}
+	if cmp.BehindBy == 0 {
+		return pr.Head.SHA, false, nil
+	}
+	if err := c.do(ctx, repo, http.MethodPut, fmt.Sprintf("/repos/%s/pulls/%d/update-branch", repo, n), map[string]string{}, nil); err != nil {
+		if status(err) == http.StatusUnprocessableEntity {
+			return "", false, fmt.Errorf("%w: %w", ErrMergeRefused, err)
+		}
+		return "", false, err
+	}
+	return pr.Head.SHA, true, nil
 }
 
 // MarkReady marks a draft pull request ready for review; a pull request

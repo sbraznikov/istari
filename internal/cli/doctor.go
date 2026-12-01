@@ -147,6 +147,22 @@ func newDoctorCommand(opts *Options) *cobra.Command {
 			if err := opts.call(cmd, "github.requests", "", api.Empty{}, &stats); err == nil && stats != nil {
 				checks = append(checks, githubCheck(*stats))
 			}
+			// Whether each repository's merge mode and the rules of its
+			// main branch agree (spec 11), as the running daemon reads them.
+			var merges []api.MergeRules
+			if err := opts.call(cmd, "merge.rules", "", api.Empty{}, &merges); err == nil {
+				appID := int64(0)
+				if cfgErr == nil {
+					appID = cfg.GitHubApp.AppID
+				}
+				for _, m := range merges {
+					c := mergeCheck(m, appID)
+					if !c.OK && !c.Warn {
+						failed++
+					}
+					checks = append(checks, c)
+				}
+			}
 			rows := make([][]string, len(checks))
 			for i, c := range checks {
 				status := "ok"
@@ -206,6 +222,45 @@ func githubCheck(s ratelimit.Stats) doctorCheck {
 	if s.Remaining < ratelimit.Low {
 		c.Warn = true
 		c.Detail += "; the sync and the PR watch wait until then"
+	}
+	return c
+}
+
+// mergeCheck is the row of a repository's merge mode against the review rules
+// of its main branch (spec 11). In auto mode istari merges without a human
+// review, so a rule that requires one fails unless the GitHub App appID may
+// bypass it. A rule that cannot be read only warns.
+func mergeCheck(m api.MergeRules, appID int64) doctorCheck {
+	c := doctorCheck{Name: "merge " + m.Repo, OK: true}
+	if m.Error != "" {
+		c.OK, c.Warn, c.Detail = false, true, fmt.Sprintf("%s; the branch rules cannot be read: %s", orDash(m.Mode), m.Error)
+		return c
+	}
+	var rules, blocking []string
+	for _, r := range m.Rules.Reviews {
+		text := fmt.Sprintf("%s requires %d approving review", r.Source, r.Approvals)
+		if r.Approvals != 1 {
+			text += "s"
+		}
+		if r.CodeOwners {
+			text += " and a code owner's review"
+		}
+		rules = append(rules, text)
+		if appID == 0 || !slices.Contains(r.BypassApps, appID) {
+			blocking = append(blocking, text)
+		}
+	}
+	if len(rules) == 0 {
+		rules = []string{"no rule requires a review"}
+	}
+	c.Detail = fmt.Sprintf("%s; %s: %s", m.Mode, m.Rules.Branch, strings.Join(rules, "; "))
+	if m.Mode == pipeline.MergeAuto && len(blocking) > 0 {
+		who := "istari has no [github_app] to bypass it"
+		if appID != 0 {
+			who = fmt.Sprintf("the GitHub App %d may not bypass it", appID)
+		}
+		c.OK = false
+		c.Detail = fmt.Sprintf("auto merges without a human review, but %s; %s. Let the app bypass the rule, or use after_approval", strings.Join(blocking, "; "), who)
 	}
 	return c
 }

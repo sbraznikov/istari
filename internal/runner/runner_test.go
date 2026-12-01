@@ -506,7 +506,7 @@ func TestARunStoppedOnTimeoutLeavesACheckpointWithItsWork(t *testing.T) {
 	f.runner = runner.New(f.store, f.tasks, f.tickets, ws, runner.RunnerOptions{
 		DataDir: f.data, Projects: []string{"web"}, Timeout: 500 * time.Millisecond,
 		Slots:       []runner.Slot{{Profile: "implementer-1", Role: "implementer", Harness: harness.Profile{Harness: f.h.name}}},
-		Checkpoints: runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil),
+		Checkpoints: runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil, "serialize"),
 	})
 	_, task := f.readyTask(t, 13)
 	f.start(t)
@@ -541,7 +541,7 @@ func TestAHoldOnTheTicketStopsItsRunWithACheckpoint(t *testing.T) {
 			f.runner = runner.New(f.store, f.tasks, f.tickets, ws, runner.RunnerOptions{
 				DataDir: f.data, Projects: []string{"web"}, Lease: 600 * time.Millisecond,
 				Slots:       []runner.Slot{{Profile: "implementer-1", Role: "implementer", Harness: harness.Profile{Harness: f.h.name}}},
-				Checkpoints: runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil),
+				Checkpoints: runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil, "serialize"),
 			})
 			tk, task := f.readyTask(t, c.issue)
 			f.start(t)
@@ -575,7 +575,7 @@ func TestCancelingTheTicketStopsItsRunWithACheckpointAndTheTaskStaysCanceled(t *
 	f.runner = runner.New(f.store, f.tasks, f.tickets, ws, runner.RunnerOptions{
 		DataDir: f.data, Projects: []string{"web"}, Lease: 600 * time.Millisecond,
 		Slots:       []runner.Slot{{Profile: "implementer-1", Role: "implementer", Harness: harness.Profile{Harness: f.h.name}}},
-		Checkpoints: runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil),
+		Checkpoints: runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil, "serialize"),
 	})
 	tk, task := f.readyTask(t, 15)
 	f.start(t)
@@ -617,7 +617,7 @@ func pausedWithSlowChecks(t *testing.T, n int, check string, hooks map[string]st
 	ws := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
 	opts.DataDir, opts.Projects = f.data, []string{"web"}
 	opts.Slots = []runner.Slot{{Profile: "implementer-1", Role: "implementer", Harness: harness.Profile{Harness: f.h.name}}}
-	opts.Checkpoints = runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil)
+	opts.Checkpoints = runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil, "serialize")
 	f.runner = runner.New(f.store, f.tasks, f.tickets, ws, opts)
 	tk, task := f.readyTask(t, n)
 	f.start(t)

@@ -1154,13 +1154,32 @@ func (r *Runner) brief(ctx context.Context, task core.Task, tk core.Ticket, dir 
 				zone = e.Plan.Zone // the latest plan's
 			}
 		}
-		if review, err := r.ws.ReviewInput(ctx, tk.Ref, dir, zone); err != nil {
+		reviewed := ""
+		if pipeline.InConflictRound(task) {
+			reviewed = reviewedHead(in.Journal)
+		}
+		if review, err := r.ws.ReviewInput(ctx, tk.Ref, dir, zone, reviewed); err != nil {
 			log.Printf("istari: brief of %s: the review: %v", tk.Ref, err)
 		} else {
 			in.Review = &review
 		}
 	}
 	return Brief(in)
+}
+
+// reviewedHead is the head the latest review saw: the commit of the last
+// checkpoint before it. "" without a review or such a checkpoint.
+func reviewedHead(entries []journal.Entry) string {
+	head, reviewed := "", ""
+	for _, e := range entries {
+		switch {
+		case e.Kind == journal.Checkpoint && e.Checkpoint != nil && e.Checkpoint.Commit != "":
+			head = e.Checkpoint.Commit
+		case e.Kind == journal.Review:
+			reviewed = head
+		}
+	}
+	return reviewed
 }
 
 // installSkill writes the agent skill into the workspace when the

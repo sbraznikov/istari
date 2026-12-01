@@ -151,12 +151,12 @@ func TestTheTicketPanelShowsTheTicketOfTheSelectedRun(t *testing.T) {
 func twoRuns() tui.AgentsData {
 	data := oneBusyOneFree()
 	data.Slots[0].Run.Card = reportFormat()
-	data.Slots[0].Run.Activity = []tui.Activity{{At: at(23, 10, 2), Kind: tui.ActivitySay, Text: "reading the report"}}
+	data.Slots[0].Run.Activity = []tui.Activity{{At: utc(23, 10, 2), Kind: tui.ActivitySay, Text: "reading the report"}}
 	data.Slots = append(data.Slots, tui.Slot{Profile: "implementer-2", Run: &tui.SlotRun{
 		Ticket: "core#57", Stage: "implement", Detail: "slice 1",
 		Started: now.Add(-3 * time.Minute), Lease: 5 * time.Minute, LeaseUntil: now.Add(4 * time.Minute),
 		Card:     tui.TicketCard{Title: "Map the export fields", State: "in_progress", Priority: "P2", Size: "S", Attempt: 1, MaxAttempts: 3},
-		Activity: []tui.Activity{{At: at(23, 11, 0), Kind: tui.ActivitySay, Text: "mapping the fields"}},
+		Activity: []tui.Activity{{At: utc(23, 11, 0), Kind: tui.ActivitySay, Text: "mapping the fields"}},
 	}})
 	return data
 }

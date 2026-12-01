@@ -91,6 +91,15 @@ func newTopCommand(opts *Options) *cobra.Command {
 				_, err := fmt.Fprintln(out, tui.New(o).View())
 				return err
 			}
+			o.Events = func(after store.Cursor) ([]store.Event, error) {
+				return c.events(cmd.Context(), after, store.Filter{})
+			}
+			// OSC 52: the terminal puts the text on its clipboard, also
+			// over SSH. A terminal without OSC 52 ignores it.
+			o.Copy = func(text string) error {
+				termenv.NewOutput(f).Copy(text)
+				return nil
+			}
 			_, err = tea.NewProgram(tui.New(o), tea.WithAltScreen(), tea.WithOutput(f), tea.WithContext(cmd.Context())).Run()
 			return err
 		},

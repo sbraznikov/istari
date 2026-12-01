@@ -9,6 +9,7 @@ import (
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/exectest"
 	"github.com/sbraznikov/istari/internal/runner"
+	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
@@ -29,6 +30,11 @@ type cpFixture struct {
 func newCheckpoints(t *testing.T) *cpFixture { return newCheckpointsWith(t, pipelineFile) }
 
 func newCheckpointsWith(t *testing.T, pipelineToml string) *cpFixture {
+	return newCheckpointsIn(t, pipelineToml, "serialize")
+}
+
+// newCheckpointsIn makes the checkpoints with the zones parameter.
+func newCheckpointsIn(t *testing.T, pipelineToml, zones string) *cpFixture {
 	t.Helper()
 	f := newWorkspaces(t)
 	seed := filepath.Join(f.root, "seed")
@@ -44,7 +50,7 @@ func newCheckpointsWith(t *testing.T, pipelineToml string) *cpFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cp := runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil)
+	cp := runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil, zones)
 	remote := filepath.Join(f.root, "remotes", "acme", "web.git")
 	return &cpFixture{wsFixture: f, cp: cp, ws: w, tk: tk,
 		run:  runner.Run{ID: "r_1", Ticket: tk.Ref, Role: "implementer", Profile: "implementer-1", Dir: w.Dir},
@@ -458,5 +464,54 @@ func TestRedFirstJudgedOnTheWholeTestCommandIsNoted(t *testing.T) {
 	}
 	if notes := strings.Join(c.Notes, " "); !strings.Contains(notes, "judged on the whole test command") {
 		t.Fatalf("notes = %v, want red first noted as judged on the whole test command", c.Notes)
+	}
+}
+
+// plan records a plan with the change zone in the ticket's journal.
+func (f *cpFixture) plan(t *testing.T, zone ...string) {
+	t.Helper()
+	e := journal.Entry{Kind: journal.Plan, Actor: "agent:planner-1", Plan: &journal.PlanEntry{Summary: "the plan", Zone: zone}}
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.New(nil, f.store, nil).Append(ctx, ref, e); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestACheckpointExtendsTheZoneByTheChangedFilesOutsideIt(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	f.plan(t, "a.txt")
+	write(t, filepath.Join(f.ws.Dir, "a.txt"), "a\n")
+	write(t, filepath.Join(f.ws.Dir, "b.txt"), "b\n")
+	if c := f.checkpoint(t, "First"); strings.Join(c.Zone, " ") != "b.txt" {
+		t.Fatalf("zone = %v, want [b.txt]", c.Zone)
+	}
+	write(t, filepath.Join(f.ws.Dir, "b.txt"), "b again\n")
+	write(t, filepath.Join(f.ws.Dir, "c.txt"), "c\n")
+	if c := f.checkpoint(t, "Second"); strings.Join(c.Zone, " ") != "c.txt" {
+		t.Fatalf("zone = %v, want only the new path [c.txt]", c.Zone)
+	}
+	f.plan(t, "a.txt") // a new plan drops the extensions before it
+	write(t, filepath.Join(f.ws.Dir, "d.txt"), "d\n")
+	if c := f.checkpoint(t, "Third"); strings.Join(c.Zone, " ") != "b.txt c.txt d.txt" {
+		t.Fatalf("zone = %v, want every file the branch changes against main outside the new plan's zone", c.Zone)
+	}
+}
+
+func TestACheckpointExtendsNoZoneInOffModeOrWithoutAPlan(t *testing.T) {
+	t.Parallel()
+	off := newCheckpointsIn(t, pipelineFile, "off")
+	off.plan(t, "a.txt")
+	write(t, filepath.Join(off.ws.Dir, "b.txt"), "b\n")
+	if c := off.checkpoint(t, "Off"); c.Zone != nil {
+		t.Fatalf("off mode: zone = %v, want none", c.Zone)
+	}
+	unplanned := newCheckpoints(t)
+	write(t, filepath.Join(unplanned.ws.Dir, "b.txt"), "b\n")
+	if c := unplanned.checkpoint(t, "Unplanned"); c.Zone != nil {
+		t.Fatalf("without a plan: zone = %v, want none, as there is no declared zone", c.Zone)
 	}
 }

@@ -12,8 +12,8 @@ import (
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
-// at is a time of the activity of docs/tui/agents.png.
-func at(h, m, s int) time.Time { return time.Date(2026, 12, 1, h, m, s, 0, time.UTC) }
+// utc is a time of the activity of docs/tui/agents.png.
+func utc(h, m, s int) time.Time { return time.Date(2026, 12, 1, h, m, s, 0, time.UTC) }
 
 // transcript returns the activity of harness event lines, each read at
 // the time beside it.
@@ -33,7 +33,7 @@ func transcript(t *testing.T, lines map[time.Time]string, order []time.Time) []t
 // exportV2 is the activity of the selected run in docs/tui/agents.png.
 func exportV2(t *testing.T) []tui.Activity {
 	t.Helper()
-	order := []time.Time{at(23, 12, 11), at(23, 12, 14), at(23, 12, 31), at(23, 13, 20), at(23, 13, 55)}
+	order := []time.Time{utc(23, 12, 11), utc(23, 12, 14), utc(23, 12, 31), utc(23, 13, 20), utc(23, 13, 55)}
 	acts := transcript(t, map[time.Time]string{
 		order[0]: `{"kind":"tool_call","tool":"Read","tool_input":{"file_path":"src/report/export.go"}}`,
 		order[1]: `{"kind":"tool_call","tool":"Edit","tool_input":{"file_path":"src/report/export_test.go","old_string":"","new_string":"a\nb\nc"}}`,
@@ -42,9 +42,9 @@ func exportV2(t *testing.T) []tui.Activity {
 		order[4]: `{"kind":"message","text":"Slice 3 is green. Writing the checkpoint."}`,
 	}, order)
 	return append(acts,
-		tui.Activity{At: at(23, 14, 0), Kind: tui.ActivityTest, Text: "unit, vet", Red: true},
-		tui.Activity{At: at(23, 14, 1), Kind: tui.ActivityCheckpoint, Text: "slice 2 green · a41c9e2"},
-		tui.Activity{At: at(23, 14, 2), Kind: tui.ActivityLease, Renewed: 5 * time.Minute},
+		tui.Activity{At: utc(23, 14, 0), Kind: tui.ActivityTest, Text: "unit, vet", Red: true},
+		tui.Activity{At: utc(23, 14, 1), Kind: tui.ActivityCheckpoint, Text: "slice 2 green · a41c9e2"},
+		tui.Activity{At: utc(23, 14, 2), Kind: tui.ActivityLease, Renewed: 5 * time.Minute},
 	)
 }
 
@@ -85,7 +85,7 @@ func TestANewHarnessEventAppearsInTheActivityWithinOneSecond(t *testing.T) {
 			Poll: func() (tui.AgentsData, error) { return polled, nil },
 		})
 		polled = oneBusyOneFree()
-		a, _ := tui.ParseActivity(at(23, 14, 5), []byte(`{"kind":"tool_call","tool":"Bash","tool_input":{"command":"istari checkpoint \"slice 3 export v2\""}}`))
+		a, _ := tui.ParseActivity(utc(23, 14, 5), []byte(`{"kind":"tool_call","tool":"Bash","tool_input":{"command":"istari checkpoint \"slice 3 export v2\""}}`))
 		polled.Slots[0].Run.Activity = []tui.Activity{a}
 
 		// The fake clock of the bubble measures how long the tick waits.
