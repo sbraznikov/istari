@@ -340,6 +340,10 @@ type ReviewInput struct {
 	OutsideZone []string
 	Standards   []string
 	Checks      []pipeline.Check
+	// Resolution marks the review of a conflict round: Base is the head the
+	// previous review saw, and Files are the ticket's files changed since
+	// then. The review covers only the conflict resolution (spec 4.9).
+	Resolution bool
 }
 
 // standardsFiles are the files about how to write code that the Standards
@@ -347,19 +351,34 @@ type ReviewInput struct {
 var standardsFiles = []string{"CODING_STANDARDS.md", "CONTRIBUTING.md", "GLOSSARY.md", "AGENTS.md"}
 
 // ReviewInput prepares the review of a ticket's worktree dir; zone is the
-// plan's change zone ("path (new)" for a file the change creates).
-func (w *Workspaces) ReviewInput(ctx context.Context, ticket, dir string, zone []string) (ReviewInput, error) {
+// plan's change zone ("path (new)" for a file the change creates). reviewed
+// is the head the previous review saw in a conflict round, "" otherwise: the
+// review then covers the ticket's files changed since that head, not what
+// came from the main branch.
+func (w *Workspaces) ReviewInput(ctx context.Context, ticket, dir string, zone []string, reviewed string) (ReviewInput, error) {
 	d, err := w.reviewDiff(ctx, ticket, dir)
 	if err != nil {
 		return ReviewInput{}, err
 	}
 	in := ReviewInput{Base: d.base, Files: d.order}
+	if reviewed != "" {
+		out, err := gitOut(ctx, dir, "diff", "--name-only", "--no-renames", reviewed, "HEAD", "--")
+		if err != nil {
+			return ReviewInput{}, err
+		}
+		in = ReviewInput{Base: reviewed, Resolution: true}
+		for _, f := range strings.Fields(out) {
+			if slices.Contains(d.order, f) {
+				in.Files = append(in.Files, f)
+			}
+		}
+	}
 	inZone := map[string]bool{}
 	for _, z := range zone {
 		path, _ := strings.CutSuffix(strings.TrimSpace(z), "(new)")
 		inZone[strings.TrimSpace(path)] = true
 	}
-	for _, f := range d.order {
+	for _, f := range in.Files {
 		if !inZone[f] {
 			in.OutsideZone = append(in.OutsideZone, f)
 		}

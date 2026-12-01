@@ -267,7 +267,7 @@ func TestCodeFindsTheDiffBaseTheFilesOutsideTheZoneAndTheStandardsForTheReviewer
 	write(t, filepath.Join(f.run.Dir, "go.mod"), "module x\n")
 	gitIn(t, f.run.Dir, "add", ".")
 	gitIn(t, f.run.Dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "mod")
-	in, err := f.ws.ReviewInput(ctx, f.run.Ticket, f.run.Dir, []string{"cache/cache.go", "cache/cache_test.go (new)"})
+	in, err := f.ws.ReviewInput(ctx, f.run.Ticket, f.run.Dir, []string{"cache/cache.go", "cache/cache_test.go (new)"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,10 +279,34 @@ func TestCodeFindsTheDiffBaseTheFilesOutsideTheZoneAndTheStandardsForTheReviewer
 	}
 }
 
+func TestTheReviewOfAConflictRoundCoversOnlyTheChangesSinceTheReviewedHeadWithoutMain(t *testing.T) {
+	t.Parallel()
+	f := newReviews(t)
+	reviewed := strings.TrimSpace(gitIn(t, f.run.Dir, "rev-parse", "HEAD"))
+	// The main branch moves on: another ticket's file.
+	seed := filepath.Join(f.root, "seed")
+	write(t, filepath.Join(seed, "docs", "other.md"), "# Other ticket\n")
+	gitIn(t, seed, "add", ".")
+	gitIn(t, seed, "commit", "-q", "-m", "other")
+	gitIn(t, seed, "push", "-q", "origin", "main")
+	// The conflict round merges main and changes the ticket's file after it.
+	gitIn(t, f.run.Dir, "fetch", "-q", "origin")
+	gitIn(t, f.run.Dir, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "--no-edit", "origin/main")
+	write(t, filepath.Join(f.run.Dir, "cache", "cache.go"), "package cache\n\nfunc Get(key string) string {\n\treturn \"v:\" + key\n}\n")
+	gitIn(t, f.run.Dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", "resolve")
+	in, err := f.ws.ReviewInput(ctx, f.run.Ticket, f.run.Dir, []string{"cache/cache.go"}, reviewed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !in.Resolution || in.Base != reviewed || strings.Join(in.Files, " ") != "cache/cache.go" {
+		t.Fatalf("review input = %+v, want the resolution against %s: only cache/cache.go, not main's docs/other.md", in, reviewed)
+	}
+}
+
 func TestTheReviewerLearnsTheMainBranchsChecks(t *testing.T) {
 	t.Parallel()
 	f := newReviewsWith(t, map[string]string{".istari/pipeline.toml": "[checks]\ntest = \"go test ./...\"\nformat = \"test -z \\\"$(gofmt -l .)\\\"\"\ntidy = { run = \"go mod tidy -diff\", at = [\"pr\"] }\n"})
-	in, err := f.ws.ReviewInput(ctx, f.run.Ticket, f.run.Dir, []string{"cache/cache.go"})
+	in, err := f.ws.ReviewInput(ctx, f.run.Ticket, f.run.Dir, []string{"cache/cache.go"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
