@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/sbraznikov/istari/internal/core"
@@ -41,7 +42,14 @@ type Options struct {
 	// for it, now rather than when the timer fires, and may complete the
 	// request, e.g. with the actor of the one who schedules.
 	Prepare func(op string, request json.RawMessage, actor string) (json.RawMessage, error)
+	// Retention is the retention pass (spec sections 8 and 12). Step runs it
+	// at the first tick and then at most once each RetentionEvery. nil: there
+	// is no retention pass.
+	Retention func(ctx context.Context) error
 }
+
+// RetentionEvery is how often the retention pass runs (spec section 12).
+const RetentionEvery = time.Hour
 
 // transient are refusals that may pass later: the action is tried again on
 // the next tick instead of being recorded as refused.
@@ -83,6 +91,9 @@ type Scheduler struct {
 	tasks *core.Tasks
 	exec  Exec
 	opts  Options
+
+	mu            sync.Mutex // guards nextRetention
+	nextRetention time.Time  // zero: the next tick runs the pass
 }
 
 // New returns a scheduler. It writes through s, the same store the daemon's
@@ -144,9 +155,37 @@ func (s *Scheduler) List(ctx context.Context) ([]Timer, error) {
 	return timers, nil
 }
 
-// Step does one tick of work: expire leases, then fire the due timers. A
-// timer that fails does not hold back the others.
+// Step does one tick of work: expire leases, fire the due timers, then run
+// the retention pass when it is due. A timer that fails does not hold back
+// the others.
 func (s *Scheduler) Step(ctx context.Context) error {
+	err := s.stepTimers(ctx)
+	if rerr := s.retain(ctx); rerr != nil {
+		err = errors.Join(err, fmt.Errorf("scheduler: retention pass: %w", rerr))
+	}
+	return err
+}
+
+// retain runs the retention pass when it is due. A pass that fails is tried
+// again on the next tick.
+func (s *Scheduler) retain(ctx context.Context) error {
+	if s.opts.Retention == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.opts.Clock()
+	if now.Before(s.nextRetention) {
+		return nil
+	}
+	if err := s.opts.Retention(ctx); err != nil {
+		return err
+	}
+	s.nextRetention = now.Add(RetentionEvery)
+	return nil
+}
+
+func (s *Scheduler) stepTimers(ctx context.Context) error {
 	var errs []error
 	if _, err := s.tasks.ExpireLeases(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("scheduler: expiring leases: %w", err))

@@ -105,6 +105,10 @@ type ServerOptions struct {
 	// Stepped serves POST /v1/step, one pass of a loop per request; only a
 	// daemon of a test build sets it (spec section 3.1).
 	Stepped bool
+	// Retention is the installation's [retention]: the scheduler runs a
+	// retention pass with it once an hour (spec sections 8 and 12). nil: no
+	// retention pass.
+	Retention *config.Retention
 }
 
 // NewServer returns the API on top of a store. Every append made through the
@@ -125,7 +129,11 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		closing:  make(chan struct{}),
 		mux:      http.NewServeMux(),
 	}
-	srv.sched = scheduler.New(ns, srv.tasks, srv.Do, scheduler.Options{Clock: opts.Clock, Tick: opts.Tick, Prepare: srv.Prepare})
+	schedOpts := scheduler.Options{Clock: opts.Clock, Tick: opts.Tick, Prepare: srv.Prepare}
+	if opts.Retention != nil {
+		schedOpts.Retention = srv.retentionPass(*opts.Retention)
+	}
+	srv.sched = scheduler.New(ns, srv.tasks, srv.Do, schedOpts)
 	// One journal for the syncer, the runner and the watcher, so a ticket's
 	// entries keep one order in the tracker and in istari's log. It writes to
 	// the tracker when it can, else to istari's log.

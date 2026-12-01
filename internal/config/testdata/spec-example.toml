@@ -2,6 +2,7 @@
 data_dir = "~/.local/share/istari"
 max_concurrent_runs = 4               # claimed tasks at once in the whole installation
 stop_checkpoint_timeout = "15m"       # time limit of the checkpoint a stopping run makes (section 4.2)
+daily_budget_usd = 0                  # spend of all runs per day; 0: no cap
 
 [defaults]                            # for all projects; overridden in .istari/pipeline.toml
 max_review_rounds = 3                 # review rounds before a hold
@@ -9,6 +10,8 @@ max_attempts      = 3                 # attempts per task
 plan_gate         = false             # true — implementer waits for a human to approve the plan
 priority          = "P2"              # ticket priority if the author did not set one
 zones             = "serialize"       # "serialize" | "warn" | "off": what to do when change zones overlap
+max_run_tokens    = 0                 # per run; 0: no own limit
+max_run_cost_usd  = 0                 # per run; 0: the ticket's budget left only
 
 [defaults.merge]
 mode          = "after_approval"      # "manual" | "after_approval" | "auto"
@@ -55,6 +58,14 @@ theme = "terminal"                    # "terminal" | "istari-dark" | "istari-lig
 
 [report]
 at = "08:00"                          # morning report in Slack
+
+[retention]                           # how long istari keeps its data; the daemon removes old data in a pass once an hour
+events      = { mode = "keep" }       # "keep" | "delete": delete removes events older than after, except the last state of each ticket and task
+transcripts = { mode = "keep" }       # "keep" | "delete": run transcripts of runs that ended more than after ago
+daemon_log  = { mode = "keep" }       # "keep" | "delete": rotated daemon log files older than after
+workspaces  = { mode = "delete", after = "0m" }   # "keep" | "delete": worktrees of tickets that finished more than after ago; "0m" — at once (T11, T13)
+repos       = { mode = "keep" }       # "keep" | "delete": clones of repositories that no project names, unused for after
+branches    = { mode = "keep" }       # "keep" | "delete": remote istari/* branches of tickets that finished more than after ago
 
 [[project]]
 name    = "web"

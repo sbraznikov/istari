@@ -79,4 +79,5 @@ The words of istari, as `docs/design.md` and the code use them. Code, tests, mes
 - **Daemon**: the long-running process that holds the store and runs the sync, the pipeline engine, the scheduler, the runner and the API. [3]
 - **Store**: istari's SQLite database: the event log and the projections. Expendable: the tracker restores it (`istari recover`). [2, 4.6]
 - **Sync**: reading the tracker's issues into tickets and writing labels and comments back. [3.1, 5]
+- **Retention pass**: the daemon's scheduled pass that removes old data by the `[retention]` config. It records one `retention.passed` event. [8, 12]
 - **Idempotency key**: a key that makes a repeated write return the first result instead of writing again. [9]

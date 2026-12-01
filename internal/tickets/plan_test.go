@@ -1,6 +1,7 @@
 package tickets_test
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/github"
 	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
+	"github.com/sbraznikov/istari/internal/tickets/standard"
 )
 
 const planYAML = `
@@ -167,6 +169,96 @@ func TestKeysAreReplacedOnlyAsWholeReferencesOutsideCode(t *testing.T) {
 	want := "See #" + strconv.Itoa(refs["base"].Number) + " and #" + strconv.Itoa(refs["base-x"].Number) + ", not #basement."
 	if !strings.Contains(body, want) || !strings.Contains(body, "#base stays") {
 		t.Fatalf("body:\n%s\nwant %q and the code block kept", body, want)
+	}
+}
+
+func TestAChildsOwnNeedsLineIsWrittenFromItsNeedsAndKeepsItsTicketReferences(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	tracker := github.New(github.Options{BaseURL: gh.URL, Token: gh.Token})
+	p, err := tickets.ParsePlan([]byte("tickets:\n  - key: spec\n    title: Spec\n  - key: events\n    title: Events\n    needs: [spec]\n    body: \"## Dependencies\\n\\n- Needs: spec, acme/api#7\\n\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := tickets.CreatePlan(ctx, tracker, p, "acme/web")
+	if err != nil {
+		t.Fatalf("CreatePlan: %v", err)
+	}
+	body := gh.Issue(refs["events"].Number).Body
+	want := "- Needs: #" + strconv.Itoa(refs["spec"].Number) + ", acme/api#7"
+	if strings.Count(body, "- Needs:") != 1 || !strings.Contains(body, want+"\n") {
+		t.Fatalf("the body of events:\n%s\nwant one line %q", body, want)
+	}
+	if needs := standard.Needs(body, "acme/web"); !slices.Contains(needs, refs["spec"].String()) {
+		t.Fatalf("standard.Needs = %v, want %s", needs, refs["spec"])
+	}
+}
+
+func TestANeedsLineNamesTheTicketOfANeedOnceAndWithoutNone(t *testing.T) {
+	t.Parallel()
+	for name, own := range map[string]string{
+		"#key and needs": "#spec",
+		"none and needs": "none",
+	} {
+		gh := githubtest.New(t)
+		tracker := github.New(github.Options{BaseURL: gh.URL, Token: gh.Token})
+		p, err := tickets.ParsePlan([]byte("tickets:\n  - key: spec\n    title: Spec\n  - key: events\n    title: Events\n    needs: [spec]\n    body: \"## Dependencies\\n\\n- Needs: " + own + "\\n\"\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs, err := tickets.CreatePlan(ctx, tracker, p, "acme/web")
+		if err != nil {
+			t.Fatalf("%s: CreatePlan: %v", name, err)
+		}
+		body := gh.Issue(refs["events"].Number).Body
+		if want := "- Needs: #" + strconv.Itoa(refs["spec"].Number) + "\n"; strings.Count(body, "- Needs:") != 1 || !strings.Contains(body, want) {
+			t.Errorf("%s: the body of events:\n%s\nwant the line %q", name, body, want)
+		}
+	}
+}
+
+func TestANeedsLineNamesAnExistingTicketOnceWhenTheBodyWritesItInAnotherForm(t *testing.T) {
+	t.Parallel()
+	// The fake serves only acme/web: the need is there, and the body names it
+	// as the plan's repository, as owner/repo and with gh:.
+	for _, form := range []string{"#%d", "web#%d", "acme/web#%d", "gh:acme/web#%d"} {
+		gh := githubtest.New(t)
+		tracker := github.New(github.Options{BaseURL: gh.URL, Token: gh.Token})
+		existing, err := tracker.Create(ctx, tickets.Draft{Repo: "acme/web", Title: "Existing"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := existing.Ref.Number
+		own := fmt.Sprintf(form, n)
+		p, err := tickets.ParsePlan([]byte(fmt.Sprintf("tickets:\n  - key: events\n    title: Events\n    needs: [\"gh:acme/web#%d\"]\n    body: \"## Dependencies\\n\\n- Needs: %s\\n\"\n", n, own)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs, err := tickets.CreatePlan(ctx, tracker, p, "acme/web")
+		if err != nil {
+			t.Fatalf("%s: CreatePlan: %v", own, err)
+		}
+		want := fmt.Sprintf("- Needs: #%d\n", n)
+		if body := gh.Issue(refs["events"].Number).Body; strings.Count(body, "- Needs:") != 1 || !strings.Contains(body, want) {
+			t.Errorf("%s: the body of events:\n%s\nwant the line %q", own, body, want)
+		}
+	}
+}
+
+func TestANeedsLineWithABareKeyThatIsNoNeedRefusesThePlanBeforeAnyWrite(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	tracker := github.New(github.Options{BaseURL: gh.URL, Token: gh.Token})
+	p, err := tickets.ParsePlan([]byte("tickets:\n  - key: spec\n    title: Spec\n  - key: events\n    title: Events\n    body: \"## Dependencies\\n\\n- Needs: spec\\n\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tickets.CreatePlan(ctx, tracker, p, "acme/web")
+	if err == nil || !strings.Contains(err.Error(), "events") || !strings.Contains(err.Error(), `"spec"`) {
+		t.Fatalf("CreatePlan = %v, want a refusal naming events and \"spec\"", err)
+	}
+	if gh.IssueCount() != 0 {
+		t.Fatalf("%d issues were created", gh.IssueCount())
 	}
 }
 

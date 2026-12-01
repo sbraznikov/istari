@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/sbraznikov/istari/internal/api"
+	"github.com/sbraznikov/istari/internal/config"
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/scheduler"
 	"github.com/sbraznikov/istari/internal/store"
@@ -275,6 +277,102 @@ func TestAClaimOfATicketWithARunIsTriedAgainAfterTheRunEnds(t *testing.T) {
 	}
 	if task.State != core.TaskClaimed {
 		t.Fatalf("after the run ended the scheduled claim left t_2 %s", task.State)
+	}
+}
+
+// retentionTable is one table of a retention.passed payload.
+type retentionTable struct {
+	Table   string `json:"table"`
+	Mode    string `json:"mode"`
+	Removed int    `json:"removed"`
+}
+
+func TestTheRetentionPassRunsHourlyAndWithTheDefaultsRemovesNothing(t *testing.T) {
+	t.Parallel()
+	c := newClock()
+	s, err := store.Open(filepath.Join(t.TempDir(), "istari.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	retention := config.DefaultRetention()
+	srv := api.NewServer(s, api.ServerOptions{Clock: c.Now, Stepped: true, Retention: &retention})
+	ref := "gh:acme/web#1"
+	if _, err := srv.Tickets().Create(ctx, "human:alex", ref, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Tasks().Create(ctx, "system", core.NewTask{ID: "t_1", Ticket: ref, Role: "implementer"}); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.Read(ctx, "", store.Filter{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeded := len(all)
+	c.Advance(time.Hour) // the seeded data is an hour old at t0
+
+	step := func(after time.Duration) {
+		t.Helper()
+		c.Advance(after)
+		if err := srv.Step(ctx, api.LoopScheduler); err != nil {
+			t.Fatal(err)
+		}
+	}
+	passes := func() []store.Event {
+		t.Helper()
+		events, err := s.Read(ctx, "", store.Filter{TypePrefix: "retention.passed"}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return events
+	}
+	step(0) // t0
+	if got := len(passes()); got != 1 {
+		t.Fatalf("after the step at t0: %d retention.passed events, want 1", got)
+	}
+	step(59 * time.Minute) // t0+59m
+	if got := len(passes()); got != 1 {
+		t.Fatalf("after the step at t0+59m: %d retention.passed events, want still 1", got)
+	}
+	step(2 * time.Minute) // t0+61m
+	got := passes()
+	if len(got) != 2 {
+		t.Fatalf("after the step at t0+61m: %d retention.passed events, want 2", len(got))
+	}
+
+	all, err = s.Read(ctx, "", store.Filter{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != seeded+2 {
+		t.Errorf("events = %d, want the %d seeded plus 2 retention.passed", len(all), seeded)
+	}
+	if _, err := srv.Tickets().Get(ctx, ref); err != nil {
+		t.Errorf("ticket %s after the passes: %v", ref, err)
+	}
+	if _, err := srv.Tasks().Get(ctx, "t_1"); err != nil {
+		t.Errorf("task t_1 after the passes: %v", err)
+	}
+	var payload struct {
+		Tables []retentionTable `json:"tables"`
+	}
+	if err := json.Unmarshal(got[1].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	want := []retentionTable{
+		{"events", "keep", 0},
+		{"transcripts", "keep", 0},
+		{"daemon_log", "keep", 0},
+		{"workspaces", "delete", 0},
+		{"repos", "keep", 0},
+		{"branches", "keep", 0},
+	}
+	if !slices.Equal(payload.Tables, want) {
+		t.Errorf("retention.passed tables = %+v, want %+v", payload.Tables, want)
 	}
 }
 

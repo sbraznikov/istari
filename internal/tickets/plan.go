@@ -65,8 +65,11 @@ type Creator interface {
 // CreatePlan validates the whole plan before it writes anything, then creates
 // its tickets so that a ticket's needs and parent exist before it: keys in
 // the bodies become references, the needs and the parent are written to the
-// Dependencies section, and children are linked to their parent. If a write
-// fails, the tickets already created are canceled: all or nothing.
+// Dependencies section, and children are linked to their parent. The Needs
+// line is written from needs; it replaces the body's own Needs line and keeps
+// that line's ticket references, so a bare key there cannot hide a need (spec
+// 7.6); a ticket is named once, in its first form. If a write fails, the
+// tickets already created are canceled: all or nothing.
 func CreatePlan(ctx context.Context, t Creator, p Plan, defaultRepo string) (map[string]Ref, error) {
 	repo := p.Repo
 	if repo == "" {
@@ -110,12 +113,25 @@ func CreatePlan(ctx context.Context, t Creator, p Plan, defaultRepo string) (map
 			return "", false
 		})
 		var deps []string
-		if len(pt.Needs) > 0 && !strings.Contains(body, "- Needs:") {
+		if len(pt.Needs) > 0 {
 			var needs []string
 			for _, n := range pt.Needs {
 				needs = append(needs, written(n))
 			}
-			deps = append(deps, "- Needs: "+strings.Join(needs, ", "))
+			own, at, found := needsLine(body)
+			for _, item := range own {
+				if isTicketRef(item) {
+					needs = append(needs, item)
+				}
+			}
+			line := "- Needs: " + strings.Join(oncePerTicket(needs, in), ", ")
+			if found {
+				lines := strings.Split(body, "\n")
+				lines[at] = line
+				body = strings.Join(lines, "\n")
+			} else {
+				deps = append(deps, line)
+			}
 		}
 		if pt.Parent != "" && !strings.Contains(body, "- Parent:") {
 			deps = append(deps, "- Parent: "+written(pt.Parent))
@@ -159,6 +175,74 @@ func replaceKeys(body string, with func(key string) (string, bool)) string {
 	return strings.Join(parts, "```")
 }
 
+// needsLine returns the items of the body's first "- Needs:" line outside
+// fenced code blocks and the index of that line; found is false if there is
+// none.
+func needsLine(body string) (items []string, at int, found bool) {
+	fenced := false
+	for i, line := range strings.Split(body, "\n") {
+		text := strings.TrimSpace(line)
+		if strings.HasPrefix(text, "```") {
+			fenced = !fenced
+			continue
+		}
+		rest, ok := strings.CutPrefix(text, "- Needs:")
+		if fenced || !ok {
+			continue
+		}
+		for _, item := range strings.Split(rest, ",") {
+			if item = strings.TrimSpace(item); item != "" {
+				items = append(items, item)
+			}
+		}
+		return items, i, true
+	}
+	return nil, 0, false
+}
+
+// isTicketRef reports whether a Needs item is a ticket reference.
+func isTicketRef(item string) bool {
+	if ghItem.MatchString(item) {
+		return true
+	}
+	_, err := ParseRef(item) // lin:KEY-n, jira:KEY-n
+	return err == nil
+}
+
+// oncePerTicket returns the items in their first order, without an item that
+// names the same ticket as an item before it, in whatever form.
+func oncePerTicket(items []string, repo string) []string {
+	var out, seen []string
+	for _, item := range items {
+		if t := resolved(item, repo); !slices.Contains(seen, t) {
+			out, seen = append(out, item), append(seen, t)
+		}
+	}
+	return out
+}
+
+// ghItem is a GitHub ticket reference as a Needs line writes it: #n, repo#n,
+// owner/repo#n or gh:owner/repo#n.
+var ghItem = regexp.MustCompile(`^(?:gh:)?(?:(?:([A-Za-z0-9-]+)/)?([A-Za-z0-9._-]+))?#(\d+)$`)
+
+// resolved returns the ticket a Needs item names, resolved against repo as
+// the standard reads a Needs line; an item it cannot resolve is its own.
+func resolved(item, repo string) string {
+	m := ghItem.FindStringSubmatch(item)
+	if m == nil {
+		return item // lin:KEY-n and jira:KEY-n name one ticket in one form
+	}
+	owner, name, n := m[1], m[2], m[3]
+	ownOwner, ownName, _ := strings.Cut(repo, "/")
+	if name == "" {
+		name = ownName
+	}
+	if owner == "" {
+		owner = ownOwner
+	}
+	return "gh:" + owner + "/" + name + "#" + n
+}
+
 // withDependencies adds lines to the body's Dependencies section, which is
 // added when there is none.
 func withDependencies(body string, lines []string) string {
@@ -189,6 +273,15 @@ func validatePlan(ctx context.Context, t Creator, p Plan) ([]int, error) {
 	}
 	after := make([][]int, len(p.Tickets)) // ticket → the plan's tickets it comes after
 	for i, pt := range p.Tickets {
+		own, _, _ := needsLine(pt.Body)
+		for _, item := range own {
+			key, isKey := strings.CutPrefix(item, "#")
+			_, inPlan := index[key]
+			if item == "none" || isKey && inPlan || isTicketRef(item) || slices.Contains(pt.Needs, item) {
+				continue
+			}
+			return nil, fmt.Errorf("plan: the Needs line of %s names %q, which is no #key of the plan and no ticket: write it as #key or name it in needs", pt.Key, item)
+		}
 		names := slices.Clone(pt.Needs)
 		if pt.Parent != "" {
 			names = append(names, pt.Parent)
