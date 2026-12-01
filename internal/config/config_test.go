@@ -231,6 +231,40 @@ func TestTheStopCheckpointTimeoutIsADuration(t *testing.T) {
 	}
 }
 
+func TestTheRunLimitsAndTheDailyBudgetLoadAndDefaultToNoLimit(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.Load(writeConfig(t, "[daemon]\ndaily_budget_usd = 50\n\n[defaults]\nmax_run_tokens = 2000000\nmax_run_cost_usd = 4.5\n"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.Daemon.DailyBudgetUSD; got != 50 {
+		t.Errorf("daemon.daily_budget_usd = %v, want 50", got)
+	}
+	if got := cfg.Defaults.MaxRunTokens; got != 2000000 {
+		t.Errorf("defaults.max_run_tokens = %d, want 2000000", got)
+	}
+	if got := cfg.Defaults.MaxRunCostUSD; got != 4.5 {
+		t.Errorf("defaults.max_run_cost_usd = %v, want 4.5", got)
+	}
+
+	cfg, err = config.Load(writeConfig(t, "[daemon]\nmax_concurrent_runs = 2\n"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Daemon.DailyBudgetUSD != 0 || cfg.Defaults.MaxRunTokens != 0 || cfg.Defaults.MaxRunCostUSD != 0 {
+		t.Errorf("absent keys = %v, %d, %v; want 0 (no limit) for each", cfg.Daemon.DailyBudgetUSD, cfg.Defaults.MaxRunTokens, cfg.Defaults.MaxRunCostUSD)
+	}
+
+	for _, tc := range []struct{ body, key string }{
+		{"[daemon]\ndaily_budget_usd = -1\n", "daemon.daily_budget_usd"},
+		{"[defaults]\nmax_run_tokens = -1\n", "defaults.max_run_tokens"},
+		{"[defaults]\nmax_run_cost_usd = -0.5\n", "defaults.max_run_cost_usd"},
+	} {
+		_, err := config.Load(writeConfig(t, tc.body))
+		assertErrorNames(t, err, tc.key)
+	}
+}
+
 func TestDataDirExpandsTheHomeDirectory(t *testing.T) {
 	// Serial: sets HOME with t.Setenv.
 	t.Setenv("HOME", "/home/alex")

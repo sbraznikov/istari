@@ -43,6 +43,9 @@ type Daemon struct {
 	// StopCheckpointTimeout limits the checkpoint a stopping run makes, as a
 	// Go duration (spec section 4.2); "": the runner's default.
 	StopCheckpointTimeout string `toml:"stop_checkpoint_timeout"`
+	// DailyBudgetUSD caps what all runs of the installation spend in one
+	// day (spec section 7.5); 0: no daily cap.
+	DailyBudgetUSD float64 `toml:"daily_budget_usd"`
 }
 
 // StopCheckpoint returns daemon.stop_checkpoint_timeout; 0 when it is absent.
@@ -61,6 +64,10 @@ type Defaults struct {
 	Zones           string             `toml:"zones"`
 	Merge           Merge              `toml:"merge"`
 	BudgetUSD       map[string]float64 `toml:"budget_usd"`
+	// MaxRunTokens and MaxRunCostUSD limit one run (spec section 7.5): its
+	// input plus output tokens and its cost. 0: no limit of its own.
+	MaxRunTokens  int     `toml:"max_run_tokens"`
+	MaxRunCostUSD float64 `toml:"max_run_cost_usd"`
 	// MaxConcurrentRunsByRole limits claimed tasks at once per role; a role
 	// that is not listed has no limit of its own.
 	MaxConcurrentRunsByRole map[string]int `toml:"max_concurrent_runs_by_role"`
@@ -287,6 +294,18 @@ func (c *Config) validate() error {
 	if s := c.Daemon.StopCheckpointTimeout; s != "" {
 		if limit, err := time.ParseDuration(s); err != nil || limit <= 0 {
 			fail("daemon.stop_checkpoint_timeout", "%q is not a positive duration such as \"15m\"", s)
+		}
+	}
+	for _, limit := range []struct {
+		key   string
+		value float64
+	}{
+		{"daemon.daily_budget_usd", c.Daemon.DailyBudgetUSD},
+		{"defaults.max_run_tokens", float64(c.Defaults.MaxRunTokens)},
+		{"defaults.max_run_cost_usd", c.Defaults.MaxRunCostUSD},
+	} {
+		if limit.value < 0 {
+			fail(limit.key, "must not be negative, got %v", limit.value)
 		}
 	}
 	positive("defaults.max_review_rounds", c.Defaults.MaxReviewRounds)
