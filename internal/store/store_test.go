@@ -417,12 +417,12 @@ func TestDeleteEventsKeepsOldEventsWhoseTypeHasAKeptPrefix(t *testing.T) {
 	at := func(typ, ticket, task string, when time.Time) store.Event {
 		return mustAppend(t, s, store.Event{Type: typ, Ticket: ticket, Task: task, At: when})
 	}
-	journal := at("journal.plan", "A", "", t0)                           // old, kept prefix journal.: kept
-	at("run.usage", "A", "t_1", t0.Add(time.Minute))                     // old, no kept prefix: removed
-	waited := at("merge.auto_waited", "A", "", t0.Add(2*time.Minute))    // old, kept prefix merge.auto_: kept
-	at("journalXplan", "A", "", t0.Add(3*time.Minute))                   // old, the dot of journal. is literal: removed
-	at("merge_auto_x", "A", "", t0.Add(4*time.Minute))                   // old, the _ of merge.auto_ is literal: removed
-	lastOfT1 := at("task.claimed", "A", "t_1", t0.Add(5*time.Minute))    // old, the last of t_1: kept
+	journal := at("journal.plan", "A", "", t0)                            // old, kept prefix journal.: kept
+	at("run.usage", "A", "t_1", t0.Add(time.Minute))                      // old, no kept prefix: removed
+	waited := at("merge.auto_waited", "A", "", t0.Add(2*time.Minute))     // old, kept prefix merge.auto_: kept
+	at("journalXplan", "A", "", t0.Add(3*time.Minute))                    // old, the dot of journal. is literal: removed
+	at("merge_auto_x", "A", "", t0.Add(4*time.Minute))                    // old, the _ of merge.auto_ is literal: removed
+	lastOfT1 := at("task.claimed", "A", "t_1", t0.Add(5*time.Minute))     // old, the last of t_1: kept
 	lastOfA := at("ticket.round_granted", "A", "", t0.Add(6*time.Minute)) // old, the last of A: kept
 
 	removed, err := s.DeleteEvents(ctx, before, []string{"journal.", "merge.auto_"})
