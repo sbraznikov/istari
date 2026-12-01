@@ -68,8 +68,8 @@ type Creator interface {
 // Dependencies section, and children are linked to their parent. The Needs
 // line is written from needs; it replaces the body's own Needs line and keeps
 // that line's ticket references, so a bare key there cannot hide a need (spec
-// 7.6). If a write
-// fails, the tickets already created are canceled: all or nothing.
+// 7.6); a ticket is named once, in its first form. If a write fails, the
+// tickets already created are canceled: all or nothing.
 func CreatePlan(ctx context.Context, t Creator, p Plan, defaultRepo string) (map[string]Ref, error) {
 	repo := p.Repo
 	if repo == "" {
@@ -124,7 +124,7 @@ func CreatePlan(ctx context.Context, t Creator, p Plan, defaultRepo string) (map
 					needs = append(needs, item)
 				}
 			}
-			line := "- Needs: " + strings.Join(dedupe(needs), ", ")
+			line := "- Needs: " + strings.Join(oncePerTicket(needs, in), ", ")
 			if found {
 				lines := strings.Split(body, "\n")
 				lines[at] = line
@@ -200,28 +200,47 @@ func needsLine(body string) (items []string, at int, found bool) {
 	return nil, 0, false
 }
 
-// ticketRef is a ticket reference as a body writes it: #n, repo#n or
-// owner/repo#n, with or without gh:.
-var ticketRef = regexp.MustCompile(`^(?:gh:)?(?:(?:[A-Za-z0-9-]+/)?[A-Za-z0-9._-]+)?#\d+$`)
-
 // isTicketRef reports whether a Needs item is a ticket reference.
 func isTicketRef(item string) bool {
-	if ticketRef.MatchString(item) {
+	if ghItem.MatchString(item) {
 		return true
 	}
 	_, err := ParseRef(item) // lin:KEY-n, jira:KEY-n
 	return err == nil
 }
 
-// dedupe returns items without repetitions, in their first order.
-func dedupe(items []string) []string {
-	var out []string
+// oncePerTicket returns the items in their first order, without an item that
+// names the same ticket as an item before it, in whatever form.
+func oncePerTicket(items []string, repo string) []string {
+	var out, seen []string
 	for _, item := range items {
-		if !slices.Contains(out, item) {
-			out = append(out, item)
+		if t := resolved(item, repo); !slices.Contains(seen, t) {
+			out, seen = append(out, item), append(seen, t)
 		}
 	}
 	return out
+}
+
+// ghItem is a GitHub ticket reference as a Needs line writes it: #n, repo#n,
+// owner/repo#n or gh:owner/repo#n.
+var ghItem = regexp.MustCompile(`^(?:gh:)?(?:(?:([A-Za-z0-9-]+)/)?([A-Za-z0-9._-]+))?#(\d+)$`)
+
+// resolved returns the ticket a Needs item names, resolved against repo as
+// the standard reads a Needs line; an item it cannot resolve is its own.
+func resolved(item, repo string) string {
+	m := ghItem.FindStringSubmatch(item)
+	if m == nil {
+		return item // lin:KEY-n and jira:KEY-n name one ticket in one form
+	}
+	owner, name, n := m[1], m[2], m[3]
+	ownOwner, ownName, _ := strings.Cut(repo, "/")
+	if name == "" {
+		name = ownName
+	}
+	if owner == "" {
+		owner = ownOwner
+	}
+	return "gh:" + owner + "/" + name + "#" + n
 }
 
 // withDependencies adds lines to the body's Dependencies section, which is

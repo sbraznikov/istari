@@ -1,6 +1,7 @@
 package tickets_test
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -212,6 +213,34 @@ func TestANeedsLineNamesTheTicketOfANeedOnceAndWithoutNone(t *testing.T) {
 		body := gh.Issue(refs["events"].Number).Body
 		if want := "- Needs: #" + strconv.Itoa(refs["spec"].Number) + "\n"; strings.Count(body, "- Needs:") != 1 || !strings.Contains(body, want) {
 			t.Errorf("%s: the body of events:\n%s\nwant the line %q", name, body, want)
+		}
+	}
+}
+
+func TestANeedsLineNamesAnExistingTicketOnceWhenTheBodyWritesItInAnotherForm(t *testing.T) {
+	t.Parallel()
+	// The fake serves only acme/web: the need is there, and the body names it
+	// as the plan's repository, as owner/repo and with gh:.
+	for _, form := range []string{"#%d", "web#%d", "acme/web#%d", "gh:acme/web#%d"} {
+		gh := githubtest.New(t)
+		tracker := github.New(github.Options{BaseURL: gh.URL, Token: gh.Token})
+		existing, err := tracker.Create(ctx, tickets.Draft{Repo: "acme/web", Title: "Existing"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := existing.Ref.Number
+		own := fmt.Sprintf(form, n)
+		p, err := tickets.ParsePlan([]byte(fmt.Sprintf("tickets:\n  - key: events\n    title: Events\n    needs: [\"gh:acme/web#%d\"]\n    body: \"## Dependencies\\n\\n- Needs: %s\\n\"\n", n, own)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs, err := tickets.CreatePlan(ctx, tracker, p, "acme/web")
+		if err != nil {
+			t.Fatalf("%s: CreatePlan: %v", own, err)
+		}
+		want := fmt.Sprintf("- Needs: #%d\n", n)
+		if body := gh.Issue(refs["events"].Number).Body; strings.Count(body, "- Needs:") != 1 || !strings.Contains(body, want) {
+			t.Errorf("%s: the body of events:\n%s\nwant the line %q", own, body, want)
 		}
 	}
 }
