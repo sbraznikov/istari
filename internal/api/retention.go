@@ -30,7 +30,9 @@ func (s *Server) retentionPass(r config.Retention) func(ctx context.Context) err
 		// The server sets s.runs after it makes this pass, so the pass reads
 		// the removals when it runs.
 		removals := map[string]func(ctx context.Context, before time.Time) (int, error){
-			"events":      s.store.DeleteEvents,
+			"events": func(ctx context.Context, before time.Time) (int, error) {
+				return s.store.DeleteEvents(ctx, before, nil)
+			},
 			"transcripts": s.runs.RemoveTranscripts,
 		}
 		rules := r.Tables()

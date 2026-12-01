@@ -88,10 +88,11 @@ type Store interface {
 	// List returns all records of a kind ordered by id.
 	List(ctx context.Context, kind string) ([]Record, error)
 	// DeleteEvents removes the events older than before, except the last
-	// event of each ticket and of each task (spec section 12, [retention]
-	// events). It returns the number of removed events. Projection records
-	// do not change, and a cursor is never issued again, so a stored cursor
-	// of a removed event stays valid for Read.
-	DeleteEvents(ctx context.Context, before time.Time) (int, error)
+	// event of each ticket and of each task and each event whose type starts
+	// with one of the keep prefixes (spec section 12, [retention] events).
+	// It returns the number of removed events. Projection records do not
+	// change, and a cursor is never issued again, so a stored cursor of a
+	// removed event stays valid for Read.
+	DeleteEvents(ctx context.Context, before time.Time, keep []string) (int, error)
 	Close() error
 }
