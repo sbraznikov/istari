@@ -87,12 +87,9 @@ type TicketCard struct {
 	Checkpoint *Checkpoint
 }
 
-// Need is a dependency of a ticket.
+// Need is a ticket that a ticket waits for, and its state.
 type Need struct {
-	Ticket string
-	// Kind is "hard" or "soft".
-	Kind  string
-	State string
+	Ticket, State string
 }
 
 // Checkpoint is a checkpoint of a run.
@@ -194,7 +191,7 @@ func (m Model) ticketPanel(width int) []string {
 	if len(c.Needs) > 0 {
 		var parts []string
 		for _, n := range c.Needs {
-			parts = append(parts, s.fg(RoleAccent).Render(n.Ticket)+s.space(1)+dim.Render(n.Kind+" · "+n.State))
+			parts = append(parts, s.fg(RoleAccent).Render(n.Ticket)+s.space(1)+dim.Render(n.State))
 		}
 		needs = strings.Join(parts, dim.Render(", "))
 	}

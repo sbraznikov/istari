@@ -112,7 +112,7 @@ func reportFormat() tui.TicketCard {
 		Title: "Use new report format", State: "in_progress", Priority: "P1", Size: "M",
 		Attempt: 1, MaxAttempts: 3,
 		Branch:   "istari/service-211/report-format",
-		Needs:    []tui.Need{{Ticket: "core#57", Kind: "soft", State: "in_progress"}},
+		Needs:    []tui.Need{{Ticket: "core#57", State: "in_progress"}},
 		RunSpend: 1.92, TicketSpend: 4.10, TicketBudget: 15,
 		Checkpoint: &tui.Checkpoint{At: time.Date(2026, 12, 1, 23, 2, 0, 0, time.UTC), Summary: "slice 2 green"},
 	}
@@ -133,7 +133,7 @@ func TestTheTicketPanelShowsTheTicketOfTheSelectedRun(t *testing.T) {
 		`│ ✓ refine ── ✓ plan ── ● implement ── ○ review ── ○ approval ── ○ done +│  $`,
 		`│ +│  $`,
 		`│ branch     istari/service-211/report-format +run        \$1\.92 · ticket \$4\.10 / \$15 +│  $`,
-		`│ needs      core#57 soft · in_progress +checkpoint 23:02 slice 2 green +│  $`,
+		`│ needs      core#57 in_progress +checkpoint 23:02 slice 2 green +│  $`,
 		`╰─+╯  $`,
 	}
 	for k, w := range want {
