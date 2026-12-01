@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sbraznikov/istari/internal/core"
@@ -128,4 +129,79 @@ func (s *Server) approveMerge(ctx context.Context, actor string, task core.Task)
 		return core.Task{}, err
 	}
 	return task, nil
+}
+
+// rejectMerge returns the ticket of the approve task id for rework at a
+// trusted human's istari gate reject (spec 4.3, T9), as a GitHub review
+// "Request changes" does: the reason goes to the journal as the human's
+// note, the open tasks of the round end, and a review round starts from
+// implement.
+func (s *Server) rejectMerge(ctx context.Context, actor, id, reason string) (core.Ticket, error) {
+	if !strings.HasPrefix(actor, "human:") {
+		return core.Ticket{}, &core.Error{Code: core.CodeHumanOnly, Message: "a ticket is returned for rework at the approve gate by a human, not " + actor}
+	}
+	if strings.TrimSpace(reason) == "" {
+		return core.Ticket{}, &core.Error{Code: core.CodeInvalidTask, Message: "istari gate reject needs a reason: the next implementer reads it"}
+	}
+	task, err := s.tasks.Get(ctx, id)
+	if err != nil {
+		return core.Ticket{}, err
+	}
+	tk, err := s.tickets.Get(ctx, task.Ticket)
+	if err != nil {
+		return core.Ticket{}, err
+	}
+	if task.Role != pipeline.RoleGitHubReview || task.State != core.TaskReady || tk.State != core.TicketAwaitingApproval {
+		return core.Ticket{}, &core.Error{Code: core.CodeInvalidState, Message: fmt.Sprintf("%s is not the open approve task of a ticket in awaiting_approval: istari gate reject returns only such a ticket for rework", id)}
+	}
+	ref, err := tickets.ParseRef(task.Ticket)
+	if err != nil {
+		return core.Ticket{}, &core.Error{Code: core.CodeInvalidTicket, Message: err.Error()}
+	}
+	if s.syncer == nil {
+		return core.Ticket{}, &core.Error{Code: tickets.CodeNotTrusted, Message: "without a ticket sync nobody is trusted to return a ticket with istari gate reject; request changes with a GitHub review"}
+	}
+	if err := s.syncer.RequireTrusted(ctx, ref, strings.TrimPrefix(actor, "human:")); err != nil {
+		if e, ok := errors.AsType[*core.Error](err); ok {
+			e.Message = "only a trusted member returns a ticket with istari gate reject: " + e.Message
+		}
+		return core.Ticket{}, err
+	}
+	if err := s.journal.Append(ctx, ref, rejectNote(actor, reason)); err != nil {
+		return core.Ticket{}, err
+	}
+	return s.returnForRework(ctx, actor, tk.Ref)
+}
+
+// rejectNote is the journal note of a human's istari gate reject.
+func rejectNote(actor, reason string) journal.Entry {
+	return journal.Entry{Kind: journal.Note, Actor: actor, Text: "returned for rework at the approve gate: " + reason}
+}
+
+// returnForRework starts the review round of a rejection whose note is
+// written, unless an earlier call started it, and fires T9.
+func (s *Server) returnForRework(ctx context.Context, actor, ref string) (core.Ticket, error) {
+	all, err := s.tasks.List(ctx)
+	if err != nil {
+		return core.Ticket{}, err
+	}
+	if slices.ContainsFunc(all, func(t core.Task) bool {
+		return t.Ticket == ref && t.Role == pipeline.RoleGitHubReview && t.State == core.TaskReady
+	}) {
+		if err := s.engine.RequestChanges(ctx, ref, actor); err != nil {
+			return core.Ticket{}, err
+		}
+	}
+	return s.tickets.Fire(ctx, actor, ref, "changes_requested")
+}
+
+// rejectAgain answers a repeated gate.reject. The journal note is the first
+// write, and the key records it; when the round or T9 after it failed, the
+// ticket still awaits approval, and the repeat does what is missing.
+func (s *Server) rejectAgain(ctx context.Context, done requestRecord) (any, error) {
+	tk, err := s.tickets.Get(ctx, done.Ticket)
+	if err != nil || tk.State != core.TicketAwaitingApproval {
+		return tk, err
+	}
+	return s.returnForRework(ctx, done.Actor, done.Ticket)
 }

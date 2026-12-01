@@ -356,3 +356,54 @@ func TestInAutoModeAPullRequestThatMeetsEveryConditionMergesWithoutAHumanReview(
 		t.Fatalf("reviews = %+v, want no approval", reviews)
 	}
 }
+
+// approveTask returns the ticket's ready approve task.
+func (h *humanMerge) approveTask(t *testing.T) task {
+	t.Helper()
+	all := h.tasks(t)
+	i := slices.IndexFunc(all, func(tk task) bool { return tk.Role == "github_review" && tk.State == "ready" })
+	if i < 0 {
+		t.Fatalf("tasks = %+v, want a ready approve task\n%s", all, h.d.stderr)
+	}
+	return all[i]
+}
+
+// bob opened the pull request, so GitHub refuses his "Request changes";
+// istari gate reject returns the ticket for rework in its place (T9).
+func TestAHumansGateRejectReturnsTheTicketForReworkFromImplement(t *testing.T) {
+	t.Parallel()
+	h := recoveredWithPullRequest(t, "awaiting_approval")
+	h.gh.SetPermission("bob", "write")
+	approve, before := h.approveTask(t), h.tasks(t)
+	h.d.mustCLI(t, nil, "gate", "reject", approve.ID, "main does not build", "--actor", "human:bob")
+	if st, tr := h.state(t), h.lastTrigger(t); st != "in_progress" || tr != "changes_requested" {
+		t.Fatalf("after gate reject the ticket is %s by %q, want in_progress by changes_requested (T9)\n%s", st, tr, h.evidence(t))
+	}
+	after := h.tasks(t)
+	if i := slices.IndexFunc(after, func(tk task) bool { return tk.ID == approve.ID }); after[i].State != "canceled" {
+		t.Errorf("the approve task is %s, want canceled", after[i].State)
+	}
+	if !slices.ContainsFunc(after, func(tk task) bool {
+		return tk.Role == "implementer" && (tk.State == "ready" || tk.State == "claimed") && !slices.ContainsFunc(before, func(b task) bool { return b.ID == tk.ID })
+	}) {
+		t.Errorf("tasks = %+v, want a new open implement task", after)
+	}
+	var gates []task
+	h.d.mustCLI(t, &gates, "gate", "list")
+	if slices.ContainsFunc(gates, func(g task) bool { return g.ID == approve.ID }) {
+		t.Errorf("gate list = %+v, want no approve gate after gate reject", gates)
+	}
+	var notes []struct {
+		Actor   string
+		Payload struct{ Text string }
+	}
+	h.d.mustCLI(t, &notes, "tail", "--ticket", h.ref, "--type", "journal.note")
+	if !slices.ContainsFunc(notes, func(n struct {
+		Actor   string
+		Payload struct{ Text string }
+	}) bool {
+		return n.Actor == "human:bob" && n.Payload.Text == "returned for rework at the approve gate: main does not build"
+	}) {
+		t.Errorf("journal notes = %+v, want bob's with the reason", notes)
+	}
+}

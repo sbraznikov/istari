@@ -32,6 +32,13 @@ type (
 		Actor string `json:"actor"`
 		ID    string `json:"id"`
 	}
+	// GateRejectRequest returns the ticket of the approve task ID for
+	// rework, for Reason (spec 4.3).
+	GateRejectRequest struct {
+		Actor  string `json:"actor"`
+		ID     string `json:"id"`
+		Reason string `json:"reason"`
+	}
 	TaskClaimRequest struct {
 		Actor string `json:"actor"`
 		ID    string `json:"id,omitempty"`   // claim this task, or
@@ -416,6 +423,9 @@ func (s *Server) operations() map[string]operation {
 				return nil, err
 			}
 			return t.Get(ctx, r.ID)
+		}),
+		"gate.reject": write(s.rejectAgain, func(ctx context.Context, r GateRejectRequest) (any, error) {
+			return s.rejectMerge(ctx, r.Actor, r.ID, r.Reason)
 		}),
 		// Runs (spec sections 7.2 and 9).
 		"run.list": read(func(ctx context.Context, _ Empty) (any, error) { return s.runs.List(ctx) }),
