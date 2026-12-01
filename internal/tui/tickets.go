@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/sbraznikov/istari/internal/tickets/journal"
@@ -96,9 +97,9 @@ func (m Model) entries() []entry {
 			walk(children, depth+1, r.Ref)
 		}
 	}
-	slices.SortFunc(roots, compareRows)
+	slices.SortFunc(roots, m.compare)
 	walk(roots, 0, "")
-	return out
+	return slices.DeleteFunc(out, func(e entry) bool { return !m.matches(e.row) })
 }
 
 // defaultPriority is the priority of a ticket without one (spec section 4.4).
@@ -113,16 +114,6 @@ func shortRef(ref string) string {
 		return ref[i+1:]
 	}
 	return ref
-}
-
-// compareRows orders the table: by priority, then the oldest first, then by
-// reference so that the order is stable (spec section 10.2).
-func compareRows(a, b TicketRow) int {
-	return cmp.Or(
-		cmp.Compare(a.priority(), b.priority()),
-		cmp.Compare(b.Age, a.Age),
-		cmp.Compare(a.Ref, b.Ref),
-	)
 }
 
 // The widths of the table columns, without the title: it takes the rest.
@@ -164,9 +155,13 @@ func (m Model) ticketsPanel(entries []entry, w, h int) []string {
 	title := inner - colTicket - colSize - colStage - colHold - colAge - colSpend - 2
 	dim := s.fg(RoleTextDim)
 	rows := m.status().Tickets
+	filter := ""
+	if m.filtering || m.filter != "" {
+		filter = fit(inner, seg{s.fg(RoleAccent).Bold(true), "/ "}, seg{s.fg(RoleText), m.filter})
+	}
 	body := []string{
 		m.counters(rows),
-		"",
+		filter,
 		dim.Render(pad("TICKET", colTicket) + pad("SZ", colSize) + pad("TITLE", title) + pad("STAGE", colStage) + pad("HOLD", colHold) +
 			padLeft("AGE", colAge) + padLeft("$", colSpend+2)),
 	}
@@ -182,7 +177,7 @@ func (m Model) ticketsPanel(entries []entry, w, h int) []string {
 		body = append(body, m.ticketLine(e, title, bg))
 	}
 	note := strconv.Itoa(len(rows)) + " open · " + strconv.Itoa(m.status().DoneToday) + " done today"
-	return m.panel("Tickets", note, body, w, h, true)
+	return m.panel(strings.TrimSpace("Tickets "+sortNames[m.sortBy]), note, body, w, h, true)
 }
 
 // stateRoles are the open states in pipeline order, with the color of
@@ -389,17 +384,70 @@ func (m Model) selected(entries []entry) int {
 }
 
 // ticketsKey handles a key of the Tickets screen; ok reports whether the
-// key was one.
-func (m Model) ticketsKey(k string) (_ Model, ok bool) {
-	switch k {
+// key was one. While the filter line is open, every key goes to it.
+func (m Model) ticketsKey(msg tea.KeyMsg) (_ Model, ok bool) {
+	if m.filtering {
+		switch msg.Type {
+		case tea.KeyEsc:
+			m.filtering, m.filter = false, ""
+		case tea.KeyEnter:
+			m.filtering = false
+		case tea.KeyBackspace:
+			r := []rune(m.filter)
+			m.filter = string(r[:max(len(r)-1, 0)])
+		case tea.KeyRunes, tea.KeySpace:
+			m.filter += string(msg.Runes)
+		}
+		m.sel = 0
+		return m, true
+	}
+	switch msg.String() {
 	case "j", "down":
 		m.sel = max(min(m.sel+1, len(m.entries())-1), 0)
 	case "k", "up":
 		m.sel = max(m.sel-1, 0)
+	case "/":
+		m.filtering = true
+	case "s":
+		m.sortBy = (m.sortBy + 1) % len(sortNames)
 	default:
 		return m, false
 	}
 	return m, true
+}
+
+// The orders of the table that s goes through.
+const (
+	sortPriority = iota
+	sortAge
+	sortSpend
+)
+
+// sortNames name the orders in the panel title; the default has none.
+var sortNames = [...]string{sortPriority: "", sortAge: "by age", sortSpend: "by spend"}
+
+// compare orders two rows in the order of m.sortBy: by priority, then the
+// oldest first (spec section 10.2); or the oldest first; or the highest
+// spend first. The reference breaks ties, so that the order is stable.
+func (m Model) compare(a, b TicketRow) int {
+	byPriority := cmp.Compare(a.priority(), b.priority())
+	byAge := cmp.Compare(b.Age, a.Age)
+	ref := cmp.Compare(a.Ref, b.Ref)
+	switch m.sortBy {
+	case sortAge:
+		return cmp.Or(byAge, byPriority, ref)
+	case sortSpend:
+		return cmp.Or(cmp.Compare(b.Spent, a.Spent), byPriority, byAge, ref)
+	}
+	return cmp.Or(byPriority, byAge, ref)
+}
+
+// matches reports whether the row's reference, title or state contains the
+// filter text, in any case.
+func (m Model) matches(r TicketRow) bool {
+	f := strings.ToLower(m.filter)
+	return strings.Contains(strings.ToLower(shortRef(r.Ref)), f) ||
+		strings.Contains(strings.ToLower(r.Title), f) || strings.Contains(r.State, f)
 }
 
 // seg is text in a style: a part of a line that fit cuts.

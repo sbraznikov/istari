@@ -65,6 +65,12 @@ type Model struct {
 	failure string
 	// sel is the selected line of the Tickets table.
 	sel int
+	// filter is the text that the Tickets rows must contain; filtering
+	// reports whether its line takes the keys.
+	filter    string
+	filtering bool
+	// sortBy is the order of the Tickets table, one of sortNames.
+	sortBy int
 }
 
 // New returns the TUI on the first tab and the first project.
@@ -82,7 +88,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.opts.Width, m.opts.Height = msg.Width, msg.Height
 	case tea.KeyMsg:
 		if m.tab == tabTickets && !m.help {
-			if next, ok := m.ticketsKey(msg.String()); ok {
+			if next, ok := m.ticketsKey(msg); ok {
 				return next, nil
 			}
 		}

@@ -327,6 +327,64 @@ func TestJAndKMoveTheSelectionFill(t *testing.T) {
 	}
 }
 
+// sortRows are three tickets that each sort order puts in another order.
+func sortRows() []tui.TicketRow {
+	return []tui.TicketRow{
+		{Ref: "gh:acme/service#1", Title: "Urgent and new", Priority: "P0", State: "ready", Age: time.Minute, Spent: 1},
+		{Ref: "gh:acme/service#2", Title: "Old", Priority: "P3", State: "in_review", Age: 9 * time.Hour, Spent: 2},
+		{Ref: "gh:acme/core#3", Title: "Cache stampede", Priority: "P2", State: "in_progress", Age: time.Hour, Spent: 7},
+	}
+}
+
+func TestSlashFiltersTheRowsByReferenceTitleOrStateAndEscapeClearsIt(t *testing.T) {
+	t.Parallel()
+	m := ticketsScreen(t, sortRows()...)
+	cases := []struct {
+		keys []string
+		want []string
+	}{
+		{[]string{"/", "CACHE"}, []string{"core#3"}},
+		{[]string{"/", "service"}, []string{"service#1", "service#2"}},
+		{[]string{"/", "in_review"}, []string{"service#2"}},
+		// q is text while the filter line is open, and esc clears it.
+		{[]string{"/", "q", "esc"}, []string{"service#1", "core#3", "service#2"}},
+	}
+	for _, c := range cases {
+		got := press(m, c.keys...)
+		if refs := tableRefs(got); !slices.Equal(refs, c.want) {
+			t.Errorf("after %q the rows = %v, want %v", c.keys, refs, c.want)
+		}
+	}
+	if got := lines(press(m, "/", "cache"))[3]; !strings.Contains(got, "│ / cache") {
+		t.Errorf("the line under the counters = %q, want the filter / cache", got)
+	}
+}
+
+func TestSCyclesTheSortThroughPriorityAgeAndSpend(t *testing.T) {
+	t.Parallel()
+	m := ticketsScreen(t, sortRows()...)
+	steps := []struct {
+		title string
+		want  []string
+	}{
+		{"╭─ Tickets ─", []string{"service#1", "core#3", "service#2"}},
+		{"╭─ Tickets by age ─", []string{"service#2", "core#3", "service#1"}},
+		{"╭─ Tickets by spend ─", []string{"core#3", "service#2", "service#1"}},
+		{"╭─ Tickets ─", []string{"service#1", "core#3", "service#2"}},
+	}
+	for i, s := range steps {
+		if i > 0 {
+			m = press(m, "s")
+		}
+		if got := lines(m)[1]; !strings.Contains(got, s.title) {
+			t.Errorf("after %d presses of s the top border = %q, want %q", i, got, s.title)
+		}
+		if got := tableRefs(m); !slices.Equal(got, s.want) {
+			t.Errorf("after %d presses of s the rows = %v, want %v", i, got, s.want)
+		}
+	}
+}
+
 func TestTheTicketsTableHasTheColumnsOfTheMockup(t *testing.T) {
 	t.Parallel()
 	m := ticketsScreen(t, tui.TicketRow{
