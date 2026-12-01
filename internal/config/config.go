@@ -26,7 +26,32 @@ type Config struct {
 	Slack     Slack           `toml:"slack"`
 	TUI       TUI             `toml:"tui"`
 	Report    Report          `toml:"report"`
+	Retention Retention       `toml:"retention"`
 	Projects  []Project       `toml:"project"`
+}
+
+// Retention sets, per kind of data, how long istari keeps it (spec sections
+// 8 and 12). The retention pass of the daemon reads it.
+type Retention struct {
+	Events      RetentionRule `toml:"events"`
+	Transcripts RetentionRule `toml:"transcripts"`
+	DaemonLog   RetentionRule `toml:"daemon_log"`
+	Workspaces  RetentionRule `toml:"workspaces"`
+	Repos       RetentionRule `toml:"repos"`
+	Branches    RetentionRule `toml:"branches"`
+}
+
+// The modes of a RetentionRule.
+const (
+	RetentionKeep   = "keep"
+	RetentionDelete = "delete"
+)
+
+// RetentionRule is one table of [retention]: keep the data, or delete it
+// after a time such as "30d", "12h" or "90m".
+type RetentionRule struct {
+	Mode  string `toml:"mode"`
+	After string `toml:"after"`
 }
 
 // GitHubApp is the GitHub App istari pushes, opens pull requests and reads
@@ -223,7 +248,19 @@ func Default() Config {
 			BudgetUSD: map[string]float64{"XS": 2, "S": 5, "M": 15, "L": 30},
 		},
 		TUI:    TUI{Theme: "terminal"},
-		Report: Report{At: "08:00"},
+		Report:    Report{At: "08:00"},
+		Retention: DefaultRetention(),
+	}
+}
+
+// DefaultRetention returns the [retention] of spec section 12: worktrees go
+// at once when their ticket finishes (T11, T13), all other data is kept.
+func DefaultRetention() Retention {
+	keep := RetentionRule{Mode: RetentionKeep}
+	return Retention{
+		Events: keep, Transcripts: keep, DaemonLog: keep,
+		Workspaces: RetentionRule{Mode: RetentionDelete, After: "0m"},
+		Repos:      keep, Branches: keep,
 	}
 }
 

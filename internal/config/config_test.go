@@ -75,6 +75,31 @@ func TestARoleWithoutKeysLeavesThemToTheAdapter(t *testing.T) {
 	}
 }
 
+func TestWithoutRetentionEachTableHasItsSpecDefault(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.Load(writeConfig(t, "[report]\nat = \"07:00\"\n"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	keep := config.RetentionRule{Mode: "keep"}
+	for _, tc := range []struct {
+		table string
+		got   config.RetentionRule
+		want  config.RetentionRule
+	}{
+		{"events", cfg.Retention.Events, keep},
+		{"transcripts", cfg.Retention.Transcripts, keep},
+		{"daemon_log", cfg.Retention.DaemonLog, keep},
+		{"workspaces", cfg.Retention.Workspaces, config.RetentionRule{Mode: "delete", After: "0m"}},
+		{"repos", cfg.Retention.Repos, keep},
+		{"branches", cfg.Retention.Branches, keep},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("retention.%s = %+v, want %+v", tc.table, tc.got, tc.want)
+		}
+	}
+}
+
 // writeConfig writes body to a temporary config file and returns its path.
 func writeConfig(t *testing.T, body string) string {
 	t.Helper()
