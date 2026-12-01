@@ -86,7 +86,11 @@ func (c *Checkpoints) check(ctx context.Context, run Run, ref tickets.Ref, ws Wo
 	if entry.Done == "" {
 		entry.Done = "checkpoint"
 	}
-	prev, prevTest, err := c.previous(ctx, run, ref, ws)
+	entries, err := c.journal.Stored(ctx, ref)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	prev, prevTest, err := c.previous(ctx, run, ws, entries)
 	if err != nil {
 		return journal.Entry{}, err
 	}
@@ -124,6 +128,20 @@ func (c *Checkpoints) check(ctx context.Context, run Run, ref tickets.Ref, ws Wo
 			}
 		}
 		slices.Sort(entry.Files)
+	}
+	if mainMoved(entries) {
+		conflicts, err := c.ws.MergeMain(ctx, run.Ticket)
+		if err != nil {
+			return journal.Entry{}, fmt.Errorf("checkpoint: %w", err)
+		}
+		if len(conflicts) > 0 {
+			return journal.Entry{}, &core.Error{Code: core.CodeInvalidState, Message: "checkpoint: the update from the main branch after a merge (spec 4.9) has conflicts in " +
+				strings.Join(conflicts, ", ") + ": resolve them, commit and make the checkpoint again"}
+		}
+		if head, err = gitOut(ctx, run.Dir, "rev-parse", "HEAD"); err != nil {
+			return journal.Entry{}, err
+		}
+		entry.Commit = shortCommit(head)
 	}
 	if based, main, err := c.ws.BasedOnMain(ctx, ws, run.Dir); err != nil {
 		return journal.Entry{}, err
@@ -291,13 +309,10 @@ func (c *Checkpoints) pushSpec(ctx context.Context, ws Workspace, dir string) (v
 	return vcs.PushSpec{Worktree: dir, URL: url, Private: private, Own: ws.Branch, Target: ws.Branch, Force: true, Token: token}, nil
 }
 
-// previous returns the commit of the ticket's last checkpoint and the test
-// result it recorded, or where its branch left the main branch and no result.
-func (c *Checkpoints) previous(ctx context.Context, run Run, ref tickets.Ref, ws Workspace) (commit, test string, err error) {
-	entries, err := c.journal.Stored(ctx, ref)
-	if err != nil {
-		return "", "", err
-	}
+// previous returns the commit of the ticket's last checkpoint in its journal
+// entries and the test result it recorded, or where its branch left the main
+// branch and no result.
+func (c *Checkpoints) previous(ctx context.Context, run Run, ws Workspace, entries []journal.Entry) (commit, test string, err error) {
 	for i := len(entries) - 1; i >= 0; i-- {
 		if cp := entries[i].Checkpoint; cp != nil && cp.Commit != "" {
 			if full, err := gitOut(ctx, run.Dir, "rev-parse", "--verify", "-q", cp.Commit+"^{commit}"); err == nil {
@@ -311,6 +326,21 @@ func (c *Checkpoints) previous(ctx context.Context, run Run, ref tickets.Ref, ws
 	}
 	commit, err = gitOut(ctx, run.Dir, "merge-base", "HEAD", "refs/remotes/origin/"+main)
 	return commit, "", err
+}
+
+// mainMoved tells whether the engine noted a merge into the main branch that
+// changed the ticket's change zone after its last checkpoint: the branch is
+// then updated from the main branch (spec 4.9).
+func mainMoved(entries []journal.Entry) bool {
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch en := entries[i]; {
+		case en.Kind == journal.Checkpoint:
+			return false
+		case en.Kind == journal.Note && strings.HasPrefix(en.Text, pipeline.MergedNotePrefix):
+			return true
+		}
+	}
+	return false
 }
 
 // checks reads the check commands from the main branch: the ticket's branch

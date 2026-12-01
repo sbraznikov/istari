@@ -8,7 +8,9 @@ import (
 
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/exectest"
+	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/runner"
+	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
@@ -180,6 +182,111 @@ func TestACheckpointAcceptsARemoteBranchMovedForwardAndMergedIn(t *testing.T) {
 	f.checkpoint(t, "Merged theirs")
 	if head := strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", "HEAD")); f.head() != head {
 		t.Fatalf("remote %s, want the worktree's %s", f.head(), head)
+	}
+}
+
+// mergedNote notes in the ticket's journal that a merge into main changed
+// its change zone, as the engine does after a merge (spec 4.9).
+func (f *cpFixture) mergedNote(t *testing.T) {
+	t.Helper()
+	r, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := journal.Entry{Kind: journal.Note, Actor: "system",
+		Text: pipeline.MergedNotePrefix + "gh:acme/web#9 was merged with the commits 1111111 Add main.txt"}
+	if err := journal.New(nil, f.store, nil).Append(ctx, r, note); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mainIn tells whether the pushed branch head has the remote main head as
+// an ancestor.
+func (f *cpFixture) mainIn(t *testing.T) bool {
+	t.Helper()
+	remote := filepath.Join(f.root, "remotes", "acme", "web.git")
+	main := strings.TrimSpace(gitIn(t, remote, "rev-parse", "main"))
+	return strings.TrimSpace(gitIn(t, remote, "merge-base", main, f.head())) == main
+}
+
+func TestAfterAMergeNoteTheNextCheckpointMergesTheMainBranch(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\n")
+	write(t, filepath.Join(f.ws.Dir, "tests", "feature.sh"), "grep -q feature src.txt\n")
+	f.checkpoint(t, "First")
+	f.moveMain(t, map[string]string{"main.txt": "main\n"})
+	f.mergedNote(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\nmore\n")
+	write(t, filepath.Join(f.ws.Dir, "tests", "more.sh"), "grep -q more src.txt\n")
+	c := f.checkpoint(t, "Second")
+	if !f.mainIn(t) {
+		t.Fatal("the pushed branch does not have the main head as an ancestor")
+	}
+	if !strings.HasPrefix(f.head(), c.Commit) {
+		t.Fatalf("pushed %s, entry %s", f.head(), c.Commit)
+	}
+	if got := strings.Join(c.Files, " "); got != "src.txt tests/more.sh" {
+		t.Fatalf("files = %s, want the slice's files only", got)
+	}
+	if c.Red {
+		t.Fatalf("checks = %v notes %v, want green", c.Checks, c.Notes)
+	}
+}
+
+func TestACheckpointWithoutAMergeNoteSinceTheLastOneDoesNotMergeTheMainBranch(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\n")
+	write(t, filepath.Join(f.ws.Dir, "tests", "feature.sh"), "grep -q feature src.txt\n")
+	f.moveMain(t, map[string]string{"main.txt": "main\n"})
+	f.checkpoint(t, "Without a note")
+	if f.mainIn(t) {
+		t.Fatal("main was merged without a merge note")
+	}
+	f.mergedNote(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\nmore\n")
+	write(t, filepath.Join(f.ws.Dir, "tests", "more.sh"), "grep -q more src.txt\n")
+	f.checkpoint(t, "After the note")
+	f.moveMain(t, map[string]string{"later.txt": "later\n"})
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\nmore\nlast\n")
+	write(t, filepath.Join(f.ws.Dir, "tests", "last.sh"), "grep -q last src.txt\n")
+	f.checkpoint(t, "The note is before the last checkpoint")
+	if f.mainIn(t) {
+		t.Fatal("main was merged again for a note before the last checkpoint")
+	}
+}
+
+func TestAMergeOfTheMainBranchWithAConflictStopsTheCheckpointNamingTheFile(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\n")
+	write(t, filepath.Join(f.ws.Dir, "tests", "feature.sh"), "grep -q feature src.txt\n")
+	first := f.checkpoint(t, "First")
+	f.moveMain(t, map[string]string{"src.txt": "main\n"})
+	f.mergedNote(t)
+	before := f.head()
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\nmore\n")
+	write(t, filepath.Join(f.ws.Dir, "tests", "more.sh"), "grep -q more src.txt\n")
+	_, err := f.cp.Make(ctx, f.run, "Conflict")
+	if err == nil || !strings.Contains(err.Error(), "src.txt") {
+		t.Fatalf("Make: %v, want an error that names src.txt", err)
+	}
+	r, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := journal.New(nil, f.store, nil).Stored(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Kind == journal.Checkpoint && e.Checkpoint.Commit != first.Commit {
+			t.Fatalf("a checkpoint entry was recorded: %+v", e.Checkpoint)
+		}
+	}
+	if f.head() != before {
+		t.Fatalf("the branch was pushed: %s, want %s", f.head(), before)
 	}
 }
 
