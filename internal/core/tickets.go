@@ -97,7 +97,8 @@ type Ticket struct {
 	GrantedRounds int `json:"granted_rounds,omitempty"`
 	// Reopens counts the reopens (T14) of the ticket, and ReopenedAt is when
 	// the last one was. A reopen starts a new work: the tasks and the plan
-	// from before the cancel do not count for it (spec section 4.1).
+	// from before the cancel do not count for it (spec section 4.1). Zero:
+	// the ticket was never reopened.
 	Reopens    int       `json:"reopens,omitempty"`
 	ReopenedAt time.Time `json:"reopened_at,omitzero"`
 	Updated    time.Time `json:"updated"`
