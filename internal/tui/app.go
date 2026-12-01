@@ -26,6 +26,8 @@ type Status struct {
 	// Tickets are the open tickets of the project, with the children of
 	// its tickets from other projects (spec section 10.2).
 	Tickets []TicketRow
+	// DoneToday is the number of the project's tickets done today.
+	DoneToday int
 }
 
 // Spend is the spend of the day against the daily budget, in dollars.

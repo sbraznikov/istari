@@ -194,6 +194,22 @@ func TestTheStageBarAndTheHoldsUseTheColorRoles(t *testing.T) {
 	}
 }
 
+func TestTheTicketsPanelCountsTheOpenTicketsByStateAndTheDoneOfToday(t *testing.T) {
+	t.Parallel()
+	st := billing()
+	st.Tickets = append(stageRows(), tui.TicketRow{Ref: "gh:acme/service#7", Title: "Second ready", State: "ready"})
+	st.DoneToday = 4
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 30}), "2")
+	ls := lines(m)
+	if !strings.Contains(ls[1], "╭─ Tickets ─") || !strings.Contains(ls[1], "─ 7 open · 4 done today ─╮") {
+		t.Errorf("the top border = %q, want the title Tickets and 7 open · 4 done today", ls[1])
+	}
+	want := "new 1  ready 2  planning 1  in_progress 1  in_review 1  awaiting 1"
+	if !strings.Contains(ls[2], "│ "+want+" ") {
+		t.Errorf("the first panel line = %q, want the counters %q", ls[2], want)
+	}
+}
+
 func TestTheTicketsTableHasTheColumnsOfTheMockup(t *testing.T) {
 	t.Parallel()
 	m := ticketsScreen(t, tui.TicketRow{

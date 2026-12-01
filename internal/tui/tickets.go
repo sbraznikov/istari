@@ -145,8 +145,9 @@ func (m Model) ticketsPanel(w, h int) []string {
 	inner := w - 4
 	title := inner - colTicket - colSize - colStage - colHold - colAge - colSpend - 2
 	dim := s.fg(RoleTextDim)
+	rows := m.status().Tickets
 	body := []string{
-		"",
+		m.counters(rows),
 		"",
 		dim.Render(pad("TICKET", colTicket) + pad("SZ", colSize) + pad("TITLE", title) + pad("STAGE", colStage) + pad("HOLD", colHold) +
 			padLeft("AGE", colAge) + padLeft("$", colSpend+2)),
@@ -154,7 +155,45 @@ func (m Model) ticketsPanel(w, h int) []string {
 	for _, e := range m.entries() {
 		body = append(body, m.ticketLine(e, title, RoleBg))
 	}
-	return m.panel("Tickets", "", body, w, h, true)
+	note := strconv.Itoa(len(rows)) + " open · " + strconv.Itoa(m.status().DoneToday) + " done today"
+	return m.panel("Tickets", note, body, w, h, true)
+}
+
+// stateRoles are the open states in pipeline order, with the color of
+// their name on the counters line (spec section 10.0).
+var stateRoles = []struct {
+	state string
+	role  Role
+}{
+	{"new", RoleTextDim}, {"ready", RoleTextDim}, {"planning", RoleTextDim},
+	{"in_progress", RoleAccent}, {stateInReview, RoleReview}, {stateAwaiting, RoleWarn},
+}
+
+// counters is the number of open tickets in each state that has any.
+func (m Model) counters(rows []TicketRow) string {
+	s := m.st
+	var parts []string
+	for _, sr := range stateRoles {
+		n := 0
+		for _, r := range rows {
+			if r.State == sr.state {
+				n++
+			}
+		}
+		if n > 0 {
+			parts = append(parts, s.fg(sr.role).Render(stateName(sr.state))+s.fg(RoleText).Render(" "+strconv.Itoa(n)))
+		}
+	}
+	return strings.Join(parts, s.space(2))
+}
+
+// stateName is a state as the screen shows it: awaiting_approval is
+// "awaiting", as in the mockup.
+func stateName(state string) string {
+	if state == stateAwaiting {
+		return "awaiting"
+	}
+	return state
 }
 
 // ticketLine is one row of the table on the background bg.
@@ -171,10 +210,7 @@ func (m Model) ticketLine(e entry, title int, bg Role) string {
 	default:
 		hold, holdRole = "◐ "+holdLabel(r.Hold), RoleWarn
 	}
-	state := r.State
-	if state == stateAwaiting {
-		state = "awaiting" // as the mockup shows it
-	}
+	state := stateName(r.State)
 	round := ""
 	if r.State == stateInReview && r.Round > 0 {
 		round = " " + strconv.Itoa(r.Round) + "/" + strconv.Itoa(r.Rounds)
