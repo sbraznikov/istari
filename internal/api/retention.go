@@ -28,12 +28,14 @@ type retentionTable struct {
 
 // retentionPass returns the retention pass of the scheduler. It removes the
 // old data of each table with mode delete that has its removal, then records
-// one retention.passed event with each table of r. Only the events, the
-// transcripts and the branches of the repos have their removal yet (the other
-// child tickets of #318 add theirs); the other tables remove 0 items, also
-// with mode delete.
-func (s *Server) retentionPass(r config.Retention, repos []string) func(ctx context.Context) error {
+// one retention.passed event with each table of r. The events, the
+// transcripts, the branches of the repos and the daemon_log tables (the
+// rotated log files of daemonLog) have their removal yet (the other child
+// tickets of #318 add theirs); the other tables remove 0 items, also with
+// mode delete.
+func (s *Server) retentionPass(r config.Retention, repos []string, daemonLog *DaemonLog) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
+		now := s.clock()
 		// The server sets s.runs after it makes this pass, so the pass reads
 		// the removals when it runs.
 		removals := map[string]func(ctx context.Context, before time.Time) (int, error){
@@ -45,13 +47,26 @@ func (s *Server) retentionPass(r config.Retention, repos []string) func(ctx cont
 		}
 		rules := r.Tables()
 		tables := make([]retentionTable, len(rules))
+		// A failed removal of a rotated log file does not stop the pass: the
+		// event still records the items that were removed.
+		var removeErr error
 		for i, table := range rules {
 			tables[i] = retentionTable{Table: table.Name, Mode: table.Rule.Mode}
-			remove, ok := removals[table.Name]
-			if !ok || table.Rule.Mode != config.RetentionDelete {
+			if table.Rule.Mode != config.RetentionDelete {
 				continue
 			}
-			removed, err := remove(ctx, s.clock().Add(-table.Rule.Age()))
+			before := now.Add(-table.Rule.Age())
+			if table.Name == "daemon_log" {
+				if daemonLog != nil {
+					tables[i].Removed, removeErr = daemonLog.removeRotatedBefore(before)
+				}
+				continue
+			}
+			remove, ok := removals[table.Name]
+			if !ok {
+				continue
+			}
+			removed, err := remove(ctx, before)
 			if err != nil {
 				return err
 			}
@@ -61,8 +76,8 @@ func (s *Server) retentionPass(r config.Retention, repos []string) func(ctx cont
 		if err != nil {
 			return err
 		}
-		_, err = s.store.Append(ctx, store.Event{Type: EventRetentionPassed, At: s.clock(), Actor: "system", Payload: payload})
-		return err
+		_, err = s.store.Append(ctx, store.Event{Type: EventRetentionPassed, At: now, Actor: "system", Payload: payload})
+		return errors.Join(removeErr, err)
 	}
 }
 

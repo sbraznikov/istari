@@ -87,7 +87,7 @@ func TestDoctorNamesTheSlotPausedBecauseItsHarnessDidNotStart(t *testing.T) {
 			t.Errorf("runner slots row lacks %q: %s", want, row)
 		}
 	}
-	if log := d.stderr.String(); !strings.Contains(log, "runner implementer-1: paused for 1m: the harness did not start: ") {
+	if log := d.logged(); !strings.Contains(log, "runner implementer-1: paused for 1m: the harness did not start: ") {
 		t.Errorf("the daemon log does not say the slot paused:\n%s", log)
 	}
 	var got struct {

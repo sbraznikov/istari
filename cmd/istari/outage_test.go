@@ -116,7 +116,7 @@ func TestARefineResultThatOutlastsTheRetriesCostsNoAttemptAndIsRedoneByTheNextRu
 	if task := showTask(t, d, completed.Task); yielded.Task != completed.Task || task.Attempts != 0 {
 		t.Fatalf("the refine task is %+v, want the yielded task handed out again with no failed attempt", task)
 	}
-	if logged := d.stderr.String(); !strings.Contains(logged, "comment on gh:") || !strings.Contains(logged, "tried again when task "+yielded.Task+" is handed out next") {
+	if logged := d.logged(); !strings.Contains(logged, "comment on gh:") || !strings.Contains(logged, "tried again when task "+yielded.Task+" is handed out next") {
 		t.Fatalf("the daemon log does not name the failed write and when it is tried again:\n%s", logged)
 	}
 	d.mustCLI(t, nil, "sync") // the tracker answers: nothing of the first run follows
