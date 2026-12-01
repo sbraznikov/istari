@@ -29,10 +29,10 @@ type retentionTable struct {
 // retentionPass returns the retention pass of the scheduler. It removes the
 // old data of each table with mode delete that has its removal, then records
 // one retention.passed event with each table of r. The events, the
-// transcripts, the branches of the repos and the daemon_log tables (the
-// rotated log files of daemonLog) have their removal yet (the other child
-// tickets of #318 add theirs); the other tables remove 0 items, also with
-// mode delete.
+// transcripts, the daemon_log (the rotated log files of daemonLog), the
+// workspaces (the worktrees of finished tickets), the repos (the unused
+// clones of repositories that no project names) and the branches of repos
+// tables have their removal.
 func (s *Server) retentionPass(r config.Retention, repos []string, daemonLog *DaemonLog) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		now := s.clock()
