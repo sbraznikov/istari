@@ -106,6 +106,46 @@ func TestTheQueueShowsReadyTasksWithTheStageAndHeldTicketsWithTheReasonAndAge(t 
 	}
 }
 
+// reportFormat is the ticket card of docs/tui/agents.png.
+func reportFormat() tui.TicketCard {
+	return tui.TicketCard{
+		Title: "Use new report format", State: "in_progress", Priority: "P1", Size: "M",
+		Attempt: 1, MaxAttempts: 3,
+		Branch:   "istari/service-211/report-format",
+		Needs:    []tui.Need{{Ticket: "core#57", Kind: "soft", State: "in_progress"}},
+		RunSpend: 1.92, TicketSpend: 4.10, TicketBudget: 15,
+		Checkpoint: &tui.Checkpoint{At: time.Date(2026, 12, 1, 23, 2, 0, 0, time.UTC), Summary: "slice 2 green"},
+	}
+}
+
+func TestTheTicketPanelShowsTheTicketOfTheSelectedRun(t *testing.T) {
+	t.Parallel()
+	data := oneBusyOneFree()
+	data.Slots[0].Run.Card = reportFormat()
+	ls := lines(agentsModel(t, tui.ProfileNoColor, data))
+	i := lineWith(ls, "╭─ service#211 ")
+	if i < 0 {
+		t.Fatalf("the view has no ticket panel:\n%s", strings.Join(ls, "\n"))
+	}
+	want := []string{
+		`╭─ service#211 ─+ P1 · size M · attempt 1 of 3 ─╮  $`,
+		`│ Use new report format +in_progress  │  $`,
+		`│ ✓ refine ── ✓ plan ── ● implement ── ○ review ── ○ approval ── ○ done +│  $`,
+		`│ +│  $`,
+		`│ branch     istari/service-211/report-format +run        \$1\.92 · ticket \$4\.10 / \$15 +│  $`,
+		`│ needs      core#57 soft · in_progress +checkpoint 23:02 slice 2 green +│  $`,
+		`╰─+╯  $`,
+	}
+	for k, w := range want {
+		if got := ls[i+k]; !regexp.MustCompile(w).MatchString(got) {
+			t.Errorf("ticket panel line %d = %q, want it to match %q", k, got, w)
+		}
+	}
+	if !strings.HasPrefix(ls[i], "  ╭─ Agents ") {
+		t.Errorf("the line of the ticket panel's top = %q, want the Agents panel on its left", ls[i])
+	}
+}
+
 // leaseBar returns the lease bar on the second line of the card of
 // implementer-1.
 func leaseBar(t *testing.T, m tui.Model) string {

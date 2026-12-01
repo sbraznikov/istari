@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -64,7 +65,42 @@ type SlotRun struct {
 	// Lease is the length of the lease; LeaseUntil is when it runs out.
 	Lease      time.Duration
 	LeaseUntil time.Time
+	// Card is the ticket of the run.
+	Card TicketCard
 }
+
+// TicketCard is what the ticket panel shows of the ticket of a run.
+type TicketCard struct {
+	Title, State string
+	// Priority and Size are the labels of the ticket: "P1", "M".
+	Priority, Size string
+	// Attempt is the attempt of the task, of MaxAttempts.
+	Attempt, MaxAttempts int
+	Branch               string
+	Needs                []Need
+	// RunSpend is the spend of the run; TicketSpend of the ticket, of
+	// TicketBudget. In dollars.
+	RunSpend, TicketSpend, TicketBudget float64
+	// Checkpoint is the last checkpoint; nil: none yet.
+	Checkpoint *Checkpoint
+}
+
+// Need is a dependency of a ticket.
+type Need struct {
+	Ticket string
+	// Kind is "hard" or "soft".
+	Kind  string
+	State string
+}
+
+// Checkpoint is a checkpoint of a run.
+type Checkpoint struct {
+	At      time.Time
+	Summary string
+}
+
+// stepperStages are the stages of the stage stepper, in pipeline order.
+var stepperStages = []string{"refine", "plan", "implement", "review", "approval", "done"}
 
 // spinner are the frames of the indicator of a working agent: the only
 // motion on the screen (spec section 10.0).
@@ -80,15 +116,92 @@ func (m Model) agentsBody(height int) []string {
 	left := m.agentsPanel(lw)
 	left = append(left, m.st.space(lw))
 	left = append(left, m.queuePanel(lw, height-len(left))...)
+	rw := m.opts.Width - lw - 6
+	right := m.ticketPanel(rw)
 	out := make([]string, height)
 	for i := range out {
-		line := m.st.space(lw)
+		l, r := m.st.space(lw), m.st.space(rw)
 		if i < len(left) {
-			line = left[i]
+			l = left[i]
 		}
-		out[i] = m.st.space(2) + line
+		if i < len(right) {
+			r = right[i]
+		}
+		out[i] = m.st.space(2) + l + m.st.space(2) + r + m.st.space(2)
 	}
 	return out
+}
+
+// selected is the selected run; nil: no slot is busy.
+func (m Model) selected() *SlotRun {
+	var runs []*SlotRun
+	for _, sl := range m.opts.Agents.Slots {
+		if sl.Run != nil {
+			runs = append(runs, sl.Run)
+		}
+	}
+	if len(runs) == 0 {
+		return nil
+	}
+	return runs[min(m.sel, len(runs)-1)]
+}
+
+// ticketPanel is the ticket of the selected run: title, state, stage
+// stepper, branch, needs, spend and the last checkpoint.
+func (m Model) ticketPanel(width int) []string {
+	s := m.st
+	inner := width - 4
+	r := m.selected()
+	if r == nil {
+		return s.panel("Ticket", "", false, width, 3, []string{s.fg(RoleTextDim).Render("no run")})
+	}
+	c := r.Card
+	dim := s.fg(RoleTextDim)
+	counter := dim.Render(fmt.Sprintf("%s · size %s · attempt %d of %d", c.Priority, c.Size, c.Attempt, c.MaxAttempts))
+	title := s.spread(s.fg(RoleText).Bold(true).Render(c.Title), s.chip(RoleBg, RoleAccent, c.State), inner)
+
+	needs := dim.Render("—")
+	if len(c.Needs) > 0 {
+		var parts []string
+		for _, n := range c.Needs {
+			parts = append(parts, s.fg(RoleAccent).Render(n.Ticket)+s.space(1)+dim.Render(n.Kind+" · "+n.State))
+		}
+		needs = strings.Join(parts, dim.Render(", "))
+	}
+	checkpoint := dim.Render("—")
+	if cp := c.Checkpoint; cp != nil {
+		checkpoint = s.fg(RoleText).Render(cp.At.Format("15:04")) + s.space(1) + dim.Render(cp.Summary)
+	}
+	spend := s.fg(RoleText).Render("$"+money(c.RunSpend)) + dim.Render(" · ticket $"+money(c.TicketSpend)+" / $"+money(c.TicketBudget))
+	field := func(label, value string) string { return dim.Render(fmt.Sprintf("%-10s ", label)) + value }
+	half := inner / 2
+	content := []string{
+		title,
+		m.stepper(r.Stage),
+		"",
+		s.fit(field("branch", s.fg(RoleText).Render(c.Branch)), half) + field("run", spend),
+		s.fit(field("needs", needs), half) + field("checkpoint", checkpoint),
+	}
+	return s.panel(r.Ticket, counter, false, width, len(content)+2, content)
+}
+
+// stepper is the stage stepper: the stages before stage done (✓, green),
+// stage the current one (●, accent), the others next (○, dimmed).
+func (m Model) stepper(stage string) string {
+	s := m.st
+	cur := slices.Index(stepperStages, stage)
+	var parts []string
+	for i, name := range stepperStages {
+		switch {
+		case cur < 0 || i > cur:
+			parts = append(parts, s.fg(RoleTextDim).Render("○ "+name))
+		case i == cur:
+			parts = append(parts, s.fg(RoleAccent).Bold(true).Render("● "+name))
+		default:
+			parts = append(parts, s.fg(RoleOK).Render("✓ "+name))
+		}
+	}
+	return strings.Join(parts, s.fg(RoleTextDim).Render(" ── "))
 }
 
 // agentsPanel is the Agents panel: a card per slot, the busy ones with two

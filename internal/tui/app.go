@@ -72,6 +72,8 @@ type Model struct {
 	failure string
 	// frame is the frame of the indicator of a working agent.
 	frame int
+	// sel is the index of the selected run among the busy slots.
+	sel int
 }
 
 // New returns the TUI on the first tab and the first project.
