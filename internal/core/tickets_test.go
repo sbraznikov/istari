@@ -204,6 +204,40 @@ func TestACanceledTicketReopensToNew(t *testing.T) {
 	}
 }
 
+// A reopen starts a new work (spec 4.1, T14): the ticket counts its reopens,
+// knows when the last one was, and loses the rounds granted before the cancel.
+func TestAReopenStartsANewWorkWithoutTheGrantedRounds(t *testing.T) {
+	t.Parallel()
+	tickets, s := newTickets(t, nil)
+	bringTo(t, tickets, core.TicketInReview)
+	if _, err := tickets.GrantRound(ctx, "human:alex", ref, "one more", 6); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tickets.Fire(ctx, "human:alex", ref, "cancel"); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := tickets.Fire(ctx, "human:alex", ref, "reopen")
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	clock := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
+	stored, _ := tickets.Get(ctx, ref)
+	events, _ := s.Read(ctx, "", store.Filter{Ticket: ref}, 0)
+	replayed, err := core.ReplayTicket(events)
+	if err != nil {
+		t.Fatalf("ReplayTicket: %v", err)
+	}
+	for name, got := range map[string]core.Ticket{"returned": reopened, "stored": stored, "replayed": replayed} {
+		if got.Reopens != 1 || !got.ReopenedAt.Equal(clock) || got.GrantedRounds != 0 {
+			t.Fatalf("%s ticket = %d reopens at %v, %d granted; want 1 at %v, 0 granted", name, got.Reopens, got.ReopenedAt, got.GrantedRounds, clock)
+		}
+	}
+	last := events[len(events)-1]
+	if last.Type != core.EventTicketTransitioned || !strings.Contains(string(last.Payload), `"trigger":"reopen"`) {
+		t.Fatalf("last event = %s %s, want the ticket.transitioned of the reopen", last.Type, last.Payload)
+	}
+}
+
 func TestAHoldCanBeSetOnAnyUnfinishedStateAndLeavesTheStateAlone(t *testing.T) {
 	t.Parallel()
 	for _, state := range allStates {
