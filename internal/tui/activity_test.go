@@ -4,7 +4,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sbraznikov/istari/internal/tui"
 )
@@ -70,6 +73,39 @@ func TestTheActivityPanelShowsOneLinePerEventOfTheSelectedRun(t *testing.T) {
 			t.Errorf("activity line %d = %q, want it to match %q", k, got, w)
 		}
 	}
+}
+
+func TestANewHarnessEventAppearsInTheActivityWithinOneSecond(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		data := oneBusyOneFree()
+		polled := data
+		m := newModel(t, tui.Options{
+			Profile: tui.ProfileNoColor, Height: 40, Agents: data, Clock: clock,
+			Poll: func() (tui.AgentsData, error) { return polled, nil },
+		})
+		polled = oneBusyOneFree()
+		a, _ := tui.ParseActivity(at(23, 14, 5), []byte(`{"kind":"tool_call","tool":"Bash","tool_input":{"command":"istari checkpoint \"slice 3 export v2\""}}`))
+		polled.Slots[0].Run.Activity = []tui.Activity{a}
+
+		// The fake clock of the bubble measures how long the tick waits.
+		var next tea.Model = m
+		cmd := m.Init()
+		for range 2 {
+			if cmd == nil {
+				t.Fatal("the model sends itself no tick")
+			}
+			start := time.Now()
+			msg := cmd()
+			if waited := time.Since(start); waited > time.Second {
+				t.Errorf("the tick came after %v, want at most 1s", waited)
+			}
+			next, cmd = next.Update(msg)
+		}
+		if view := strings.Join(lines(next.(tui.Model)), "\n"); !strings.Contains(view, `23:14:05 Bash  istari checkpoint "slice 3 export v2"`) {
+			t.Errorf("after the tick the view has no new event:\n%s", view)
+		}
+	})
 }
 
 func TestToolsAreColoredByKindAndTestResultsByOutcome(t *testing.T) {

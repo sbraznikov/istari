@@ -87,14 +87,25 @@ func New(o Options) Model {
 // now is the time of the clock.
 func (m Model) now() time.Time { return m.opts.Clock() }
 
-// Init starts nothing: the status comes with the options.
-func (m Model) Init() tea.Cmd { return nil }
+// pollEvery is the time between two polls: a new harness event shows
+// within a second (spec section 10.1).
+const pollEvery = 500 * time.Millisecond
+
+// tick sends a PollMsg after pollEvery.
+func tick() tea.Cmd {
+	return tea.Tick(pollEvery, func(time.Time) tea.Msg { return PollMsg{} })
+}
+
+// Init starts the poll ticks.
+func (m Model) Init() tea.Cmd { return tick() }
 
 // Update handles a key or a window size message.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case PollMsg:
-		return m.poll(), nil
+		m = m.poll()
+		m.frame++
+		return m, tick()
 	case tea.WindowSizeMsg:
 		m.opts.Width, m.opts.Height = msg.Width, msg.Height
 	case tea.KeyMsg:
