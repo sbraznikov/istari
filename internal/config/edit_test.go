@@ -170,7 +170,10 @@ func TestSetTUIThemeChangesTheThemeAndKeepsTheRest(t *testing.T) {
 	if err := config.SetTUITheme(path, "istari-dark"); err != nil {
 		t.Fatalf("SetTUITheme: %v", err)
 	}
-	text, _ := os.ReadFile(path)
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := strings.Replace(handwritten, `theme = "terminal"          # keep this comment`, `theme = "istari-dark"          # keep this comment`, 1)
 	if string(text) != want {
 		t.Errorf("config =\n%s\nwant\n%s", text, want)
@@ -198,7 +201,10 @@ func TestSetTUIThemeAddsATUITableToAConfigWithoutIt(t *testing.T) {
 	if err := config.SetTUITheme(path, "mine"); err != nil {
 		t.Fatalf("SetTUITheme: %v", err)
 	}
-	text, _ := os.ReadFile(path)
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if want := "[daemon]\nmax_concurrent_runs = 2\n\n[tui]\ntheme = \"mine\"\n"; string(text) != want {
 		t.Errorf("config =\n%q\nwant\n%q", text, want)
 	}
