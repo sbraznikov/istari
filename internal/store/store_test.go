@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sbraznikov/istari/internal/store"
 )
@@ -369,4 +371,96 @@ func TestReopeningPreservesTheLogAndTheProjections(t *testing.T) {
 	if after := readAll(t, s, first.Cursor, store.Filter{}); len(after) != 1 || after[0].Cursor != second.Cursor {
 		t.Fatalf("an event appended after reopen does not follow the old ones")
 	}
+}
+
+func TestDeleteEventsRemovesOldEventsButKeepsTheLastOfEachTicketAndTask(t *testing.T) {
+	t.Parallel()
+	s := open(t, tempDB(t))
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	before := t0.Add(time.Hour)
+	at := func(typ, ticket, task string, when time.Time) store.Event {
+		return mustAppend(t, s, store.Event{Type: typ, Ticket: ticket, Task: task, At: when})
+	}
+	at("ticket.created", "A", "", t0)                                 // old, A has a later event: removed
+	at("task.created", "A", "t_1", t0.Add(time.Minute))               // old, t_1 has a later event: removed
+	lastOfT1 := at("task.claimed", "A", "t_1", t0.Add(2*time.Minute)) // old, the last of t_1: kept
+	at("retention.passed", "", "", t0.Add(3*time.Minute))             // old, no ticket and no task: removed
+	at("ticket.created", "B", "", t0.Add(4*time.Minute))              // old, B has a later event: removed
+	at("task.created", "B", "t_2", t0.Add(5*time.Minute))             // old, t_2 has a later event: removed
+	lastOfC := at("ticket.created", "C", "", t0.Add(6*time.Minute))   // old, the only event of C: kept
+	newOfB := at("task.completed", "B", "t_2", t0.Add(3*time.Hour))   // new: kept
+	newOfA := at("ticket.done", "A", "", t0.Add(2*time.Hour))         // new: kept
+	atBefore := at("sync.done", "", "", before)                       // at before, not older: kept
+
+	removed, err := s.DeleteEvents(ctx, before)
+	if err != nil {
+		t.Fatalf("DeleteEvents: %v", err)
+	}
+	if removed != 5 {
+		t.Errorf("DeleteEvents removed %d events, want 5", removed)
+	}
+	var got []store.Cursor
+	for _, e := range readAll(t, s, "", store.Filter{}) {
+		got = append(got, e.Cursor)
+	}
+	want := []store.Cursor{lastOfT1.Cursor, lastOfC.Cursor, newOfB.Cursor, newOfA.Cursor, atBefore.Cursor}
+	if !slices.Equal(got, want) {
+		t.Errorf("log after DeleteEvents = %v, want %v", got, want)
+	}
+}
+
+func TestAReaderContinuesFromTheCursorOfARemovedEvent(t *testing.T) {
+	t.Parallel()
+	s := open(t, tempDB(t))
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	mustAppend(t, s, store.Event{Type: "sync.started", At: t0})
+	stored := mustAppend(t, s, store.Event{Type: "sync.done", At: t0.Add(time.Minute)})
+	mustAppend(t, s, store.Event{Type: "sync.failed", At: t0.Add(2 * time.Minute)})
+	next := mustAppend(t, s, store.Event{Type: "ticket.created", Ticket: "A", At: t0.Add(2 * time.Hour)})
+	last := mustAppend(t, s, store.Event{Type: "ticket.done", Ticket: "A", At: t0.Add(3 * time.Hour)})
+	if removed, err := s.DeleteEvents(ctx, t0.Add(time.Hour)); err != nil || removed != 3 {
+		t.Fatalf("DeleteEvents = %d, %v; want 3 removed", removed, err)
+	}
+
+	got, err := s.Read(ctx, stored.Cursor, store.Filter{}, 0)
+	if err != nil {
+		t.Fatalf("Read after the removed cursor %s: %v", stored.Cursor, err)
+	}
+	if len(got) != 2 || got[0].Cursor != next.Cursor || got[1].Cursor != last.Cursor {
+		t.Errorf("Read after the removed cursor = %v, want ticket.created and ticket.done", types(got))
+	}
+}
+
+func TestDeleteEventsMakesTheWALFileSmaller(t *testing.T) {
+	t.Parallel()
+	path := tempDB(t)
+	s := open(t, path)
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	payload, err := json.Marshal(map[string]string{"text": strings.Repeat("x", 64<<10)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 50 {
+		mustAppend(t, s, store.Event{Type: "sync.done", At: t0.Add(time.Duration(i) * time.Second), Payload: payload})
+	}
+	grown := walSize(t, path)
+	if grown < 1<<20 {
+		t.Fatalf("the WAL file is %d bytes before the delete, want at least 1 MiB", grown)
+	}
+
+	if removed, err := s.DeleteEvents(ctx, t0.Add(time.Hour)); err != nil || removed != 50 {
+		t.Fatalf("DeleteEvents = %d, %v; want 50 removed", removed, err)
+	}
+	if after := walSize(t, path); after >= grown {
+		t.Errorf("the WAL file is %d bytes after the delete, want less than %d", after, grown)
+	}
+}
+
+func walSize(t *testing.T, db string) int64 {
+	t.Helper()
+	info, err := os.Stat(db + "-wal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Size()
 }
