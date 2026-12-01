@@ -110,6 +110,9 @@ type ServerOptions struct {
 	// retention pass with it once an hour (spec sections 8 and 12). nil: no
 	// retention pass.
 	Retention *config.Retention
+	// DaemonLog is the daemon's log: the retention pass removes its rotated
+	// log files by retention.daemon_log. nil: there are none to remove.
+	DaemonLog *DaemonLog
 	// DailyBudgetUSD is the installation's [daemon] daily_budget_usd, which
 	// budget.daily shows; 0: no cap (spec section 7.5).
 	DailyBudgetUSD float64
@@ -140,7 +143,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		for i, r := range opts.Repos {
 			repos[i] = r.Repo
 		}
-		schedOpts.Retention = srv.retentionPass(*opts.Retention, repos)
+		schedOpts.Retention = srv.retentionPass(*opts.Retention, repos, opts.DaemonLog)
 	}
 	srv.sched = scheduler.New(ns, srv.tasks, srv.Do, schedOpts)
 	// One journal for the syncer, the runner and the watcher, so a ticket's
