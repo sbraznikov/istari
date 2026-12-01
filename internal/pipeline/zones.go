@@ -69,10 +69,20 @@ func (e *Engine) zoneOverlaps(ctx context.Context, tk core.Ticket, tasks []core.
 	if err != nil || len(zone) == 0 {
 		return nil, err
 	}
-	repo := repoOf(tk.Ref)
+	own, err := tickets.ParseRef(tk.Ref)
+	if err != nil {
+		return nil, err
+	}
 	var overlaps []string
 	for _, other := range e.batch {
-		if other.Ref == tk.Ref || repoOf(other.Ref) != repo {
+		if other.Ref == tk.Ref {
+			continue
+		}
+		ref, err := tickets.ParseRef(other.Ref)
+		if err != nil {
+			return nil, err
+		}
+		if ref.Repo != own.Repo {
 			continue
 		}
 		switch e.state(ctx, other.Ref) {
@@ -93,16 +103,6 @@ func (e *Engine) zoneOverlaps(ctx context.Context, tk core.Ticket, tasks []core.
 		}
 	}
 	return overlaps, nil
-}
-
-// repoOf returns the repository of the ticket reference, as the planner
-// reads it when it checks the zone paths; "" for a reference it cannot parse.
-func repoOf(ref string) string {
-	r, err := tickets.ParseRef(ref)
-	if err != nil {
-		return ""
-	}
-	return r.Repo
 }
 
 // goesFirst tells whether ticket a starts before ticket b when their zones
