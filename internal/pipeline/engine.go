@@ -1062,15 +1062,15 @@ func (e *Engine) Replan(ctx context.Context, refText, actor string) error {
 	if err != nil {
 		return err
 	}
-	r := roundOf(refText, all)
+	tk, err := e.tickets.Get(ctx, refText)
+	if err != nil {
+		return err
+	}
+	r := roundOf(tk, all)
 	if plan, ok := r.tasks["plan"]; r.kind == replanRound && ok && plan.State != core.TaskCompleted {
-		tk, err := e.tickets.Get(ctx, refText)
-		if err != nil {
-			return err
-		}
 		return e.expand(ctx, tk, r.n, replanRound, nil)
 	}
-	tk, err := e.endRound(ctx, refText, actor, r)
+	tk, err = e.endRound(ctx, refText, actor, r)
 	if err != nil {
 		return err
 	}
