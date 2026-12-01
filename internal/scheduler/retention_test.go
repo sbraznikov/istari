@@ -86,6 +86,7 @@ func newBranchesFixture(t *testing.T, client *vcs.Client, branches ...string) *b
 	})
 	return f
 }
+
 // finish records ticket n of acme/web in state now, done or canceled.
 func (f *branchesFixture) finish(t *testing.T, n int, state core.TicketState) {
 	t.Helper()
