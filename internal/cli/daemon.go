@@ -89,6 +89,7 @@ func newDaemonCommand(opts *Options) *cobra.Command {
 			}
 			daemonOpts.Defaults = cfg.Defaults
 			daemonOpts.Retention = &cfg.Retention
+			daemonOpts.DailyBudgetUSD = cfg.Daemon.DailyBudgetUSD
 			daemonOpts.Stepped = stepped
 			if paused {
 				actor, err := opts.actor(cmd)

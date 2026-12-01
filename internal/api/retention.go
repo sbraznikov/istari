@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/sbraznikov/istari/internal/config"
 	"github.com/sbraznikov/istari/internal/store"
@@ -21,22 +22,30 @@ type retentionTable struct {
 
 // retentionPass returns the retention pass of the scheduler. It removes the
 // old data of each table with mode delete that has its removal, then records
-// one retention.passed event with each table of r. Only the events table has
-// its removal yet (the other child tickets of #318 add theirs); the other
-// tables remove 0 items, also with mode delete.
+// one retention.passed event with each table of r. Only the events and the
+// transcripts tables have their removal yet (the other child tickets of #318
+// add theirs); the other tables remove 0 items, also with mode delete.
 func (s *Server) retentionPass(r config.Retention) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
+		// The server sets s.runs after it makes this pass, so the pass reads
+		// the removals when it runs.
+		removals := map[string]func(ctx context.Context, before time.Time) (int, error){
+			"events":      s.store.DeleteEvents,
+			"transcripts": s.runs.RemoveTranscripts,
+		}
 		rules := r.Tables()
 		tables := make([]retentionTable, len(rules))
 		for i, table := range rules {
 			tables[i] = retentionTable{Table: table.Name, Mode: table.Rule.Mode}
-			if table.Name == "events" && table.Rule.Mode == config.RetentionDelete {
-				removed, err := s.store.DeleteEvents(ctx, s.clock().Add(-table.Rule.Age()))
-				if err != nil {
-					return err
-				}
-				tables[i].Removed = removed
+			remove, ok := removals[table.Name]
+			if !ok || table.Rule.Mode != config.RetentionDelete {
+				continue
 			}
+			removed, err := remove(ctx, s.clock().Add(-table.Rule.Age()))
+			if err != nil {
+				return err
+			}
+			tables[i].Removed = removed
 		}
 		payload, err := json.Marshal(map[string]any{"tables": tables})
 		if err != nil {
