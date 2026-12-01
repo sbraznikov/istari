@@ -41,7 +41,9 @@ func (m Model) header() string {
 		label := fmt.Sprintf(" %d %s ", i+1, name)
 		style := s.fg(RoleTextDim)
 		if i == m.tab {
-			style = s.fg(RoleText).Bold(true).Underline(true)
+			// The active tab is accent (spec section 10.6); bold and
+			// underline mark it without color too.
+			style = s.fg(RoleAccent).Bold(true).Underline(true)
 		}
 		tab := style.Render(label)
 		if i == len(tabNames)-1 && st.Waiting > 0 {

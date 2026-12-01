@@ -142,6 +142,21 @@ func TestTheActiveTabIsBoldAndUnderlined(t *testing.T) {
 	}
 }
 
+func TestTheActiveTabHasTheAccentColor(t *testing.T) {
+	t.Parallel()
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileTrueColor}), "3")
+	header := strings.Split(m.View(), "\n")[0]
+	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mE").FindStringSubmatch(header)
+	if m3 == nil {
+		t.Fatalf("the header has no styled Events tab:\n%q", header)
+	}
+	// accent of istari-dark is #8ab4ff; termenv shows it as 138;179;255
+	// (see TestInTrueColorTheThemeColorsAreUsedAsTheyAre).
+	if !strings.Contains(m3[1], "38;2;138;179;255") {
+		t.Errorf("the Events tab has the SGR %q, want the accent foreground 38;2;138;179;255", m3[1])
+	}
+}
+
 func TestPSwitchesToTheNextProjectAndBackToTheFirst(t *testing.T) {
 	t.Parallel()
 	other := tui.Status{Project: "website", Repos: []string{"web"}}
