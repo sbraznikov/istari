@@ -3,6 +3,7 @@ package tui_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -477,6 +478,51 @@ func TestEnterOpensTheDetailsOfTheSelectedEventAndEscapeClosesThem(t *testing.T)
 	}
 	if got := press(m, "esc").View(); got != table {
 		t.Errorf("after esc the view =\n%s\nwant the table as before\n%s", plain(got), plain(table))
+	}
+}
+
+func TestAReadErrorShowsAsAFailureAndTheRowsStay(t *testing.T) {
+	t.Parallel()
+	log := threeEvents(t)
+	read := logOf(&log)
+	var fail error
+	m := eventsScreen(t, tui.Options{Profile: tui.ProfileNoColor, Events: func(after store.Cursor) ([]store.Event, error) {
+		if fail != nil {
+			return nil, fail
+		}
+		return read(after)
+	}})
+	fail = errors.New("daemon unreachable")
+	m, tick := update(m, m.Init()())
+	if got := lines(m)[1]; !strings.Contains(got, "✗ events not read: daemon unreachable") {
+		t.Errorf("the line under the header = %q, want the read failure", got)
+	}
+	if got := rowTimes(m); len(got) != 3 {
+		t.Errorf("with the failure the rows = %v, want the 3 events", got)
+	}
+	if tick == nil {
+		t.Fatal("after a failed read follow mode reads no more")
+	}
+	fail = nil
+	m = run(m, m.Init())
+	if got := lines(m)[1]; strings.Contains(got, "✗") {
+		t.Errorf("after a good read the line under the header = %q, want no failure", got)
+	}
+}
+
+func TestTheTableScrollsToKeepTheSelectedEventInView(t *testing.T) {
+	t.Parallel()
+	var log []store.Event
+	for i := range 20 {
+		log = append(log, event(t, fmt.Sprintf("c%02d", i), "task.claimed", at(23, i, 0), "system", "billing", "gh:acme/service#1", nil))
+	}
+	m := eventsScreen(t, tui.Options{Profile: tui.ProfileTrueColor, Events: logOf(&log), Height: 12})
+	for range 15 {
+		m = press(m, "j")
+	}
+	// Row 16 from the top is the event of 23:04.
+	if got := selectedRows(m); len(got) != 1 || !strings.HasPrefix(got[0], "23:04:00") {
+		t.Errorf("after 15 times j the selected rows in view = %q, want the row of 23:04:00", got)
 	}
 }
 

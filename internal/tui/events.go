@@ -40,6 +40,9 @@ type eventLog struct {
 	paused bool
 	// details reports whether the details of the selected event are open.
 	details bool
+	// failed reports whether the failure under the header is of the last
+	// read: the next good read clears it.
+	failed bool
 }
 
 // eventsMsg is the result of one read of the log.
@@ -78,6 +81,12 @@ func (m Model) eventsRead(msg eventsMsg) (Model, tea.Cmd) {
 		// Another read came first: f off and on again within one tick
 		// starts a second chain of reads. This read ends it.
 		return m, nil
+	}
+	switch {
+	case msg.err != nil:
+		m.failure, m.log.failed = fmt.Sprintf("events not read: %v", msg.err), true
+	case m.log.failed:
+		m.failure, m.log.failed = "", false
 	}
 	if len(msg.events) > 0 {
 		if m.log.selected > 0 {
@@ -126,8 +135,11 @@ func (m Model) eventsPanel(height int) []string {
 		rows = m.detailLines(ev)
 	} else {
 		rows = []string{m.filterRow(), m.inside("", RoleBg), m.tableRow(head, []lipgloss.Style{s.fg(RoleTextDim)}, RoleBg)}
-		for i, ev := range m.shown() {
-			rows = append(rows, m.eventRow(ev, i == m.log.selected))
+		// The table scrolls so that the selected row stays in view: the
+		// panel less its two borders and the three lines above the table.
+		top := max(m.log.selected-max(height-2-len(rows), 1)+1, 0)
+		for i, ev := range m.shown()[top:] {
+			rows = append(rows, m.eventRow(ev, top+i == m.log.selected))
 		}
 	}
 
