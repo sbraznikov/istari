@@ -213,6 +213,101 @@ func TestTheSystemActorIsDimmedAndTheSelectedTypeIsBold(t *testing.T) {
 	}
 }
 
+var timeRe = regexp.MustCompile(`\d\d:\d\d:\d\d`)
+
+// rowTimes are the times of the table rows, top to bottom.
+func rowTimes(m tui.Model) []string {
+	var out []string
+	for _, l := range lines(m) {
+		if strings.HasPrefix(l, "│") {
+			if t := timeRe.FindString(l); t != "" {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// filterLine is the line under the top border of the panel.
+func filterLine(m tui.Model) string { return lines(m)[2] }
+
+// typeText types each rune of text as a key.
+func typeText(m tui.Model, text string) tui.Model {
+	for _, r := range text {
+		next, _ := m.Update(runes(string(r)))
+		m = next.(tui.Model)
+	}
+	return m
+}
+
+func fiveEvents(t *testing.T) []store.Event {
+	t.Helper()
+	return []store.Event{
+		event(t, "c1", "ticket.transitioned", at(23, 1, 0), "system", "billing", "gh:acme/service#198", nil),
+		event(t, "c2", "task.claimed", at(23, 2, 0), "agent:reviewer-1", "billing", "gh:acme/service#198", nil),
+		event(t, "c3", "task.expired", at(23, 3, 0), "agent:implementer-2", "website", "gh:acme/web#57", nil),
+		event(t, "c4", "ticket.checkpoint", at(23, 4, 0), "agent:implementer-1", "billing", "gh:acme/service#211", nil),
+		event(t, "c5", "task.renewed", at(23, 5, 0), "agent:implementer-1", "billing", "gh:acme/service#211", nil),
+	}
+}
+
+func TestAFilterNarrowsTheListAsItIsTyped(t *testing.T) {
+	t.Parallel()
+	log := fiveEvents(t)
+	m := press(eventsScreen(t, tui.Options{Profile: tui.ProfileNoColor, Events: logOf(&log)}), "/")
+	// A bare word matches any column; "type:" with no value matches all.
+	counts := []int{5, 0, 0, 0, 5, 5, 3, 3, 3}
+	for i, r := range "type:task" {
+		m = typeText(m, string(r))
+		if got := len(rowTimes(m)); got != counts[i] {
+			t.Errorf("after %q the table has %d rows, want %d", "type:task"[:i+1], got, counts[i])
+		}
+	}
+	m = typeText(m, " project:billing")
+	if got, want := rowTimes(m), []string{"23:05:00", "23:02:00"}; !slices.Equal(got, want) {
+		t.Errorf("with project:billing the rows = %v, want %v", got, want)
+	}
+	m = typeText(m, " ticket:service#211")
+	if got, want := rowTimes(m), []string{"23:05:00"}; !slices.Equal(got, want) {
+		t.Errorf("with ticket:service#211 the rows = %v, want %v", got, want)
+	}
+	for _, chip := range []string{" type: task ", " project: billing ", " ticket: service#211 "} {
+		if !strings.Contains(filterLine(m), chip) {
+			t.Errorf("the filter line = %q, want the chip %q", filterLine(m), chip)
+		}
+	}
+
+	// esc leaves the filter and keeps it: keys are of the screen again.
+	m = press(m, "esc")
+	typed := filterLine(m)
+	if m = typeText(m, "j"); filterLine(m) != typed || len(rowTimes(m)) != 1 {
+		t.Errorf("after esc and j the filter line = %q and the rows %v, want the filter kept", filterLine(m), rowTimes(m))
+	}
+
+	// Backspace widens the list again.
+	m = press(m, "/")
+	for range len(" ticket:service#211") {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+		m = next.(tui.Model)
+	}
+	if got := len(rowTimes(m)); got != 2 {
+		t.Errorf("after backspace the table has %d rows, want 2", got)
+	}
+}
+
+func TestATypeFilterTakesSeveralFamilies(t *testing.T) {
+	t.Parallel()
+	log := fiveEvents(t)
+	m := press(eventsScreen(t, tui.Options{Profile: tui.ProfileNoColor, Events: logOf(&log)}), "/")
+	m = typeText(m, "type:ticket,task.exp")
+	if got, want := rowTimes(m), []string{"23:04:00", "23:03:00", "23:01:00"}; !slices.Equal(got, want) {
+		t.Errorf("with type:ticket,task.exp the rows = %v, want %v", got, want)
+	}
+	if !strings.Contains(filterLine(m), " type: ticket, task.exp ") {
+		t.Errorf("the filter line = %q, want the chip \" type: ticket, task.exp \"", filterLine(m))
+	}
+}
+
 // surfaceBg is the SGR of the surface background of istari-dark, #262b36.
 const surfaceBg = "48;2;38;43;54"
 

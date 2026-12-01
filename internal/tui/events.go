@@ -24,6 +24,10 @@ type eventLog struct {
 	after store.Cursor
 	// selected is the row of the selected event, 0 is the top row.
 	selected int
+	// filter is the text of the filter line; typing reports whether keys
+	// go to it.
+	filter string
+	typing bool
 }
 
 // eventsMsg is the result of one read of the log.
@@ -73,7 +77,7 @@ func (m Model) eventsPanel(height int) []string {
 	for i, c := range eventColumns {
 		head[i] = c.title
 	}
-	rows := []string{m.inside("", RoleBg), m.inside("", RoleBg), m.tableRow(head, []lipgloss.Style{s.fg(RoleTextDim)}, RoleBg)}
+	rows := []string{m.filterRow(), m.inside("", RoleBg),m.tableRow(head, []lipgloss.Style{s.fg(RoleTextDim)}, RoleBg)}
 	for i, ev := range m.shown() {
 		rows = append(rows, m.eventRow(ev, i == m.log.selected))
 	}
@@ -91,22 +95,137 @@ func (m Model) eventsPanel(height int) []string {
 }
 
 // eventsKey handles a key of the Events screen; ok reports whether the
-// key is one of the screen.
+// key is one of the screen. While the filter is typed, every key except
+// ctrl+c is of the filter.
 func (m Model) eventsKey(msg tea.KeyMsg) (next Model, cmd tea.Cmd, ok bool) {
+	if m.log.typing {
+		return m.filterKey(msg), nil, msg.Type != tea.KeyCtrlC
+	}
 	switch msg.String() {
 	case "j", "down":
 		return m.selectEvent(1), nil, true
 	case "k", "up":
 		return m.selectEvent(-1), nil, true
+	case "/":
+		m.log.typing = true
+		return m, nil, true
 	}
 	return m, nil, false
 }
 
-// shown are the events of the table, newest first.
+// filterKey edits the filter: each key narrows or widens the table at
+// once. esc and ⏎ end the typing and keep the filter.
+func (m Model) filterKey(msg tea.KeyMsg) Model {
+	switch msg.Type {
+	case tea.KeyRunes, tea.KeySpace:
+		m.log.filter += string(msg.Runes)
+	case tea.KeyBackspace:
+		if r := []rune(m.log.filter); len(r) > 0 {
+			m.log.filter = string(r[:len(r)-1])
+		}
+	case tea.KeyEsc, tea.KeyEnter:
+		m.log.typing = false
+		return m
+	default:
+		return m
+	}
+	m.log.selected = 0
+	return m
+}
+
+// shown are the events of the table that the filter matches, newest
+// first.
 func (m Model) shown() []store.Event {
-	out := slices.Clone(m.log.events)
-	slices.Reverse(out)
+	f := parseFilter(m.log.filter)
+	var out []store.Event
+	for i := len(m.log.events) - 1; i >= 0; i-- {
+		if ev := m.log.events[i]; f.matches(ev) {
+			out = append(out, ev)
+		}
+	}
 	return out
+}
+
+// eventFilter is the filter of the Events screen (spec section 10.3): the
+// words "project:<name>", "ticket:<ref>" and "type:<prefix>,<prefix>"
+// narrow by their field, each by a prefix; any other word must be part of
+// a column of the row.
+type eventFilter struct {
+	project, ticket string
+	types           []string
+	words           []string
+}
+
+func parseFilter(text string) eventFilter {
+	var f eventFilter
+	for _, word := range strings.Fields(text) {
+		key, value, ok := strings.Cut(word, ":")
+		if !ok {
+			key = ""
+		}
+		switch key {
+		case "project":
+			f.project = value
+		case "ticket":
+			f.ticket = value
+		case "type":
+			for _, t := range strings.Split(value, ",") {
+				if t != "" {
+					f.types = append(f.types, t)
+				}
+			}
+		default:
+			f.words = append(f.words, strings.ToLower(word))
+		}
+	}
+	return f
+}
+
+// matches reports whether the filter lets ev through.
+func (f eventFilter) matches(ev store.Event) bool {
+	if !strings.HasPrefix(ev.Project, f.project) {
+		return false
+	}
+	if !strings.HasPrefix(ticketRef(ev.Ticket), f.ticket) && !strings.HasPrefix(ev.Ticket, f.ticket) {
+		return false
+	}
+	if len(f.types) > 0 && !slices.ContainsFunc(f.types, func(p string) bool { return strings.HasPrefix(ev.Type, p) }) {
+		return false
+	}
+	row := strings.ToLower(strings.Join(eventTexts(ev), " "))
+	for _, w := range f.words {
+		if !strings.Contains(row, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// filterChips are the words of the filter as chips: "type:task,ticket" is
+// "type: task, ticket", as in docs/tui/events.png.
+func filterChips(text string) []string {
+	var out []string
+	for _, word := range strings.Fields(text) {
+		if key, value, ok := strings.Cut(word, ":"); ok {
+			word = key + ": " + strings.ReplaceAll(value, ",", ", ")
+		}
+		out = append(out, word)
+	}
+	return out
+}
+
+// filterRow is the line of the filter: "/", the chips and, while the
+// filter is typed, the cursor.
+func (m Model) filterRow() string {
+	s := m.st
+	line := s.fg(RoleTextDim).Render("/")
+	for _, c := range filterChips(m.log.filter) {
+		line += s.space(1) + s.chip(RoleText, RoleSurface, c)
+	}
+	if m.log.typing {
+		line += s.space(1) + s.fg(RoleAccent).Render("▍")
+	}
+	return m.inside(line, RoleBg)
 }
 
 // selectEvent moves the selection by d rows, within the table.
@@ -162,9 +281,13 @@ func (m Model) eventRow(ev store.Event, selected bool) string {
 	if typ == RoleTextDim {
 		text, actor = RoleTextDim, RoleTextDim
 	}
-	texts := []string{ev.At.Local().Format("15:04:05"), ev.Type, ticketRef(ev.Ticket), actorName(ev.Actor), ""}
 	on := m.st.on
-	return m.tableRow(texts, []lipgloss.Style{on(RoleTextDim, bg), on(typ, bg).Bold(selected), on(RoleAccent, bg), on(actor, bg), on(text, bg)}, bg)
+	return m.tableRow(eventTexts(ev),[]lipgloss.Style{on(RoleTextDim, bg), on(typ, bg).Bold(selected), on(RoleAccent, bg), on(actor, bg), on(text, bg)}, bg)
+}
+
+// eventTexts are the texts of the columns of ev.
+func eventTexts(ev store.Event) []string {
+	return []string{ev.At.Local().Format("15:04:05"), ev.Type, ticketRef(ev.Ticket), actorName(ev.Actor), ""}
 }
 
 // typeRoles are the colors of event types by meaning (spec sections 10.0
