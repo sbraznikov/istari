@@ -408,6 +408,37 @@ func TestAHumansGateRejectReturnsTheTicketForReworkFromImplement(t *testing.T) {
 	}
 }
 
+// briefLogger logs the implementer's brief and ends its run.
+const briefLogger = `#!/bin/sh
+[ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }
+log=%[2]q
+if [ "$ISTARI_ROLE" = implementer ]; then
+  printf 'BRIEF START\n%%s\nBRIEF END\n' "$*" >> "$log"
+fi
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+`
+
+func TestTheNextImplementersBriefAfterGateRejectListsTheReason(t *testing.T) {
+	t.Parallel()
+	r := recoverWith(t, briefLogger, "awaiting_approval", "", nil)
+	r.gh.SetPermission("bob", "write")
+	r.d.step(t, "pipeline") // the approve task of the recovered ticket
+	var all []task
+	r.d.mustCLI(t, &all, "task", "list")
+	i := slices.IndexFunc(all, func(tk task) bool { return tk.Role == "github_review" && tk.State == "ready" })
+	if i < 0 {
+		t.Fatalf("tasks = %+v, want a ready approve task", all)
+	}
+	r.d.mustCLI(t, nil, "gate", "reject", all[i].ID, "main does not build", "--actor", "human:bob")
+	r.d.step(t, "pipeline")
+	endedRuns(t, r.d, r.log, "implementer", 1)
+	out, _ := os.ReadFile(r.log)
+	briefs := strings.Split(string(out), "BRIEF START")
+	if brief := briefs[len(briefs)-1]; !strings.Contains(brief, "returned for rework at the approve gate: main does not build") {
+		t.Fatalf("the implementer's brief lacks the reason:\n%s", brief)
+	}
+}
+
 // refusedReject asserts a refused gate reject of the task id: the exit code
 // is code, stderr names want, and the ticket still awaits approval at its
 // open approve task.
