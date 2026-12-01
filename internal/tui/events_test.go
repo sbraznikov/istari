@@ -1,0 +1,136 @@
+package tui_test
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tui"
+)
+
+// at is a time of 2026-12-01 in the local zone: the screen shows local
+// times.
+func at(h, m, s int) time.Time { return time.Date(2026, 12, 1, h, m, s, 0, time.Local) }
+
+// event is one event of the log, with a payload made from p.
+func event(t *testing.T, cursor, typ string, when time.Time, actor, project, ticket string, p map[string]any) store.Event {
+	t.Helper()
+	ev := store.Event{Cursor: store.Cursor(cursor), Type: typ, At: when, Actor: actor, Project: project, Ticket: ticket}
+	if p != nil {
+		b, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev.Payload = b
+	}
+	return ev
+}
+
+// logOf is a fake Options.Events: it gives the events after the cursor,
+// in the order of the log.
+func logOf(events *[]store.Event) func(store.Cursor) ([]store.Event, error) {
+	return func(after store.Cursor) ([]store.Event, error) {
+		for i, ev := range *events {
+			if ev.Cursor == after {
+				return (*events)[i+1:], nil
+			}
+		}
+		return *events, nil
+	}
+}
+
+// run runs cmd and gives its message to m; a batch is run in order. A
+// tick is not run: the tests of follow mode run it.
+func run(m tui.Model, cmd tea.Cmd) tui.Model {
+	if cmd == nil {
+		return m
+	}
+	msg := cmd()
+	if b, ok := msg.(tea.BatchMsg); ok {
+		for _, c := range b {
+			m = run(m, c)
+		}
+		return m
+	}
+	next, _ := m.Update(msg)
+	return next.(tui.Model)
+}
+
+// eventsScreen is the model on the Events screen after its first load.
+func eventsScreen(t *testing.T, o tui.Options) tui.Model {
+	t.Helper()
+	if o.Height == 0 {
+		o.Height = 30
+	}
+	m := newModel(t, o)
+	m = run(m, m.Init())
+	return press(m, "3")
+}
+
+func threeEvents(t *testing.T) []store.Event {
+	t.Helper()
+	return []store.Event{
+		event(t, "c1", "ticket.transitioned", at(23, 11, 38), "system", "billing", "gh:acme/service#198", map[string]any{"from": "in_progress", "to": "in_review"}),
+		event(t, "c2", "task.claimed", at(23, 11, 40), "agent:reviewer-1", "billing", "gh:acme/service#198", nil),
+		event(t, "c3", "ticket.checkpoint", at(23, 14, 5), "agent:implementer-1", "billing", "gh:acme/service#211", nil),
+	}
+}
+
+// fields are the words of a line, without the border.
+func fields(line string) []string {
+	return strings.Fields(strings.Trim(line, "│ "))
+}
+
+func indexOf(ls []string, prefix string) int {
+	for i, l := range ls {
+		if strings.HasPrefix(strings.TrimLeft(l, "│ "), prefix) {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestTheEventsScreenShowsTheLogAsATableNewestFirst(t *testing.T) {
+	t.Parallel()
+	log := threeEvents(t)
+	m := eventsScreen(t, tui.Options{Profile: tui.ProfileNoColor, Events: logOf(&log)})
+	ls := lines(m)
+	if !strings.HasPrefix(ls[1], "╭─ Events ─") || !strings.HasSuffix(ls[1], "╮") {
+		t.Errorf("the line under the header = %q, want the top border of the Events panel", ls[1])
+	}
+	h := indexOf(ls, "TIME")
+	if h < 0 {
+		t.Fatalf("the screen has no table header:\n%s", strings.Join(ls, "\n"))
+	}
+	if got, want := strings.Join(fields(ls[h]), " "), "TIME EVENT TICKET ACTOR DETAIL"; got != want {
+		t.Errorf("the table header = %q, want %q", got, want)
+	}
+	want := [][]string{
+		{"23:14:05", "ticket.checkpoint", "service#211", "implementer-1"},
+		{"23:11:40", "task.claimed", "service#198", "reviewer-1"},
+		{"23:11:38", "ticket.transitioned", "service#198", "system"},
+	}
+	for i, w := range want {
+		got := fields(ls[h+1+i])
+		if len(got) < len(w) || strings.Join(got[:len(w)], " ") != strings.Join(w, " ") {
+			t.Errorf("row %d = %q, want it to start with %q", i+1, ls[h+1+i], strings.Join(w, " "))
+		}
+	}
+	// The columns line up with the header, as in docs/tui/events.png.
+	for _, col := range []string{"EVENT", "TICKET", "ACTOR"} {
+		x := utf8.RuneCountInString(ls[h][:max(strings.Index(ls[h], col), 0)])
+		row := []rune(ls[h+1])
+		if x <= 0 || row[x-1] != ' ' || row[x] == ' ' {
+			t.Errorf("the column %s starts at %d of the header, but row 1 is %q", col, x, ls[h+1])
+		}
+	}
+	last := ls[len(ls)-2]
+	if !strings.HasPrefix(last, "╰") || !strings.HasSuffix(last, "╯") {
+		t.Errorf("the line above the footer = %q, want the bottom border of the panel", last)
+	}
+}

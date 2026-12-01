@@ -7,6 +7,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/sbraznikov/istari/internal/store"
 )
 
 // Status is what the header shows of a project (spec section 10).
@@ -46,6 +48,10 @@ type Options struct {
 	// SaveTheme saves the theme that T selected (spec section 10.6); nil:
 	// the choice is not saved.
 	SaveTheme func(name string) error
+	// Events reads the events of the log after a cursor, in the order of
+	// the log; the empty cursor reads from the start. nil: the Events
+	// screen stays empty.
+	Events func(after store.Cursor) ([]store.Event, error)
 }
 
 // Model is the Bubble Tea model of istari top.
@@ -58,6 +64,8 @@ type Model struct {
 	help bool
 	// failure is the last failure to show under the header, or "".
 	failure string
+	// log is the state of the Events screen.
+	log eventLog
 }
 
 // New returns the TUI on the first tab and the first project.
@@ -65,14 +73,17 @@ func New(o Options) Model {
 	return Model{opts: o, st: newStyles(o.Theme, o.Profile)}
 }
 
-// Init starts nothing: the status comes with the options.
-func (m Model) Init() tea.Cmd { return nil }
+// Init starts the first read of the event log; the status comes with the
+// options.
+func (m Model) Init() tea.Cmd { return m.loadEvents() }
 
 // Update handles a key or a window size message.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.opts.Width, m.opts.Height = msg.Width, msg.Height
+	case eventsMsg:
+		return m.eventsRead(msg)
 	case tea.KeyMsg:
 		switch k := msg.String(); k {
 		case "q", "ctrl+c":
@@ -120,8 +131,11 @@ func (m Model) View() string {
 	if m.failure != "" {
 		body = append(body, m.st.space(2)+m.st.fg(RoleErr).Render("✗ "+m.failure))
 	}
-	if m.help {
+	switch {
+	case m.help:
 		body = append(body, m.helpLines()...)
+	case m.tab == tabEvents:
+		body = append(body, m.eventsPanel(height-len(body))...)
 	}
 	out := make([]string, 0, height+2)
 	out = append(out, m.header())
