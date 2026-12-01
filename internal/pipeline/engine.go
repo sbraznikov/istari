@@ -449,7 +449,7 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		}
 	}
 	if tk.State == core.TicketInReview || tk.State == core.TicketAwaitingApproval {
-		if returned, err := e.conflict(ctx, tk, r); returned || err != nil {
+		if handled, err := e.conflict(ctx, tk, r); handled || err != nil {
 			return err
 		}
 	}
@@ -530,6 +530,13 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		if held, err := e.zoneStop(ctx, tk, all); err != nil || held {
 			return err
 		}
+		// A dirty pull request gets no CI run: the conflict comes before
+		// verify's "no CI" hold (spec 4.3, 4.8).
+		if v, ok := r.tasks[StageVerify]; ok && v.State == core.TaskReady && len(tk.Children) == 0 {
+			if handled, err := e.conflict(ctx, tk, r); handled || err != nil {
+				return err
+			}
+		}
 		if e.opts.Checks != nil && len(tk.Children) == 0 {
 			if state, ok := e.opts.Checks(ctx, tk.Ref); ok {
 				return e.verify(ctx, tk, r, state)
@@ -584,18 +591,25 @@ type PRConflict struct {
 
 // conflictNote is the journal note on a ticket whose pull request GitHub
 // reports in conflict with main. GitHub names no files: the implement run
-// journals those the merge finds.
-func conflictNote(c PRConflict) string {
-	return fmt.Sprintf("pull request #%d is in conflict with the main branch at %s: the ticket returns for rework (T10, merge_failed). "+
-		"The implement run merges the main branch and resolves the conflict first; the review of this round looks only at the conflict resolution (spec 4.8)", c.PR, c.Head)
+// journals those the merge finds. A ticket in in_progress gets its conflict
+// round without a transition.
+func conflictNote(c PRConflict, inProgress bool) string {
+	what := "the ticket returns for rework (T10, merge_failed)"
+	if inProgress {
+		what = "the ticket gets a conflict round in in_progress; no CI runs on this head, and it is not held as a repository without CI"
+	}
+	return fmt.Sprintf("pull request #%d is in conflict with the main branch at %s: %s. "+
+		"The implement run merges the main branch and resolves the conflict first; the review of this round looks only at the conflict resolution (spec 4.8)", c.PR, c.Head, what)
 }
 
-// conflict returns a ticket in review or awaiting approval for rework when
-// its pull request is in conflict with main (T10, spec 4.8): the round's open
-// tasks end, a conflict round starts at implement and the journal notes it
-// once per head. A head whose conflict was handled already is left to the
-// rest of the pipeline. returned tells whether T10 fired.
-func (e *Engine) conflict(ctx context.Context, tk core.Ticket, r round) (returned bool, err error) {
+// conflict starts a conflict round when the ticket's pull request is in
+// conflict with main (spec 4.8): the round's open tasks end, a conflict round
+// starts at implement and the journal notes it once per head. A ticket in
+// review or awaiting approval returns for rework by T10; a ticket in
+// in_progress, which waits in verify, is there already and no transition
+// fires. A head whose conflict was handled already is left to the rest of
+// the pipeline. handled tells whether the conflict took the ticket.
+func (e *Engine) conflict(ctx context.Context, tk core.Ticket, r round) (handled bool, err error) {
 	if e.opts.Conflict == nil || r.n == 0 { // a ticket without the engine's tasks is not moved on
 		return false, nil
 	}
@@ -603,14 +617,16 @@ func (e *Engine) conflict(ctx context.Context, tk core.Ticket, r round) (returne
 	if err != nil {
 		return false, err
 	}
+	inProgress := tk.State == core.TicketInProgress
 	impl, ok := r.tasks["implement"]
-	started := r.kind == conflictRound && ok && impl.State != core.TaskCompleted // by a reconcile that did not get to T10
+	started := !inProgress && r.kind == conflictRound && ok && impl.State != core.TaskCompleted // by a reconcile that did not get to T10
+	note := conflictNote(pr, inProgress)
 	if !started {
 		if !dirty {
 			return false, nil
 		}
-		handled, err := e.noted(ctx, tk.Ref, conflictNote(pr))
-		if err != nil || handled {
+		seen, err := e.noted(ctx, tk.Ref, note)
+		if err != nil || seen {
 			return false, err
 		}
 		if err := e.nextRound(ctx, tk.Ref, e.opts.Actor, r, conflictRound); err != nil {
@@ -618,9 +634,12 @@ func (e *Engine) conflict(ctx context.Context, tk core.Ticket, r round) (returne
 		}
 	}
 	if dirty {
-		if err := e.noteOnce(ctx, tk.Ref, conflictNote(pr)); err != nil {
+		if err := e.noteOnce(ctx, tk.Ref, note); err != nil {
 			return false, err
 		}
+	}
+	if inProgress {
+		return true, nil
 	}
 	_, err = e.tickets.Fire(ctx, e.opts.Actor, tk.Ref, "merge_failed")
 	return true, err
