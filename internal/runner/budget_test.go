@@ -608,7 +608,8 @@ func newDayClock() *dayClock {
 	return c
 }
 
-func (c *dayClock) Now() time.Time { return time.Unix(0, c.now.Load()) }
+func (c *dayClock) Now() time.Time      { return time.Unix(0, c.now.Load()) }
+func (c *dayClock) add(d time.Duration) { c.now.Add(int64(d)) }
 
 // spendTheDay runs ticket #n to completion at a cost of $2, the whole daily
 // budget of the fixture.
@@ -649,6 +650,21 @@ func TestNoRunStartsWhenTheDaysSpendReachesTheDailyBudget(t *testing.T) {
 	}
 	if held, _ := f.tickets.Get(ctx, tk.Ref); held.Hold != "" {
 		t.Fatalf("hold = %q, want none: the daily budget holds no ticket", held.Hold)
+	}
+}
+
+func TestRunsStartAgainOnTheNextDayWithoutAHuman(t *testing.T) {
+	t.Parallel()
+	clock := newDayClock()
+	f := dailyCapped(t, clock)
+	spendTheDay(t, f, 1)
+	_, task := f.readyTask(t, 2)
+	f.waitEvent(t, "task.released")
+	clock.add(12 * time.Hour) // midnight: the next day
+	s := f.session(t)
+	defer s.Stop(0) //nolint:errcheck // the fake session's Stop always returns nil
+	if s.spec.Env["ISTARI_TASK"] != task.ID {
+		t.Fatalf("the run on the next day is of task %q, want %q", s.spec.Env["ISTARI_TASK"], task.ID)
 	}
 }
 
