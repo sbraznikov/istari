@@ -91,7 +91,11 @@ func (m Model) eventsRead(msg eventsMsg) (Model, tea.Cmd) {
 	if len(msg.events) > 0 {
 		if m.log.selected > 0 {
 			f := parseFilter(m.log.filter)
-			m.log.selected += len(slices.DeleteFunc(slices.Clone(msg.events), func(ev store.Event) bool { return !f.matches(ev) }))
+			for _, ev := range msg.events {
+				if f.matches(ev) {
+					m.log.selected++
+				}
+			}
 		}
 		all := append(m.log.events, msg.events...)
 		m.log.events = all[max(len(all)-keptEvents, 0):]
@@ -304,6 +308,9 @@ func (f eventFilter) matches(ev store.Event) bool {
 	if len(f.types) > 0 && !slices.ContainsFunc(f.types, func(p string) bool { return strings.HasPrefix(ev.Type, p) }) {
 		return false
 	}
+	if len(f.words) == 0 {
+		return true
+	}
 	row := strings.ToLower(strings.Join(eventTexts(ev), " "))
 	for _, w := range f.words {
 		if !strings.Contains(row, w) {
@@ -395,8 +402,7 @@ func (m Model) border(left, right, title, counter string) string {
 	return start + line.Render(strings.Repeat("─", max(m.opts.Width-lipgloss.Width(start)-lipgloss.Width(end), 0))) + end
 }
 
-// eventRow is one row of the table.
-// The selected row has the surface fill and a bold type (spec section
+// eventRow is one row of the table. The selected row has the surface fill and a bold type (spec section
 // 10.0); a housekeeping row is dimmed except its ticket (spec section
 // 10.3).
 func (m Model) eventRow(ev store.Event, selected bool) string {
@@ -489,7 +495,6 @@ var typeRoles = map[string]Role{
 	"ticket.transitioned":     RoleReview,
 	"ticket.plan":             RoleReview,
 	"ticket.plan_created":     RoleReview,
-	"ticket.hold":             RoleWarn,
 	"ticket.hold_set":         RoleWarn,
 	"ticket.question":         RoleInfo,
 	"ticket.answer":           RoleInfo,
