@@ -398,6 +398,8 @@ func TestTheZoneIsTheLatestPlansZoneWithTheExtensionsOfTheCheckpointsAfterIt(t *
 		want    []string
 	}{
 		{"no plan", []journal.Entry{extended("b.go")}, nil},
+		{"a plan without a zone", []journal.Entry{plan()}, nil},
+		{"a plan without a zone and an extension", []journal.Entry{plan(), extended("b.go")}, []string{"b.go"}},
 		{"a plan with a new file", []journal.Entry{plan("a.go", "c.go (new)")}, []string{"a.go", "c.go"}},
 		{"extensions after the plan, each path once", []journal.Entry{plan("a.go"), extended("b.go"), extended("c.go", "a.go"), extended("b.go")}, []string{"a.go", "b.go", "c.go"}},
 		{"an extension before a newer plan", []journal.Entry{plan("a.go"), extended("b.go"), plan("d.go")}, []string{"d.go"}},

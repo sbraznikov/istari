@@ -454,18 +454,21 @@ func LatestReview(entries []Entry) (r ReviewEntry, ok bool) {
 
 // Zone returns the ticket's change zone (spec 4.9): the paths of the latest
 // plan's zone without the "(new)" mark, then the zone extensions of the
-// checkpoints after that plan, each path once; nil without a plan.
+// checkpoints after that plan, each path once; nil without a plan or when
+// the zone is empty.
 func Zone(entries []Entry) []string {
 	var zone []string
+	planned := false
 	for _, e := range entries {
 		switch {
 		case e.Kind == Plan && e.Plan != nil:
-			zone = []string{}
+			planned = true
+			zone = nil
 			for _, p := range e.Plan.Zone {
 				p, _ = strings.CutSuffix(strings.TrimSpace(p), "(new)")
 				zone = appendNew(zone, strings.TrimSpace(p))
 			}
-		case e.Kind == Checkpoint && e.Checkpoint != nil && zone != nil:
+		case e.Kind == Checkpoint && e.Checkpoint != nil && planned:
 			for _, p := range e.Checkpoint.Zone {
 				zone = appendNew(zone, p)
 			}
