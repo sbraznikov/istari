@@ -499,7 +499,7 @@ func entryDetail(kind journal.Kind, e journal.Entry) (text, ref string, ok bool)
 	switch {
 	case kind == journal.Checkpoint && e.Checkpoint != nil:
 		c := e.Checkpoint
-		return c.Done, c.Commit[:min(len(c.Commit), 7)], true
+		return c.Done, shortCommit(c.Commit), true
 	case kind == journal.Plan && e.Plan != nil:
 		return fmt.Sprintf("%d slices, %d seams", len(e.Plan.Slices), len(e.Plan.Seams)), "", true
 	case kind == journal.Decision && e.Decision != nil:
@@ -645,8 +645,8 @@ func truncate(line string, width int) string {
 	return lipgloss.NewStyle().MaxWidth(width).Render(line)
 }
 
-// ticketRef is the short ticket reference of docs/tui/events.png:
-// "gh:acme/service#211" is "service#211".
+// ticketRef is the short ticket reference of docs/tui/events.png and
+// docs/tui/tickets.png: "gh:acme/service#211" is "service#211".
 func ticketRef(ref string) string {
 	_, rest, ok := strings.Cut(ref, ":")
 	if !ok {

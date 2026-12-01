@@ -111,14 +111,6 @@ const defaultPriority = "P2"
 // priority is the ticket's priority, with the default for none.
 func (r TicketRow) priority() string { return cmp.Or(r.Priority, defaultPriority) }
 
-// shortRef is the reference without the tracker and the owner: service#210.
-func shortRef(ref string) string {
-	if i := strings.LastIndex(ref, "/"); i >= 0 {
-		return ref[i+1:]
-	}
-	return ref
-}
-
 // The widths of the table columns, without the title: it takes the rest.
 const (
 	colTicket = 18
@@ -277,7 +269,7 @@ func (m Model) ticketLine(e entry, title int, bg Role) string {
 	// The selected row is a fill; its reference and title are bold too, so
 	// that it shows without colors.
 	selected := bg == RoleSurface
-	return s.on(RoleTextDim, bg).Render(tree) + s.on(RoleAccent, bg).Bold(selected).Render(pad(shortRef(r.Ref), colTicket-lipgloss.Width(tree))) +
+	return s.on(RoleTextDim, bg).Render(tree) + s.on(RoleAccent, bg).Bold(selected).Render(pad(ticketRef(r.Ref), colTicket-lipgloss.Width(tree))) +
 		s.on(RoleTextDim, bg).Render(pad(size, colSize)) +
 		s.on(RoleText, bg).Bold(selected).Render(pad(r.Title, title)) +
 		m.stageBar(r.State, bg) + s.on(RoleText, bg).Render(" "+state) +
@@ -506,7 +498,7 @@ func (m Model) compare(a, b TicketRow) int {
 // filter text, in any case.
 func (m Model) matches(r TicketRow) bool {
 	f := strings.ToLower(m.filter)
-	return strings.Contains(strings.ToLower(shortRef(r.Ref)), f) ||
+	return strings.Contains(strings.ToLower(ticketRef(r.Ref)), f) ||
 		strings.Contains(strings.ToLower(r.Title), f) || strings.Contains(r.State, f)
 }
 
@@ -552,7 +544,7 @@ func (m Model) preview(e entry, w, h int) []string {
 	body := []string{fit(inner, seg{text.Bold(true), r.Title})}
 	var links []seg
 	if e.parent != "" {
-		links = append(links, seg{dim, "parent "}, seg{accent, shortRef(e.parent)})
+		links = append(links, seg{dim, "parent "}, seg{accent, ticketRef(e.parent)})
 	}
 	if len(r.Needs) > 0 {
 		if len(links) > 0 {
@@ -560,7 +552,7 @@ func (m Model) preview(e entry, w, h int) []string {
 		}
 		needs := make([]string, len(r.Needs))
 		for i, n := range r.Needs {
-			needs[i] = shortRef(n)
+			needs[i] = ticketRef(n)
 		}
 		links = append(links, seg{dim, "needs "}, seg{accent, strings.Join(needs, ", ")})
 	}
@@ -586,7 +578,7 @@ func (m Model) preview(e entry, w, h int) []string {
 
 	body = append(body, "", dim.Bold(true).Render("JOURNAL"))
 	body = append(body, m.timeline(r.Journal, inner)...)
-	return m.panel(shortRef(r.Ref), note, body, w, h, false)
+	return m.panel(ticketRef(r.Ref), note, body, w, h, false)
 }
 
 // timeline is the journal as the preview shows it, the newest entry first:
