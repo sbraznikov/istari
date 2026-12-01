@@ -303,6 +303,30 @@ func TestTheReviewOfAConflictRoundCoversOnlyTheChangesSinceTheReviewedHeadWithou
 	}
 }
 
+func TestTheReviewOfAConflictRoundKeepsAFileWhoseTicketChangeTheResolutionDropped(t *testing.T) {
+	t.Parallel()
+	f := newReviews(t)
+	reviewed := strings.TrimSpace(gitIn(t, f.run.Dir, "rev-parse", "HEAD"))
+	seed := filepath.Join(f.root, "seed")
+	write(t, filepath.Join(seed, "docs", "other.md"), "# Other ticket\n")
+	gitIn(t, seed, "add", ".")
+	gitIn(t, seed, "commit", "-q", "-m", "other")
+	gitIn(t, seed, "push", "-q", "origin", "main")
+	// The resolution takes main's side of the ticket's file: the file now
+	// equals main, but the approved state changed it.
+	gitIn(t, f.run.Dir, "fetch", "-q", "origin")
+	gitIn(t, f.run.Dir, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "--no-edit", "origin/main")
+	gitIn(t, f.run.Dir, "checkout", "origin/main", "--", "cache/cache.go")
+	gitIn(t, f.run.Dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "resolve")
+	in, err := f.ws.ReviewInput(ctx, f.run.Ticket, f.run.Dir, []string{"cache/cache.go"}, reviewed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !in.Resolution || strings.Join(in.Files, " ") != "cache/cache.go" {
+		t.Fatalf("review input = %+v, want cache/cache.go, whose ticket change the resolution dropped, and not main's docs/other.md", in)
+	}
+}
+
 func TestTheReviewerLearnsTheMainBranchsChecks(t *testing.T) {
 	t.Parallel()
 	f := newReviewsWith(t, map[string]string{".istari/pipeline.toml": "[checks]\ntest = \"go test ./...\"\nformat = \"test -z \\\"$(gofmt -l .)\\\"\"\ntidy = { run = \"go mod tidy -diff\", at = [\"pr\"] }\n"})

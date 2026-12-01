@@ -271,6 +271,7 @@ func (c ReviewCheck) Published() vcs.Review {
 // the main branch: for each file, the line ranges of the new version that
 // the diff shows, context included, as GitHub shows it.
 type reviewDiff struct {
+	main  string // the main branch's name
 	base  string
 	files map[string][][2]int
 	order []string // the changed files, in the diff's order
@@ -304,7 +305,7 @@ func (w *Workspaces) reviewDiff(ctx context.Context, ticket, dir string) (review
 	if err != nil {
 		return reviewDiff{}, err
 	}
-	d := reviewDiff{base: base, files: map[string][][2]int{}}
+	d := reviewDiff{main: main, base: base, files: map[string][][2]int{}}
 	var file string
 	for _, line := range strings.Split(out, "\n") {
 		switch {
@@ -341,8 +342,9 @@ type ReviewInput struct {
 	Standards   []string
 	Checks      []pipeline.Check
 	// Resolution marks the review of a conflict round: Base is the head the
-	// previous review saw, and Files are the ticket's files changed since
-	// then. The review covers only the conflict resolution (spec 4.9).
+	// previous review saw, and Files are the files changed since then,
+	// without those that came from main unchanged. The review covers only
+	// the conflict resolution (spec 4.9).
 	Resolution bool
 }
 
@@ -366,9 +368,16 @@ func (w *Workspaces) ReviewInput(ctx context.Context, ticket, dir string, zone [
 		if err != nil {
 			return ReviewInput{}, err
 		}
+		before, err := ticketFilesAt(ctx, dir, d.main, reviewed)
+		if err != nil {
+			return ReviewInput{}, err
+		}
 		in = ReviewInput{Base: reviewed, Resolution: true}
 		for _, f := range strings.Fields(out) {
-			if slices.Contains(d.order, f) {
+			// A file neither the reviewed head nor HEAD changes against main
+			// came from main unchanged; one the reviewed head changed stays,
+			// also when the resolution dropped the ticket's change to it.
+			if slices.Contains(d.order, f) || slices.Contains(before, f) {
 				in.Files = append(in.Files, f)
 			}
 		}
@@ -396,6 +405,20 @@ func (w *Workspaces) ReviewInput(ctx context.Context, ticket, dir string, zone [
 	}
 	in.Checks = checks.List
 	return in, nil
+}
+
+// ticketFilesAt lists the files the ticket changed at head: the diff of head
+// against its merge base with the main branch.
+func ticketFilesAt(ctx context.Context, dir, main, head string) ([]string, error) {
+	base, err := gitOut(ctx, dir, "merge-base", head, "refs/remotes/origin/"+main)
+	if err != nil {
+		return nil, err
+	}
+	out, err := gitOut(ctx, dir, "diff", "--name-only", "--no-renames", base, head, "--")
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(out), nil
 }
 
 // mainStandards lists the standards sources on the main branch.
