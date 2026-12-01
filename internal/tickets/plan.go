@@ -110,12 +110,25 @@ func CreatePlan(ctx context.Context, t Creator, p Plan, defaultRepo string) (map
 			return "", false
 		})
 		var deps []string
-		if len(pt.Needs) > 0 && !strings.Contains(body, "- Needs:") {
+		if len(pt.Needs) > 0 {
 			var needs []string
 			for _, n := range pt.Needs {
 				needs = append(needs, written(n))
 			}
-			deps = append(deps, "- Needs: "+strings.Join(needs, ", "))
+			own, at, found := needsLine(body)
+			for _, item := range own {
+				if isTicketRef(item) {
+					needs = append(needs, item)
+				}
+			}
+			line := "- Needs: " + strings.Join(dedupe(needs), ", ")
+			if found {
+				lines := strings.Split(body, "\n")
+				lines[at] = line
+				body = strings.Join(lines, "\n")
+			} else {
+				deps = append(deps, line)
+			}
 		}
 		if pt.Parent != "" && !strings.Contains(body, "- Parent:") {
 			deps = append(deps, "- Parent: "+written(pt.Parent))
@@ -157,6 +170,55 @@ func replaceKeys(body string, with func(key string) (string, bool)) string {
 		})
 	}
 	return strings.Join(parts, "```")
+}
+
+// needsLine returns the items of the body's first "- Needs:" line outside
+// fenced code blocks and the index of that line; found is false if there is
+// none.
+func needsLine(body string) (items []string, at int, found bool) {
+	fenced := false
+	for i, line := range strings.Split(body, "\n") {
+		text := strings.TrimSpace(line)
+		if strings.HasPrefix(text, "```") {
+			fenced = !fenced
+			continue
+		}
+		rest, ok := strings.CutPrefix(text, "- Needs:")
+		if fenced || !ok {
+			continue
+		}
+		for _, item := range strings.Split(rest, ",") {
+			if item = strings.TrimSpace(item); item != "" {
+				items = append(items, item)
+			}
+		}
+		return items, i, true
+	}
+	return nil, 0, false
+}
+
+// ticketRef is a ticket reference as a body writes it: #n, repo#n or
+// owner/repo#n, with or without gh:.
+var ticketRef = regexp.MustCompile(`^(?:gh:)?(?:(?:[A-Za-z0-9-]+/)?[A-Za-z0-9._-]+)?#\d+$`)
+
+// isTicketRef reports whether a Needs item is a ticket reference.
+func isTicketRef(item string) bool {
+	if ticketRef.MatchString(item) {
+		return true
+	}
+	_, err := ParseRef(item) // lin:KEY-n, jira:KEY-n
+	return err == nil
+}
+
+// dedupe returns items without repetitions, in their first order.
+func dedupe(items []string) []string {
+	var out []string
+	for _, item := range items {
+		if !slices.Contains(out, item) {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // withDependencies adds lines to the body's Dependencies section, which is
