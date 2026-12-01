@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -35,6 +37,11 @@ type Options struct {
 	// Width and Height are the size of the terminal; a window size
 	// message changes them.
 	Width, Height int
+	// Themes are the themes that T goes through, in order.
+	Themes []Theme
+	// SaveTheme saves the theme that T selected (spec section 10.6); nil:
+	// the choice is not saved.
+	SaveTheme func(name string) error
 }
 
 // Model is the Bubble Tea model of istari top.
@@ -45,6 +52,8 @@ type Model struct {
 	project int
 	// help reports whether the help with all keys is open.
 	help bool
+	// failure is the last failure to show under the header, or "".
+	failure string
 }
 
 // New returns the TUI on the first tab and the first project.
@@ -74,9 +83,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.help = true
 		case "esc":
 			m.help = false
+		case "T":
+			m = m.nextTheme()
 		}
 	}
 	return m, nil
+}
+
+// nextTheme selects the theme after the current one in Options.Themes and
+// saves the choice. Only the colors change (spec section 10.6).
+func (m Model) nextTheme() Model {
+	if len(m.opts.Themes) == 0 {
+		return m
+	}
+	i := slices.IndexFunc(m.opts.Themes, func(th Theme) bool { return th.Name == m.opts.Theme.Name })
+	m.opts.Theme = m.opts.Themes[(i+1)%len(m.opts.Themes)]
+	m.st = newStyles(m.opts.Theme, m.opts.Profile)
+	m.failure = ""
+	if m.opts.SaveTheme != nil {
+		if err := m.opts.SaveTheme(m.opts.Theme.Name); err != nil {
+			m.failure = fmt.Sprintf("theme %s not saved: %v", m.opts.Theme.Name, err)
+		}
+	}
+	return m
 }
 
 // View draws the header, the body and the footer. The body is empty or the
@@ -84,8 +113,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) View() string {
 	height := max(m.opts.Height-2, 1)
 	var body []string
+	if m.failure != "" {
+		body = append(body, m.st.space(2)+m.st.fg(RoleErr).Render("✗ "+m.failure))
+	}
 	if m.help {
-		body = m.helpLines()
+		body = append(body, m.helpLines()...)
 	}
 	out := make([]string, 0, height+2)
 	out = append(out, m.header())

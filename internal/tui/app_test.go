@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"strconv"
@@ -156,6 +157,51 @@ func TestQuestionMarkOpensTheHelpAndEscapeClosesIt(t *testing.T) {
 	}
 	if got := press(m, "esc").View(); got != closed {
 		t.Errorf("after esc the view =\n%s\nwant the view without help\n%s", plain(got), plain(closed))
+	}
+}
+
+func builtins(t *testing.T) []tui.Theme {
+	t.Helper()
+	var out []tui.Theme
+	for _, name := range tui.BuiltinNames() {
+		th, _ := tui.Builtin(name)
+		out = append(out, th)
+	}
+	return out
+}
+
+func TestTSelectsTheNextThemeChangesOnlyColorsAndSavesTheChoice(t *testing.T) {
+	t.Parallel()
+	var saved []string
+	m := newModel(t, tui.Options{
+		Themes:    builtins(t),
+		SaveTheme: func(name string) error { saved = append(saved, name); return nil },
+	})
+	before := m.View()
+	m = press(m, "T")
+	after := m.View()
+	if after == before {
+		t.Error("after T the view has the same colors")
+	}
+	if plain(after) != plain(before) {
+		t.Errorf("after T the text =\n%s\nwant the same text as before\n%s", plain(after), plain(before))
+	}
+	press(m, "T")
+	if want := []string{"istari-light", "terminal"}; !slices.Equal(saved, want) {
+		t.Errorf("saved themes = %v, want %v", saved, want)
+	}
+}
+
+func TestATThemeThatCannotBeSavedIsShownAsAFailure(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{
+		Profile:   tui.ProfileNoColor,
+		Themes:    builtins(t),
+		SaveTheme: func(string) error { return errors.New("config is read-only") },
+	})
+	m = press(m, "T")
+	if got := lines(m)[1]; !strings.Contains(got, "✗ theme istari-light not saved: config is read-only") {
+		t.Errorf("the line under the header = %q, want the save failure", got)
 	}
 }
 
