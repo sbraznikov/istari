@@ -33,7 +33,8 @@ type Spend struct {
 // Options configures the TUI.
 type Options struct {
 	// Theme is the theme at the start.
-	Theme   Theme
+	Theme Theme
+	// Profile is the color support of the terminal.
 	Profile Profile
 	// Projects holds the status of each project; P cycles through them.
 	Projects []Status

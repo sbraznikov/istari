@@ -3,7 +3,9 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -119,7 +121,11 @@ func LoadTheme(dir, name string) (Theme, error) {
 	if th, ok := Builtin(name); ok {
 		return th, nil
 	}
-	return LoadThemeFile(filepath.Join(dir, name+".toml"))
+	path := filepath.Join(dir, name+".toml")
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return Theme{}, fmt.Errorf("no theme %s: give a built-in theme (%s) or write %s", name, strings.Join(BuiltinNames(), ", "), path)
+	}
+	return LoadThemeFile(path)
 }
 
 // LoadThemeFile reads a custom theme from the file path; the theme's name is

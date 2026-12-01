@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sbraznikov/istari/internal/tui"
@@ -130,7 +131,8 @@ func TestABadCustomThemeIsRefused(t *testing.T) {
 
 func TestLoadThemeOfAMissingFileIsAnError(t *testing.T) {
 	t.Parallel()
-	if _, err := tui.LoadTheme(t.TempDir(), "nothing"); err == nil {
-		t.Error("LoadTheme of a theme without a file gave no error")
+	_, err := tui.LoadTheme(t.TempDir(), "nothing")
+	if err == nil || !strings.Contains(err.Error(), "no theme nothing: give a built-in theme (terminal, istari-dark, istari-light) or write ") {
+		t.Errorf("LoadTheme of a theme without a file = %v, want an error that names what to do", err)
 	}
 }
