@@ -25,6 +25,9 @@ const (
 	EventWorkspaceCreated = "workspace.created"
 	EventWorkspaceRemoved = "workspace.removed"
 	EventWorkspaceKept    = "workspace.kept" // not removed: it holds work that is not pushed
+	// EventWorkspaceBranchRemoved: the retention pass removed the ticket's
+	// branch on the code host and in the clone.
+	EventWorkspaceBranchRemoved = "workspace.branch_removed"
 )
 
 const workspaceKind = "workspace"
@@ -45,7 +48,10 @@ type Workspace struct {
 	Branch  string    `json:"branch"`
 	State   string    `json:"state"`            // active, kept or removed
 	Reason  string    `json:"reason,omitempty"` // why a kept workspace was not removed
-	Updated time.Time `json:"updated"`
+	// BranchRemoved tells that the retention pass removed Branch on the
+	// code host and its remote-tracking ref in the clone (spec section 12).
+	BranchRemoved bool      `json:"branch_removed,omitempty"`
+	Updated       time.Time `json:"updated"`
 
 	version int64
 }
@@ -139,7 +145,7 @@ func (w *Workspaces) ensure(ctx context.Context, tk core.Ticket) (Workspace, err
 		if err := InstallTicketHook(ctx, ws.Dir, tk.Ref); err != nil {
 			return Workspace{}, err
 		}
-		ws.State, ws.Reason = WorkspaceActive, ""
+		ws.State, ws.Reason, ws.BranchRemoved = WorkspaceActive, "", false
 		delete(w.checked, ws.Ticket)
 		return ws, w.commit(ctx, &ws, EventWorkspaceCreated, map[string]any{"dir": ws.Dir, "branch": ws.Branch, "from": "the existing worktree"})
 	}
@@ -192,7 +198,7 @@ func (w *Workspaces) ensure(ctx context.Context, tk core.Ticket) (Workspace, err
 	if err := InstallTicketHook(ctx, ws.Dir, tk.Ref); err != nil {
 		return Workspace{}, err
 	}
-	ws.State, ws.Reason = WorkspaceActive, ""
+	ws.State, ws.Reason, ws.BranchRemoved = WorkspaceActive, "", false
 	delete(w.checked, ws.Ticket)
 	if err := w.commit(ctx, &ws, EventWorkspaceCreated, map[string]any{"dir": ws.Dir, "branch": ws.Branch, "from": from}); err != nil {
 		return Workspace{}, err
@@ -266,6 +272,28 @@ func (w *Workspaces) remove(ctx context.Context, ref string, now bool) (Workspac
 	delete(w.checked, ref)
 	ws.State, ws.Reason = WorkspaceRemoved, ""
 	return ws, w.commit(ctx, &ws, EventWorkspaceRemoved, map[string]any{"dir": ws.Dir, "branch": ws.Branch})
+}
+
+// RemoveBranch deletes the remote-tracking ref of the ticket's branch in the
+// clone and records that the branch is removed (spec section 12). The caller
+// has removed the branch on the code host first. A ref the clone does not
+// have is no error; a branch recorded as removed is left as it is.
+func (w *Workspaces) RemoveBranch(ctx context.Context, ref string) (Workspace, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ws, err := w.get(ctx, ref)
+	if err != nil || ws.Ticket == "" || ws.BranchRemoved {
+		return ws, err
+	}
+	clone := w.clonePath(ws.Repo)
+	tracking := "refs/remotes/origin/" + ws.Branch
+	if hasRef(ctx, clone, tracking) {
+		if _, err := gitOut(ctx, clone, "update-ref", "-d", tracking); err != nil {
+			return Workspace{}, err
+		}
+	}
+	ws.BranchRemoved = true
+	return ws, w.commit(ctx, &ws, EventWorkspaceBranchRemoved, map[string]any{"branch": ws.Branch})
 }
 
 // unsaved says what removing would lose, or "": in dir, a worktree,

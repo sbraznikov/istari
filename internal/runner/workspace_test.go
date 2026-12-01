@@ -571,6 +571,70 @@ func TestADirectoryThatIsNoWorktreeIsNoOrphan(t *testing.T) {
 
 // moveBranches pushes a new commit to n branches of the remote, so the next
 // fetch of the clone has every one of them to update.
+func TestRemoveBranchDeletesTheRemoteTrackingRefOnce(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	tk := f.ticket(t, 3, "Pushed work")
+	w, err := f.ws.Ensure(ctx, tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, w.Dir, "commit", "-q", "--allow-empty", "-m", "Done")
+	gitIn(t, w.Dir, "push", "-q", "origin", "HEAD:refs/heads/"+w.Branch)
+	if _, err := f.ws.Remove(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	clone := filepath.Join(f.data, "repos", "acme", "web.git")
+	tracking := "refs/remotes/origin/" + w.Branch
+	if strings.TrimSpace(gitIn(t, clone, "for-each-ref", tracking)) == "" {
+		t.Fatalf("the clone has no %s before the removal", tracking)
+	}
+	got, err := f.ws.RemoveBranch(ctx, tk.Ref)
+	if err != nil || !got.BranchRemoved {
+		t.Fatalf("RemoveBranch = %+v, %v; want the branch removed", got, err)
+	}
+	if out := strings.TrimSpace(gitIn(t, clone, "for-each-ref", tracking)); out != "" {
+		t.Fatalf("the clone still has %s: %q", tracking, out)
+	}
+	if again, err := f.ws.RemoveBranch(ctx, tk.Ref); err != nil || !again.BranchRemoved {
+		t.Fatalf("a second RemoveBranch = %+v, %v; want no error", again, err)
+	}
+	if n := len(f.events(t, runner.EventWorkspaceBranchRemoved)); n != 1 {
+		t.Fatalf("workspace.branch_removed events = %d, want 1", n)
+	}
+}
+
+func TestRemoveBranchOfABranchTheCloneNeverFetchedIsNoError(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	tk := f.ticket(t, 4, "Never pushed")
+	if _, err := f.ws.Ensure(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.ws.RemoveBranch(ctx, tk.Ref); err != nil || !got.BranchRemoved {
+		t.Fatalf("RemoveBranch = %+v, %v; want the branch removed", got, err)
+	}
+}
+
+func TestAWorktreeMadeAgainAfterRemoveBranchHasItsBranchAgain(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	tk := f.ticket(t, 5, "Reopened")
+	if _, err := f.ws.Ensure(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ws.Remove(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ws.RemoveBranch(ctx, tk.Ref); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.ws.Ensure(ctx, tk)
+	if err != nil || got.BranchRemoved {
+		t.Fatalf("Ensure after RemoveBranch = %+v, %v; want the branch not removed", got, err)
+	}
+}
+
 func (f *wsFixture) moveBranches(t *testing.T, n int) {
 	t.Helper()
 	seed := filepath.Join(f.root, "seed")
