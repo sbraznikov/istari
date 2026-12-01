@@ -596,3 +596,57 @@ func (f *runFixture) waitHold(t *testing.T, ref, want string) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// dayClock is a clock a test moves by hand, from noon on 1 December 2026 in
+// the daemon's local time.
+type dayClock struct{ now atomic.Int64 }
+
+func newDayClock() *dayClock {
+	c := &dayClock{}
+	c.now.Store(time.Date(2026, 12, 1, 12, 0, 0, 0, time.Local).UnixNano())
+	return c
+}
+
+func (c *dayClock) Now() time.Time { return time.Unix(0, c.now.Load()) }
+
+// spendTheDay runs ticket #n to completion at a cost of $2, the whole daily
+// budget of the fixture.
+func spendTheDay(t *testing.T, f *runFixture, n int) {
+	t.Helper()
+	_, task := f.readyTask(t, n)
+	f.start(t)
+	s := f.session(t)
+	if _, err := f.runner.Runs().Complete(ctx, s.spec.Env["ISTARI_RUN"], "done"); err != nil {
+		t.Fatal(err)
+	}
+	s.finish <- harness.Result{ExitCode: 0}
+	f.waitTask(t, task.ID, core.TaskCompleted)
+}
+
+// dailyCapped is a runner with a daily budget of $2 whose every run costs $2.
+func dailyCapped(t *testing.T, clock *dayClock) *runFixture {
+	t.Helper()
+	return newRunner(t, runner.RunnerOptions{DailyBudgetUSD: 2, Clock: clock.Now}, harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{CostUSD: 2}})
+}
+
+func TestNoRunStartsWhenTheDaysSpendReachesTheDailyBudget(t *testing.T) {
+	t.Parallel()
+	f := dailyCapped(t, newDayClock())
+	spendTheDay(t, f, 1)
+	tk, task := f.readyTask(t, 2)
+	released := f.waitEvent(t, "task.released")
+	if released.Task != task.ID {
+		t.Fatalf("task.released is of %q, want %q", released.Task, task.ID)
+	}
+	select {
+	case s := <-f.h.started:
+		t.Fatalf("a run of %s started with the day's budget spent", s.spec.Env["ISTARI_TASK"])
+	default:
+	}
+	if got, _ := f.tasks.Get(ctx, task.ID); got.Attempts != 0 {
+		t.Fatalf("attempts = %d after a start refused by the daily budget, want 0", got.Attempts)
+	}
+	if held, _ := f.tickets.Get(ctx, tk.Ref); held.Hold != "" {
+		t.Fatalf("hold = %q, want none: the daily budget holds no ticket", held.Hold)
+	}
+}

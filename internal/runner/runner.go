@@ -93,6 +93,10 @@ type RunnerOptions struct {
 	// max_run_tokens, spec section 7.5); a run that passes it ends as a
 	// budget stop. 0: no limit.
 	MaxRunTokens int
+	// DailyBudgetUSD caps what all runs that started on one day of the Clock's
+	// local time cost ([daemon] daily_budget_usd, spec section 7.5). At the
+	// cap no run starts: a claimed task goes back to ready. 0: no cap.
+	DailyBudgetUSD float64
 	// Guard is the command the harness runs before every shell command of
 	// an agent (istari hook git-guard, spec section 7.7); "" means none.
 	Guard         string
@@ -317,6 +321,27 @@ func (r *Runner) budgetLeft(ctx context.Context, tk core.Ticket) (left, full flo
 		}
 	}
 	return left, full, true, nil
+}
+
+// dailySpent is the cost of the runs that started today, in the local time
+// of the Clock (spec section 7.5). It is 0 without a daily budget.
+func (r *Runner) dailySpent(ctx context.Context) (float64, error) {
+	if r.opts.DailyBudgetUSD <= 0 {
+		return 0, nil
+	}
+	runs, err := r.runs.List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	now := r.opts.Clock()
+	year, month, day := now.Date()
+	spent := 0.0
+	for _, run := range runs {
+		if y, m, d := run.Started.In(now.Location()).Date(); y == year && m == month && d == day {
+			spent += run.Usage.CostUSD
+		}
+	}
+	return spent, nil
 }
 
 // budgetWaiverKind is the record of a human's istari ticket unhold --anyway:
@@ -634,6 +659,19 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 			log.Printf("istari: runner %s: release %s: %v", slot.Profile, lease.Task, rerr)
 		}
 		return err
+	}
+	// At the daily budget no run starts (spec section 7.5): the task goes
+	// back without spending an attempt, and the slot waits a poll before it
+	// claims again.
+	if spent, err := r.dailySpent(bg); err != nil {
+		fail("daily budget: " + err.Error())
+		return nil
+	} else if r.opts.DailyBudgetUSD > 0 && spent >= r.opts.DailyBudgetUSD {
+		if err := r.tasks.Release(bg, lease); err != nil {
+			log.Printf("istari: runner %s: release %s: %v", slot.Profile, lease.Task, err)
+		}
+		sleep(ctx, r.opts.Poll)
+		return nil
 	}
 	run := Run{
 		ID: "r_" + randomHex(12), Task: task.ID, Ticket: task.Ticket, Project: task.Project, Role: slot.Role,
