@@ -127,6 +127,9 @@ type CheckpointEntry struct {
 	Notes    []string          `json:"notes,omitempty"` // what code found, e.g. a slice without a test change
 	Files    []string          `json:"files,omitempty"`
 	PR       string            `json:"pr,omitempty"`
+	// Zone is the zone extension: the changed files outside the ticket's
+	// change zone, which the checkpoint added to it (spec 4.9).
+	Zone []string `json:"zone,omitempty"`
 	// Main is the red check run again on the main branch's tip, to tell
 	// whose failure it is (spec section 7.7).
 	Main *MainCheck `json:"main,omitempty"`
@@ -376,6 +379,9 @@ func Text(e Entry) string {
 		for _, n := range c.Notes {
 			s += "\n- " + n
 		}
+		if len(c.Zone) > 0 {
+			s += "\n\nZone extended:" + bullets(c.Zone)
+		}
 		return s
 	case Review:
 		s := "**Review**" + by + ": " + e.Review.Verdict + "\n\n" + e.Review.Summary
@@ -444,6 +450,39 @@ func LatestReview(entries []Entry) (r ReviewEntry, ok bool) {
 		}
 	}
 	return ReviewEntry{}, false
+}
+
+// Zone returns the ticket's change zone (spec 4.9): the paths of the latest
+// plan's zone without the "(new)" mark, then the zone extensions of the
+// checkpoints after that plan, each path once; nil without a plan or when
+// the zone is empty.
+func Zone(entries []Entry) []string {
+	var zone []string
+	planned := false
+	for _, e := range entries {
+		switch {
+		case e.Kind == Plan && e.Plan != nil:
+			planned = true
+			zone = nil
+			for _, p := range e.Plan.Zone {
+				p, _ = strings.CutSuffix(strings.TrimSpace(p), "(new)")
+				zone = appendNew(zone, strings.TrimSpace(p))
+			}
+		case e.Kind == Checkpoint && e.Checkpoint != nil && planned:
+			for _, p := range e.Checkpoint.Zone {
+				zone = appendNew(zone, p)
+			}
+		}
+	}
+	return zone
+}
+
+// appendNew appends p to the paths when they do not have it.
+func appendNew(paths []string, p string) []string {
+	if slices.Contains(paths, p) {
+		return paths
+	}
+	return append(paths, p)
 }
 
 // oldSeamsPrefix begins the text of the seams entry in a journal written

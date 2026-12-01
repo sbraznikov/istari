@@ -31,11 +31,13 @@ type Checkpoints struct {
 	ws      *Workspaces
 	journal *journal.Journal
 	tokens  vcs.Tokens // nil: pushes carry no token (a local remote)
+	zones   string     // the zones parameter: off extends no change zone
 }
 
-// NewCheckpoints returns the checkpoint maker.
-func NewCheckpoints(ws *Workspaces, j *journal.Journal, tokens vcs.Tokens) *Checkpoints {
-	return &Checkpoints{ws: ws, journal: j, tokens: tokens}
+// NewCheckpoints returns the checkpoint maker. zones is the zones parameter
+// (spec 4.9).
+func NewCheckpoints(ws *Workspaces, j *journal.Journal, tokens vcs.Tokens, zones string) *Checkpoints {
+	return &Checkpoints{ws: ws, journal: j, tokens: tokens, zones: zones}
 }
 
 // Make makes a checkpoint of a run's worktree. message is "<done>; <next>".
@@ -150,6 +152,9 @@ func (c *Checkpoints) check(ctx context.Context, run Run, ref tickets.Ref, ws Wo
 	}
 	if len(tests) == 0 {
 		entry.Notes = append(entry.Notes, "no test change in this slice")
+	}
+	if entry.Zone, err = c.zoneExtension(ctx, ws, run.Dir, entries); err != nil {
+		return journal.Entry{}, err
 	}
 
 	for _, name := range []string{"typecheck", "test"} {
@@ -320,12 +325,42 @@ func (c *Checkpoints) previous(ctx context.Context, run Run, ws Workspace, entri
 			}
 		}
 	}
+	commit, err = c.mainBase(ctx, ws, run.Dir)
+	return commit, "", err
+}
+
+// mainBase returns where the worktree's branch left the main branch.
+func (c *Checkpoints) mainBase(ctx context.Context, ws Workspace, dir string) (string, error) {
 	main, err := mainBranch(ctx, c.ws.clonePath(ws.Repo))
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	commit, err = gitOut(ctx, run.Dir, "merge-base", "HEAD", "refs/remotes/origin/"+main)
-	return commit, "", err
+	return gitOut(ctx, dir, "merge-base", "HEAD", "refs/remotes/origin/"+main)
+}
+
+// zoneExtension returns the files the branch changes against the main branch
+// that are outside the ticket's change zone in its journal entries (spec
+// 4.9). It returns nil in off mode, and for a ticket without a declared zone.
+func (c *Checkpoints) zoneExtension(ctx context.Context, ws Workspace, dir string, entries []journal.Entry) ([]string, error) {
+	zone := journal.Zone(entries)
+	if c.zones == "off" || len(zone) == 0 {
+		return nil, nil
+	}
+	base, err := c.mainBase(ctx, ws, dir)
+	if err != nil {
+		return nil, err
+	}
+	out, err := gitOut(ctx, dir, "diff", "--name-only", "--no-renames", base, "HEAD")
+	if err != nil || out == "" {
+		return nil, err
+	}
+	var outside []string
+	for _, p := range strings.Split(out, "\n") {
+		if !slices.Contains(zone, p) {
+			outside = append(outside, p)
+		}
+	}
+	return outside, nil
 }
 
 // mainMoved tells whether the engine noted a merge into the main branch that

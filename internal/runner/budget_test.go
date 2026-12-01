@@ -510,7 +510,7 @@ func budgetedImplementer(t *testing.T, n int, maxRunTokens int) (*runFixture, co
 	f.runner = runner.New(f.store, f.tasks, f.tickets, ws, runner.RunnerOptions{
 		Budgets: budgets, MaxRunTokens: maxRunTokens, DataDir: f.data, Projects: []string{"web"}, Lease: time.Minute,
 		Slots:       []runner.Slot{{Profile: "implementer-1", Role: "implementer", Harness: harness.Profile{Harness: f.h.name}}},
-		Checkpoints: runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil),
+		Checkpoints: runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil, "serialize"),
 	})
 	tk, task := f.readyTask(t, n)
 	sized(t, f, tk.Ref, "XS")
@@ -629,6 +629,23 @@ func spendTheDay(t *testing.T, f *runFixture, n int) {
 func dailyCapped(t *testing.T, clock *dayClock) *runFixture {
 	t.Helper()
 	return newRunner(t, runner.RunnerOptions{DailyBudgetUSD: 2, Clock: clock.Now, Poll: 20 * time.Millisecond}, harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{CostUSD: 2}})
+}
+
+func TestDailySpendSumsTheCostOfTheRunsThatStartedOnTheLocalDay(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.Local)
+	runs := []runner.Run{
+		{ID: "early", Started: time.Date(2026, 12, 1, 0, 0, 0, 0, time.Local), Usage: harness.Usage{CostUSD: 1.25}},
+		{ID: "late", Started: time.Date(2026, 12, 1, 23, 59, 0, 0, time.Local), Usage: harness.Usage{CostUSD: 3.5}},
+		{ID: "yesterday", Started: time.Date(2026, 11, 30, 23, 59, 59, 0, time.Local), Usage: harness.Usage{CostUSD: 7}},
+		{ID: "tomorrow", Started: time.Date(2026, 12, 2, 0, 0, 0, 0, time.Local), Usage: harness.Usage{CostUSD: 11}},
+	}
+	if got := runner.DailySpend(runs, now); got != 4.75 {
+		t.Fatalf("DailySpend = %v, want 4.75: the two runs of 1 December", got)
+	}
+	if got := runner.DailySpend(nil, now); got != 0 {
+		t.Fatalf("DailySpend of no runs = %v, want 0", got)
+	}
 }
 
 func TestNoRunStartsWhenTheDaysSpendReachesTheDailyBudget(t *testing.T) {

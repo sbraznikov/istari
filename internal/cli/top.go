@@ -15,6 +15,7 @@ import (
 	"github.com/sbraznikov/istari/internal/config"
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/runner"
+	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
@@ -68,6 +69,19 @@ func newTopCommand(opts *Options) *cobra.Command {
 				_, err := fmt.Fprintln(out, tui.New(o).View())
 				return err
 			}
+			c, err := newClient(opts)
+			if err != nil {
+				return err
+			}
+			o.Events = func(after store.Cursor) ([]store.Event, error) {
+				return c.events(cmd.Context(), after, store.Filter{})
+			}
+			// OSC 52: the terminal puts the text on its clipboard, also
+			// over SSH. A terminal without OSC 52 ignores it.
+			o.Copy = func(text string) error {
+				termenv.NewOutput(f).Copy(text)
+				return nil
+			}
 			_, err = tea.NewProgram(tui.New(o), tea.WithAltScreen(), tea.WithOutput(f), tea.WithContext(cmd.Context())).Run()
 			return err
 		},
@@ -111,8 +125,8 @@ func loadableThemes(dir string) []tui.Theme {
 }
 
 // topStatus is the header status of each project of the config, from the
-// tickets and runs of the daemon. The daemon has no daily spend yet, so the
-// spend is unknown.
+// tickets and runs of the daemon. The spend is the installation's: the
+// daily budget caps all runs of the installation (spec section 7.5).
 func topStatus(cmd *cobra.Command, opts *Options, cfg *config.Config) ([]tui.Status, error) {
 	var tickets []api.TicketView
 	if err := opts.call(cmd, "ticket.list", "", api.Empty{}, &tickets); err != nil {
@@ -122,9 +136,13 @@ func topStatus(cmd *cobra.Command, opts *Options, cfg *config.Config) ([]tui.Sta
 	if err := opts.call(cmd, "run.list", "", api.Empty{}, &runs); err != nil {
 		return nil, err
 	}
+	var daily api.DailyBudget
+	if err := opts.call(cmd, "budget.daily", "", api.Empty{}, &daily); err != nil {
+		return nil, err
+	}
 	var out []tui.Status
 	for _, p := range cfg.Projects {
-		st := tui.Status{Project: p.Name}
+		st := tui.Status{Project: p.Name, Spend: &tui.Spend{Spent: daily.SpentUSD, Budget: daily.BudgetUSD}}
 		for _, r := range p.RepoList() {
 			_, name, _ := strings.Cut(r.Repo, "/")
 			st.Repos = append(st.Repos, name)

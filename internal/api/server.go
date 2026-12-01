@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -65,6 +66,7 @@ type Server struct {
 	ops       map[string]operation
 	changed   *notifier
 	clock     func() time.Time
+	daily     float64 // the daily budget in dollars (ServerOptions.DailyBudgetUSD)
 	keys      keyLocks
 	mu        sync.Mutex // one POST /v1/step at a time
 	closing   chan struct{}
@@ -108,6 +110,9 @@ type ServerOptions struct {
 	// retention pass with it once an hour (spec sections 8 and 12). nil: no
 	// retention pass.
 	Retention *config.Retention
+	// DailyBudgetUSD is the installation's [daemon] daily_budget_usd, which
+	// budget.daily shows; 0: no cap (spec section 7.5).
+	DailyBudgetUSD float64
 }
 
 // NewServer returns the API on top of a store. Every append made through the
@@ -124,6 +129,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		tickets:  core.NewTickets(ns, core.TicketOptions{Clock: opts.Clock}),
 		changed:  n,
 		clock:    opts.Clock,
+		daily:    opts.DailyBudgetUSD,
 		priority: opts.Priority,
 		closing:  make(chan struct{}),
 		mux:      http.NewServeMux(),
@@ -177,7 +183,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		if opts.VCS != nil {
 			tokens = opts.VCS.Tokens()
 		}
-		srv.saves = runner.NewCheckpoints(srv.spaces, j, tokens)
+		srv.saves = runner.NewCheckpoints(srv.spaces, j, tokens, opts.Defaults.Zones)
 		if len(opts.Runner.Slots) > 0 {
 			ro := opts.Runner
 			ro.Clock = opts.Clock
@@ -276,6 +282,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	if srv.watch != nil {
 		eo.Approval, eo.Changes, eo.Merge = srv.mergeHooks()
 		eo.MergedCommits = srv.mergedCommits
+		eo.UpdateBranch = srv.updateBranch
 	}
 	srv.engine = pipeline.NewEngine(srv.tasks, srv.tickets, eo)
 	if srv.runner != nil {
@@ -481,6 +488,54 @@ func (s *Server) mergedCommits(ctx context.Context, ref string) ([]vcs.Commit, e
 		return nil, err
 	}
 	return s.vcs.Commits(ctx, pr.Repo, pr.Number)
+}
+
+// updateBranch brings the ticket's pull request up to date with the main
+// branch before the merge queue merges it (spec 4.9). current is true when
+// GitHub's head contains main and the PR watch has read that head, so the CI
+// state the watch keeps is the head's.
+func (s *Server) updateBranch(ctx context.Context, ref string) (current bool, err error) {
+	pr, err := s.watch.PullRequestOf(ctx, ref)
+	if err != nil {
+		return false, err
+	}
+	head, updated, err := s.vcs.UpdateBranch(ctx, pr.Repo, pr.Number)
+	if err != nil || updated {
+		return false, err
+	}
+	return head == pr.SHA, nil
+}
+
+// MergeRules is a repository's merge mode and the review rules of its main
+// branch, for istari doctor (spec 11). Error is why the rules could not be
+// read.
+type MergeRules struct {
+	Repo  string          `json:"repo"`
+	Mode  string          `json:"mode"`
+	Rules vcs.BranchRules `json:"rules"`
+	Error string          `json:"error,omitempty"`
+}
+
+// mergeRules reads the merge rules of each configured repository; none
+// without VCS.
+func (s *Server) mergeRules(ctx context.Context) []MergeRules {
+	if s.vcs == nil {
+		return nil
+	}
+	var out []MergeRules
+	for _, repo := range slices.Sorted(maps.Keys(s.repos)) {
+		r := MergeRules{Repo: repo}
+		settings, err := s.engine.SettingsOf(ctx, repo)
+		if err == nil {
+			r.Mode = settings.Merge.Mode
+			r.Rules, err = s.vcs.BranchRules(ctx, repo)
+		}
+		if err != nil {
+			r.Error = err.Error()
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // merged tells sync whether a ticket's pull request is merged (spec 4.8):

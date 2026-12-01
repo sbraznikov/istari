@@ -87,6 +87,14 @@ type EngineOptions struct {
 	// through T10, any other is tried again on the next reconcile. nil: the
 	// merge stage is completed by hand.
 	Merge func(ctx context.Context, ref, method string) error
+	// UpdateBranch brings the ticket's pull request up to date with the main
+	// branch before the merge (spec 4.9, merge queue): it asks GitHub to merge
+	// main into the branch when the branch is behind. current is true when the
+	// head the PR watch reads already contains main, so its CI is a fresh run;
+	// false after it asked for an update or while the watch has not read the
+	// updated head. An error that is vcs.ErrMergeRefused is a conflict and
+	// returns the ticket through T10. nil: the branch is merged as it is.
+	UpdateBranch func(ctx context.Context, ref string) (current bool, err error)
 	// Changes tells what the ticket's pull request changes at its head, for
 	// the conditions of auto mode (spec 4.8). nil: auto mode merges nothing
 	// without a human.
@@ -125,6 +133,12 @@ type Engine struct {
 
 	states map[string]core.TicketState // of this reconcile's tickets
 	batch  []core.Ticket               // this reconcile's tickets
+	// waiting are this reconcile's tickets whose merge task is ready, per
+	// repository: the merge queue (spec 4.9).
+	waiting map[string][]queued
+	// queue is, per repository, the ticket at the head of its merge queue: it
+	// keeps its turn while it is in the queue.
+	queue map[string]string
 }
 
 type cached struct {
@@ -144,7 +158,7 @@ func NewEngine(tasks *core.Tasks, tk *core.Tickets, opts EngineOptions) *Engine 
 	if opts.Clock == nil {
 		opts.Clock = time.Now
 	}
-	return &Engine{tasks: tasks, tickets: tk, opts: opts, cache: map[string]cached{}, mergedAt: map[string]string{}}
+	return &Engine{tasks: tasks, tickets: tk, opts: opts, cache: map[string]cached{}, mergedAt: map[string]string{}, queue: map[string]string{}}
 }
 
 // Load returns the repository's pipeline: its file, validated, or the default.
@@ -235,6 +249,13 @@ func ticketPrefix(ref string) string {
 func StageOf(task core.Task) string {
 	_, _, stage := parseID(task.ID)
 	return stage
+}
+
+// InConflictRound reports whether a task the engine made belongs to a conflict
+// round (spec 4.8): its review covers only the conflict resolution.
+func InConflictRound(task core.Task) bool {
+	_, kind, _ := parseID(task.ID)
+	return kind == conflictRound
 }
 
 // RoundOf returns the review round of a task the engine made, or 0.
@@ -329,12 +350,14 @@ func (e *Engine) Reconcile(ctx context.Context, all []core.Ticket) error {
 	for _, tk := range all {
 		e.states[tk.Ref] = tk.State
 	}
+	e.waiting = map[string][]queued{}
 	var errs []error
 	for _, tk := range all {
 		if err := e.reconcile(ctx, tk, tasks); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", tk.Ref, err))
 		}
 	}
+	errs = append(errs, e.mergeQueue(ctx))
 	return errors.Join(errs...)
 }
 
@@ -501,6 +524,9 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 			e.states[tk.Ref] = core.TicketInProgress // its zone now counts for the next tickets
 		}
 	case core.TicketInProgress:
+		if held, err := e.zoneStop(ctx, tk, all); err != nil || held {
+			return err
+		}
 		if e.opts.Checks != nil && len(tk.Children) == 0 {
 			if state, ok := e.opts.Checks(ctx, tk.Ref); ok {
 				return e.verify(ctx, tk, r, state)
