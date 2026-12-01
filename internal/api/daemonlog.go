@@ -1,0 +1,109 @@
+package api
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// DaemonLogName is the daemon's log file inside its data directory. A
+// rotated log file has the name DaemonLogName + "." + the rotation time in
+// UTC, in the layout of daemonLogStamp (spec section 12).
+const DaemonLogName = "daemon.log"
+
+// daemonLogStamp is the layout of the rotation time in a rotated log file's
+// name.
+const daemonLogStamp = "20060102T150405Z"
+
+// DefaultDaemonLogMaxSize is the size at which the daemon rotates its log.
+const DefaultDaemonLogMaxSize = 10 << 20
+
+// DaemonLogOptions configures OpenDaemonLog.
+type DaemonLogOptions struct {
+	// MaxSize is the largest size of daemon.log in bytes; 0 means
+	// DefaultDaemonLogMaxSize.
+	MaxSize int64
+	// Clock gives the rotation time; nil means time.Now.
+	Clock func() time.Time
+}
+
+// DaemonLog is the daemon's log file. It rotates by size: a write that
+// would take daemon.log past MaxSize first renames it to a rotated log file
+// and starts a new daemon.log. It is safe for concurrent use.
+type DaemonLog struct {
+	dir     string
+	maxSize int64
+	clock   func() time.Time
+
+	mu   sync.Mutex
+	f    *os.File
+	size int64
+}
+
+// OpenDaemonLog opens daemon.log in dir for appending; it creates the file
+// when there is none.
+func OpenDaemonLog(dir string, opts DaemonLogOptions) (*DaemonLog, error) {
+	if opts.MaxSize <= 0 {
+		opts.MaxSize = DefaultDaemonLogMaxSize
+	}
+	if opts.Clock == nil {
+		opts.Clock = time.Now
+	}
+	l := &DaemonLog{dir: dir, maxSize: opts.MaxSize, clock: opts.Clock}
+	if err := l.open(); err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+func (l *DaemonLog) path() string { return filepath.Join(l.dir, DaemonLogName) }
+
+func (l *DaemonLog) open() error {
+	f, err := os.OpenFile(l.path(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return fmt.Errorf("daemon log: %w", err)
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close() //nolint:errcheck // the stat's error is the one returned
+		return fmt.Errorf("daemon log: %w", err)
+	}
+	l.f, l.size = f, info.Size()
+	return nil
+}
+
+// Write appends p to daemon.log. When p would take a log that is not empty
+// past MaxSize, Write rotates the log first, so one write never spans two
+// files.
+func (l *DaemonLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.size > 0 && l.size+int64(len(p)) > l.maxSize {
+		if err := l.rotate(); err != nil {
+			return 0, err
+		}
+	}
+	n, err := l.f.Write(p)
+	l.size += int64(n)
+	return n, err
+}
+
+func (l *DaemonLog) rotate() error {
+	if err := l.f.Close(); err != nil {
+		return fmt.Errorf("daemon log: %w", err)
+	}
+	rotated := l.path() + "." + l.clock().UTC().Format(daemonLogStamp)
+	if err := os.Rename(l.path(), rotated); err != nil {
+		return fmt.Errorf("daemon log: %w", err)
+	}
+	return l.open()
+}
+
+// Close closes daemon.log.
+func (l *DaemonLog) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.f.Close()
+}
