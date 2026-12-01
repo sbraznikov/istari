@@ -73,6 +73,39 @@ func TestAFreeSlotIsDimmed(t *testing.T) {
 	}
 }
 
+func TestTheQueueShowsReadyTasksWithTheStageAndHeldTicketsWithTheReasonAndAge(t *testing.T) {
+	t.Parallel()
+	data := oneBusyOneFree()
+	data.Queue = []tui.QueueItem{
+		{Ticket: "service#214", Stage: "plan"},
+		{Ticket: "core#58", Stage: "implement"},
+		{Ticket: "service#209", Hold: "needs_input", Since: now.Add(-3 * time.Hour)},
+		{Ticket: "service#177", Hold: "budget_exceeded", Since: now.Add(-9*time.Hour - 20*time.Minute)},
+	}
+	ls := lines(agentsModel(t, tui.ProfileNoColor, data))
+	i := lineWith(ls, "╭─ Queue ")
+	if i < 0 {
+		t.Fatalf("the view has no Queue panel:\n%s", strings.Join(ls, "\n"))
+	}
+	if !regexp.MustCompile(`╭─ Queue ─+ 2 ready · 2 on hold ─╮`).MatchString(ls[i]) {
+		t.Errorf("the Queue border = %q, want the counter 2 ready · 2 on hold", ls[i])
+	}
+	want := []string{
+		`│ · service#214 +plan │`,
+		`│ · core#58 +implement │`,
+		`│ ◐ service#209 +decision  3h │`,
+		`│ ◐ service#177 +budget  9h │`,
+	}
+	for k, w := range want {
+		if got := ls[i+1+k]; !regexp.MustCompile(w).MatchString(got) {
+			t.Errorf("queue line %d = %q, want it to match %q", k+1, got, w)
+		}
+	}
+	if agents := lineWith(ls, "╰"); agents >= i {
+		t.Errorf("the Queue panel starts on line %d, want it under the Agents panel, which ends on line %d", i, agents)
+	}
+}
+
 // leaseBar returns the lease bar on the second line of the card of
 // implementer-1.
 func leaseBar(t *testing.T, m tui.Model) string {

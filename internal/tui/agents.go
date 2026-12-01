@@ -11,6 +11,39 @@ import (
 type AgentsData struct {
 	// Slots are the agent slots, in the order of the config.
 	Slots []Slot
+	// Queue holds the ready tasks, then the tickets on hold.
+	Queue []QueueItem
+}
+
+// QueueItem is a ready task or a ticket on hold.
+type QueueItem struct {
+	Ticket string
+	// Stage is the stage of a ready task.
+	Stage string
+	// Hold is the hold reason of a ticket on hold; "": a ready task.
+	Hold string
+	// Since is when the hold was set.
+	Since time.Time
+}
+
+// holdLabels are the short names of the hold reasons in the queue
+// (docs/tui/agents.png: "decision", "budget").
+var holdLabels = map[string]string{
+	"needs_input":        "decision",
+	"budget_exceeded":    "budget",
+	"attempts_exhausted": "attempts",
+	"paused":             "paused",
+	"waiting_dependency": "dependency",
+	"waiting_zone":       "zone",
+}
+
+// holdRole is the color of a hold: red for a limit, yellow for a wait
+// (spec section 10.0).
+func holdRole(reason string) Role {
+	if reason == "budget_exceeded" || reason == "attempts_exhausted" {
+		return RoleErr
+	}
+	return RoleWarn
 }
 
 // Slot is a profile and the run in it.
@@ -45,6 +78,8 @@ func leftWidth(width int) int { return (width - 6) * 37 / 100 }
 func (m Model) agentsBody(height int) []string {
 	lw := leftWidth(m.opts.Width)
 	left := m.agentsPanel(lw)
+	left = append(left, m.st.space(lw))
+	left = append(left, m.queuePanel(lw, height-len(left))...)
 	out := make([]string, height)
 	for i := range out {
 		line := m.st.space(lw)
@@ -90,6 +125,32 @@ func (m Model) agentsPanel(width int) []string {
 	}
 	counter := s.fg(RoleTextDim).Render(fmt.Sprintf("%d of %d busy", busy, len(m.opts.Agents.Slots)))
 	return s.panel("Agents", counter, true, width, len(content)+2, content)
+}
+
+// queuePanel is the Queue panel in height lines: the ready tasks with
+// their stage, then the tickets on hold with the reason and the age.
+func (m Model) queuePanel(width, height int) []string {
+	s := m.st
+	inner := width - 4
+	var content []string
+	ready, held := 0, 0
+	for _, q := range m.opts.Agents.Queue {
+		if q.Hold == "" {
+			ready++
+			content = append(content, s.spread(s.fg(RoleTextDim).Render("·")+s.space(1)+s.fg(RoleAccent).Render(q.Ticket), s.fg(RoleText).Render(q.Stage), inner))
+			continue
+		}
+		held++
+		label, ok := holdLabels[q.Hold]
+		if !ok {
+			label = q.Hold
+		}
+		role := holdRole(q.Hold)
+		right := s.fg(role).Render(label) + s.space(2) + s.fg(RoleTextDim).Render(age(m.now().Sub(q.Since)))
+		content = append(content, s.spread(s.fg(role).Render("◐")+s.space(1)+s.fg(RoleAccent).Render(q.Ticket), right, inner))
+	}
+	counter := s.fg(RoleTextDim).Render(fmt.Sprintf("%d ready · %d on hold", ready, held))
+	return s.panel("Queue", counter, false, width, height, content)
 }
 
 // leaseCells is the width of the lease bar.
