@@ -18,9 +18,11 @@ import (
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
-// at is a time of 2026-12-01 in the local zone: the screen shows local
-// times.
-func at(h, m, s int) time.Time { return time.Date(2026, 12, 1, h, m, s, 0, time.Local) }
+// at is a time of 2026-12-01 in a zone 2 hours east of UTC: the screen
+// shows it in UTC (S1.6), 2 hours earlier.
+func at(h, m, s int) time.Time {
+	return time.Date(2026, 12, 1, h+2, m, s, 0, time.FixedZone("UTC+2", 2*60*60))
+}
 
 // event is one event of the log, with a payload made from p.
 func event(t *testing.T, cursor, typ string, when time.Time, actor, project, ticket string, p map[string]any) store.Event {
@@ -315,7 +317,7 @@ func TestTheFilterLineCountsTheMatchingEventsOfTheLastHour(t *testing.T) {
 	t.Parallel()
 	log := append([]store.Event{event(t, "c0", "task.claimed", at(22, 29, 59), "system", "billing", "gh:acme/service#1", nil)}, fiveEvents(t)...)
 	now := func() time.Time { return at(23, 30, 0) }
-	m := eventsScreen(t, tui.Options{Profile: tui.ProfileNoColor, Events: logOf(&log), Now: now})
+	m := eventsScreen(t, tui.Options{Profile: tui.ProfileNoColor, Events: logOf(&log), Clock: now})
 	if got := filterLine(m); !strings.HasSuffix(got, " 5 events in the last hour │") {
 		t.Errorf("the filter line = %q, want it to end with 5 events in the last hour", got)
 	}

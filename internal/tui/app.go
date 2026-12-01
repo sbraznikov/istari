@@ -56,8 +56,8 @@ type Options struct {
 	// Copy puts text on the clipboard of the terminal; nil: c on the
 	// Events screen copies nothing.
 	Copy func(text string) error
-	// Now is the clock of the TUI; nil: time.Now.
-	Now func() time.Time
+	// Clock is the clock of the TUI; nil: time.Now.
+	Clock func() time.Time
 }
 
 // Model is the Bubble Tea model of istari top.
@@ -82,8 +82,8 @@ func (m Model) Ticket() string { return m.ticket }
 
 // New returns the TUI on the first tab and the first project.
 func New(o Options) Model {
-	if o.Now == nil {
-		o.Now = time.Now
+	if o.Clock == nil {
+		o.Clock = time.Now
 	}
 	return Model{opts: o, st: newStyles(o.Theme, o.Profile)}
 }

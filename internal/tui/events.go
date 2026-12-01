@@ -348,7 +348,7 @@ func (m Model) filterRow() string {
 	if m.log.typing {
 		line += s.space(1) + s.fg(RoleAccent).Render("▍")
 	}
-	since := m.opts.Now().Add(-time.Hour)
+	since := m.opts.Clock().Add(-time.Hour)
 	n := 0
 	for _, ev := range m.shown() {
 		if ev.At.After(since) {
@@ -428,7 +428,7 @@ func (m Model) eventRow(ev store.Event, selected bool) string {
 
 // eventTexts are the texts of the columns of ev.
 func eventTexts(ev store.Event) []string {
-	return []string{ev.At.Local().Format("15:04:05"), ev.Type, ticketRef(ev.Ticket), actorName(ev.Actor), detail(ev)}
+	return []string{ev.At.UTC().Format("15:04:05"), ev.Type, ticketRef(ev.Ticket), actorName(ev.Actor), detail(ev)}
 }
 
 // detail is the DETAIL column: "from → to" of a transition, else the
@@ -465,7 +465,7 @@ func (m Model) detailLines(ev store.Event) []string {
 		m.inside("", RoleBg),
 		field("cursor", string(ev.Cursor)),
 		field("type", ev.Type),
-		field("at", ev.At.Local().Format(time.RFC3339)),
+		field("at", ev.At.UTC().Format(time.RFC3339)),
 		field("actor", ev.Actor),
 		field("project", ev.Project),
 		field("ticket", ev.Ticket),
