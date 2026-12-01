@@ -93,10 +93,10 @@ func (f *retentionFixture) run(t *testing.T, id string, started, ended time.Time
 // <run>.jsonl, <run>.1.jsonl, <run>.2.jsonl…
 func (f *retentionFixture) parts(run runner.Run, n int) []string {
 	paths := []string{run.Transcript}
-	for i := 1; i < n; i++ {
-		paths = append(paths, filepath.Join(f.dir, run.ID+"."+strconv.Itoa(i)+".jsonl"))
+	for i := range n - 1 {
+		paths = append(paths, filepath.Join(f.dir, run.ID+"."+strconv.Itoa(i+1)+".jsonl"))
 	}
-	return paths[:n]
+	return paths
 }
 
 func (f *retentionFixture) step(t *testing.T) {
