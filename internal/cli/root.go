@@ -71,6 +71,7 @@ func NewRoot(opts *Options) *cobra.Command {
 	root.AddCommand(newPauseCommands(opts)...)
 	root.AddCommand(newDoctorCommand(opts), newSyncCommand(opts), newRecoverCommand(opts), newHookCommand(), newInitCommand(opts), newRepoCommand(opts), newCICommand(), newWorkspaceCommand(opts), newRunCommand(opts), newGateCommand(opts))
 	root.AddCommand(newAgentCommands(opts)...)
+	root.AddCommand(newThemeCommand(opts), newTopCommand(opts))
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return usageError{err}
 	})

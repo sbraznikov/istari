@@ -1,0 +1,12 @@
+package tui
+
+import "github.com/charmbracelet/lipgloss"
+
+var red = lipgloss.Color("#ff0000")
+var blue = lipgloss.Color("12")
+var adaptive = lipgloss.AdaptiveColor{Light: "#000000", Dark: "#ffffff"}
+var bare = "#14161b"
+var ansi = lipgloss.ANSIColor(4)
+
+// fine refers to a role through the theme: not a literal color.
+func fine(s styles) lipgloss.TerminalColor { return lipgloss.Color(string(s.th.Colors[RoleText])) }
