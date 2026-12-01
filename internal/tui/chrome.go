@@ -117,19 +117,20 @@ func (m Model) tabs(st Status) string {
 
 // counters are the right part of the header: the running and held counts
 // and the spend of the day. meter is the budget meter after the spend, or
-// empty when the spend is unknown.
+// empty when the spend is unknown or the daily budget has no cap.
 func (m Model) counters(st Status) (counters, meter string) {
 	s := m.st
 	right := s.fg(RoleOK).Render("●") + s.fg(RoleText).Render(fmt.Sprintf(" %d running", st.Running)) + s.space(2) +
 		s.fg(RoleWarn).Render("◐") + s.fg(RoleText).Render(fmt.Sprintf(" %d on hold", st.OnHold)) + s.space(2)
-	if sp := st.Spend; sp != nil {
-		share := 1.0 // a budget of 0 is spent
-		if sp.Budget > 0 {
-			share = sp.Spent / sp.Budget
-		}
-		return right + s.fg(RoleTextDim).Render("$"+money(sp.Spent)+" / $"+money(sp.Budget)), s.space(1) + m.meter(share)
+	switch sp := st.Spend; {
+	case sp != nil && sp.Budget > 0:
+		return right + s.fg(RoleTextDim).Render("$"+money(sp.Spent)+" / $"+money(sp.Budget)), s.space(1) + m.meter(sp.Spent/sp.Budget)
+	case sp != nil:
+		// A daily budget of 0 is no cap (spec section 7.5): no meter.
+		return right + s.fg(RoleTextDim).Render("$"+money(sp.Spent)), ""
+	default:
+		return right + s.fg(RoleTextDim).Render("$—"), ""
 	}
-	return right + s.fg(RoleTextDim).Render("$—"), ""
 }
 
 // meter is the budget spend indicator: filled cells "━" for the share

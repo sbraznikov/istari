@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/sbraznikov/istari/internal/api"
 	"github.com/sbraznikov/istari/internal/cli"
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 )
 
@@ -103,7 +105,14 @@ repo = "acme/core"
 // the CLI at it.
 func serveDaemon(t *testing.T) {
 	t.Helper()
-	serveDaemonWith(t, func(ctx context.Context, k *core.Tickets) {
+	serveDaemonWith(t, api.ServerOptions{})
+}
+
+// serveDaemonWith is serveDaemon with the server options opts and the
+// records of runs.
+func serveDaemonWith(t *testing.T, opts api.ServerOptions, runs ...runner.Run) {
+	t.Helper()
+	serveDaemonSeeded(t, opts, func(ctx context.Context, k *core.Tickets) {
 		for _, ref := range []string{"gh:acme/service#1", "gh:acme/service#2"} {
 			if _, err := k.Create(ctx, "human:alex", ref, "billing"); err != nil {
 				t.Fatal(err)
@@ -112,12 +121,13 @@ func serveDaemon(t *testing.T) {
 		if _, err := k.SetHold(ctx, "system", "gh:acme/service#2", "needs_input"); err != nil {
 			t.Fatal(err)
 		}
-	})
+	}, runs...)
 }
 
-// serveDaemonWith serves the istari API on a socket of its own, with the
-// tickets that seed makes. ISTARI_SOCKET points the CLI at it.
-func serveDaemonWith(t *testing.T, seed func(context.Context, *core.Tickets)) {
+// serveDaemonSeeded serves the istari API on a socket of its own, with the
+// server options opts, the tickets that seed makes and the records of runs.
+// ISTARI_SOCKET points the CLI at it.
+func serveDaemonSeeded(t *testing.T, opts api.ServerOptions, seed func(context.Context, *core.Tickets), runs ...runner.Run) {
 	t.Helper()
 	ctx := context.Background()
 	// A short directory: a socket path has a limit of about 100 bytes.
@@ -132,7 +142,17 @@ func serveDaemonWith(t *testing.T, seed func(context.Context, *core.Tickets)) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	seed(ctx, core.NewTickets(s, core.TicketOptions{}))
-	srv := api.NewServer(s, api.ServerOptions{})
+	for _, run := range runs {
+		data, err := json.Marshal(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Append(ctx, store.Event{Type: "run.started", At: run.Started, Actor: "system"},
+			store.Change{Kind: "run", ID: run.ID, Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := api.NewServer(s, opts)
 	t.Cleanup(srv.Close)
 	socket := filepath.Join(dir, api.SocketName)
 	l, err := net.Listen("unix", socket)
@@ -165,7 +185,7 @@ func TestTopShowsTheProjectWithItsCountersInTheHeader(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	cfg := themeInstall(t, billingConfig, nil)
 	header := strings.Split(sgrRe.ReplaceAllString(top(t, "--config", cfg), ""), "\n")[0]
-	for _, want := range []string{" istari  billing service · core ", " 4 Decisions 1 ", "● 0 running  ◐ 1 on hold  $—"} {
+	for _, want := range []string{" istari  billing service · core ", " 4 Decisions 1 ", "● 0 running  ◐ 1 on hold  $0"} {
 		if !strings.Contains(header, want) {
 			t.Errorf("header = %q, want %q in it", header, want)
 		}
@@ -174,8 +194,8 @@ func TestTopShowsTheProjectWithItsCountersInTheHeader(t *testing.T) {
 
 func TestTheDecisionsNumberCountsOnlyTheItemsThatWaitForAHuman(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
-	serveDaemonWith(t, func(ctx context.Context, k *core.Tickets) {
-		tickets := []struct {
+	serveDaemonSeeded(t, api.ServerOptions{}, func(ctx context.Context, k *core.Tickets) {
+		tickets :=[]struct {
 			ref   string
 			state core.TicketState
 			hold  string
@@ -202,8 +222,8 @@ func TestTheDecisionsNumberCountsOnlyTheItemsThatWaitForAHuman(t *testing.T) {
 
 func TestAHoldThatTheSystemLiftsIsOnHoldButNotADecision(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
-	serveDaemonWith(t, func(ctx context.Context, k *core.Tickets) {
-		holds := map[string]string{
+	serveDaemonSeeded(t, api.ServerOptions{}, func(ctx context.Context, k *core.Tickets) {
+		holds :=map[string]string{
 			"gh:acme/service#1": "waiting_dependency",
 			"gh:acme/service#2": "waiting_zone",
 			"gh:acme/service#3": "paused",

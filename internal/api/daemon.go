@@ -81,6 +81,9 @@ type DaemonOptions struct {
 	Stepped bool
 	// Retention is the installation's [retention] (ServerOptions.Retention).
 	Retention *config.Retention
+	// DailyBudgetUSD is the installation's [daemon] daily_budget_usd
+	// (ServerOptions.DailyBudgetUSD).
+	DailyBudgetUSD float64
 }
 
 // RunDaemon owns the data directory until ctx is canceled: it takes an
@@ -116,7 +119,7 @@ func RunDaemon(ctx context.Context, opts DaemonOptions) (err error) {
 	defer os.Remove(socket) //nolint:errcheck // a socket left behind is removed by the next start
 
 	srv := NewServer(st, ServerOptions{Clock: time.Now, Limits: opts.Limits, Priority: opts.Priority, Tracker: opts.Tracker, Repos: opts.Repos, Standards: opts.Standards,
-		Workspaces: runner.WorkspaceOptions{DataDir: dataDir, Server: opts.GitServer}, Runner: runnerOptions(opts.Runner, dataDir, socket), Defaults: opts.Defaults, VCS: opts.VCS, GitHubApp: opts.GitHubApp, GitHub: opts.GitHub, Stepped: opts.Stepped, Retention: opts.Retention})
+		Workspaces: runner.WorkspaceOptions{DataDir: dataDir, Server: opts.GitServer}, Runner: runnerOptions(opts.Runner, dataDir, socket), Defaults: opts.Defaults, VCS: opts.VCS, GitHubApp: opts.GitHubApp, GitHub: opts.GitHub, Stepped: opts.Stepped, Retention: opts.Retention, DailyBudgetUSD: opts.DailyBudgetUSD})
 	// The lock proves no other daemon owns a run still recorded running.
 	if err := srv.EndRunsLeftRunning(ctx); err != nil {
 		return fmt.Errorf("ending runs left running: %w", err)
