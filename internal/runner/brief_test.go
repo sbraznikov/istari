@@ -131,6 +131,22 @@ func TestTheSizeChangeStaysInALongJournalsBrief(t *testing.T) {
 	}
 }
 
+func TestAHumansRejectionAtTheApproveGateStaysInALongJournalsBrief(t *testing.T) {
+	t.Parallel()
+	in := briefInput()
+	in.Journal = append(in.Journal, journal.Entry{Kind: journal.Note, Actor: "human:bob", Text: "returned for rework at the approve gate: main does not build " + strings.Repeat("r", 1000)})
+	for i := range 400 { // newer notes of the system, each smaller than the reason, fill the brief
+		in.Journal = append(in.Journal, journal.Entry{Kind: journal.Note, Actor: "system", ID: "t_1", Text: fmt.Sprintf("NOTE %d ", i) + strings.Repeat("n", 300)})
+	}
+	b := runner.Brief(in)
+	if len(b) > runner.MaxBrief {
+		t.Fatalf("the brief is %d bytes, more than %d", len(b), runner.MaxBrief)
+	}
+	if !strings.Contains(b, "returned for rework at the approve gate: main does not build") {
+		t.Fatal("the brief lacks the human's reason for the rejection")
+	}
+}
+
 func TestEveryQuestionAndItsAnswerStayInALongJournalsBrief(t *testing.T) {
 	t.Parallel()
 	in := briefInput()
