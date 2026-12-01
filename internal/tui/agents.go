@@ -114,27 +114,43 @@ func leftWidth(width int) int { return (width - 6) * 37 / 100 }
 
 // agentsBody is the body of the Agents screen in height lines.
 func (m Model) agentsBody(height int) []string {
+	narrow := m.opts.Width < narrowWidth
 	lw := leftWidth(m.opts.Width)
+	if narrow {
+		lw = m.opts.Width - 4
+	}
 	left := m.agentsPanel(lw)
 	left = append(left, m.st.space(lw))
 	left = append(left, m.queuePanel(lw, height-len(left))...)
+	var right []string
 	rw := m.opts.Width - lw - 6
-	right := m.ticketPanel(rw)
-	right = append(right, m.st.space(rw))
-	right = append(right, m.activityPanel(rw, height-len(right))...)
+	if !narrow {
+		right = m.ticketPanel(rw)
+		right = append(right, m.st.space(rw))
+		right = append(right, m.activityPanel(rw, height-len(right))...)
+	}
 	out := make([]string, height)
 	for i := range out {
-		l, r := m.st.space(lw), m.st.space(rw)
+		l := m.st.space(lw)
 		if i < len(left) {
 			l = left[i]
 		}
+		out[i] = m.st.space(2) + l + m.st.space(2)
+		if narrow {
+			continue
+		}
+		r := m.st.space(rw)
 		if i < len(right) {
 			r = right[i]
 		}
-		out[i] = m.st.space(2) + l + m.st.space(2) + r + m.st.space(2)
+		out[i] += r + m.st.space(2)
 	}
 	return out
 }
+
+// narrowWidth is the width under which the right panels are hidden (spec
+// section 10.0).
+const narrowWidth = 100
 
 // runs are the runs of the busy slots, in the order of the slots.
 func (m Model) runs() []*SlotRun {

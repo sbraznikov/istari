@@ -199,6 +199,22 @@ func TestTheCardOfTheSelectedRunIsFilled(t *testing.T) {
 	}
 }
 
+func TestUnderOneHundredColumnsTheRightPanelsAreHidden(t *testing.T) {
+	t.Parallel()
+	data := twoRuns()
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 30, Width: 99, Agents: data, Clock: clock})
+	ls := lines(m)
+	view := strings.Join(ls, "\n")
+	for _, hidden := range []string{"╭─ service#211 ", "╭─ Activity "} {
+		if strings.Contains(view, hidden) {
+			t.Errorf("at 99 columns the view has %q, want the right panels hidden:\n%s", hidden, view)
+		}
+	}
+	if top := ls[1]; !regexp.MustCompile(`^  ╭─ Agents ─+ 2 of 3 busy ─╮  $`).MatchString(top) || len([]rune(top)) != 99 {
+		t.Errorf("the Agents border = %q, want it over the whole width of 99 columns", top)
+	}
+}
+
 // leaseBar returns the lease bar on the second line of the card of
 // implementer-1.
 func leaseBar(t *testing.T, m tui.Model) string {
