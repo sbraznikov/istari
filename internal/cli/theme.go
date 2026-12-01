@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
@@ -24,8 +25,31 @@ func newThemeCommand(opts *Options) *cobra.Command {
 		Short: "list and check the themes of istari top",
 		Args:  Args(cobra.NoArgs),
 	}
-	cmd.AddCommand(newThemeListCommand(opts))
+	cmd.AddCommand(newThemeListCommand(opts), newThemeCheckCommand())
 	return cmd
+}
+
+func newThemeCheckCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "check <file>",
+		Short: "validate a custom theme and warn about low text contrast",
+		Args:  Args(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			th, err := tui.LoadThemeFile(args[0])
+			if err != nil {
+				return err
+			}
+			w := cmd.OutOrStdout()
+			warnings := tui.CheckTheme(th)
+			for _, msg := range warnings {
+				fmt.Fprintln(w, "warning:", msg)
+			}
+			if len(warnings) == 0 {
+				fmt.Fprintf(w, "theme %s: ok\n", th.Name)
+			}
+			return nil
+		},
+	}
 }
 
 // themeRow is a theme as istari theme list shows it.

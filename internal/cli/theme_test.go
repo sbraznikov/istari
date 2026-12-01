@@ -45,6 +45,39 @@ func fields(text string) [][]string {
 	return out
 }
 
+func TestThemeCheckWarnsWhenTextContrastIsBelowFourAndAHalf(t *testing.T) {
+	t.Parallel()
+	cfg := themeInstall(t, "", map[string]string{
+		// #777777 on white is 4.48:1 (WCAG).
+		"pale": "extends = \"istari-light\"\nbg = \"#ffffff\"\ntext = \"#777777\"\n",
+	})
+	code, stdout, stderr := run(t, "theme", "check", filepath.Join(filepath.Dir(cfg), "themes", "pale.toml"))
+	if code != cli.ExitOK {
+		t.Fatalf("istari theme check: exit code %d, want 0 for a warning; stderr:\n%s", code, stderr)
+	}
+	if want := "warning: text on bg: contrast 4.48:1 is below 4.5:1\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+}
+
+func TestThemeCheckOfAGoodThemeSaysOK(t *testing.T) {
+	t.Parallel()
+	cfg := themeInstall(t, "", map[string]string{"mine": "extends = \"istari-dark\"\naccent = \"#ff00ff\"\n"})
+	code, stdout, _ := run(t, "theme", "check", filepath.Join(filepath.Dir(cfg), "themes", "mine.toml"))
+	if code != cli.ExitOK || stdout != "theme mine: ok\n" {
+		t.Errorf("istari theme check = %d, %q; want 0, \"theme mine: ok\"", code, stdout)
+	}
+}
+
+func TestThemeCheckOfABadThemeFails(t *testing.T) {
+	t.Parallel()
+	cfg := themeInstall(t, "", map[string]string{"bad": "extends = \"istari-dark\"\nbackground = \"#000000\"\n"})
+	code, _, stderr := run(t, "theme", "check", filepath.Join(filepath.Dir(cfg), "themes", "bad.toml"))
+	if code != cli.ExitFailure || !strings.Contains(stderr, "background is not a color role") {
+		t.Errorf("istari theme check = %d, stderr %q; want 1 and the unknown role", code, stderr)
+	}
+}
+
 func TestThemeListShowsTheBuiltinAndTheCustomThemes(t *testing.T) {
 	t.Parallel()
 	cfg := themeInstall(t, "", map[string]string{
