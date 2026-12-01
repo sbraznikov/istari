@@ -136,7 +136,11 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	}
 	schedOpts := scheduler.Options{Clock: opts.Clock, Tick: opts.Tick, Prepare: srv.Prepare}
 	if opts.Retention != nil {
-		schedOpts.Retention = srv.retentionPass(*opts.Retention)
+		repos := make([]string, len(opts.Repos))
+		for i, r := range opts.Repos {
+			repos[i] = r.Repo
+		}
+		schedOpts.Retention = srv.retentionPass(*opts.Retention, repos)
 	}
 	srv.sched = scheduler.New(ns, srv.tasks, srv.Do, schedOpts)
 	// One journal for the syncer, the runner and the watcher, so a ticket's

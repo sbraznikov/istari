@@ -544,6 +544,24 @@ func (w *Workspaces) PushTarget(repo string) (url, private string) {
 	return w.remote(repo), filepath.Join(w.opts.DataDir, "push", repo+".git")
 }
 
+// ForgetRemoteBranches removes from istari's clone of repo the
+// remote-tracking refs of branches that the remote no longer has. Without a
+// clone there is nothing to remove.
+func (w *Workspaces) ForgetRemoteBranches(ctx context.Context, repo string, branches []string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	clone := w.clonePath(repo)
+	if _, err := os.Stat(clone); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	for _, b := range branches {
+		if _, err := gitOut(ctx, clone, "update-ref", "-d", "refs/remotes/origin/"+b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // MainHas tells what the repository's main branch, as last fetched, has at
 // path: "blob" for a file, "tree" for a directory, "" for nothing.
 func (w *Workspaces) MainHas(ctx context.Context, repo, path string) (string, error) {
