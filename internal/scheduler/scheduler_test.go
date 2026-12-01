@@ -468,6 +468,17 @@ func TestTheRetentionPassWithModeDeleteRemovesOnlyTheRotatedDaemonLogsOlderThanA
 	}
 }
 
+func TestTheRetentionPassWithModeKeepRemovesNoRotatedDaemonLog(t *testing.T) {
+	t.Parallel()
+	files, table := daemonLogRetention(t, config.RetentionRule{Mode: config.RetentionKeep})
+	if want := []string{"daemon.log", "daemon.log.20261124T090000Z", "daemon.log.20261124T110000Z"}; !slices.Equal(files, want) {
+		t.Errorf("files = %v, want %v", files, want)
+	}
+	if want := (retentionTable{"daemon_log", "keep", 0}); table != want {
+		t.Errorf("daemon_log table = %+v, want %+v", table, want)
+	}
+}
+
 func TestScheduleChecksTheRequestAndFillsTheActor(t *testing.T) {
 	t.Parallel()
 	c := newClock()
