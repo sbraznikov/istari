@@ -132,7 +132,7 @@ func (f *branchesFixture) removedBranches(t *testing.T) []int {
 
 func TestTheRetentionPassRemovesTheBranchesOfTicketsThatFinishedBeforeAfter(t *testing.T) {
 	t.Parallel()
-	f := newBranchesFixture(t, "feature/x", "istari/1/a", "istari/2/b", "istari/3/c")
+	f := newBranchesFixture(t, "feature/x", "istari/1/a", "istari/2/b", "istari/3/c", "istari/9/z")
 	f.finish(t, 1, core.TicketDone) // 31 days before the pass
 	f.clock.Advance(21 * 24 * time.Hour)
 	f.finish(t, 2, core.TicketCanceled) // 10 days before the pass
@@ -143,11 +143,19 @@ func TestTheRetentionPassRemovesTheBranchesOfTicketsThatFinishedBeforeAfter(t *t
 
 	f.step(t)
 
-	want := []string{"feature/x", "istari/2/b", "istari/3/c", "main"}
+	want := []string{"feature/x", "istari/2/b", "istari/3/c", "istari/9/z", "main"}
 	if got := f.remoteBranches(t); !slices.Equal(got, want) {
-		t.Errorf("remote branches after the pass = %v, want %v", got, want)
+		t.Errorf("remote branches after the first pass = %v, want %v", got, want)
 	}
-	if got := f.removedBranches(t); !slices.Equal(got, []int{1}) {
-		t.Errorf("branches removed by each retention.passed = %v, want [1]", got)
+
+	f.clock.Advance(21 * 24 * time.Hour) // ticket 2 finished 31 days ago
+	f.step(t)
+
+	want = []string{"feature/x", "istari/3/c", "istari/9/z", "main"}
+	if got := f.remoteBranches(t); !slices.Equal(got, want) {
+		t.Errorf("remote branches after the second pass = %v, want %v", got, want)
+	}
+	if got := f.removedBranches(t); !slices.Equal(got, []int{1, 1}) {
+		t.Errorf("branches removed by each retention.passed = %v, want [1 1]", got)
 	}
 }
