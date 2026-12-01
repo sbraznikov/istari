@@ -50,6 +50,13 @@ type branchesFixture struct {
 // on the one commit of main. client is the daemon's VCS; nil means none.
 func newBranchesFixture(t *testing.T, client *vcs.Client, branches ...string) *branchesFixture {
 	t.Helper()
+	return newBranchesFixtureWithEvents(t, client, config.DefaultRetention().Events, branches...)
+}
+
+// newBranchesFixtureWithEvents is newBranchesFixture with the [retention]
+// events table set to events.
+func newBranchesFixtureWithEvents(t *testing.T, client *vcs.Client, events config.RetentionRule, branches ...string) *branchesFixture {
+	t.Helper()
 	root := t.TempDir()
 	remote := filepath.Join(root, "remotes", "acme", "web.git")
 	gitIn(t, root, "init", "-q", "--bare", "-b", "main", remote)
@@ -74,6 +81,7 @@ func newBranchesFixture(t *testing.T, client *vcs.Client, branches ...string) *b
 	})
 	c := newClock()
 	retention := config.DefaultRetention()
+	retention.Events = events
 	retention.Branches = config.RetentionRule{Mode: config.RetentionDelete, After: "30d"}
 	f := &branchesFixture{remote: remote, server: "file://" + filepath.Join(root, "remotes"), data: filepath.Join(root, "data"), clock: c, store: s}
 	f.srv = api.NewServer(s, api.ServerOptions{
@@ -210,6 +218,33 @@ func TestTheRetentionPassKeepsTheBranchOfAPullRequestThatIsNotClosed(t *testing.
 	}
 	if got := f.removedBranches(t); !slices.Equal(got, []int{0, 1}) {
 		t.Errorf("branches removed by each retention.passed = %v, want [0 1]", got)
+	}
+}
+
+func TestTheRetentionPassRemovesTheBranchAfterTheEventsRemovalRemovedTheFinish(t *testing.T) {
+	t.Parallel()
+	f := newBranchesFixtureWithEvents(t, nil, config.RetentionRule{Mode: config.RetentionDelete, After: "7d"}, "istari/1/a")
+	f.finish(t, 1, core.TicketDone)
+	// A task event of the ticket after its finish is the last event of the
+	// ticket: the events removal keeps it and removes the finish.
+	if _, err := f.srv.Tasks().Create(ctx, "system", core.NewTask{ID: "t_1", Ticket: "gh:acme/web#1", Role: "implementer"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.srv.Tasks().Cancel(ctx, "human:alex", "t_1"); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(8 * 24 * time.Hour)
+	f.step(t)
+	f.clock.Advance(23 * 24 * time.Hour) // ticket 1 finished 31 days ago
+	f.step(t)
+
+	want := []string{"main"}
+	if got := f.remoteBranches(t); !slices.Equal(got, want) {
+		t.Errorf("remote branches after the events removal = %v, want %v", got, want)
+	}
+	// The events removal also removed the retention.passed of the first pass.
+	if got := f.removedBranches(t); !slices.Equal(got, []int{1}) {
+		t.Errorf("branches removed by each retention.passed = %v, want [1]", got)
 	}
 }
 

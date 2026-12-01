@@ -146,14 +146,16 @@ func (s *Server) branchExpired(ctx context.Context, repo, branch string, before 
 	return err == nil && (!ok || pr.Done), err
 }
 
-// finishedAt returns when the finished ticket last moved into its state; the
-// zero time when no ticket.transitioned event records it.
+// finishedAt returns when the finished ticket last moved into its state. When
+// the events removal removed the ticket.transitioned event of that move, it
+// returns the last change of the ticket: that change is not earlier than the
+// finish, so the branch is never removed too early.
 func (s *Server) finishedAt(ctx context.Context, tk core.Ticket) (time.Time, error) {
 	events, err := s.store.Read(ctx, "", store.Filter{Ticket: tk.Ref, TypePrefix: core.EventTicketTransitioned}, 0)
 	if err != nil {
 		return time.Time{}, err
 	}
-	var at time.Time
+	at := tk.Updated
 	for _, e := range events {
 		var p struct {
 			To core.TicketState `json:"to"`
