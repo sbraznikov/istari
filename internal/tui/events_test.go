@@ -336,7 +336,9 @@ func TestInFollowModeANewEventAppearsOnTopWithinOneSecond(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		log := threeEvents(t)
 		m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 30, Events: logOf(&log)})
-		m, tick := update(m, m.Init()())
+		m, next := update(m, m.Init()())
+		// The read after the last page is empty: then follow mode waits.
+		m, tick := update(m, next())
 		m = press(m, "3")
 		if got := lines(m)[1]; !strings.HasSuffix(got, " ● following ─╮") {
 			t.Errorf("the top border = %q, want ● following on the right", got)
@@ -381,6 +383,30 @@ func TestInFollowModeANewEventAppearsOnTopWithinOneSecond(t *testing.T) {
 		m, _ = update(m, load())
 		if got := rowTimes(m); len(got) != 5 || got[0] != "23:21:00" {
 			t.Errorf("after f again the rows = %v, want the new event 23:21:00 on top", got)
+		}
+	})
+}
+
+func TestTheLogIsReadPageByPageWithoutWaitingForTheFollowTick(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		log := fiveEvents(t)
+		all := logOf(&log)
+		pages := func(after store.Cursor) ([]store.Event, error) {
+			evs, err := all(after)
+			return evs[:min(len(evs), 2)], err
+		}
+		m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 30, Events: pages})
+		start := time.Now()
+		cmd := m.Init()
+		for range 3 {
+			m, cmd = update(m, cmd())
+		}
+		if took := time.Since(start); took != 0 {
+			t.Errorf("three pages took %v, want no wait between them", took)
+		}
+		if got := rowTimes(press(m, "3")); len(got) != 5 {
+			t.Errorf("after three pages the rows = %v, want the 5 events", got)
 		}
 	})
 }

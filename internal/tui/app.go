@@ -49,9 +49,9 @@ type Options struct {
 	// SaveTheme saves the theme that T selected (spec section 10.6); nil:
 	// the choice is not saved.
 	SaveTheme func(name string) error
-	// Events reads the events of the log after a cursor, in the order of
-	// the log; the empty cursor reads from the start. nil: the Events
-	// screen stays empty.
+	// Events reads a page of the events of the log after a cursor, in the
+	// order of the log; the empty cursor reads from the start, an empty
+	// page is the end. nil: the Events screen stays empty.
 	Events func(after store.Cursor) ([]store.Event, error)
 	// Copy puts text on the clipboard of the terminal; nil: c on the
 	// Events screen copies nothing.

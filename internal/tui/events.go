@@ -98,10 +98,14 @@ func (m Model) eventsRead(msg eventsMsg) (Model, tea.Cmd) {
 		m.log.after = msg.events[len(msg.events)-1].Cursor
 		m = m.selectEvent(0)
 	}
-	if !m.log.paused {
-		return m, tea.Tick(followEvery, func(time.Time) tea.Msg { return followMsg{} })
+	switch {
+	case m.log.paused:
+		return m, nil
+	case len(msg.events) > 0:
+		// A read gives one page: the next page may wait already.
+		return m, m.loadEvents()
 	}
-	return m, nil
+	return m, tea.Tick(followEvery, func(time.Time) tea.Msg { return followMsg{} })
 }
 
 // follow reads the log again, unless follow mode is off.
