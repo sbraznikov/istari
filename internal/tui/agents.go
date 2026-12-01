@@ -317,14 +317,3 @@ func (s styles) leaseBar(r *SlotRun, now time.Time) string {
 	}
 	return s.fg(color).Render(strings.Repeat("━", filled)) + s.fg(RoleBorder).Render(strings.Repeat("─", leaseCells-filled))
 }
-
-// age is a duration as the mockups show it: "40s", "12m", "3h".
-func age(d time.Duration) string {
-	switch {
-	case d < time.Minute:
-		return fmt.Sprintf("%ds", int(d.Seconds()))
-	case d < time.Hour:
-		return fmt.Sprintf("%dm", int(d.Minutes()))
-	}
-	return fmt.Sprintf("%dh", int(d.Hours()))
-}

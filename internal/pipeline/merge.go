@@ -188,7 +188,7 @@ func (e *Engine) mergeRefused(ctx context.Context, tk core.Ticket, reason string
 	if err != nil {
 		return err
 	}
-	if err := e.nextRound(ctx, tk.Ref, e.opts.Actor, roundOf(tk.Ref, all), conflictRound); err != nil {
+	if err := e.nextRound(ctx, tk.Ref, e.opts.Actor, roundOf(tk, all), conflictRound); err != nil {
 		return err
 	}
 	_, err = e.tickets.Fire(ctx, e.opts.Actor, tk.Ref, "merge_failed") // T10
