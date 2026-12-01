@@ -195,7 +195,7 @@ func TestTopShowsTheProjectWithItsCountersInTheHeader(t *testing.T) {
 func TestTheDecisionsNumberCountsOnlyTheItemsThatWaitForAHuman(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	serveDaemonSeeded(t, api.ServerOptions{}, func(ctx context.Context, k *core.Tickets) {
-		tickets :=[]struct {
+		tickets := []struct {
 			ref   string
 			state core.TicketState
 			hold  string
@@ -223,7 +223,7 @@ func TestTheDecisionsNumberCountsOnlyTheItemsThatWaitForAHuman(t *testing.T) {
 func TestAHoldThatTheSystemLiftsIsOnHoldButNotADecision(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	serveDaemonSeeded(t, api.ServerOptions{}, func(ctx context.Context, k *core.Tickets) {
-		holds :=map[string]string{
+		holds := map[string]string{
 			"gh:acme/service#1": "waiting_dependency",
 			"gh:acme/service#2": "waiting_zone",
 			"gh:acme/service#3": "paused",
