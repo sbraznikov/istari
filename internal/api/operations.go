@@ -156,6 +156,9 @@ type (
 		Ref      string `json:"ref"`
 		Question string `json:"question,omitempty"` // the question's id; "" = the one the text names, else the oldest open one
 		Text     string `json:"text"`
+		// Reject, when set, rejects the spec change of the plan with this
+		// reason instead of an answer text (spec 4.3).
+		Reject string `json:"reject,omitempty"`
 	}
 	TicketPriorityRequest struct {
 		Actor    string `json:"actor"`

@@ -54,10 +54,11 @@ type Entry struct {
 	Kind       Kind             `json:"kind"`
 	At         time.Time        `json:"at"`
 	Actor      string           `json:"actor"`
-	ID         string           `json:"id,omitempty"`      // a question's id; its answer names it
-	Text       string           `json:"text,omitempty"`    // the question, the answer verbatim, the assumption
-	Link       string           `json:"link,omitempty"`    // where the answer was given
-	Comment    int64            `json:"comment,omitempty"` // the tracker comment the entry was posted as, not in its marker; 0 without a tracker
+	ID         string           `json:"id,omitempty"`       // a question's id; its answer names it
+	Text       string           `json:"text,omitempty"`     // the question, the answer verbatim, the assumption
+	Link       string           `json:"link,omitempty"`     // where the answer was given
+	Rejected   bool             `json:"rejected,omitempty"` // the answer rejects a spec change; Text is the reason (spec 4.3)
+	Comment    int64            `json:"comment,omitempty"`  // the tracker comment the entry was posted as, not in its marker; 0 without a tracker
 	Decision   *DecisionEntry   `json:"decision,omitempty"`
 	Plan       *PlanEntry       `json:"plan,omitempty"`
 	Checkpoint *CheckpointEntry `json:"checkpoint,omitempty"`
@@ -302,6 +303,9 @@ func Text(e Entry) string {
 	case Question:
 		return "**Question** " + e.ID + by + "\n\n" + e.Text
 	case Answer:
+		if e.Rejected {
+			return "**Rejection** of " + e.ID + by + "\n\nThe spec change is rejected: " + e.Text + linkLine(e.Link)
+		}
 		return "**Answer** to " + e.ID + by + "\n\n" + e.Text + linkLine(e.Link)
 	case Assumption:
 		return "**Assumption**" + by + "\n\n" + e.Text

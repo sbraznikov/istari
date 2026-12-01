@@ -70,6 +70,56 @@ func TestTheSpecApprovalLiftsTheHoldAndReachesTheImplementersBrief(t *testing.T)
 	}
 }
 
+func TestARejectedSpecChangeLiftsTheHoldAndReadiesANewPlanTask(t *testing.T) {
+	t.Parallel()
+	d, _, n, log, _ := specApprovalHeld(t)
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	var answered struct{ State, Hold string }
+	d.mustCLI(t, &answered, "ticket", "answer", ref, "--reject", "wrong section")
+	if answered.State != "planning" || answered.Hold != "" {
+		t.Fatalf("after the rejection the ticket is %s, hold %q; want planning, no hold", answered.State, answered.Hold)
+	}
+	type taskRow struct{ ID, Ticket, State string }
+	tasksOf := func(suffix string) []taskRow {
+		var all, of []taskRow
+		d.mustCLI(t, &all, "task", "list")
+		for _, task := range all {
+			if task.Ticket == ref && strings.HasSuffix(task.ID, suffix) {
+				of = append(of, task)
+			}
+		}
+		return of
+	}
+	if impl := tasksOf("_r1_implement"); len(impl) != 1 || impl[0].State != "canceled" {
+		t.Fatalf("the implement task of round 1 after the rejection = %+v, want it canceled", impl)
+	}
+	if plan := tasksOf("_r2p_plan"); len(plan) != 1 || plan[0].State != "ready" {
+		t.Fatalf("the plan task of the replan round = %+v, want one, ready", plan)
+	}
+	d.step(t, "pipeline") // the new plan task runs; its plan asks for the spec approval again
+	endedRuns(t, d, log, "planner", 2)
+	var tk struct{ State, Hold string }
+	d.mustCLI(t, &tk, "ticket", "show", ref)
+	if tk.State != "planning" {
+		t.Fatalf("after the replan the ticket is %s, want planning", tk.State)
+	}
+	var runs []agentRun
+	d.mustCLI(t, &runs, "run", "list")
+	for _, r := range runs {
+		if r.Role == "implementer" {
+			t.Fatalf("an implementer run started by the rejected plan: %+v", r)
+		}
+	}
+	out, _ := os.ReadFile(log)
+	briefs := strings.Split(string(out), "PLANNER BRIEF START")
+	brief := briefs[len(briefs)-1]
+	for _, want := range []string{"spec approval", "SPEC-TEXT: 4.3 says a feature file exists.", "Rejection", "wrong section"} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("the next planner's brief lacks %q:\n%s", want, brief)
+		}
+	}
+}
+
 func TestAnswersInACommentAndFromTheCLILiftNeedsInputAndReachTheNextRefinersBrief(t *testing.T) {
 	t.Parallel()
 	gh := githubtest.New(t)
@@ -131,6 +181,12 @@ func TestAnswersInACommentAndFromTheCLILiftNeedsInputAndReachTheNextRefinersBrie
 	if _, stderr, code := d.cli(t, "ticket", "answer", "--actor", "agent:refiner-1", ref, "--question", second, "AGENT: requests."); code == 0 || !strings.Contains(stderr, "human_only") {
 		t.Fatalf("an agent's answer: exit %d, %s; want human_only", code, stderr)
 	}
+	if _, stderr, code := d.cli(t, "ticket", "answer", ref, "--question", second, "--reject", "REJECTED: no spec here."); code != 1 || !strings.Contains(stderr, "invalid_state") {
+		t.Fatalf("a rejection of a question that is no spec approval: exit %d, %s; want invalid_state", code, stderr)
+	}
+	if h := hold(); h != "needs_input" {
+		t.Fatalf("after the refused rejection the hold is %q, want needs_input", h)
+	}
 	before := len(actors(t, d, ref))
 	var answered struct{ Hold string }
 	d.mustCLI(t, &answered, "ticket", "answer", ref, "--question", second, "ANSWER-TWO: requests per minute.")
@@ -151,7 +207,7 @@ func TestAnswersInACommentAndFromTheCLILiftNeedsInputAndReachTheNextRefinersBrie
 			t.Errorf("the next refiner's brief lacks %q:\n%s", want, next)
 		}
 	}
-	for _, not := range []string{"MALLORY", "AGENT: requests."} {
+	for _, not := range []string{"MALLORY", "AGENT: requests.", "REJECTED"} {
 		if strings.Contains(string(out), not) {
 			t.Errorf("a refiner's brief has %q, which is no answer", not)
 		}
