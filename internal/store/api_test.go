@@ -11,9 +11,11 @@ import (
 )
 
 // allowedAPI is the whole exported surface of package store. Append is the
-// only identifier in it that writes. A new exported function, method, variable
-// field or interface method fails this test: if it does not write, add it here; if
-// it writes, make it part of Append instead.
+// only identifier in it that writes. DeleteEvents is the only one that
+// removes: the retention pass removes old events with it (spec section 12),
+// and it does not change a projection record. A new exported function,
+// method, variable field or interface method fails this test: if it does not
+// write, add it here; if it writes, make it part of Append instead.
 var allowedAPI = []string{
 	// types
 	"Change", "Cursor", "Event", "Filter", "Record", "SQLite", "Store",
@@ -28,8 +30,8 @@ var allowedAPI = []string{
 	"Event.Cursor", "Event.Type", "Event.At", "Event.Actor", "Event.Project",
 	"Event.Ticket", "Event.Task", "Event.Run", "Event.Payload",
 	// methods of SQLite and Store
-	"SQLite.Append", "SQLite.Close", "SQLite.Get", "SQLite.List", "SQLite.Read",
-	"Store.Append", "Store.Close", "Store.Get", "Store.List", "Store.Read",
+	"SQLite.Append", "SQLite.Close", "SQLite.Get", "SQLite.List", "SQLite.Read", "SQLite.DeleteEvents",
+	"Store.Append", "Store.Close", "Store.Get", "Store.List", "Store.Read", "Store.DeleteEvents",
 }
 
 func TestAppendIsTheOnlyWritePath(t *testing.T) {
