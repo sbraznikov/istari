@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -28,7 +31,7 @@ import (
 // prints without a terminal: the size of the mockups in docs/tui.
 const (
 	frameWidth  = 160
-	frameHeight = 31
+	frameHeight = 36
 )
 
 func newTopCommand(opts *Options) *cobra.Command {
@@ -90,12 +93,19 @@ func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (
 	if err != nil {
 		return tui.Model{}, err
 	}
+	feed := newAgentsFeed(c, cfg, time.Now)
+	agents, err := feed.poll(ctx)
+	if err != nil {
+		return tui.Model{}, err
+	}
 	return tui.New(tui.Options{
 		Theme:     th,
 		Profile:   colorProfile(out),
 		Projects:  projects,
 		Themes:    loadableThemes(dir),
 		SaveTheme: func(name string) error { return config.SetTUITheme(path, name) },
+		Agents:    agents,
+		Poll:      func() (tui.AgentsData, error) { return feed.poll(ctx) },
 		Events: func(after store.Cursor) ([]store.Event, error) {
 			return c.events(ctx, after, store.Filter{})
 		},
@@ -141,6 +151,251 @@ func loadableThemes(dir string) []tui.Theme {
 	}
 	return out
 }
+
+// agentsFeed reads the content of the Agents screen from the daemon (spec
+// section 10.1). Between polls it keeps its place in each run's transcript
+// and in the event log, so that a poll reads only what is new.
+type agentsFeed struct {
+	c     *client
+	cfg   *config.Config
+	clock func() time.Time
+	// polled reports whether a poll was made: the transcript lines of the
+	// first poll were written before it, at a time not known.
+	polled bool
+	pos    map[string]runner.TranscriptPos
+	acts   map[string][]tui.Activity
+	// after is the cursor of the last event read of each type prefix.
+	after map[string]store.Cursor
+	// checkpoints are the checkpoints of each ticket, the last one last.
+	checkpoints map[string][]checkpointEvent
+}
+
+// checkpointEvent is a journal.checkpoint event.
+type checkpointEvent struct {
+	At         time.Time                `json:"at"`
+	Checkpoint *journal.CheckpointEntry `json:"checkpoint"`
+}
+
+func newAgentsFeed(c *client, cfg *config.Config, clock func() time.Time) *agentsFeed {
+	return &agentsFeed{
+		c: c, cfg: cfg, clock: clock,
+		pos: map[string]runner.TranscriptPos{}, acts: map[string][]tui.Activity{},
+		after: map[string]store.Cursor{}, checkpoints: map[string][]checkpointEvent{},
+	}
+}
+
+// poll reads the runs, tasks and tickets of the daemon, the new lines of
+// each running run's transcript and the new checkpoint and lease events.
+func (f *agentsFeed) poll(ctx context.Context) (tui.AgentsData, error) {
+	var runs []runner.Run
+	if err := f.c.call(ctx, "run.list", "", api.Empty{}, &runs); err != nil {
+		return tui.AgentsData{}, err
+	}
+	var tasks []core.Task
+	if err := f.c.call(ctx, "task.list", "", api.Empty{}, &tasks); err != nil {
+		return tui.AgentsData{}, err
+	}
+	var tickets []api.TicketView
+	if err := f.c.call(ctx, "ticket.list", "", api.Empty{}, &tickets); err != nil {
+		return tui.AgentsData{}, err
+	}
+	taskOf := map[string]core.Task{}
+	for _, tk := range tasks {
+		taskOf[tk.ID] = tk
+	}
+	ticketOf := map[string]api.TicketView{}
+	for _, tk := range tickets {
+		ticketOf[tk.Ref] = tk
+	}
+	spent := map[string]float64{}
+	var running []runner.Run
+	for _, r := range runs {
+		spent[r.Ticket] += r.Usage.CostUSD
+		if r.State == runner.RunRunning {
+			running = append(running, r)
+		}
+	}
+	slices.SortFunc(running, func(a, b runner.Run) int { return strings.Compare(a.Profile, b.Profile) })
+	// The activity of an ended run is not shown again: forget it.
+	for id := range f.acts {
+		if !slices.ContainsFunc(running, func(r runner.Run) bool { return r.ID == id }) {
+			delete(f.acts, id)
+			delete(f.pos, id)
+		}
+	}
+
+	now := f.clock()
+	for _, r := range running {
+		if err := f.readTranscript(ctx, r, now); err != nil {
+			return tui.AgentsData{}, err
+		}
+	}
+	if err := f.readEvents(ctx, running); err != nil {
+		return tui.AgentsData{}, err
+	}
+	f.polled = true
+
+	var data tui.AgentsData
+	busy := map[string]bool{}
+	for _, r := range running {
+		busy[r.Profile] = true
+		data.Slots = append(data.Slots, tui.Slot{Profile: r.Profile, Run: f.slotRun(r, taskOf[r.Task], ticketOf, spent)})
+	}
+	for _, p := range f.profiles() {
+		if !busy[p] {
+			data.Slots = append(data.Slots, tui.Slot{Profile: p})
+		}
+	}
+	for _, tk := range tasks {
+		if tk.State == core.TaskReady {
+			data.Queue = append(data.Queue, tui.QueueItem{Ticket: shortRef(tk.Ticket), Stage: stageOf(tk)})
+		}
+	}
+	for _, tk := range tickets {
+		if tk.Hold != "" && tk.State != core.TicketDone && tk.State != core.TicketCanceled {
+			data.Queue = append(data.Queue, tui.QueueItem{Ticket: shortRef(tk.Ref), Hold: tk.Hold, Since: tk.Updated})
+		}
+	}
+	return data, nil
+}
+
+// slotRun is the card, the ticket and the activity of a running run.
+func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]api.TicketView, spent map[string]float64) *tui.SlotRun {
+	tk := ticketOf[r.Ticket]
+	sr := &tui.SlotRun{
+		Ticket: shortRef(r.Ticket), Stage: stageOf(task), Started: r.Started,
+		Lease: core.DefaultLease, LeaseUntil: task.LeaseUntil, Activity: f.acts[r.ID],
+	}
+	cps := f.checkpoints[r.Ticket]
+	switch r.Role {
+	case "implementer":
+		sr.Detail = fmt.Sprintf("slice %d", len(cps)+1)
+	case "reviewer":
+		if round := pipeline.RoundOf(task); round > 0 {
+			// The limit of the default pipeline settings: the client does
+			// not read the pipeline.toml of the repository.
+			sr.Detail = fmt.Sprintf("round %d of %d", round, f.cfg.Defaults.MaxReviewRounds+tk.GrantedRounds)
+		}
+	}
+	card := tui.TicketCard{
+		Title: tk.Title, State: string(tk.State), Priority: cmp.Or(tk.Priority, core.DefaultPriority), Size: cmp.Or(tk.Size, "—"),
+		// Attempts counts the failed attempts: the run is the next one.
+		Attempt: task.Attempts + 1, MaxAttempts: task.MaxAttempts, Branch: "—",
+		RunSpend: r.Usage.CostUSD, TicketSpend: spent[r.Ticket], TicketBudget: f.cfg.Defaults.BudgetUSD[cmp.Or(tk.Size, "M")],
+	}
+	for _, n := range tk.Needs {
+		card.Needs = append(card.Needs, tui.Need{Ticket: shortRef(n), State: string(ticketOf[n].State)})
+	}
+	if len(cps) > 0 {
+		last := cps[len(cps)-1]
+		card.Checkpoint = &tui.Checkpoint{At: last.At, Summary: last.Checkpoint.Done}
+		card.Branch = cmp.Or(last.Checkpoint.Branch, card.Branch)
+	}
+	sr.Card = card
+	return sr
+}
+
+// readTranscript adds the new lines of the run's transcript to its
+// activity. A line read after the first poll is stamped with the time of
+// the poll: the transcript has no times.
+func (f *agentsFeed) readTranscript(ctx context.Context, r runner.Run, now time.Time) error {
+	var logs api.RunLogs
+	if err := f.c.call(ctx, "run.logs", "", api.RunLogsRequest{ID: r.ID, After: f.pos[r.ID]}, &logs); err != nil {
+		return err
+	}
+	f.pos[r.ID] = logs.Next
+	at := now
+	if !f.polled {
+		at = time.Time{}
+	}
+	for _, line := range logs.Lines {
+		if a, ok := tui.ParseActivity(at, line); ok {
+			f.acts[r.ID] = append(f.acts[r.ID], a)
+		}
+	}
+	return nil
+}
+
+// readEvents reads the new checkpoints and lease renewals. A checkpoint
+// counts for the slice of its ticket; after the first poll, both add to
+// the activity of the running run of their ticket or task.
+func (f *agentsFeed) readEvents(ctx context.Context, running []runner.Run) error {
+	for _, prefix := range []string{journal.EventPrefix + string(journal.Checkpoint), "task.renewed"} {
+		for {
+			page, err := f.c.events(ctx, f.after[prefix], store.Filter{TypePrefix: prefix})
+			if err != nil {
+				return err
+			}
+			if len(page) == 0 {
+				break
+			}
+			f.after[prefix] = page[len(page)-1].Cursor
+			for _, e := range page {
+				f.addEvent(e, running)
+			}
+		}
+	}
+	return nil
+}
+
+// addEvent records a checkpoint or a lease renewal event.
+func (f *agentsFeed) addEvent(e store.Event, running []runner.Run) {
+	if e.Type == "task.renewed" {
+		for _, r := range running {
+			if f.polled && r.Task == e.Task {
+				f.acts[r.ID] = append(f.acts[r.ID], tui.Activity{At: e.At, Kind: tui.ActivityLease, Renewed: core.DefaultLease})
+			}
+		}
+		return
+	}
+	var cp checkpointEvent
+	if json.Unmarshal(e.Payload, &cp) != nil || cp.Checkpoint == nil {
+		return
+	}
+	f.checkpoints[e.Ticket] = append(f.checkpoints[e.Ticket], cp)
+	for _, r := range running {
+		if !f.polled || r.Ticket != e.Ticket {
+			continue
+		}
+		c := cp.Checkpoint
+		checks := slices.Sorted(maps.Keys(c.Checks))
+		f.acts[r.ID] = append(f.acts[r.ID],
+			tui.Activity{At: e.At, Kind: tui.ActivityTest, Text: strings.Join(checks, ", "), Red: c.Red},
+			tui.Activity{At: e.At, Kind: tui.ActivityCheckpoint, Text: strings.Join(slices.DeleteFunc([]string{c.Done, shortCommit(c.Commit)}, func(s string) bool { return s == "" }), " · ")})
+	}
+}
+
+// profiles are the slots of the config: role-1, role-2… for each role of
+// the pipeline and of [roles], as the runner makes them (runner.SlotsOf),
+// in the order of the roles. The daemon leaves out the slots whose harness
+// cannot run on its machine; this list has them.
+func (f *agentsFeed) profiles() []string {
+	roles := slices.Concat(pipeline.AgentRoles, slices.Collect(maps.Keys(f.cfg.Roles)))
+	slices.Sort(roles)
+	var out []string
+	for _, role := range slices.Compact(roles) {
+		for i := 1; i <= max(f.cfg.Defaults.MaxConcurrentRunsByRole[role], 1); i++ {
+			out = append(out, fmt.Sprintf("%s-%d", role, i))
+		}
+	}
+	return out
+}
+
+// stageOf is the pipeline stage of a task; the role for a task that the
+// engine did not make.
+func stageOf(task core.Task) string { return cmp.Or(pipeline.StageOf(task), task.Role) }
+
+// shortRef is a ticket ref as the screens show it: the repository name
+// and the number, "service#211" for gh:acme/service#211.
+func shortRef(ref string) string {
+	if i := strings.LastIndex(ref, "/"); i >= 0 {
+		return ref[i+1:]
+	}
+	return ref
+}
+
+// shortCommit is the first 7 characters of a commit.
+func shortCommit(c string) string { return c[:min(len(c), 7)] }
 
 // topStatus is the header status and the open tickets of each project of
 // the config, from the tickets, runs and tasks of the daemon at now. The
@@ -189,14 +444,24 @@ func topStatus(ctx context.Context, c *client, cfg *config.Config, now time.Time
 				st.Running++
 			}
 		}
+		// The Decisions number is the sum of the items that wait for a
+		// human (spec section 10.4): the pull requests that wait for an
+		// approval and the holds that a human lifts. The daemon has no
+		// decision cards yet.
 		for _, tk := range tickets {
-			if tk.Project == p.Name && tk.Hold != "" && tk.State != core.TicketDone && tk.State != core.TicketCanceled {
+			if tk.Project != p.Name || tk.State.Finished() {
+				continue
+			}
+			if tk.Hold != "" {
 				st.OnHold++
 			}
+			if core.HumanHold(tk.Hold) {
+				st.Waiting++
+			}
+			if tk.State == core.TicketAwaitingApproval {
+				st.Waiting++
+			}
 		}
-		// The holds are the part of the Decisions items that the daemon
-		// knows today (spec section 10.4).
-		st.Waiting = st.OnHold
 		if err := rows.fill(&st, tickets); err != nil {
 			return nil, err
 		}
@@ -226,7 +491,7 @@ func (tr topRows) fill(st *tui.Status, tickets []api.TicketView) error {
 		if tk.Project != st.Project {
 			continue
 		}
-		if open(tk.Ticket) {
+		if !tk.State.Finished() {
 			refs = append(refs, tk.Ref)
 		} else if tk.State == core.TicketDone && sameDay(tk.Updated, tr.now) {
 			st.DoneToday++
@@ -236,7 +501,7 @@ func (tr topRows) fill(st *tui.Status, tickets []api.TicketView) error {
 	// 10.2); refs grows while it is read, so children of children come too.
 	for i := 0; i < len(refs); i++ {
 		for _, c := range tr.byRef[refs[i]].Children {
-			if child, ok := tr.byRef[c]; ok && open(child.Ticket) && !slices.Contains(refs, c) {
+			if child, ok := tr.byRef[c]; ok && !child.State.Finished() && !slices.Contains(refs, c) {
 				refs = append(refs, c)
 			}
 		}
@@ -271,11 +536,6 @@ func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
 		Age: tr.now.Sub(since), Spent: tr.spent[tk.Ref], Budget: tr.cfg.Defaults.BudgetUSD[tk.Size],
 		Needs: tk.Needs, Children: tk.Children, Journal: j.Entries, WorkState: j.WorkState,
 	}, nil
-}
-
-// open reports whether a ticket is not finished.
-func open(tk core.Ticket) bool {
-	return tk.State != core.TicketDone && tk.State != core.TicketCanceled
 }
 
 // finished reports whether a task is in an end state.

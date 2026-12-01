@@ -41,6 +41,16 @@ func HoldReasons() []string {
 	return []string{"needs_input", "attempts_exhausted", "budget_exceeded", "paused", "waiting_dependency", "waiting_zone"}
 }
 
+// HumanHold reports whether a human lifts the hold (the hold table of spec
+// section 4.1). The system lifts waiting_dependency and waiting_zone.
+func HumanHold(reason string) bool {
+	switch reason {
+	case "needs_input", "attempts_exhausted", "budget_exceeded", "paused":
+		return true
+	}
+	return false
+}
+
 // Event types of the ticket machine.
 const (
 	EventTicketTransitioned = "ticket.transitioned"

@@ -236,9 +236,9 @@ func TestTheTicketsPanelCountsTheOpenTicketsByStateAndTheDoneOfToday(t *testing.
 	}
 }
 
-// reportFormat are the tickets of docs/tui/tickets.png around service#211,
+// reportFormatRows are the tickets of docs/tui/tickets.png around service#211,
 // with its journal.
-func reportFormat() []tui.TicketRow {
+func reportFormatRows() []tui.TicketRow {
 	at := func(hh, mm int) time.Time { return time.Date(2026, 12, 1, hh, mm, 0, 0, time.UTC) }
 	return []tui.TicketRow{
 		{
@@ -282,7 +282,7 @@ func previewOf(m tui.Model) []string {
 
 func TestTheSelectedTicketsPreviewShowsItsLinksWorkStateAndJournalNewestFirst(t *testing.T) {
 	t.Parallel()
-	m := press(ticketsScreen(t, reportFormat()...), "j")
+	m := press(ticketsScreen(t, reportFormatRows()...), "j")
 	preview := strings.Join(previewOf(m), "\n")
 	want := []string{
 		"service#211", "P1 · size M · $4.10 / $15",
@@ -321,7 +321,7 @@ func TestJAndKMoveTheSelectionFill(t *testing.T) {
 	theme := signalTheme()
 	theme.Colors[tui.RoleSurface] = "#0000ff"
 	st := billing()
-	st.Tickets = reportFormat()
+	st.Tickets = reportFormatRows()
 	m := press(newModel(t, tui.Options{Theme: theme, Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "2")
 	const surface = "48;2;0;0;255"
 	selected := func(m tui.Model) []bool {
@@ -411,7 +411,7 @@ func TestSCyclesTheSortThroughPriorityAgeAndSpend(t *testing.T) {
 func TestUnderAHundredColumnsThePreviewIsHiddenAndEnterOpensItFullScreen(t *testing.T) {
 	t.Parallel()
 	st := billing()
-	st.Tickets = reportFormat()
+	st.Tickets = reportFormatRows()
 	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Width: 99, Height: 30}), "2")
 	has := func(m tui.Model, text string) bool { return strings.Contains(strings.Join(lines(m), "\n"), text) }
 	// The body lines fill the width; the header and the footer are the

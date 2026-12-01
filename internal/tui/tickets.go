@@ -130,7 +130,7 @@ func (m Model) ticketsScreen(h int) []string {
 	w := m.opts.Width
 	entries := m.entries()
 	preview := func(w int) []string {
-		if sel := m.selected(entries); sel >= 0 {
+		if sel := m.selectedRow(entries); sel >= 0 {
 			return m.preview(entries[sel], w, h)
 		}
 		return m.panel("", "", nil, w, h, false)
@@ -156,10 +156,6 @@ func (m Model) ticketsScreen(h int) []string {
 	return out
 }
 
-// narrowWidth is the width under which the preview is hidden and opens
-// full-screen on enter (spec section 10.0).
-const narrowWidth = 100
-
 // ticketsPanel is the Tickets panel: the column titles and a row for each
 // open ticket.
 func (m Model) ticketsPanel(entries []entry, w, h int) []string {
@@ -173,13 +169,13 @@ func (m Model) ticketsPanel(entries []entry, w, h int) []string {
 		filter = fit(inner, seg{s.fg(RoleAccent).Bold(true), "/ "}, seg{s.fg(RoleText), m.filter})
 	}
 	body := []string{
-		m.counters(rows),
+		m.stateCounters(rows),
 		filter,
 		dim.Render(pad("TICKET", colTicket) + pad("SZ", colSize) + pad("TITLE", title) + pad("STAGE", colStage) + pad("HOLD", colHold) +
 			padLeft("AGE", colAge) + padLeft("$", colSpend+2)),
 	}
 	// The table scrolls so that the selected row stays in the panel.
-	sel := m.selected(entries)
+	sel := m.selectedRow(entries)
 	shown := max(h-2-len(body), 1)
 	from := max(sel-shown+1, 0)
 	for i, e := range entries[from:] {
@@ -203,8 +199,8 @@ var stateRoles = []struct {
 	{"in_progress", RoleAccent}, {stateInReview, RoleReview}, {stateAwaiting, RoleWarn},
 }
 
-// counters is the number of open tickets in each state that has any.
-func (m Model) counters(rows []TicketRow) string {
+// stateCounters is the number of open tickets in each state that has any.
+func (m Model) stateCounters(rows []TicketRow) string {
 	s := m.st
 	var parts []string
 	for _, sr := range stateRoles {
@@ -418,12 +414,12 @@ func (m Model) panel(title, note string, body []string, w, h int, focused bool) 
 	return append(out, border.Render("╰"+strings.Repeat("─", max(w-2, 0))+"╯"))
 }
 
-// selected is the index of the selected entry, or -1 without entries.
-func (m Model) selected(entries []entry) int {
+// selectedRow is the index of the selected entry, or -1 without entries.
+func (m Model) selectedRow(entries []entry) int {
 	if len(entries) == 0 {
 		return -1
 	}
-	return min(m.sel, len(entries)-1)
+	return min(m.row, len(entries)-1)
 }
 
 // ticketsKey handles a key of the Tickets screen; ok reports whether the
@@ -441,7 +437,7 @@ func (m Model) ticketsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 		case tea.KeyRunes, tea.KeySpace:
 			m.filter += string(msg.Runes)
 		}
-		m.sel = 0
+		m.row = 0
 		return m, true
 	}
 	if m.fullPreview {
@@ -455,9 +451,9 @@ func (m Model) ticketsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 	case "enter":
 		m.fullPreview = m.opts.Width < narrowWidth
 	case "j", "down":
-		m.sel = max(min(m.sel+1, len(m.entries())-1), 0)
+		m.row = max(min(m.row+1, len(m.entries())-1), 0)
 	case "k", "up":
-		m.sel = max(m.sel-1, 0)
+		m.row = max(m.row-1, 0)
 	case "/":
 		m.filtering = true
 	case "s":

@@ -77,6 +77,35 @@ func TestTheHeaderHasTheContentAndOrderOfTheAgentsMockup(t *testing.T) {
 	}
 }
 
+func TestANarrowHeaderKeepsTheCountersAndTheSpendInTheWidth(t *testing.T) {
+	t.Parallel()
+	st := billing()
+	st.Repos = []string{"billing-service-backend", "billing-component-library", "billing-infrastructure-config"}
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Width: 100, Projects: []tui.Status{st}})
+	got := lines(m)[0]
+	if w := len([]rune(got)); w > 100 {
+		t.Errorf("header is %d cells wide, want at most 100: %q", w, got)
+	}
+	for _, want := range []string{"◐ 2 on hold", "$18.40 / $50"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("header = %q, want %q in it", got, want)
+		}
+	}
+}
+
+func TestANarrowHeaderShortensALongProjectName(t *testing.T) {
+	t.Parallel()
+	st := billing()
+	st.Project, st.Repos, st.Spend = "billing-platform-and-payments", nil, nil
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Width: 100, Projects: []tui.Status{st}})
+	// 100 cells: the tabs take 49, the counters 28 and the gap 2, so the
+	// chip and its space take 9 and the project keeps 12 cells.
+	want := " istari  billing-pla…  1 Agents   2 Tickets   3 Events   4 Decisions 6  ● 3 running  ◐ 2 on hold  $—"
+	if got := lines(m)[0]; got != want {
+		t.Errorf("header =\n%q, want\n%q", got, want)
+	}
+}
+
 func TestTheFooterHasTheKeyHintsOfTheAgentsMockupAndHelpOnTheRight(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor})
@@ -102,16 +131,14 @@ func TestTheViewFillsTheHeightWithTheFooterOnTheLastLine(t *testing.T) {
 	}
 }
 
-// press sends keys to m: "esc" is the Escape key, "enter" the Enter key,
+// press sends keys to m: "esc", "enter", "up" and "down" are those keys,
 // any other string its runes.
 func press(m tui.Model, keys ...string) tui.Model {
+	special := map[string]tea.KeyType{"esc": tea.KeyEsc, "enter": tea.KeyEnter, "up": tea.KeyUp, "down": tea.KeyDown}
 	for _, k := range keys {
 		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
-		switch k {
-		case "esc":
-			msg = tea.KeyMsg{Type: tea.KeyEsc}
-		case "enter":
-			msg = tea.KeyMsg{Type: tea.KeyEnter}
+		if typ, ok := special[k]; ok {
+			msg = tea.KeyMsg{Type: typ}
 		}
 		next, _ := m.Update(msg)
 		m = next.(tui.Model)

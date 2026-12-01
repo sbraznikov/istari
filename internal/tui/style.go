@@ -30,6 +30,15 @@ type styles struct {
 	r       *lipgloss.Renderer
 	th      Theme
 	noColor bool
+	// fill reports whether text is on the surface instead of the screen
+	// background: the fill of a selected row (spec section 10.0).
+	fill bool
+}
+
+// filled returns s with text on the surface: the fill of a selected row.
+func (s styles) filled() styles {
+	s.fill = true
+	return s
 }
 
 func newStyles(th Theme, p Profile) styles {
@@ -57,9 +66,14 @@ func (s styles) color(role Role) lipgloss.TerminalColor {
 	return lipgloss.Color(string(s.th.Colors[role]))
 }
 
-// fg is text in the color of role on the screen background. Without
-// colors, text_dim is dimmed instead.
-func (s styles) fg(role Role) lipgloss.Style { return s.on(role, RoleBg) }
+// fg is text in the color of role on the screen background, or on the
+// surface when s is filled. Without colors, text_dim is dimmed instead.
+func (s styles) fg(role Role) lipgloss.Style {
+	if s.fill {
+		return s.on(role, RoleSurface)
+	}
+	return s.on(role, RoleBg)
+}
 
 // on is text in the color of role on a background of the role bg: RoleBg
 // for the screen, RoleSurface for the selected row (spec section 10.0).
