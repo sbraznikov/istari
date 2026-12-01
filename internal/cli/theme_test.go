@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/sbraznikov/istari/internal/api"
 	"github.com/sbraznikov/istari/internal/cli"
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 )
 
@@ -103,8 +105,15 @@ repo = "acme/core"
 // the CLI at it.
 func serveDaemon(t *testing.T) {
 	t.Helper()
+	serveDaemonWith(t, api.ServerOptions{})
+}
+
+// serveDaemonWith is serveDaemon with the server options opts and the
+// records of runs.
+func serveDaemonWith(t *testing.T, opts api.ServerOptions, runs ...runner.Run) {
+	t.Helper()
 	ctx := context.Background()
-	s := serveStore(t)
+	s := serveStore(t, opts)
 	k := core.NewTickets(s, core.TicketOptions{})
 	for _, ref := range []string{"gh:acme/service#1", "gh:acme/service#2"} {
 		if _, err := k.Create(ctx, "human:alex", ref, "billing"); err != nil {
@@ -114,11 +123,22 @@ func serveDaemon(t *testing.T) {
 	if _, err := k.SetHold(ctx, "system", "gh:acme/service#2", "needs_input"); err != nil {
 		t.Fatal(err)
 	}
+	for _, run := range runs {
+		data, err := json.Marshal(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Append(ctx, store.Event{Type: "run.started", At: run.Started, Actor: "system"},
+			store.Change{Kind: "run", ID: run.ID, Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
-// serveStore serves the istari API over a new store on a socket of its
-// own and returns the store. ISTARI_SOCKET points the CLI at it.
-func serveStore(t *testing.T) store.Store {
+// serveStore serves the istari API with the server options opts over a new
+// store on a socket of its own and returns the store. ISTARI_SOCKET points
+// the CLI at it.
+func serveStore(t *testing.T, opts api.ServerOptions) store.Store {
 	t.Helper()
 	// A short directory: a socket path has a limit of about 100 bytes.
 	dir, err := os.MkdirTemp("", "itop")
@@ -131,7 +151,7 @@ func serveStore(t *testing.T) store.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	srv := api.NewServer(s, api.ServerOptions{})
+	srv := api.NewServer(s, opts)
 	t.Cleanup(srv.Close)
 	socket := filepath.Join(dir, api.SocketName)
 	l, err := net.Listen("unix", socket)
@@ -165,7 +185,7 @@ func TestTopShowsTheProjectWithItsCountersInTheHeader(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	cfg := themeInstall(t, billingConfig, nil)
 	header := strings.Split(sgrRe.ReplaceAllString(top(t, "--config", cfg), ""), "\n")[0]
-	for _, want := range []string{" istari  billing service · core ", " 4 Decisions 1 ", "● 0 running  ◐ 1 on hold  $—"} {
+	for _, want := range []string{" istari  billing service · core ", " 4 Decisions 1 ", "● 0 running  ◐ 1 on hold  $0"} {
 		if !strings.Contains(header, want) {
 			t.Errorf("header = %q, want %q in it", header, want)
 		}

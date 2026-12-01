@@ -58,13 +58,13 @@ func (m Model) header() string {
 
 	right := s.fg(RoleOK).Render("●") + s.fg(RoleText).Render(fmt.Sprintf(" %d running", st.Running)) + s.space(2) +
 		s.fg(RoleWarn).Render("◐") + s.fg(RoleText).Render(fmt.Sprintf(" %d on hold", st.OnHold)) + s.space(2)
-	if sp := st.Spend; sp != nil {
-		share := 1.0 // a budget of 0 is spent
-		if sp.Budget > 0 {
-			share = sp.Spent / sp.Budget
-		}
-		right += s.fg(RoleTextDim).Render("$"+money(sp.Spent)+" / $"+money(sp.Budget)) + s.space(1) + m.meter(share)
-	} else {
+	switch sp := st.Spend; {
+	case sp != nil && sp.Budget > 0:
+		right += s.fg(RoleTextDim).Render("$"+money(sp.Spent)+" / $"+money(sp.Budget)) + s.space(1) + m.meter(sp.Spent/sp.Budget)
+	case sp != nil:
+		// A daily budget of 0 is no cap (spec section 7.5): no meter.
+		right += s.fg(RoleTextDim).Render("$" + money(sp.Spent))
+	default:
 		right += s.fg(RoleTextDim).Render("$—")
 	}
 

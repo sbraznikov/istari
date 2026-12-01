@@ -134,7 +134,8 @@ func loadableThemes(dir string) []tui.Theme {
 
 // topStatus is the header status and the open tickets of each project of
 // the config, from the tickets, runs and tasks of the daemon at now. The
-// daemon has no daily spend yet, so the spend is unknown.
+// spend is the installation's: the daily budget caps all runs of the
+// installation (spec section 7.5).
 func topStatus(ctx context.Context, c *client, cfg *config.Config, now time.Time) ([]tui.Status, error) {
 	var tickets []api.TicketView
 	if err := c.call(ctx, "ticket.list", "", api.Empty{}, &tickets); err != nil {
@@ -142,6 +143,10 @@ func topStatus(ctx context.Context, c *client, cfg *config.Config, now time.Time
 	}
 	var runs []runner.Run
 	if err := c.call(ctx, "run.list", "", api.Empty{}, &runs); err != nil {
+		return nil, err
+	}
+	var daily api.DailyBudget
+	if err := c.call(ctx, "budget.daily", "", api.Empty{}, &daily); err != nil {
 		return nil, err
 	}
 	var tasks []core.Task
@@ -164,7 +169,7 @@ func topStatus(ctx context.Context, c *client, cfg *config.Config, now time.Time
 	}
 	var out []tui.Status
 	for _, p := range cfg.Projects {
-		st := tui.Status{Project: p.Name}
+		st := tui.Status{Project: p.Name, Spend: &tui.Spend{Spent: daily.SpentUSD, Budget: daily.BudgetUSD}}
 		for _, r := range p.RepoList() {
 			_, name, _ := strings.Cut(r.Repo, "/")
 			st.Repos = append(st.Repos, name)

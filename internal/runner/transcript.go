@@ -70,6 +70,28 @@ func (t *transcript) close() error {
 	return t.f.Close()
 }
 
+// removeTranscript removes every part of the transcript at path. It removes
+// the last part first: a removal that stops half-way leaves parts 0..n, and
+// the next removal finds them all.
+func removeTranscript(path string) error {
+	n := 0
+	for {
+		if _, err := os.Stat(partPath(path, n)); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				break
+			}
+			return err
+		}
+		n++
+	}
+	for i := n - 1; i >= 0; i-- {
+		if err := os.Remove(partPath(path, i)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 // TranscriptPos is a reader's position in a transcript.
 type TranscriptPos struct {
 	Part   int   `json:"part"`
