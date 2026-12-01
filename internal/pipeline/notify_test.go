@@ -34,7 +34,7 @@ func newNotifyEngine(t *testing.T, defaults config.Defaults) *notifyFixture {
 	m.engine = pipeline.NewEngine(m.tasks, m.tickets, pipeline.EngineOptions{
 		Defaults: defaults, Journal: m.journal, Log: m.store,
 		Approval: gh.approval, Merge: gh.merge,
-		Merged:   func(_ context.Context, ref string) (bool, error) { return ref == f.humanMerged, nil },
+		Merged: func(_ context.Context, ref string) (bool, error) { return ref == f.humanMerged, nil },
 		Checks: gh.checks, MainChecks: gh.mainChecks, Review: gh.review, Changes: gh.changesOf,
 		MergedCommits: func(context.Context, string) ([]vcs.Commit, error) { return f.commits, f.commitsErr },
 	})
@@ -137,7 +137,7 @@ func TestAfterAHumansMergeATicketInProgressWhoseZoneHasAMergedPathGetsTheMergedC
 func TestAfterAMergeATicketWhoseZoneHasNoMergedPathGetsNoNote(t *testing.T) {
 	t.Parallel()
 	const (
-		api    = "gh:acme/api#5"
+		api      = "gh:acme/api#5"
 		noPlan   = "gh:acme/web#14"
 		planning = "gh:acme/web#15"
 	)
