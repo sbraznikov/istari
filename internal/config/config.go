@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -49,14 +50,67 @@ type RetentionTable struct {
 
 // Tables returns the six tables in the order of spec section 12.
 func (r Retention) Tables() []RetentionTable {
-	return []RetentionTable{
-		{"events", r.Events},
-		{"transcripts", r.Transcripts},
-		{"daemon_log", r.DaemonLog},
-		{"workspaces", r.Workspaces},
-		{"repos", r.Repos},
-		{"branches", r.Branches},
+	rules := r.rules()
+	tables := make([]RetentionTable, len(rules))
+	for i, rule := range rules {
+		tables[i] = RetentionTable{Name: rule.name, Rule: *rule.rule}
 	}
+	return tables
+}
+
+// rules gives each table's name and a pointer to its rule.
+func (r *Retention) rules() []struct {
+	name string
+	rule *RetentionRule
+} {
+	return []struct {
+		name string
+		rule *RetentionRule
+	}{
+		{"events", &r.Events},
+		{"transcripts", &r.Transcripts},
+		{"daemon_log", &r.DaemonLog},
+		{"workspaces", &r.Workspaces},
+		{"repos", &r.Repos},
+		{"branches", &r.Branches},
+	}
+}
+
+// fill gives each table that the file does not have its default, and each
+// table without a mode the mode keep: a present table replaces its default.
+func (r *Retention) fill(defined func(table string) bool) {
+	defaults := DefaultRetention()
+	defaultRules := defaults.rules()
+	for i, table := range r.rules() {
+		switch {
+		case !defined(table.name):
+			*table.rule = *defaultRules[i].rule
+		case table.rule.Mode == "":
+			table.rule.Mode = RetentionKeep
+		}
+	}
+}
+
+// Age returns after as a duration; 0 when after is absent. Load has
+// validated it.
+func (r RetentionRule) Age() time.Duration {
+	age, _ := parseAfter(r.After)
+	return age
+}
+
+// parseAfter reads a time such as "30d", "12h" or "90m": a whole number that
+// is not negative, then the unit d, h or m.
+func parseAfter(s string) (time.Duration, error) {
+	units := map[string]time.Duration{"d": 24 * time.Hour, "h": time.Hour, "m": time.Minute}
+	if len(s) < 2 {
+		return 0, fmt.Errorf("%q is not a time such as \"30d\", \"12h\" or \"90m\"", s)
+	}
+	unit, ok := units[s[len(s)-1:]]
+	n, err := strconv.ParseUint(s[:len(s)-1], 10, 32)
+	if !ok || err != nil {
+		return 0, fmt.Errorf("%q is not a time such as \"30d\", \"12h\" or \"90m\"", s)
+	}
+	return time.Duration(n) * unit, nil
 }
 
 // The modes of a RetentionRule.
@@ -289,10 +343,12 @@ func DefaultRetention() Retention {
 // defaults; a [defaults.budget_usd] table overrides only the sizes it names.
 func Load(path string) (*Config, error) {
 	cfg := Default()
+	cfg.Retention = Retention{}
 	md, err := toml.DecodeFile(path, &cfg)
 	if err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
+	cfg.Retention.fill(func(table string) bool { return md.IsDefined("retention", table) })
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
 		keys := make([]string, len(undecoded))
 		for i, k := range undecoded {
@@ -383,7 +439,18 @@ func (c *Config) validate() error {
 		fail("report.at", "%q is not a time of day HH:MM", c.Report.At)
 	}
 	for _, table := range c.Retention.Tables() {
-		oneOf("retention."+table.Name+".mode", table.Rule.Mode, []string{RetentionKeep, RetentionDelete})
+		key := "retention." + table.Name
+		oneOf(key+".mode", table.Rule.Mode, []string{RetentionKeep, RetentionDelete})
+		switch after := table.Rule.After; {
+		case table.Rule.Mode == RetentionDelete && after == "":
+			fail(key+".after", "is required with mode %s", RetentionDelete)
+		case table.Rule.Mode == RetentionKeep && after != "":
+			fail(key+".after", "is not allowed with mode %s", RetentionKeep)
+		case after != "":
+			if _, err := parseAfter(after); err != nil {
+				fail(key+".after", "%v", err)
+			}
+		}
 	}
 
 	names := map[string]bool{}

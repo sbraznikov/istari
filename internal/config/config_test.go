@@ -62,6 +62,9 @@ func TestSpecExampleLoads(t *testing.T) {
 	if got, want := cfg.Roles["reviewer"], (config.Role{Harness: "claude-code", Model: "claude-opus-5-5"}); got != want {
 		t.Errorf("roles.reviewer = %+v, want %+v", got, want)
 	}
+	if got, want := cfg.Retention.Workspaces, (config.RetentionRule{Mode: "delete", After: "0m"}); got != want {
+		t.Errorf("retention.workspaces = %+v, want %+v", got, want)
+	}
 }
 
 func TestARoleWithoutKeysLeavesThemToTheAdapter(t *testing.T) {
@@ -104,6 +107,56 @@ func TestAnUnknownRetentionModeIsRefused(t *testing.T) {
 	t.Parallel()
 	_, err := config.Load(writeConfig(t, "[retention.events]\nmode = \"archive\"\n"))
 	assertErrorNames(t, err, "retention.events.mode")
+}
+
+func TestARetentionAfterLoadsInDaysHoursOrMinutes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		after string
+		want  time.Duration
+	}{
+		{"30d", 720 * time.Hour},
+		{"12h", 12 * time.Hour},
+		{"90m", 90 * time.Minute},
+	} {
+		cfg, err := config.Load(writeConfig(t, "[retention.events]\nmode = \"delete\"\nafter = \""+tc.after+"\"\n"))
+		if err != nil {
+			t.Fatalf("after %q: Load: %v", tc.after, err)
+		}
+		if got := cfg.Retention.Events.Age(); got != tc.want {
+			t.Errorf("after %q: Age = %v, want %v", tc.after, got, tc.want)
+		}
+	}
+}
+
+func TestAPresentRetentionTableReplacesItsDefault(t *testing.T) {
+	t.Parallel()
+	for _, body := range []string{
+		"[retention.workspaces]\nmode = \"keep\"\n",
+		"[retention.workspaces]\n",
+	} {
+		cfg, err := config.Load(writeConfig(t, body))
+		if err != nil {
+			t.Fatalf("%q: Load: %v", body, err)
+		}
+		if got, want := cfg.Retention.Workspaces, (config.RetentionRule{Mode: "keep"}); got != want {
+			t.Errorf("%q: retention.workspaces = %+v, want %+v", body, got, want)
+		}
+	}
+}
+
+func TestABadRetentionTableIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ body, key string }{
+		{"[retention.events]\nmode = \"delete\"\n", "retention.events.after"},
+		{"[retention.repos]\nmode = \"keep\"\nafter = \"30d\"\n", "retention.repos.after"},
+		{"[retention.branches]\nmode = \"delete\"\nafter = \"3w\"\n", "retention.branches.after"},
+		{"[retention.branches]\nmode = \"delete\"\nafter = \"-1d\"\n", "retention.branches.after"},
+		{"[retention.photos]\nmode = \"keep\"\n", "retention.photos"},
+	} {
+		_, err := config.Load(writeConfig(t, tc.body))
+		assertErrorNames(t, err, tc.key)
+	}
 }
 
 // writeConfig writes body to a temporary config file and returns its path.

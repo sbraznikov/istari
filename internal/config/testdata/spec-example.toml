@@ -56,6 +56,14 @@ theme = "terminal"                    # "terminal" | "istari-dark" | "istari-lig
 [report]
 at = "08:00"                          # morning report in Slack
 
+[retention]                           # how long istari keeps its data; the daemon removes old data in a pass once an hour
+events      = { mode = "keep" }       # "keep" | "delete": delete removes events older than after, except the last state of each ticket and task
+transcripts = { mode = "keep" }       # "keep" | "delete": run transcripts of runs that ended more than after ago
+daemon_log  = { mode = "keep" }       # "keep" | "delete": rotated daemon log files older than after
+workspaces  = { mode = "delete", after = "0m" }   # "keep" | "delete": worktrees of tickets that finished more than after ago; "0m" — at once (T11, T13)
+repos       = { mode = "keep" }       # "keep" | "delete": clones of repositories that no project names, unused for after
+branches    = { mode = "keep" }       # "keep" | "delete": remote istari/* branches of tickets that finished more than after ago
+
 [[project]]
 name    = "web"
 repo    = "acme/web"
