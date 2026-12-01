@@ -510,7 +510,7 @@ func budgetedImplementer(t *testing.T, n int, maxRunTokens int) (*runFixture, co
 	f.runner = runner.New(f.store, f.tasks, f.tickets, ws, runner.RunnerOptions{
 		Budgets: budgets, MaxRunTokens: maxRunTokens, DataDir: f.data, Projects: []string{"web"}, Lease: time.Minute,
 		Slots:       []runner.Slot{{Profile: "implementer-1", Role: "implementer", Harness: harness.Profile{Harness: f.h.name}}},
-		Checkpoints: runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil),
+		Checkpoints: runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil, "serialize"),
 	})
 	tk, task := f.readyTask(t, n)
 	sized(t, f, tk.Ref, "XS")
