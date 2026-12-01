@@ -134,8 +134,21 @@ func (e *Engine) headOf(repo string, in []queued) queued {
 }
 
 // mergeHead merges the pull request at the head of its repository's merge
-// queue with the configured method and fires T11.
+// queue with the configured method and fires T11. First the branch is
+// updated from main, and the merge waits for a complete green CI run on the
+// updated head (spec 4.9).
 func (e *Engine) mergeHead(ctx context.Context, q queued) error {
+	if e.opts.UpdateBranch != nil {
+		current, err := e.opts.UpdateBranch(ctx, q.tk.Ref)
+		if err != nil || !current {
+			return err
+		}
+	}
+	if e.opts.Checks != nil {
+		if state, ok := e.opts.Checks(ctx, q.tk.Ref); !ok || state != "success" {
+			return nil // the CI of the head runs or has no state yet
+		}
+	}
 	switch err := e.opts.Merge(ctx, q.tk.Ref, q.method); {
 	case errors.Is(err, vcs.ErrMergeRefused):
 		return e.mergeRefused(ctx, q.tk, err)

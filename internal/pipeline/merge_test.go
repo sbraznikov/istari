@@ -30,13 +30,38 @@ type github struct {
 	mainSHA    string   // the main head
 	findings   int      // the review's accepted findings
 	changes    vcs.Changes
-	mergeErr   error // what a merge answers; nil merges
+	mergeErr   error    // what a merge answers; nil merges
 	mergedRefs []string // the tickets whose pull request istari merged, in order
+	// behind are the tickets whose pull request is behind the main branch;
+	// a merge puts every other pull request behind.
+	behind    map[string]bool
+	updates   []string          // the tickets whose branch istari updated from main, in order
+	updateErr error             // what an update answers; nil updates
+	headCI    map[string]string // the CI state of a ticket's updated head; none: ci
 }
 
 func (g *github) merged(context.Context, string) (bool, error) { return g.humanMerge, nil }
 
-func (g *github) checks(context.Context, string) (string, bool) { return g.ci, g.ci != "" }
+func (g *github) checks(_ context.Context, ref string) (string, bool) {
+	if state, ok := g.headCI[ref]; ok {
+		return state, state != ""
+	}
+	return g.ci, g.ci != ""
+}
+
+// updateBranch updates a pull request behind main: its new head's CI starts.
+func (g *github) updateBranch(_ context.Context, ref string) (bool, error) {
+	if g.updateErr != nil {
+		return false, g.updateErr
+	}
+	if !g.behind[ref] {
+		return true, nil
+	}
+	g.behind[ref] = false
+	g.updates = append(g.updates, ref)
+	g.headCI[ref] = "pending"
+	return false, nil
+}
 
 func (g *github) mainChecks(context.Context, string) (pipeline.MainCI, bool) {
 	return pipeline.MainCI{State: g.mainCI, SHA: g.mainSHA}, g.mainCI != ""
@@ -59,6 +84,9 @@ func (g *github) merge(_ context.Context, ref, method string) error {
 	}
 	g.merges = append(g.merges, method)
 	g.mergedRefs = append(g.mergedRefs, ref)
+	for other := range g.behind {
+		g.behind[other] = other != ref
+	}
 	return nil
 }
 
@@ -80,13 +108,15 @@ func newMergeEngine(t *testing.T, defaults config.Defaults, repoFiles files) *me
 			t.Error(err)
 		}
 	})
-	gh := &github{ci: "success", mainCI: "success", mainSHA: "m1", changes: vcs.Changes{Head: "h1", Paths: []string{"web/page.go"}, Files: 1, Lines: 20}}
+	gh := &github{ci: "success", mainCI: "success", mainSHA: "m1", changes: vcs.Changes{Head: "h1", Paths: []string{"web/page.go"}, Files: 1, Lines: 20},
+		behind: map[string]bool{}, headCI: map[string]string{}}
 	j := journal.New(nil, s, nil)
 	f := &engineFixture{store: s, tasks: core.NewTasks(s, core.TaskOptions{}), tickets: core.NewTickets(s, core.TicketOptions{})}
 	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{
 		Defaults: defaults, Files: repoFiles, Journal: j, Log: s,
 		Approval: gh.approval, Merge: gh.merge, Merged: gh.merged,
 		Checks: gh.checks, MainChecks: gh.mainChecks, Review: gh.review, Changes: gh.changesOf,
+		UpdateBranch: gh.updateBranch,
 	})
 	return &mergeFixture{engineFixture: f, gh: gh, journal: j}
 }
@@ -306,6 +336,7 @@ func TestInAutoModeEachFailedConditionLeavesThePullRequestToAHumanNamingIt(t *te
 				t.Fatalf("event = %+v, want only %s at h1", payload, tc.condition)
 			}
 			f.gh.approvedBy = "kim" // a human approves, as in after_approval
+			f.gh.ci = "success"     // the merge queue merges only a head with green CI (spec 4.9)
 			f.reconcile(t)
 			if len(f.gh.merges) != 1 || f.state(t, ref) != core.TicketDone {
 				t.Fatalf("after a human's approval: merges %v, ticket %s; want merged and done", f.gh.merges, f.state(t, ref))
@@ -534,6 +565,38 @@ func TestInManualModeIstariNeitherAsksNorMergesAndAHumansMergeFinishesTheTicket(
 	f.reconcile(t)
 	if st := f.state(t, ref); st != core.TicketDone {
 		t.Fatalf("after the human's merge the ticket is %s, want done (T11)", st)
+	}
+}
+
+func TestTwoApprovedPullRequestsMergeOneAfterAnotherEachAfterAFreshCIRun(t *testing.T) {
+	t.Parallel()
+	const other = "gh:acme/web#2"
+	f := newMergeEngine(t, merging("after_approval"), nil)
+	f.awaitingApprovalOf(t, ref)
+	f.awaitingApprovalOf(t, other)
+	f.gh.approvedBy = "kim"
+	f.gh.behind[ref], f.gh.behind[other] = true, true // main moved since both were opened
+	f.reconcile(t)
+	if want := []string{ref}; !slices.Equal(f.gh.updates, want) || len(f.gh.mergedRefs) != 0 {
+		t.Fatalf("first reconcile: updated %v, merged %v; want %v updated from main and nothing merged", f.gh.updates, f.gh.mergedRefs, want)
+	}
+	f.reconcile(t) // the updated head's CI runs
+	if len(f.gh.mergedRefs) != 0 || len(f.gh.updates) != 1 {
+		t.Fatalf("while the CI of the updated head runs: updated %v, merged %v; want neither more", f.gh.updates, f.gh.mergedRefs)
+	}
+	f.gh.headCI[ref] = "success"
+	f.reconcile(t)
+	if want := []string{ref}; !slices.Equal(f.gh.mergedRefs, want) || f.state(t, ref) != core.TicketDone {
+		t.Fatalf("with the updated head green: merged %v, ticket %s; want %v and done", f.gh.mergedRefs, f.state(t, ref), want)
+	}
+	f.reconcile(t)
+	if want := []string{ref, other}; !slices.Equal(f.gh.updates, want) || len(f.gh.mergedRefs) != 1 {
+		t.Fatalf("after the first merge: updated %v, merged %v; want %v updated and one merge", f.gh.updates, f.gh.mergedRefs, want)
+	}
+	f.gh.headCI[other] = "success"
+	f.reconcile(t)
+	if want := []string{ref, other}; !slices.Equal(f.gh.mergedRefs, want) || f.state(t, other) != core.TicketDone {
+		t.Fatalf("with the second updated head green: merged %v, ticket %s; want %v and done", f.gh.mergedRefs, f.state(t, other), want)
 	}
 }
 

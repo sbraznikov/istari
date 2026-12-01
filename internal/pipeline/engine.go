@@ -87,6 +87,14 @@ type EngineOptions struct {
 	// through T10, any other is tried again on the next reconcile. nil: the
 	// merge stage is completed by hand.
 	Merge func(ctx context.Context, ref, method string) error
+	// UpdateBranch brings the ticket's pull request up to date with the main
+	// branch before the merge (spec 4.9, merge queue): it asks GitHub to merge
+	// main into the branch when the branch is behind. current is true when the
+	// head the PR watch reads already contains main, so its CI is a fresh run;
+	// false after it asked for an update or while the watch has not read the
+	// updated head. An error that is vcs.ErrMergeRefused is a conflict and
+	// returns the ticket through T10. nil: the branch is merged as it is.
+	UpdateBranch func(ctx context.Context, ref string) (current bool, err error)
 	// Changes tells what the ticket's pull request changes at its head, for
 	// the conditions of auto mode (spec 4.8). nil: auto mode merges nothing
 	// without a human.
