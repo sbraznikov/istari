@@ -1,0 +1,196 @@
+package tui
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/sbraznikov/istari/internal/harness"
+)
+
+// ActivityKind is the kind of a line of the activity stream.
+type ActivityKind int
+
+// The kinds of activity (spec section 10.1).
+const (
+	// ActivityTool is a tool the agent called: Tool and its argument.
+	ActivityTool ActivityKind = iota
+	// ActivitySay is text the agent wrote.
+	ActivitySay
+	// ActivityTest is the result of the checks: green, or red when Red.
+	ActivityTest
+	// ActivityCheckpoint is a checkpoint, shown as a separator.
+	ActivityCheckpoint
+	// ActivityLease is a lease renewal; it is dimmed.
+	ActivityLease
+)
+
+// Activity is a line of the activity stream of a run.
+type Activity struct {
+	// At is when the line happened; zero: not known, the time is blank.
+	At   time.Time
+	Kind ActivityKind
+	// Tool is the name of the tool of an ActivityTool.
+	Tool string
+	// Text is the argument of the tool, the text said, the checks, the
+	// checkpoint or the renewal.
+	Text string
+	// Detail is dimmed text after Text: the changed lines of an edit.
+	Detail string
+	// Red reports whether an ActivityTest failed.
+	Red bool
+}
+
+// ParseActivity reads a line of a run's transcript (a harness event as
+// JSON) seen at a time. It reports false for a line that is no activity:
+// usage, or a line it cannot read.
+func ParseActivity(at time.Time, line []byte) (Activity, bool) {
+	var e harness.Event
+	if err := json.Unmarshal(line, &e); err != nil {
+		return Activity{}, false
+	}
+	switch e.Kind {
+	case harness.EventMessage:
+		text, _, _ := strings.Cut(strings.TrimSpace(e.Text), "\n")
+		return Activity{At: at, Kind: ActivitySay, Text: text}, text != ""
+	case harness.EventToolCall:
+		text, detail := toolArgument(e.Tool, e.ToolInput)
+		return Activity{At: at, Kind: ActivityTool, Tool: e.Tool, Text: text, Detail: detail}, true
+	}
+	return Activity{}, false
+}
+
+// toolInput holds the fields of the tool inputs that the stream shows.
+type toolInput struct {
+	FilePath  string `json:"file_path"`
+	Path      string `json:"path"`
+	Command   string `json:"command"`
+	Pattern   string `json:"pattern"`
+	OldString string `json:"old_string"`
+	NewString string `json:"new_string"`
+	Content   string `json:"content"`
+}
+
+// toolArgument is what the stream shows of a tool's input: the file, the
+// command or the pattern, and the changed lines of an edit ("+31 −4").
+func toolArgument(tool string, raw json.RawMessage) (text, detail string) {
+	var in toolInput
+	if json.Unmarshal(raw, &in) != nil {
+		return string(raw), ""
+	}
+	switch {
+	case in.Command != "":
+		text, _, _ = strings.Cut(in.Command, "\n")
+	case in.FilePath != "":
+		text = in.FilePath
+	case in.Pattern != "":
+		text = in.Pattern
+	case in.Path != "":
+		text = in.Path
+	default:
+		text = string(raw)
+	}
+	switch tool {
+	case "Edit":
+		detail = changed(lineCount(in.NewString), lineCount(in.OldString))
+	case "Write":
+		detail = changed(lineCount(in.Content), 0)
+	}
+	return text, detail
+}
+
+// lineCount is the number of lines of s: 0 for "".
+func lineCount(s string) int {
+	if s == "" {
+		return 0
+	}
+	return strings.Count(s, "\n") + 1
+}
+
+// changed is the added and removed lines: "+31 −4", "+18".
+func changed(added, removed int) string {
+	var parts []string
+	if added > 0 {
+		parts = append(parts, fmt.Sprintf("+%d", added))
+	}
+	if removed > 0 {
+		parts = append(parts, fmt.Sprintf("−%d", removed))
+	}
+	return strings.Join(parts, " ")
+}
+
+// toolRole is the color of a tool by its kind: reading cyan, writing
+// yellow, the shell purple, others orange (docs/tui/agents.png).
+func toolRole(tool string) Role {
+	switch tool {
+	case "Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch":
+		return RoleInfo
+	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+		return RoleWarn
+	case "Bash":
+		return RoleReview
+	}
+	return RoleNote
+}
+
+// activityPanel is the Activity panel in height lines: the last lines of
+// the stream of the selected run, the newest at the bottom with the
+// cursor.
+func (m Model) activityPanel(width, height int) []string {
+	s := m.st
+	inner := width - 4
+	var acts []Activity
+	if r := m.selected(); r != nil {
+		acts = r.Activity
+	}
+	if n := height - 2; len(acts) > n {
+		acts = acts[len(acts)-max(n, 0):]
+	}
+	content := make([]string, 0, len(acts))
+	for i, a := range acts {
+		line := m.activityLine(a, inner)
+		if i == len(acts)-1 && a.Kind != ActivityCheckpoint {
+			line += s.space(1) + s.fg(RoleAccent).Render("▍")
+		}
+		content = append(content, line)
+	}
+	counter := s.fg(RoleOK).Render("●") + s.fg(RoleTextDim).Render(" live")
+	return s.panel("Activity", counter, false, width, height, content)
+}
+
+// activityLine is one line of the stream: the time, the kind in its
+// color and the text.
+func (m Model) activityLine(a Activity, width int) string {
+	s := m.st
+	dim := s.fg(RoleTextDim)
+	when := "        "
+	if !a.At.IsZero() {
+		when = a.At.Format("15:04:05")
+	}
+	head := dim.Render(when) + s.space(1)
+	switch a.Kind {
+	case ActivityTool:
+		line := head + s.fg(toolRole(a.Tool)).Render(fmt.Sprintf("%-5s", a.Tool)) + s.space(1) + s.fg(RoleText).Render(a.Text)
+		if a.Detail != "" {
+			line += s.space(1) + dim.Render(a.Detail)
+		}
+		return line
+	case ActivitySay:
+		return head + s.fg(RoleAccent).Render("say  ") + s.space(1) + s.fg(RoleText).Render(a.Text)
+	case ActivityTest:
+		sign, word, role := "✓", "green", RoleOK
+		if a.Red {
+			sign, word, role = "✗", "red", RoleErr
+		}
+		return dim.Render("        ") + s.space(1) + s.fg(role).Render(fmt.Sprintf("%-5s", sign)) + s.space(1) + s.fg(role).Render(word) + s.space(1) + dim.Render(a.Text)
+	case ActivityCheckpoint:
+		label := dim.Render(" checkpoint · " + a.Text + " ")
+		rest := max(width-lipgloss.Width(label), 0)
+		rule := s.fg(RoleBorder)
+		return rule.Render(strings.Repeat("─", rest/2)) + label + rule.Render(strings.Repeat("─", rest-rest/2))
+	}
+	return head + dim.Render("lease") + s.space(1) + dim.Render(a.Text)
+}

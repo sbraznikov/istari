@@ -67,6 +67,8 @@ type SlotRun struct {
 	LeaseUntil time.Time
 	// Card is the ticket of the run.
 	Card TicketCard
+	// Activity is the stream of the run, the oldest first.
+	Activity []Activity
 }
 
 // TicketCard is what the ticket panel shows of the ticket of a run.
@@ -118,6 +120,8 @@ func (m Model) agentsBody(height int) []string {
 	left = append(left, m.queuePanel(lw, height-len(left))...)
 	rw := m.opts.Width - lw - 6
 	right := m.ticketPanel(rw)
+	right = append(right, m.st.space(rw))
+	right = append(right, m.activityPanel(rw, height-len(right))...)
 	out := make([]string, height)
 	for i := range out {
 		l, r := m.st.space(lw), m.st.space(rw)

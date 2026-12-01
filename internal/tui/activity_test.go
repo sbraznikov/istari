@@ -1,0 +1,97 @@
+package tui_test
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sbraznikov/istari/internal/tui"
+)
+
+// at is a time of the activity of docs/tui/agents.png.
+func at(h, m, s int) time.Time { return time.Date(2026, 12, 1, h, m, s, 0, time.UTC) }
+
+// transcript returns the activity of harness event lines, each read at
+// the time beside it.
+func transcript(t *testing.T, lines map[time.Time]string, order []time.Time) []tui.Activity {
+	t.Helper()
+	var out []tui.Activity
+	for _, when := range order {
+		a, ok := tui.ParseActivity(when, []byte(lines[when]))
+		if !ok {
+			t.Fatalf("the line %s is not an activity", lines[when])
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// exportV2 is the activity of the selected run in docs/tui/agents.png.
+func exportV2(t *testing.T) []tui.Activity {
+	t.Helper()
+	order := []time.Time{at(23, 12, 11), at(23, 12, 14), at(23, 12, 31), at(23, 13, 20), at(23, 13, 55)}
+	acts := transcript(t, map[time.Time]string{
+		order[0]: `{"kind":"tool_call","tool":"Read","tool_input":{"file_path":"src/report/export.go"}}`,
+		order[1]: `{"kind":"tool_call","tool":"Edit","tool_input":{"file_path":"src/report/export_test.go","old_string":"","new_string":"a\nb\nc"}}`,
+		order[2]: `{"kind":"tool_call","tool":"Bash","tool_input":{"command":"go test ./report -run TestExportV2"}}`,
+		order[3]: `{"kind":"tool_call","tool":"Edit","tool_input":{"file_path":"src/report/export.go","old_string":"x\ny","new_string":"x\nz\nw"}}`,
+		order[4]: `{"kind":"message","text":"Slice 3 is green. Writing the checkpoint."}`,
+	}, order)
+	return append(acts,
+		tui.Activity{At: at(23, 14, 0), Kind: tui.ActivityTest, Text: "unit, vet", Red: true},
+		tui.Activity{At: at(23, 14, 1), Kind: tui.ActivityCheckpoint, Text: "slice 2 green · a41c9e2"},
+		tui.Activity{At: at(23, 14, 2), Kind: tui.ActivityLease, Text: "renewed +5m"},
+	)
+}
+
+func TestTheActivityPanelShowsOneLinePerEventOfTheSelectedRun(t *testing.T) {
+	t.Parallel()
+	data := oneBusyOneFree()
+	data.Slots[0].Run.Activity = exportV2(t)
+	ls := lines(agentsModel(t, tui.ProfileNoColor, data))
+	i := lineWith(ls, "╭─ Activity ")
+	if i < 0 {
+		t.Fatalf("the view has no Activity panel:\n%s", strings.Join(ls, "\n"))
+	}
+	want := []string{
+		`╭─ Activity ─+ ● live ─╮  $`,
+		`│ 23:12:11 Read  src/report/export\.go +│  $`,
+		`│ 23:12:14 Edit  src/report/export_test\.go \+3 +│  $`,
+		`│ 23:12:31 Bash  go test \./report -run TestExportV2 +│  $`,
+		`│ 23:13:20 Edit  src/report/export\.go \+3 −2 +│  $`,
+		`│ 23:13:55 say   Slice 3 is green\. Writing the checkpoint\. +│  $`,
+		`│          ✗     red unit, vet +│  $`,
+		`│ ─+ checkpoint · slice 2 green · a41c9e2 ─+ │  $`,
+		`│ 23:14:02 lease renewed \+5m ▍ +│  $`,
+	}
+	for k, w := range want {
+		if got := ls[i+k]; !regexp.MustCompile(w).MatchString(got) {
+			t.Errorf("activity line %d = %q, want it to match %q", k, got, w)
+		}
+	}
+}
+
+func TestToolsAreColoredByKindAndTestResultsByOutcome(t *testing.T) {
+	t.Parallel()
+	data := oneBusyOneFree()
+	data.Slots[0].Run.Activity = append(exportV2(t), tui.Activity{Kind: tui.ActivityTest, Text: "unit"})
+	view := agentsModel(t, tui.ProfileTrueColor, data).View()
+	// istari-dark: info #7fd6d0, warn #e6c36a, review #c3a6ff, accent
+	// #8ab4ff, err #f08a8a, ok #8fd694; termenv may show a channel 1
+	// lower (see TestInTrueColorTheThemeColorsAreUsedAsTheyAre).
+	cases := map[string]string{
+		"Read":  "38;2;127;214;20[78]",
+		"Edit":  "38;2;230;19[45];10[56]",
+		"Bash":  "38;2;19[45];16[56];255",
+		"say":   "38;2;13[78];179;255",
+		"red":   "38;2;240;138;138",
+		"green": "38;2;14[34];214;14[78]",
+	}
+	for text, color := range cases {
+		re := regexp.MustCompile("\x1b\\[[0-9;]*" + color + "[0-9;]*m" + text)
+		if !re.MatchString(view) {
+			t.Errorf("%q is not in the color %s", text, color)
+		}
+	}
+}
