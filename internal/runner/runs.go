@@ -64,7 +64,7 @@ type Run struct {
 	// Estimate is the running total of the run's run.usage events. It is
 	// not a budget figure (spec section 7.5); whoami reads it, because the
 	// retention pass may remove the events.
-	Estimate harness.Usage `json:"estimate,omitzero"`
+	Estimate   harness.Usage `json:"estimate,omitzero"`
 	Completed  string        `json:"completed,omitempty"` // what the agent said with istari complete
 	Rejected   string        `json:"rejected,omitempty"`  // why code rejected what the agent submitted: the run fails unless a later submit is accepted
 	Yielded    string        `json:"yielded,omitempty"`   // why code refused a submission for the ticket's state: the run ends without a result
