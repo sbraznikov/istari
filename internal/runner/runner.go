@@ -89,6 +89,10 @@ type RunnerOptions struct {
 	// MaxRunCostUSD caps one run ([defaults] max_run_cost_usd, spec section
 	// 7.5) where it is less than its ticket's budget left; 0: no own limit.
 	MaxRunCostUSD float64
+	// MaxRunTokens limits the input plus output tokens of one run ([defaults]
+	// max_run_tokens, spec section 7.5); a run that passes it ends as a
+	// budget stop. 0: no limit.
+	MaxRunTokens int
 	// Guard is the command the harness runs before every shell command of
 	// an agent (istari hook git-guard, spec section 7.7); "" means none.
 	Guard         string
@@ -796,7 +800,7 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 		return err
 	}
 
-	over := make(chan struct{}, 1) // the run budget is spent
+	over := make(chan string, 1) // why the run budget is spent
 	var seen streamed
 	streamDone := make(chan struct{})
 	go func() {
@@ -862,8 +866,7 @@ loop:
 		case <-timeout.C:
 			reason := fmt.Sprintf("timeout after %s", r.opts.Timeout)
 			stopWith(ending{reason: reason, outcome: r.failWith(reason), save: true})
-		case <-over:
-			reason := fmt.Sprintf("the run budget of $%.2f is spent", run.BudgetUSD)
+		case reason := <-over:
 			stopWith(ending{reason: reason, outcome: r.blockForBudget(tk.Ref), save: true})
 		case who := <-stop:
 			reason := "stopped by " + who
@@ -981,8 +984,9 @@ type streamed struct {
 }
 
 // stream writes the harness's events to the transcript and the log, and
-// returns what it saw. It signals over when the run budget is spent.
-func (r *Runner) stream(ctx context.Context, run Run, events <-chan harness.Event, over chan<- struct{}) streamed {
+// returns what it saw. It sends over why, when the run passes its cost or its
+// token limit.
+func (r *Runner) stream(ctx context.Context, run Run, events <-chan harness.Event, over chan<- string) streamed {
 	t := &transcript{path: run.Transcript, max: r.opts.TranscriptMax}
 	defer func() {
 		if err := t.close(); err != nil {
@@ -1007,9 +1011,16 @@ func (r *Runner) stream(ctx context.Context, run Run, events <-chan harness.Even
 		case harness.EventUsage:
 			total = total.Add(e.Usage)
 			r.event(ctx, run, EventRunUsage, map[string]any{"run": run.ID, "usage": e.Usage, "total_usd": total.CostUSD})
-			if run.BudgetUSD > 0 && total.CostUSD > run.BudgetUSD {
+			var reason string
+			switch tokens := total.InputTokens + total.OutputTokens; {
+			case run.BudgetUSD > 0 && total.CostUSD > run.BudgetUSD:
+				reason = fmt.Sprintf("the run budget of $%.2f is spent", run.BudgetUSD)
+			case r.opts.MaxRunTokens > 0 && tokens > int64(r.opts.MaxRunTokens):
+				reason = fmt.Sprintf("the run used %d tokens, past its limit of %d", tokens, r.opts.MaxRunTokens)
+			}
+			if reason != "" {
 				select {
-				case over <- struct{}{}:
+				case over <- reason:
 				default:
 				}
 			}

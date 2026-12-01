@@ -499,13 +499,15 @@ func TestAFiledTicketNoHumanAdmittedIsBlockedByTheSharedBudget(t *testing.T) {
 // budgetedImplementer starts the run of an XS ticket ($2) #n with stop
 // checkpoints and a live session, and writes a file in its worktree, as an
 // agent at work does.
-func budgetedImplementer(t *testing.T, n int) (*runFixture, core.Ticket, core.Task, fakeSession) {
+// maxRunTokens is the token limit of a run ([defaults] max_run_tokens); 0:
+// none.
+func budgetedImplementer(t *testing.T, n int, maxRunTokens int) (*runFixture, core.Ticket, core.Task, fakeSession) {
 	t.Helper()
 	f := newRunner(t, runner.RunnerOptions{})
 	f.h.live = true
 	ws := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
 	f.runner = runner.New(f.store, f.tasks, f.tickets, ws, runner.RunnerOptions{
-		Budgets: budgets, DataDir: f.data, Projects: []string{"web"}, Lease: time.Minute,
+		Budgets: budgets, MaxRunTokens: maxRunTokens, DataDir: f.data, Projects: []string{"web"}, Lease: time.Minute,
 		Slots:       []runner.Slot{{Profile: "implementer-1", Role: "implementer", Harness: harness.Profile{Harness: f.h.name}}},
 		Checkpoints: runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil),
 	})
@@ -537,14 +539,24 @@ func stoppedForBudget(t *testing.T, f *runFixture, tk core.Ticket, task core.Tas
 func TestARunWhoseUsagePassesItsBudgetIsStoppedWithACheckpoint(t *testing.T) {
 	t.Parallel()
 	// $3 reported while the run goes on, past the XS budget of $2.
-	f, tk, task, s := budgetedImplementer(t, 100)
+	f, tk, task, s := budgetedImplementer(t, 100, 0)
 	s.out <- harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{CostUSD: 3}}
+	stoppedForBudget(t, f, tk, task)
+}
+
+func TestARunWhoseTokensPassItsTokenLimitEndsAsABudgetStop(t *testing.T) {
+	t.Parallel()
+	// 600 + 500 input and output tokens pass the limit of 1000; the $0.20
+	// they cost leave the XS budget of $2.
+	f, tk, task, s := budgetedImplementer(t, 103, 1000)
+	s.out <- harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{InputTokens: 600, CostUSD: 0.1}}
+	s.out <- harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{OutputTokens: 500, CostUSD: 0.1}}
 	stoppedForBudget(t, f, tk, task)
 }
 
 func TestTheHarnesssFinalCostCountsAgainstTheBudgetEvenBelowTheEstimate(t *testing.T) {
 	t.Parallel()
-	f, tk, task, s := budgetedImplementer(t, 101)
+	f, tk, task, s := budgetedImplementer(t, 101, 0)
 	s.out <- harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{CostUSD: 1.5}} // the estimate
 	if _, err := f.runner.Runs().Complete(ctx, s.spec.Env["ISTARI_RUN"], "done"); err != nil {
 		t.Fatal(err)
@@ -561,7 +573,7 @@ func TestTheHarnesssFinalCostCountsAgainstTheBudgetEvenBelowTheEstimate(t *testi
 
 func TestARunTheHarnessEndsAtItsOwnBudgetCapEndsAsABudgetStop(t *testing.T) {
 	t.Parallel()
-	f, tk, task, s := budgetedImplementer(t, 102)
+	f, tk, task, s := budgetedImplementer(t, 102, 0)
 	// Claude Code ends the run at --max-budget-usd; istari stopped nothing.
 	s.finish <- harness.Result{ExitCode: 1, Failed: true, Reason: "error_max_budget_usd", BudgetSpent: true, Usage: harness.Usage{CostUSD: 2.01}}
 	stoppedForBudget(t, f, tk, task)
