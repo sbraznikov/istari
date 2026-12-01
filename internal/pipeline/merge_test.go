@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,6 +31,7 @@ type github struct {
 	findings   int      // the review's accepted findings
 	changes    vcs.Changes
 	mergeErr   error // what a merge answers; nil merges
+	mergedRefs []string // the tickets whose pull request istari merged, in order
 }
 
 func (g *github) merged(context.Context, string) (bool, error) { return g.humanMerge, nil }
@@ -51,11 +53,12 @@ func (g *github) approval(context.Context, string) (string, error) {
 	return g.approvedBy, nil
 }
 
-func (g *github) merge(_ context.Context, _, method string) error {
+func (g *github) merge(_ context.Context, ref, method string) error {
 	if g.mergeErr != nil {
 		return g.mergeErr
 	}
 	g.merges = append(g.merges, method)
+	g.mergedRefs = append(g.mergedRefs, ref)
 	return nil
 }
 
@@ -531,5 +534,28 @@ func TestInManualModeIstariNeitherAsksNorMergesAndAHumansMergeFinishesTheTicket(
 	f.reconcile(t)
 	if st := f.state(t, ref); st != core.TicketDone {
 		t.Fatalf("after the human's merge the ticket is %s, want done (T11)", st)
+	}
+}
+
+func TestTheMergeQueueMergesOnePullRequestOfARepositoryAtATimeByPriority(t *testing.T) {
+	t.Parallel()
+	const urgent = "gh:acme/web#2"
+	f := newMergeEngine(t, merging("after_approval"), nil)
+	f.awaitingApprovalOf(t, ref)
+	f.awaitingApprovalOf(t, urgent)
+	if _, err := f.tickets.SetPriority(ctx, "human:kim", urgent, "P1"); err != nil {
+		t.Fatal(err)
+	}
+	f.gh.approvedBy = "kim"
+	f.reconcile(t)
+	if want := []string{urgent}; !slices.Equal(f.gh.mergedRefs, want) {
+		t.Fatalf("after one reconcile istari merged %v, want %v: the P1 ticket first, one at a time", f.gh.mergedRefs, want)
+	}
+	if st := f.state(t, ref); st != core.TicketAwaitingApproval {
+		t.Fatalf("the P2 ticket is %s, want awaiting_approval in the queue", st)
+	}
+	f.reconcile(t)
+	if want := []string{urgent, ref}; !slices.Equal(f.gh.mergedRefs, want) || f.state(t, ref) != core.TicketDone {
+		t.Fatalf("on the next reconcile: merged %v, ticket %s; want %v and done", f.gh.mergedRefs, f.state(t, ref), want)
 	}
 }

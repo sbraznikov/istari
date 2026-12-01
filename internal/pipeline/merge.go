@@ -1,10 +1,12 @@
 package pipeline
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -54,9 +56,9 @@ const EventAutoMergeWaited = "merge.auto_waited"
 // stages (spec sections 4.3 and 4.8). In manual mode istari does neither: a
 // human merges, and the PR watch's Merged finishes the ticket. Otherwise an
 // approval of the head completes the approve task, and the merge task, once
-// ready, merges the pull request with the configured method and fires T11.
-// Only istari's own merge task fires T11 here: a round cut short before it
-// made the merge task has merged nothing.
+// ready, puts the ticket in its repository's merge queue (mergeQueue). Only
+// istari's own merge task fires T11 here: a round cut short before it made
+// the merge task has merged nothing.
 func (e *Engine) mergeStage(ctx context.Context, tk core.Ticket, r round, fire func(string) error) error {
 	if m, ok := r.tasks[StageMerge]; ok && m.State == core.TaskCompleted {
 		return fire("merged") // T11
@@ -85,17 +87,67 @@ func (e *Engine) mergeStage(ctx context.Context, tk core.Ticket, r round, fire f
 	if m, err = e.tasks.Get(ctx, m.ID); err != nil || m.State != core.TaskReady {
 		return err // the approval is not given yet
 	}
-	switch err := e.opts.Merge(ctx, tk.Ref, s.Merge.Method); {
+	e.waiting[ref.Repo] = append(e.waiting[ref.Repo], queued{tk: tk, repo: ref.Repo, method: s.Merge.Method, merge: m})
+	return nil
+}
+
+// queued is a ticket in the merge queue of its repository: its merge task
+// is ready.
+type queued struct {
+	tk     core.Ticket
+	repo   string
+	method string
+	merge  core.Task
+}
+
+// mergeQueue lets the head of each repository's merge queue go on to its
+// merge (spec 4.9): the pull requests of one repository merge one at a time.
+func (e *Engine) mergeQueue(ctx context.Context) error {
+	var errs []error
+	for _, repo := range slices.Sorted(maps.Keys(e.waiting)) {
+		head := e.headOf(repo, e.waiting[repo])
+		if err := e.mergeHead(ctx, head); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", head.tk.Ref, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// headOf returns the head of a repository's merge queue. The head keeps its
+// turn while it is in the queue; otherwise the queue is ordered by priority,
+// then by age (spec 4.9).
+func (e *Engine) headOf(repo string, in []queued) queued {
+	if i := slices.IndexFunc(in, func(q queued) bool { return q.tk.Ref == e.queue[repo] }); i >= 0 {
+		return in[i]
+	}
+	priority := func(tk core.Ticket) string {
+		if tk.Priority == "" {
+			return core.DefaultPriority
+		}
+		return tk.Priority
+	}
+	head := slices.MinFunc(in, func(a, b queued) int {
+		return cmp.Or(cmp.Compare(priority(a.tk), priority(b.tk)), a.tk.Updated.Compare(b.tk.Updated), cmp.Compare(a.tk.Ref, b.tk.Ref))
+	})
+	e.queue[repo] = head.tk.Ref
+	return head
+}
+
+// mergeHead merges the pull request at the head of its repository's merge
+// queue with the configured method and fires T11.
+func (e *Engine) mergeHead(ctx context.Context, q queued) error {
+	switch err := e.opts.Merge(ctx, q.tk.Ref, q.method); {
 	case errors.Is(err, vcs.ErrMergeRefused):
-		return e.mergeRefused(ctx, tk, err)
+		return e.mergeRefused(ctx, q.tk, err)
 	case err != nil:
 		return err // GitHub's passing trouble: the next reconcile merges again
 	}
-	e.rememberMainAtMerge(ctx, tk.Ref, ref.Repo)
-	if err := e.complete(ctx, m.ID); err != nil {
+	e.rememberMainAtMerge(ctx, q.tk.Ref, q.repo)
+	if err := e.complete(ctx, q.merge.ID); err != nil {
 		return err
 	}
-	return fire("merged") // T11
+	_, err := e.tickets.Fire(ctx, e.opts.Actor, q.tk.Ref, "merged") // T11
+	return err
 }
 
 // mergeRefused returns a ticket whose merge GitHub refused (a conflict, a red

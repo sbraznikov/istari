@@ -120,6 +120,12 @@ type Engine struct {
 	mergedAt map[string]string
 
 	states map[string]core.TicketState // of this reconcile's tickets
+	// waiting are this reconcile's tickets whose merge task is ready, per
+	// repository: the merge queue (spec 4.9).
+	waiting map[string][]queued
+	// queue is, per repository, the ticket at the head of its merge queue: it
+	// keeps its turn while it is in the queue.
+	queue map[string]string
 }
 
 type cached struct {
@@ -139,7 +145,7 @@ func NewEngine(tasks *core.Tasks, tk *core.Tickets, opts EngineOptions) *Engine 
 	if opts.Clock == nil {
 		opts.Clock = time.Now
 	}
-	return &Engine{tasks: tasks, tickets: tk, opts: opts, cache: map[string]cached{}, mergedAt: map[string]string{}}
+	return &Engine{tasks: tasks, tickets: tk, opts: opts, cache: map[string]cached{}, mergedAt: map[string]string{}, queue: map[string]string{}}
 }
 
 // Load returns the repository's pipeline: its file, validated, or the default.
@@ -323,12 +329,14 @@ func (e *Engine) Reconcile(ctx context.Context, all []core.Ticket) error {
 	for _, tk := range all {
 		e.states[tk.Ref] = tk.State
 	}
+	e.waiting = map[string][]queued{}
 	var errs []error
 	for _, tk := range all {
 		if err := e.reconcile(ctx, tk, tasks); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", tk.Ref, err))
 		}
 	}
+	errs = append(errs, e.mergeQueue(ctx))
 	return errors.Join(errs...)
 }
 
