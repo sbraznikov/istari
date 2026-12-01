@@ -9,6 +9,13 @@ import (
 	"strings"
 )
 
+// Commit is a commit of a pull request: its SHA and the first line of its
+// message.
+type Commit struct {
+	SHA     string
+	Subject string
+}
+
 // Changes is what a pull request changes, as auto mode weighs it (spec
 // section 4.8).
 type Changes struct {

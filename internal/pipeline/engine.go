@@ -91,6 +91,10 @@ type EngineOptions struct {
 	// the conditions of auto mode (spec 4.8). nil: auto mode merges nothing
 	// without a human.
 	Changes func(ctx context.Context, ref string) (vcs.Changes, error)
+	// MergedCommits tells the commits of the ticket's merged pull request,
+	// oldest first. With Changes, it tells the tickets in work whose change
+	// zone the merge touched (spec 4.9). nil: no ticket is told.
+	MergedCommits func(ctx context.Context, ref string) ([]vcs.Commit, error)
 	// Log is where the engine records the events of its decisions that are
 	// no transition: a pull request auto mode leaves to a human. nil: none.
 	Log store.Store
@@ -415,6 +419,9 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 			return err
 		}
 		if merged {
+			if err := e.notifyMerged(ctx, tk.Ref); err != nil {
+				return err
+			}
 			return fire("merged") // T11: a human merged first
 		}
 	}
