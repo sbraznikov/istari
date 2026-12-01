@@ -41,13 +41,13 @@ const (
 
 // Workspace is a ticket's git worktree (spec section 7.2).
 type Workspace struct {
-	Ticket  string    `json:"ticket"`
-	Project string    `json:"project"`
-	Repo    string    `json:"repo"`
-	Dir     string    `json:"dir"`
-	Branch  string    `json:"branch"`
-	State   string    `json:"state"`            // active, kept or removed
-	Reason  string    `json:"reason,omitempty"` // why a kept workspace was not removed
+	Ticket  string `json:"ticket"`
+	Project string `json:"project"`
+	Repo    string `json:"repo"`
+	Dir     string `json:"dir"`
+	Branch  string `json:"branch"`
+	State   string `json:"state"`            // active, kept or removed
+	Reason  string `json:"reason,omitempty"` // why a kept workspace was not removed
 	// BranchRemoved tells that the retention pass removed Branch on the
 	// code host and its remote-tracking ref in the clone (spec section 12).
 	BranchRemoved bool      `json:"branch_removed,omitempty"`
