@@ -66,13 +66,19 @@ func (s styles) color(role Role) lipgloss.TerminalColor {
 	return lipgloss.Color(string(s.th.Colors[role]))
 }
 
-// fg is text in the color of role on the screen background. Without
-// colors, text_dim is dimmed instead.
+// fg is text in the color of role on the screen background, or on the
+// surface when s is filled. Without colors, text_dim is dimmed instead.
 func (s styles) fg(role Role) lipgloss.Style {
-	bg := RoleBg
 	if s.fill {
-		bg = RoleSurface
+		return s.on(role, RoleSurface)
 	}
+	return s.on(role, RoleBg)
+}
+
+// on is text in the color of role on a background of the role bg: RoleBg
+// for the screen, RoleSurface for the selected row (spec section 10.0).
+// Without colors, text_dim is dimmed instead.
+func (s styles) on(role, bg Role) lipgloss.Style {
 	st := s.r.NewStyle().Foreground(s.color(role)).Background(s.color(bg))
 	if s.noColor && role == RoleTextDim {
 		st = st.Faint(true)

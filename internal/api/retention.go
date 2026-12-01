@@ -4,10 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sbraznikov/istari/internal/config"
+	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/vcs"
 )
 
 // EventRetentionPassed records one retention pass (spec sections 8 and 12).
@@ -24,10 +29,11 @@ type retentionTable struct {
 // retentionPass returns the retention pass of the scheduler. It removes the
 // old data of each table with mode delete that has its removal, then records
 // one retention.passed event with each table of r. The events, the
-// transcripts and the daemon_log tables (the rotated log files of daemonLog)
-// have their removal yet (the other child tickets of #318 add theirs); the
-// other tables remove 0 items, also with mode delete.
-func (s *Server) retentionPass(r config.Retention, daemonLog *DaemonLog) func(ctx context.Context) error {
+// transcripts, the branches of the repos and the daemon_log tables (the
+// rotated log files of daemonLog) have their removal yet (the other child
+// tickets of #318 add theirs); the other tables remove 0 items, also with
+// mode delete.
+func (s *Server) retentionPass(r config.Retention, repos []string, daemonLog *DaemonLog) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		now := s.clock()
 		// The server sets s.runs after it makes this pass, so the pass reads
@@ -35,6 +41,9 @@ func (s *Server) retentionPass(r config.Retention, daemonLog *DaemonLog) func(ct
 		removals := map[string]func(ctx context.Context, before time.Time) (int, error){
 			"events":      s.store.DeleteEvents,
 			"transcripts": s.runs.RemoveTranscripts,
+			"branches": func(ctx context.Context, before time.Time) (int, error) {
+				return s.removeBranches(ctx, repos, before)
+			},
 		}
 		rules := r.Tables()
 		tables := make([]retentionTable, len(rules))
@@ -70,4 +79,105 @@ func (s *Server) retentionPass(r config.Retention, daemonLog *DaemonLog) func(ct
 		_, err = s.store.Append(ctx, store.Event{Type: EventRetentionPassed, At: now, Actor: "system", Payload: payload})
 		return errors.Join(removeErr, err)
 	}
+}
+
+// removeBranches removes, on the code host, the ticket branches of repos
+// whose tickets finished before before (spec section 12). It returns how many
+// it removed. Without workspaces istari does not reach the code host with
+// git, and removes none.
+func (s *Server) removeBranches(ctx context.Context, repos []string, before time.Time) (int, error) {
+	if s.spaces == nil {
+		return 0, nil
+	}
+	removed := 0
+	for _, repo := range repos {
+		url, private := s.spaces.PushTarget(repo)
+		remote := vcs.Remote{URL: url, Private: private}
+		if s.vcs != nil {
+			token, err := s.vcs.Tokens().Token(ctx, repo)
+			if err != nil {
+				return removed, err
+			}
+			remote.Token = token
+		}
+		branches, defaultBranch, err := vcs.RemoteBranches(ctx, remote)
+		if err != nil {
+			return removed, err
+		}
+		var gone []string
+		for _, branch := range branches {
+			if branch == defaultBranch {
+				continue
+			}
+			expired, err := s.branchExpired(ctx, repo, branch, before)
+			if err != nil {
+				return removed, err
+			}
+			if !expired {
+				continue
+			}
+			if err := vcs.DeleteBranch(ctx, remote, branch); err != nil {
+				return removed, err
+			}
+			gone = append(gone, branch)
+		}
+		removed += len(gone)
+		if err := s.spaces.ForgetRemoteBranches(ctx, repo, gone); err != nil {
+			return removed, err
+		}
+	}
+	return removed, nil
+}
+
+// branchExpired tells whether branch of repo is the branch of a ticket that
+// finished before before, whose pull request is merged or closed or that has
+// none. A branch without the istari/ prefix or without a ticket in istari is
+// not.
+func (s *Server) branchExpired(ctx context.Context, repo, branch string, before time.Time) (bool, error) {
+	rest, ok := strings.CutPrefix(branch, runner.BranchPrefix)
+	if !ok {
+		return false, nil
+	}
+	key, _, _ := strings.Cut(rest, "/")
+	if _, err := strconv.Atoi(key); err != nil {
+		return false, nil
+	}
+	ref := "gh:" + repo + "#" + key
+	tk, err := s.tickets.Get(ctx, ref)
+	var ce *core.Error
+	if errors.As(err, &ce) && ce.Code == core.CodeNotFound {
+		return false, nil
+	}
+	if err != nil || !tk.State.Finished() {
+		return false, err
+	}
+	finished, err := s.finishedAt(ctx, tk)
+	// Without a recorded finish the age is unknown: the branch stays.
+	if err != nil || finished.IsZero() || !finished.Before(before) {
+		return false, err
+	}
+	// Removing the branch would close an open pull request.
+	pr, ok, err := s.pullRequestOf(ctx, tk)
+	return err == nil && (!ok || pr.Done), err
+}
+
+// finishedAt returns when the finished ticket last moved into its state. When
+// the events removal removed the ticket.transitioned event of that move, it
+// returns the last change of the ticket: that change is not earlier than the
+// finish, so the branch is never removed too early.
+func (s *Server) finishedAt(ctx context.Context, tk core.Ticket) (time.Time, error) {
+	events, err := s.store.Read(ctx, "", store.Filter{Ticket: tk.Ref, TypePrefix: core.EventTicketTransitioned}, 0)
+	if err != nil {
+		return time.Time{}, err
+	}
+	at := tk.Updated
+	for _, e := range events {
+		var p struct {
+			To core.TicketState `json:"to"`
+		}
+		if json.Unmarshal(e.Payload, &p) == nil && p.To == tk.State {
+			at = e.At
+		}
+	}
+	return at, nil
 }

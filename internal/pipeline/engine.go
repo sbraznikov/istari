@@ -220,11 +220,13 @@ func (e *Engine) read(ctx context.Context, repo string) (Pipeline, error) {
 	return p, nil
 }
 
-// taskID names a stage's task of a ticket in a round, so expanding twice
-// creates nothing new: s_<ticket hash>_r<round><kind>_<stage>, the kind's
-// marker empty in a review round (spec 4.3, 4.8).
-func taskID(ref string, round int, kind roundKind, stage string) string {
-	return fmt.Sprintf("%s_r%d%s_%s", ticketPrefix(ref), round, kind, stage)
+// taskID names a stage's task of a ticket's work in a round, so expanding
+// twice creates nothing new: s_<ticket hash>_r<round><kind>_<stage>, the
+// kind's marker empty in a review round (spec 4.3, 4.8). The hash changes
+// with each reopen, so the tasks of a new work do not collide with the old
+// ones (spec 4.1, T14).
+func taskID(tk core.Ticket, round int, kind roundKind, stage string) string {
+	return fmt.Sprintf("%s_r%d%s_%s", ticketPrefix(tk.Ref, tk.Reopens), round, kind, stage)
 }
 
 // roundKind is the marker that follows the round number in the task IDs of
@@ -243,9 +245,31 @@ const (
 	replanRound roundKind = "p"
 )
 
-func ticketPrefix(ref string) string {
-	sum := sha256.Sum256([]byte(ref))
+// ticketPrefix starts the IDs of the tasks of the ticket's work after
+// reopens reopens (T14, spec 4.1). The work before the first reopen keeps
+// the prefix of the tasks made before reopens were counted.
+func ticketPrefix(ref string, reopens int) string {
+	key := ref
+	if reopens > 0 {
+		key = fmt.Sprintf("%s#reopen-%d", ref, reopens)
+	}
+	sum := sha256.Sum256([]byte(key))
 	return "s_" + hex.EncodeToString(sum[:])[:10]
+}
+
+// OfCurrentWork returns all without the tasks of tk's work before its last
+// reopen: they do not count for the ticket (spec 4.1, T14).
+func OfCurrentWork(tk core.Ticket, all []core.Task) []core.Task {
+	if tk.Reopens == 0 {
+		return all
+	}
+	earlier := make([]string, tk.Reopens)
+	for reopens := range earlier {
+		earlier[reopens] = ticketPrefix(tk.Ref, reopens) + "_"
+	}
+	return slices.DeleteFunc(slices.Clone(all), func(t core.Task) bool {
+		return t.Ticket == tk.Ref && slices.ContainsFunc(earlier, func(p string) bool { return strings.HasPrefix(t.ID, p) })
+	})
 }
 
 // StageOf returns the pipeline stage of a task the engine made, or "".
@@ -301,12 +325,14 @@ type round struct {
 	others    int
 }
 
-func roundOf(ref string, all []core.Task) round {
+// roundOf reads the latest round of tk's current work; the tasks of its
+// work before the last reopen do not count (spec 4.1, T14).
+func roundOf(tk core.Ticket, all []core.Task) round {
 	r := round{tasks: map[string]core.Task{}}
-	prefix := ticketPrefix(ref) + "_"
+	prefix := ticketPrefix(tk.Ref, tk.Reopens) + "_"
 	uncounted := map[int]bool{}
-	for _, t := range all {
-		if t.Ticket != ref {
+	for _, t := range OfCurrentWork(tk, all) {
+		if t.Ticket != tk.Ref {
 			continue
 		}
 		if !strings.HasPrefix(t.ID, prefix) {
@@ -365,6 +391,7 @@ func (e *Engine) Reconcile(ctx context.Context, all []core.Ticket) error {
 }
 
 func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task) error {
+	all = OfCurrentWork(tk, all)
 	if beforeReview(tk.State) && (tk.Hold == "" || tk.Hold == waitingDependency) {
 		// T3 needs the tickets in needs completed, and so does the work
 		// after it when needs appear later (spec 4.1). A ticket that waits
@@ -423,7 +450,7 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		_, err := e.tickets.SetHold(ctx, e.opts.Actor, tk.Ref, "attempts_exhausted")
 		return err
 	}
-	r := roundOf(tk.Ref, all)
+	r := roundOf(tk, all)
 	if tk.State == core.TicketPlanning && r.n == 0 && r.others > 0 {
 		return nil // someone made this ticket's tasks by hand: they are theirs
 	}
@@ -449,7 +476,7 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		}
 	}
 	if tk.State == core.TicketInReview || tk.State == core.TicketAwaitingApproval {
-		if returned, err := e.conflict(ctx, tk, r); returned || err != nil {
+		if handled, err := e.conflict(ctx, tk, r); handled || err != nil {
 			return err
 		}
 	}
@@ -480,7 +507,7 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 			_, err := e.tickets.SetHold(ctx, e.opts.Actor, tk.Ref, "attempts_exhausted")
 			return err
 		}
-		_, err = e.tasks.Create(ctx, e.opts.Actor, core.NewTask{ID: taskID(tk.Ref, 0, reviewRound, fmt.Sprintf("refine-%d", done+1)), Ticket: tk.Ref, Project: tk.Project, Role: "refiner"})
+		_, err = e.tasks.Create(ctx, e.opts.Actor, core.NewTask{ID: taskID(tk, 0, reviewRound, fmt.Sprintf("refine-%d", done+1)), Ticket: tk.Ref, Project: tk.Project, Role: "refiner"})
 		return err
 	case core.TicketReady:
 		// T3. Claims are what the slots and limits gate; starting gives the
@@ -529,6 +556,13 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 	case core.TicketInProgress:
 		if held, err := e.zoneStop(ctx, tk, all); err != nil || held {
 			return err
+		}
+		// A dirty pull request gets no CI run: the conflict comes before
+		// verify's "no CI" hold (spec 4.3, 4.8).
+		if v, ok := r.tasks[StageVerify]; ok && v.State == core.TaskReady && len(tk.Children) == 0 {
+			if handled, err := e.conflict(ctx, tk, r); handled || err != nil {
+				return err
+			}
 		}
 		if e.opts.Checks != nil && len(tk.Children) == 0 {
 			if state, ok := e.opts.Checks(ctx, tk.Ref); ok {
@@ -584,18 +618,25 @@ type PRConflict struct {
 
 // conflictNote is the journal note on a ticket whose pull request GitHub
 // reports in conflict with main. GitHub names no files: the implement run
-// journals those the merge finds.
-func conflictNote(c PRConflict) string {
-	return fmt.Sprintf("pull request #%d is in conflict with the main branch at %s: the ticket returns for rework (T10, merge_failed). "+
-		"The implement run merges the main branch and resolves the conflict first; the review of this round looks only at the conflict resolution (spec 4.8)", c.PR, c.Head)
+// journals those the merge finds. A ticket in in_progress gets its conflict
+// round without a transition.
+func conflictNote(c PRConflict, inProgress bool) string {
+	what := "the ticket returns for rework (T10, merge_failed)"
+	if inProgress {
+		what = "the ticket gets a conflict round in in_progress; no CI runs on this head, and it is not held as a repository without CI"
+	}
+	return fmt.Sprintf("pull request #%d is in conflict with the main branch at %s: %s. "+
+		"The implement run merges the main branch and resolves the conflict first; the review of this round looks only at the conflict resolution (spec 4.8)", c.PR, c.Head, what)
 }
 
-// conflict returns a ticket in review or awaiting approval for rework when
-// its pull request is in conflict with main (T10, spec 4.8): the round's open
-// tasks end, a conflict round starts at implement and the journal notes it
-// once per head. A head whose conflict was handled already is left to the
-// rest of the pipeline. returned tells whether T10 fired.
-func (e *Engine) conflict(ctx context.Context, tk core.Ticket, r round) (returned bool, err error) {
+// conflict starts a conflict round when the ticket's pull request is in
+// conflict with main (spec 4.8): the round's open tasks end, a conflict round
+// starts at implement and the journal notes it once per head. A ticket in
+// review or awaiting approval returns for rework by T10; a ticket in
+// in_progress, which waits in verify, is there already and no transition
+// fires. A head whose conflict was handled already is left to the rest of
+// the pipeline. handled tells whether the conflict took the ticket.
+func (e *Engine) conflict(ctx context.Context, tk core.Ticket, r round) (handled bool, err error) {
 	if e.opts.Conflict == nil || r.n == 0 { // a ticket without the engine's tasks is not moved on
 		return false, nil
 	}
@@ -603,14 +644,16 @@ func (e *Engine) conflict(ctx context.Context, tk core.Ticket, r round) (returne
 	if err != nil {
 		return false, err
 	}
+	inProgress := tk.State == core.TicketInProgress
 	impl, ok := r.tasks["implement"]
-	started := r.kind == conflictRound && ok && impl.State != core.TaskCompleted // by a reconcile that did not get to T10
+	started := !inProgress && r.kind == conflictRound && ok && impl.State != core.TaskCompleted // by a reconcile that did not get to T10
+	note := conflictNote(pr, inProgress)
 	if !started {
 		if !dirty {
 			return false, nil
 		}
-		handled, err := e.noted(ctx, tk.Ref, conflictNote(pr))
-		if err != nil || handled {
+		seen, err := e.noted(ctx, tk.Ref, note)
+		if err != nil || seen {
 			return false, err
 		}
 		if err := e.nextRound(ctx, tk.Ref, e.opts.Actor, r, conflictRound); err != nil {
@@ -618,9 +661,12 @@ func (e *Engine) conflict(ctx context.Context, tk core.Ticket, r round) (returne
 		}
 	}
 	if dirty {
-		if err := e.noteOnce(ctx, tk.Ref, conflictNote(pr)); err != nil {
+		if err := e.noteOnce(ctx, tk.Ref, note); err != nil {
 			return false, err
 		}
+	}
+	if inProgress {
+		return true, nil
 	}
 	_, err = e.tickets.Fire(ctx, e.opts.Actor, tk.Ref, "merge_failed")
 	return true, err
@@ -697,7 +743,7 @@ func (e *Engine) refill(ctx context.Context, tk core.Ticket, r round) (round, er
 	if err != nil {
 		return r, err
 	}
-	return roundOf(tk.Ref, tasks), nil
+	return roundOf(tk, tasks), nil
 }
 
 // fromImplement keeps the stages from implement on, in pipeline order.
@@ -764,7 +810,7 @@ func (e *Engine) checksAppeared(ctx context.Context, tk core.Ticket, all []core.
 	if tk.State != core.TicketInProgress || e.opts.Checks == nil || len(tk.Children) > 0 {
 		return false, nil
 	}
-	if v, ok := roundOf(tk.Ref, all).tasks[StageVerify]; !ok || v.State != core.TaskReady {
+	if v, ok := roundOf(tk, all).tasks[StageVerify]; !ok || v.State != core.TaskReady {
 		return false, nil
 	}
 	switch state, ok := e.opts.Checks(ctx, tk.Ref); {
@@ -932,13 +978,13 @@ func (e *Engine) expand(ctx context.Context, tk core.Ticket, n int, kind roundKi
 		var needs []string
 		for _, need := range spec.Needs {
 			if kept[need] {
-				needs = append(needs, taskID(tk.Ref, n, kind, need))
+				needs = append(needs, taskID(tk, n, kind, need))
 			}
 		}
 		if len(needs) == 0 {
 			needs = append(needs, after...) // the round's first tasks wait for what came before
 		}
-		id := taskID(tk.Ref, n, kind, spec.Stage)
+		id := taskID(tk, n, kind, spec.Stage)
 		if _, err := e.tasks.Get(ctx, id); err == nil {
 			continue // an earlier reconcile made it
 		}
@@ -974,7 +1020,7 @@ func (e *Engine) RequestChanges(ctx context.Context, refText, actor string) erro
 	if err != nil {
 		return err
 	}
-	r := roundOf(refText, all)
+	r := roundOf(tk, all)
 	if reviews, limit := r.n-r.uncounted, reviewLimit(s, tk); limit > 0 && reviews >= limit {
 		if _, err := e.tickets.SetHold(ctx, actor, refText, "attempts_exhausted"); err != nil {
 			return err
@@ -1015,8 +1061,8 @@ func (e *Engine) GrantRound(ctx context.Context, refText, actor, reason string) 
 	if err != nil {
 		return 0, false, err
 	}
-	r := roundOf(refText, all)
-	if limit := reviewLimit(s, tk); tk.Hold != "attempts_exhausted" || limit == 0 || r.n-r.uncounted < limit || exhausted(refText, all) {
+	r := roundOf(tk, all)
+	if limit := reviewLimit(s, tk); tk.Hold != "attempts_exhausted" || limit == 0 || r.n-r.uncounted < limit || exhausted(refText, OfCurrentWork(tk, all)) {
 		return 0, false, nil
 	}
 	if _, err := e.tickets.GrantRound(ctx, actor, refText, reason, r.n+1); err != nil {
@@ -1035,15 +1081,15 @@ func (e *Engine) Replan(ctx context.Context, refText, actor string) error {
 	if err != nil {
 		return err
 	}
-	r := roundOf(refText, all)
+	tk, err := e.tickets.Get(ctx, refText)
+	if err != nil {
+		return err
+	}
+	r := roundOf(tk, all)
 	if plan, ok := r.tasks["plan"]; r.kind == replanRound && ok && plan.State != core.TaskCompleted {
-		tk, err := e.tickets.Get(ctx, refText)
-		if err != nil {
-			return err
-		}
 		return e.expand(ctx, tk, r.n, replanRound, nil)
 	}
-	tk, err := e.endRound(ctx, refText, actor, r)
+	tk, err = e.endRound(ctx, refText, actor, r)
 	if err != nil {
 		return err
 	}

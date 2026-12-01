@@ -560,6 +560,56 @@ func TestAForcedPushRefusesARemoteBranchItsCommitDoesNotContain(t *testing.T) {
 	}
 }
 
+// branchFixture is a remote with main and the branches, and the vcs.Remote
+// istari reaches it with.
+func branchFixture(t *testing.T, branches ...string) (remote string, r vcs.Remote) {
+	t.Helper()
+	root, remote, work, _ := pushFixture(t)
+	for _, b := range branches {
+		git(t, work, "push", "-q", "origin", "main:refs/heads/"+b)
+	}
+	return remote, vcs.Remote{URL: remote, Private: filepath.Join(root, "push", "web.git")}
+}
+
+func TestDeletingABranchTheRemoteDoesNotHaveIsNoError(t *testing.T) {
+	t.Parallel()
+	remote, r := branchFixture(t, "istari/1/a")
+	if err := vcs.DeleteBranch(ctx, r, "istari/1/a"); err != nil {
+		t.Fatalf("first delete: %v", err)
+	}
+	// A host may refuse to delete a ref it does not have; a local git only
+	// warns.
+	hook := "#!/bin/sh\nzero=0000000000000000000000000000000000000000\nwhile read old new ref; do\n" +
+		"  if [ \"$old\" = $zero ] && [ \"$new\" = $zero ]; then echo \"$ref: remote ref does not exist\"; exit 1; fi\ndone\n"
+	if err := os.WriteFile(filepath.Join(remote, "hooks", "pre-receive"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := vcs.DeleteBranch(ctx, r, "istari/1/a"); err != nil {
+		t.Fatalf("delete of a branch the remote no longer has: %v", err)
+	}
+	if got := git(t, remote, "for-each-ref", "--format=%(refname)", "refs/heads/"); got != "refs/heads/main" {
+		t.Fatalf("remote branches = %q, want only refs/heads/main", got)
+	}
+}
+
+func TestDeleteBranchRefusesABranchWithoutTheIstariPrefixAndTheDefaultBranch(t *testing.T) {
+	t.Parallel()
+	remote, r := branchFixture(t, "feature/x", "istari/1/a")
+	git(t, remote, "symbolic-ref", "HEAD", "refs/heads/istari/1/a") // a default branch with the prefix
+	r.Token = "ghs_secret"
+	for _, branch := range []string{"feature/x", "main", "istari/1/a"} {
+		err := vcs.DeleteBranch(ctx, r, branch)
+		assertRefused(t, err, "delete of "+branch)
+		if strings.Contains(err.Error(), r.Token) {
+			t.Errorf("the refusal of %s shows the token: %v", branch, err)
+		}
+	}
+	want := "refs/heads/feature/x\nrefs/heads/istari/1/a\nrefs/heads/main"
+	if got := git(t, remote, "for-each-ref", "--format=%(refname)", "refs/heads/"); got != want {
+		t.Fatalf("remote branches = %q, want %q", got, want)
+	}
+}
+
 func assertRefused(t *testing.T, err error, msg string) {
 	t.Helper()
 	var e *core.Error
