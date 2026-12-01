@@ -30,10 +30,14 @@ type eventLog struct {
 	// go to it.
 	filter string
 	typing bool
+	// paused reports whether follow mode is off: new events are not read.
+	paused bool
 }
 
 // eventsMsg is the result of one read of the log.
 type eventsMsg struct {
+	// after is the cursor that the read started after.
+	after  store.Cursor
 	events []store.Event
 	err    error
 }
@@ -47,18 +51,48 @@ func (m Model) loadEvents() tea.Cmd {
 	}
 	return func() tea.Msg {
 		evs, err := read(after)
-		return eventsMsg{events: evs, err: err}
+		return eventsMsg{after: after, events: evs, err: err}
 	}
 }
 
-// eventsRead adds the events of a read to the log of the screen.
+// followEvery is the time between two reads in follow mode: a new event
+// appears within a second (ticket #46).
+const followEvery = 500 * time.Millisecond
+
+// followMsg asks for the next read in follow mode.
+type followMsg struct{}
+
+// eventsRead adds the events of a read to the log of the screen. The
+// selection stays on its event; in follow mode the next read comes after
+// followEvery.
 func (m Model) eventsRead(msg eventsMsg) (Model, tea.Cmd) {
+	if msg.after != m.log.after {
+		// Another read came first: f off and on again within one tick
+		// starts a second chain of reads. This read ends it.
+		return m, nil
+	}
 	if len(msg.events) > 0 {
+		if m.log.selected > 0 {
+			f := parseFilter(m.log.filter)
+			m.log.selected += len(slices.DeleteFunc(slices.Clone(msg.events), func(ev store.Event) bool { return !f.matches(ev) }))
+		}
 		all := append(m.log.events, msg.events...)
 		m.log.events = all[max(len(all)-keptEvents, 0):]
 		m.log.after = msg.events[len(msg.events)-1].Cursor
+		m = m.selectEvent(0)
+	}
+	if !m.log.paused {
+		return m, tea.Tick(followEvery, func(time.Time) tea.Msg { return followMsg{} })
 	}
 	return m, nil
+}
+
+// follow reads the log again, unless follow mode is off.
+func (m Model) follow() (Model, tea.Cmd) {
+	if m.log.paused {
+		return m, nil
+	}
+	return m, m.loadEvents()
 }
 
 // column is a column of the event table: its title and width, from
@@ -85,7 +119,11 @@ func (m Model) eventsPanel(height int) []string {
 	}
 
 	edge := s.fg(RoleAccent).Render("│")
-	out := []string{m.border("╭", "╮", s.fg(RoleAccent).Bold(true).Render("Events"))}
+	following := s.fg(RoleOK).Render("●") + s.fg(RoleTextDim).Render(" following")
+	if m.log.paused {
+		following = s.fg(RoleTextDim).Render("○ paused")
+	}
+	out := []string{m.border("╭", "╮", s.fg(RoleAccent).Bold(true).Render("Events"), following)}
 	for i := range max(height-2, 0) {
 		line := m.inside("", RoleBg)
 		if i < len(rows) {
@@ -93,7 +131,7 @@ func (m Model) eventsPanel(height int) []string {
 		}
 		out = append(out, edge+line+edge)
 	}
-	return append(out, m.border("╰", "╯", ""))
+	return append(out, m.border("╰", "╯", "", ""))
 }
 
 // eventsKey handles a key of the Events screen; ok reports whether the
@@ -111,6 +149,10 @@ func (m Model) eventsKey(msg tea.KeyMsg) (next Model, cmd tea.Cmd, ok bool) {
 	case "/":
 		m.log.typing = true
 		return m, nil, true
+	case "f":
+		m.log.paused = !m.log.paused
+		next, cmd := m.follow()
+		return next, cmd, true
 	}
 	return m, nil, false
 }
@@ -270,15 +312,19 @@ func (m Model) tableRow(texts []string, styles []lipgloss.Style, bg Role) string
 }
 
 // border is the top or bottom border of the panel, with the title on the
-// left (spec section 10.0).
-func (m Model) border(left, right, title string) string {
+// left and the counter on the right (spec section 10.0); "" leaves out a
+// label.
+func (m Model) border(left, right, title, counter string) string {
 	s := m.st
 	line := s.fg(RoleAccent)
-	if title == "" {
-		return line.Render(left + strings.Repeat("─", max(m.opts.Width-2, 0)) + right)
+	start, end := line.Render(left), line.Render(right)
+	if title != "" {
+		start = line.Render(left+"─") + s.space(1) + title + s.space(1)
 	}
-	start := line.Render(left+"─") + s.space(1) + title + s.space(1)
-	return start + line.Render(strings.Repeat("─", max(m.opts.Width-lipgloss.Width(start)-1, 0))+right)
+	if counter != "" {
+		end = s.space(1) + counter + s.space(1) + line.Render("─"+right)
+	}
+	return start + line.Render(strings.Repeat("─", max(m.opts.Width-lipgloss.Width(start)-lipgloss.Width(end), 0))) + end
 }
 
 // eventRow is one row of the table.

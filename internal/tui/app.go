@@ -90,6 +90,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.opts.Width, m.opts.Height = msg.Width, msg.Height
 	case eventsMsg:
 		return m.eventsRead(msg)
+	case followMsg:
+		return m.follow()
 	case tea.KeyMsg:
 		if m.tab == tabEvents && !m.help {
 			if next, cmd, ok := m.eventsKey(msg); ok {

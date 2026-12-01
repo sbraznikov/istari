@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -319,6 +320,77 @@ func TestTheFilterLineCountsTheMatchingEventsOfTheLastHour(t *testing.T) {
 	m = typeText(press(m, "/"), "type:task")
 	if got := filterLine(m); !strings.HasSuffix(got, " 3 events in the last hour │") {
 		t.Errorf("with type:task the filter line = %q, want it to end with 3 events in the last hour", got)
+	}
+}
+
+// update gives msg to m and returns the model and its command.
+func update(m tui.Model, msg tea.Msg) (tui.Model, tea.Cmd) {
+	next, cmd := m.Update(msg)
+	return next.(tui.Model), cmd
+}
+
+func TestInFollowModeANewEventAppearsOnTopWithinOneSecond(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		log := threeEvents(t)
+		m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 30, Events: logOf(&log)})
+		m, tick := update(m, m.Init()())
+		m = press(m, "3")
+		if got := lines(m)[1]; !strings.HasSuffix(got, " ● following ─╮") {
+			t.Errorf("the top border = %q, want ● following on the right", got)
+		}
+		if tick == nil {
+			t.Fatal("after the first read there is no command to read again")
+		}
+
+		log = append(log, event(t, "c4", "ticket.hold_set", at(23, 20, 0), "system", "billing", "gh:acme/service#205", nil))
+		start := time.Now()
+		msg := tick()
+		m, load := update(m, msg)
+		if load == nil {
+			t.Fatal("the follow tick gives no read of the log")
+		}
+		m, _ = update(m, load())
+		if took := time.Since(start); took >= time.Second {
+			t.Errorf("the new event came after %v, want under 1s", took)
+		}
+		if got := rowTimes(m); len(got) != 4 || got[0] != "23:20:00" {
+			t.Errorf("after the follow read the rows = %v, want the new event 23:20:00 on top", got)
+		}
+
+		// f stops following: a tick reads nothing.
+		m, cmd := update(m, runes("f"))
+		if cmd != nil {
+			t.Error("f that stops following gives a command")
+		}
+		if got := lines(m)[1]; strings.Contains(got, "following") {
+			t.Errorf("after f the top border = %q, want no following", got)
+		}
+		if _, load := update(m, msg); load != nil {
+			t.Error("a follow tick after f gives a read of the log")
+		}
+
+		// f again reads the events that came in the meantime.
+		log = append(log, event(t, "c5", "ticket.checkpoint", at(23, 21, 0), "agent:implementer-1", "billing", "gh:acme/service#211", nil))
+		m, load = update(m, runes("f"))
+		if load == nil {
+			t.Fatal("f that starts following gives no read of the log")
+		}
+		m, _ = update(m, load())
+		if got := rowTimes(m); len(got) != 5 || got[0] != "23:21:00" {
+			t.Errorf("after f again the rows = %v, want the new event 23:21:00 on top", got)
+		}
+	})
+}
+
+func TestANewEventOnTopKeepsTheSelectedEvent(t *testing.T) {
+	t.Parallel()
+	log := threeEvents(t)
+	m := press(eventsScreen(t, tui.Options{Profile: tui.ProfileTrueColor, Events: logOf(&log)}), "j")
+	log = append(log, event(t, "c4", "ticket.hold_set", at(23, 20, 0), "system", "billing", "gh:acme/service#205", nil))
+	m = run(m, m.Init())
+	if got := selectedRows(m); len(got) != 1 || !strings.HasPrefix(got[0], "23:11:40") {
+		t.Errorf("after a new event the selected rows = %q, want the row of 23:11:40 as before", got)
 	}
 }
 
