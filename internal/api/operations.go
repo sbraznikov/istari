@@ -421,6 +421,11 @@ func (s *Server) operations() map[string]operation {
 			}
 			return s.github.Stats(), nil
 		}),
+		// The merge mode and the review rules of the main branch of each
+		// repository, for istari doctor (spec 11).
+		"merge.rules": read(func(ctx context.Context, _ Empty) (any, error) {
+			return s.mergeRules(ctx), nil
+		}),
 		"run.show": read(func(ctx context.Context, r RunRequest) (any, error) { return s.runs.Get(ctx, r.ID) }),
 		"run.logs": read(func(ctx context.Context, r RunLogsRequest) (any, error) { return s.runLogs(ctx, r) }),
 		"run.stop": write(okAgain, func(ctx context.Context, r RunActRequest) (any, error) {
