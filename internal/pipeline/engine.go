@@ -202,11 +202,13 @@ func (e *Engine) read(ctx context.Context, repo string) (Pipeline, error) {
 	return p, nil
 }
 
-// taskID names a stage's task of a ticket in a round, so expanding twice
-// creates nothing new: s_<ticket hash>_r<round><kind>_<stage>, the kind's
-// marker empty in a review round (spec 4.3, 4.8).
-func taskID(ref string, round int, kind roundKind, stage string) string {
-	return fmt.Sprintf("%s_r%d%s_%s", ticketPrefix(ref, 0), round, kind, stage)
+// taskID names a stage's task of a ticket's work in a round, so expanding
+// twice creates nothing new: s_<ticket hash>_r<round><kind>_<stage>, the
+// kind's marker empty in a review round (spec 4.3, 4.8). The hash changes
+// with each reopen, so the tasks of a new work do not collide with the old
+// ones (spec 4.1, T14).
+func taskID(tk core.Ticket, round int, kind roundKind, stage string) string {
+	return fmt.Sprintf("%s_r%d%s_%s", ticketPrefix(tk.Ref, tk.Reopens), round, kind, stage)
 }
 
 // roundKind is the marker that follows the round number in the task IDs of
@@ -296,12 +298,14 @@ type round struct {
 	others    int
 }
 
-func roundOf(ref string, all []core.Task) round {
+// roundOf reads the latest round of tk's current work; the tasks of its
+// work before the last reopen do not count (spec 4.1, T14).
+func roundOf(tk core.Ticket, all []core.Task) round {
 	r := round{tasks: map[string]core.Task{}}
-	prefix := ticketPrefix(ref, 0) + "_"
+	prefix := ticketPrefix(tk.Ref, tk.Reopens) + "_"
 	uncounted := map[int]bool{}
-	for _, t := range all {
-		if t.Ticket != ref {
+	for _, t := range ofWork(tk, all) {
+		if t.Ticket != tk.Ref {
 			continue
 		}
 		if !strings.HasPrefix(t.ID, prefix) {
@@ -417,7 +421,7 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		_, err := e.tickets.SetHold(ctx, e.opts.Actor, tk.Ref, "attempts_exhausted")
 		return err
 	}
-	r := roundOf(tk.Ref, all)
+	r := roundOf(tk, all)
 	if tk.State == core.TicketPlanning && r.n == 0 && r.others > 0 {
 		return nil // someone made this ticket's tasks by hand: they are theirs
 	}
@@ -474,7 +478,7 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 			_, err := e.tickets.SetHold(ctx, e.opts.Actor, tk.Ref, "attempts_exhausted")
 			return err
 		}
-		_, err = e.tasks.Create(ctx, e.opts.Actor, core.NewTask{ID: taskID(tk.Ref, 0, reviewRound, fmt.Sprintf("refine-%d", done+1)), Ticket: tk.Ref, Project: tk.Project, Role: "refiner"})
+		_, err = e.tasks.Create(ctx, e.opts.Actor, core.NewTask{ID: taskID(tk, 0, reviewRound, fmt.Sprintf("refine-%d", done+1)), Ticket: tk.Ref, Project: tk.Project, Role: "refiner"})
 		return err
 	case core.TicketReady:
 		// T3. Claims are what the slots and limits gate; starting gives the
@@ -686,7 +690,7 @@ func (e *Engine) refill(ctx context.Context, tk core.Ticket, r round) (round, er
 	if err != nil {
 		return r, err
 	}
-	return roundOf(tk.Ref, tasks), nil
+	return roundOf(tk, tasks), nil
 }
 
 // fromImplement keeps the stages from implement on, in pipeline order.
@@ -753,7 +757,7 @@ func (e *Engine) checksAppeared(ctx context.Context, tk core.Ticket, all []core.
 	if tk.State != core.TicketInProgress || e.opts.Checks == nil || len(tk.Children) > 0 {
 		return false, nil
 	}
-	if v, ok := roundOf(tk.Ref, all).tasks[StageVerify]; !ok || v.State != core.TaskReady {
+	if v, ok := roundOf(tk, all).tasks[StageVerify]; !ok || v.State != core.TaskReady {
 		return false, nil
 	}
 	switch state, ok := e.opts.Checks(ctx, tk.Ref); {
@@ -921,13 +925,13 @@ func (e *Engine) expand(ctx context.Context, tk core.Ticket, n int, kind roundKi
 		var needs []string
 		for _, need := range spec.Needs {
 			if kept[need] {
-				needs = append(needs, taskID(tk.Ref, n, kind, need))
+				needs = append(needs, taskID(tk, n, kind, need))
 			}
 		}
 		if len(needs) == 0 {
 			needs = append(needs, after...) // the round's first tasks wait for what came before
 		}
-		id := taskID(tk.Ref, n, kind, spec.Stage)
+		id := taskID(tk, n, kind, spec.Stage)
 		if _, err := e.tasks.Get(ctx, id); err == nil {
 			continue // an earlier reconcile made it
 		}
@@ -963,7 +967,7 @@ func (e *Engine) RequestChanges(ctx context.Context, refText, actor string) erro
 	if err != nil {
 		return err
 	}
-	r := roundOf(refText, all)
+	r := roundOf(tk, all)
 	if reviews, limit := r.n-r.uncounted, reviewLimit(s, tk); limit > 0 && reviews >= limit {
 		if _, err := e.tickets.SetHold(ctx, actor, refText, "attempts_exhausted"); err != nil {
 			return err
@@ -1004,8 +1008,8 @@ func (e *Engine) GrantRound(ctx context.Context, refText, actor, reason string) 
 	if err != nil {
 		return 0, false, err
 	}
-	r := roundOf(refText, all)
-	if limit := reviewLimit(s, tk); tk.Hold != "attempts_exhausted" || limit == 0 || r.n-r.uncounted < limit || exhausted(refText, all) {
+	r := roundOf(tk, all)
+	if limit := reviewLimit(s, tk); tk.Hold != "attempts_exhausted" || limit == 0 || r.n-r.uncounted < limit || exhausted(refText, ofWork(tk, all)) {
 		return 0, false, nil
 	}
 	if _, err := e.tickets.GrantRound(ctx, actor, refText, reason, r.n+1); err != nil {
