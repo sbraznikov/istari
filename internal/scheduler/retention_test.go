@@ -38,8 +38,9 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 // branchesFixture is a stepped daemon with [retention] branches set to
 // delete after 30 days, and the bare remote acme/web.git it removes from.
 type branchesFixture struct {
-	root   string
-	remote string
+	remote string // the bare repository acme/web.git
+	server string // the git server of the daemon's workspaces
+	data   string // the daemon's data directory
 	clock  *clock
 	store  *store.SQLite
 	srv    *api.Server
@@ -74,15 +75,16 @@ func newBranchesFixture(t *testing.T, client *vcs.Client, branches ...string) *b
 	c := newClock()
 	retention := config.DefaultRetention()
 	retention.Branches = config.RetentionRule{Mode: config.RetentionDelete, After: "30d"}
-	srv := api.NewServer(s, api.ServerOptions{
+	f := &branchesFixture{remote: remote, server: "file://" + filepath.Join(root, "remotes"), data: filepath.Join(root, "data"), clock: c, store: s}
+	f.srv = api.NewServer(s, api.ServerOptions{
 		Clock:      c.Now,
 		Stepped:    true,
 		Repos:      []tickets.SyncRepo{{Repo: "acme/web", Project: "web"}},
-		Workspaces: runner.WorkspaceOptions{DataDir: filepath.Join(root, "data"), Server: "file://" + filepath.Join(root, "remotes")},
+		Workspaces: runner.WorkspaceOptions{DataDir: f.data, Server: f.server},
 		Retention:  &retention,
 		VCS:        client,
 	})
-	return &branchesFixture{root: root, remote: remote, clock: c, store: s, srv: srv}
+	return f
 }
 
 // finish records ticket n of acme/web in state now, done or canceled.
@@ -135,20 +137,32 @@ func (f *branchesFixture) removedBranches(t *testing.T) []int {
 
 func TestTheRetentionPassRemovesTheBranchesOfTicketsThatFinishedBeforeAfter(t *testing.T) {
 	t.Parallel()
-	f := newBranchesFixture(t, nil, "feature/x","istari/1/a", "istari/2/b", "istari/3/c", "istari/9/z")
+	f := newBranchesFixture(t, nil, "feature/x", "istari/1/a", "istari/2/b", "istari/3/c", "istari/9/z")
 	f.finish(t, 1, core.TicketDone) // 31 days before the pass
 	f.clock.Advance(21 * 24 * time.Hour)
 	f.finish(t, 2, core.TicketCanceled) // 10 days before the pass
-	if _, err := f.srv.Tickets().Create(ctx, "human:alex", "gh:acme/web#3", "web"); err != nil {
+	open, err := f.srv.Tickets().Create(ctx, "human:alex", "gh:acme/web#3", "web")
+	if err != nil {
 		t.Fatal(err)
 	}
 	f.clock.Advance(10 * 24 * time.Hour)
+	// The worktree of the open ticket makes istari's clone, with a
+	// remote-tracking ref of each branch.
+	spaces := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: f.server, Clock: f.clock.Now})
+	if _, err := spaces.Ensure(ctx, open); err != nil {
+		t.Fatal(err)
+	}
 
 	f.step(t)
 
 	want := []string{"feature/x", "istari/2/b", "istari/3/c", "istari/9/z", "main"}
 	if got := f.remoteBranches(t); !slices.Equal(got, want) {
 		t.Errorf("remote branches after the first pass = %v, want %v", got, want)
+	}
+	clone := filepath.Join(f.data, "repos", "acme", "web.git")
+	tracking := strings.Fields(gitIn(t, clone, "for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin/"))
+	if !slices.Equal(tracking, want) {
+		t.Errorf("remote-tracking refs of the clone after the first pass = %v, want %v", tracking, want)
 	}
 
 	f.clock.Advance(21 * 24 * time.Hour) // ticket 2 finished 31 days ago
