@@ -60,7 +60,20 @@ type WorkspaceOptions struct {
 	// <Server>/<repo>.git.
 	Remote func(repo string) string
 	Clock  func() time.Time
+	// Retention is retention.workspaces (spec section 12); the zero value
+	// is the default: remove the worktree at once at done and canceled.
+	Retention WorkspaceRetention
 }
+
+// WorkspaceRetention is how long a worktree stays after its ticket is done or
+// canceled (spec section 12, retention.workspaces).
+type WorkspaceRetention struct {
+	Keep  bool          // mode keep: istari does not remove the worktree
+	After time.Duration // mode delete: the retention pass removes it after this time; 0: at once
+}
+
+// atOnce tells whether a done or canceled ticket loses its worktree at once.
+func (r WorkspaceRetention) atOnce() bool { return !r.Keep && r.After == 0 }
 
 // Workspaces keeps the worktrees of tickets. Every repository has one clone
 // of istari's own in <data_dir>/repos, fetched from its remote; the worktrees
@@ -319,7 +332,9 @@ func (w *Workspaces) Reconcile(ctx context.Context, all []core.Ticket) error {
 				}
 			}
 		case core.TicketDone, core.TicketCanceled:
-			_, err = w.Remove(ctx, tk)
+			if w.opts.Retention.atOnce() {
+				_, err = w.Remove(ctx, tk)
+			}
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", tk.Ref, err))
@@ -348,7 +363,8 @@ func (w *Workspaces) List(ctx context.Context) ([]Workspace, error) {
 
 // Orphans returns the worktrees that should not exist: of a ticket istari does
 // not know, or of a done or canceled ticket that a removal left behind (spec
-// section 7.2: istari doctor finds them).
+// section 7.2: istari doctor finds them). A worktree that retention keeps
+// (spec section 12) is no orphan.
 func (w *Workspaces) Orphans(ctx context.Context, all []core.Ticket) ([]Workspace, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -372,9 +388,20 @@ func (w *Workspaces) orphans(ctx context.Context, all []core.Ticket) ([]Workspac
 		}
 		recorded[ws.Dir] = true
 		st, known := state[ws.Ticket]
-		if !known || st == core.TicketDone || st == core.TicketCanceled {
-			out = append(out, ws)
+		if known && st != core.TicketDone && st != core.TicketCanceled {
+			continue
 		}
+		if known {
+			// A finished ticket's worktree that retention keeps is no orphan.
+			retained, err := w.retained(ctx, ws.Ticket)
+			if err != nil {
+				return nil, err
+			}
+			if retained {
+				continue
+			}
+		}
+		out = append(out, ws)
 	}
 	// Directories istari has no record of, e.g. after its database was lost.
 	// No record keeps their kept state, so it is checked here: a prune would
@@ -542,6 +569,24 @@ func (w *Workspaces) redCheckout(ctx context.Context, ws Workspace, commit strin
 // that pushes are made from, out of the agent's reach.
 func (w *Workspaces) PushTarget(repo string) (url, private string) {
 	return w.remote(repo), filepath.Join(w.opts.DataDir, "push", repo+".git")
+}
+
+// ForgetRemoteBranches removes from istari's clone of repo the
+// remote-tracking refs of branches that the remote no longer has. Without a
+// clone there is nothing to remove.
+func (w *Workspaces) ForgetRemoteBranches(ctx context.Context, repo string, branches []string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	clone := w.clonePath(repo)
+	if _, err := os.Stat(clone); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	for _, b := range branches {
+		if _, err := gitOut(ctx, clone, "update-ref", "-d", "refs/remotes/origin/"+b); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // MainHas tells what the repository's main branch, as last fetched, has at

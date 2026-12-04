@@ -6,7 +6,21 @@
 
 istari is a self-hosted system that runs the software development lifecycle for coding agents. It takes a ticket and carries it to a merged pull request through a fixed pipeline of stages that agents execute under human control.
 
-> **Status: early, M1–M3 implemented.** istari syncs tickets from GitHub Issues, runs agents from a task queue in a git worktree per ticket, and takes a ticket through the refine, plan and implement stages to a draft pull request. Slack, the TUI, and the review and merge stages are not built yet. To try it, follow the [setup guide](docs/setup.md).
+## Principles
+
+istari follows these principles of agentic engineering. Where istari does not apply a principle fully yet, an open ticket records the gap.
+
+1. **Work continues when the session stops.** istari keeps the goal, the decisions, the completed steps, the artifacts and the remaining work. Thus an agent can continue the task after an interruption or in a new session.
+2. **An observable result confirms completion.** Explicit criteria verify each important intermediate result and each final result. The cost of a verification agrees with the risk of an error.
+3. **Recovery is part of the system design.** Resume points, safe repetition of operations and rollback let the system continue after a local failure. The full task does not start again.
+4. **The value of context is the decisions that it makes possible.** Context is useful only when it helps the agent to make a necessary decision.
+5. **Production automation does not depend on personal infrastructure or on the presence of its creator.** The agents continue to work on their own infrastructure when the person who made them is on vacation or has left.
+6. **Judgment goes to the model, reliable execution goes to code.** Use the model where the work needs judgment. When usual code can do a step reliably and verify it, the step stays in usual code.
+7. **The permissions of an agent are only the permissions that its task needs.** Technical controls give the minimum permissions: a task that reads gets no permission to write or delete.
+8. **Costs have a limit before the work starts, and the business result measures efficiency.** Each agent works in a hard daily budget. Its costs are compared with the value that the business gets.
+9. **Systems that move money need full engineering discipline.** ERP, billing and other financially significant systems get this discipline. Fast experiments are only for prototypes of peripheral functions.
+
+> **Status: early.** On `main`: M1–M3 (tickets from GitHub Issues, a task queue, a git worktree for each ticket, the refine, plan and implement stages); from M6, the review and merge stages, merge modes, budgets and change zones; from M5, the Agents, Tickets and Events screens of the TUI. Not built: Slack (M4), the Decisions screen and operator actions of the TUI, cross-repository dependencies, metrics and M7. To try it, follow the [setup guide](docs/setup.md).
 
 ![The Agents screen of the istari TUI](docs/tui/agents.png)
 
@@ -19,11 +33,9 @@ istari is a self-hosted system that runs the software development lifecycle for 
 5. **A human decides what only a human should.** Decision cards, questions and pull requests ready for review arrive in a Slack channel. Everything decided is written back to the ticket.
 6. **Code merges.** Depending on the merge mode, after human approval or automatically for small, reversible changes.
 
-## Principles
+Three design rules apply to all of this:
 
 - **No ticket, no work.** An agent can only run as the worker of a ticket's task. A required CI check rejects pull requests without a ticket.
-- **The ticket is the memory.** Decisions, answers, assumptions, the plan and checkpoints live in the ticket. Slack, harness sessions, worktrees and istari's own database are disposable, so work can resume at any moment, with another agent or harness.
-- **Less model, more deterministic code.** Models do only what needs judgment. Their output is structured, validated by code, and never trusted for claims such as "the tests are green". State transitions and merges are performed by code.
 - **Any harness, any provider.** Harnesses run as external programs behind an adapter. Claude Code is the first one.
 - **No orchestrator agent.** Scheduling, priorities, dependencies, change zones and the merge queue are plain code.
 

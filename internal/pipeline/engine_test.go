@@ -1773,6 +1773,124 @@ func TestAFinishedTicketWithAnExhaustedTaskIsNotHeld(t *testing.T) {
 	}
 }
 
+// cancelAndReopen cancels the ticket (T13) and reopens it (T14).
+func (f *engineFixture) cancelAndReopen(t *testing.T, ref string) {
+	t.Helper()
+	for _, trigger := range []string{"cancel", "reopen"} {
+		if _, err := f.tickets.Fire(ctx, "human:alex", ref, trigger); err != nil {
+			t.Fatalf("%s: %v", trigger, err)
+		}
+	}
+}
+
+func TestAReopenedTicketIsNotHeldForTheTasksOfItsWorkBeforeTheCancel(t *testing.T) {
+	t.Parallel()
+	f := newEngine(t, config.Defaults{}, nil)
+	f.readyTicket(t, ref)
+	f.reconcile(t)
+	f.fail(t, ref, "plan", core.DefaultMaxAttempts)
+	f.reconcile(t)
+	if hold := f.hold(t, ref); hold != "attempts_exhausted" {
+		t.Fatalf("hold = %q after the last failed attempt, want attempts_exhausted", hold)
+	}
+	f.cancelAndReopen(t, ref)
+	f.reconcile(t)
+	if st, hold := f.state(t, ref), f.hold(t, ref); st != core.TicketNew || hold != "" {
+		t.Fatalf("the reopened ticket is %s, hold %q; want new without a hold (spec 4.1, T14)", st, hold)
+	}
+}
+
+func TestTheRefinesBeforeTheCancelDoNotCountAgainstTheRefineLimitOfAReopenedTicket(t *testing.T) {
+	t.Parallel()
+	s := func(ctx context.Context, tk core.Ticket) (bool, error) { return true, nil }
+	f := newEngine(t, config.Defaults{}, nil)
+	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{NeedsRefine: s})
+	if _, err := f.tickets.Create(ctx, "human:bob", ref, "web"); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 3; attempt++ {
+		f.reconcile(t)
+		f.finish(t, ref, fmt.Sprintf("refine-%d", attempt), "agent:refiner-1")
+	}
+	f.cancelAndReopen(t, ref)
+	f.reconcile(t)
+	if hold := f.hold(t, ref); hold != "" {
+		t.Fatalf("hold = %q after the reopen, want none: the refines before the cancel do not count", hold)
+	}
+	var ready []core.Task
+	for _, task := range f.tasksOf(t, ref, "refine-1") {
+		if task.State == core.TaskReady {
+			ready = append(ready, task)
+		}
+	}
+	if len(ready) != 1 {
+		t.Fatalf("refine-1 tasks = %+v, want a new ready one beside the completed one", f.tasksOf(t, ref, "refine-1"))
+	}
+}
+
+// tasksOf returns the ticket's tasks of a stage, of every round and work.
+func (f *engineFixture) tasksOf(t *testing.T, ref, stage string) []core.Task {
+	t.Helper()
+	all, err := f.tasks.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.DeleteFunc(all, func(task core.Task) bool { return task.Ticket != ref || pipeline.StageOf(task) != stage })
+}
+
+func TestAReopenedTicketNeedsANewPlanBeforeT4(t *testing.T) {
+	t.Parallel()
+	f := newEngine(t, config.Defaults{PlanGate: true}, nil)
+	f.readyTicket(t, ref)
+	f.reconcile(t)
+	f.finish(t, ref, "plan", "agent:planner-1")
+	f.finish(t, ref, pipeline.PlanApproval, "human:alex")
+	f.reconcile(t)
+	if st := f.state(t, ref); st != core.TicketInProgress {
+		t.Fatalf("after the plan the ticket is %s, want in_progress", st)
+	}
+	old := f.stage(t, ref, "plan")
+	f.cancelAndReopen(t, ref)
+	if _, err := f.tickets.Fire(ctx, "human:alex", ref, "accept"); err != nil {
+		t.Fatal(err)
+	}
+	f.reconcile(t)
+	f.reconcile(t)
+	if st := f.state(t, ref); st != core.TicketPlanning {
+		t.Fatalf("the reopened ticket is %s after its start, want planning: the plan before the cancel does not count (T14)", st)
+	}
+	plans := f.tasksOf(t, ref, "plan")
+	if len(plans) != 2 {
+		t.Fatalf("plan tasks = %+v, want the old one and a new one", plans)
+	}
+	fresh := plans[0]
+	if fresh.ID == old.ID {
+		fresh = plans[1]
+	}
+	if fresh.ID == old.ID || fresh.State != core.TaskReady || pipeline.RoundOf(fresh) != 1 {
+		t.Fatalf("the new plan task is %+v, want a ready round-1 task beside %s", fresh, old.ID)
+	}
+	for _, stage := range []string{"plan", pipeline.PlanApproval} {
+		var task core.Task
+		for _, c := range f.tasksOf(t, ref, stage) {
+			if c.State != core.TaskCompleted && c.State != core.TaskCanceled {
+				task = c
+			}
+		}
+		lease, err := f.tasks.Claim(ctx, "agent:planner-1", task.ID)
+		if err != nil {
+			t.Fatalf("claim the new %s task: %v", stage, err)
+		}
+		if err := f.tasks.Complete(ctx, lease); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.reconcile(t)
+	if st := f.state(t, ref); st != core.TicketInProgress {
+		t.Fatalf("after the new plan the ticket is %s, want in_progress (T4)", st)
+	}
+}
+
 func TestATaskFailedBelowItsLimitDoesNotHoldTheTicket(t *testing.T) {
 	t.Parallel()
 	f := newEngine(t, config.Defaults{}, nil)

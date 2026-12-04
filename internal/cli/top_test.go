@@ -3,41 +3,154 @@ package cli_test
 import (
 	"context"
 	"encoding/json"
-	"net"
-	"net/http"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/sbraznikov/istari/internal/api"
+	"github.com/sbraznikov/istari/internal/cli"
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/harness"
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
+	"github.com/sbraznikov/istari/internal/tui"
 )
+
+// reportFormatDaemon serves the project billing of docs/tui/tickets.png:
+// service#210 split into service#211 and core#57 of another project, with
+// a journal and two runs; service#198 in its second review round; and a
+// ticket done today.
+func reportFormatDaemon(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	s := serveStore(t, api.ServerOptions{})
+	k := core.NewTickets(s, core.TicketOptions{})
+	tasks := core.NewTasks(s, core.TaskOptions{})
+	must := func(_ any, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tk := range []struct {
+		ref, project, title string
+		state               core.TicketState
+	}{
+		{"gh:acme/service#210", "billing", "New report format", core.TicketInProgress},
+		{"gh:acme/service#211", "billing", "Use new report format", core.TicketInProgress},
+		{"gh:o/core#57", "core-lib", "Add format to component", core.TicketInProgress},
+		{"gh:acme/service#198", "billing", "Fix cache stampede", core.TicketInReview},
+		{"gh:acme/service#215", "billing", "make login faster", core.TicketNew},
+		{"gh:acme/service#100", "billing", "Done today", core.TicketDone},
+	} {
+		must(k.Recover(ctx, "system", core.NewTicket{Ref: tk.ref, Project: tk.project, Title: tk.title}, tk.state, ""))
+	}
+	must(k.SetSize(ctx, "human:alex", "gh:acme/service#210", "L"))
+	must(k.SetChildren(ctx, "system", "gh:acme/service#210", []string{"gh:acme/service#211", "gh:o/core#57"}))
+	must(k.SetPriority(ctx, "human:alex", "gh:acme/service#211", "P1"))
+	must(tasks.Create(ctx, "system", core.NewTask{ID: "s_0123456789_r2_review", Ticket: "gh:acme/service#198", Project: "billing", Role: "reviewer"}))
+	must(tasks.Create(ctx, "system", core.NewTask{ID: "s_0123456789_r1_refine", Ticket: "gh:acme/service#215", Project: "billing", Role: "refiner"}))
+
+	now := time.Now().UTC()
+	j := journal.New(nil, s, nil)
+	appendTo := func(ref string, e journal.Entry) {
+		t.Helper()
+		r, err := tickets.ParseRef(ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := j.Append(ctx, r, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendTo("gh:acme/service#210", journal.Entry{Kind: journal.Transition, At: now.Add(-3 * time.Hour), Actor: "system",
+		Transition: &journal.TransitionEntry{From: "ready", To: "in_progress"}})
+	appendTo("gh:acme/service#210", journal.Entry{Kind: journal.Checkpoint, At: now.Add(-2 * time.Hour), Actor: "agent:implementer-1",
+		Checkpoint: &journal.CheckpointEntry{Done: "slice 1 green", Branch: "istari/210/report-format", Commit: "77b0f13"}})
+	appendTo("gh:acme/service#211", journal.Entry{Kind: journal.Transition, At: now.Add(-35 * time.Minute), Actor: "system",
+		Transition: &journal.TransitionEntry{From: "ready", To: "in_progress"}})
+
+	// Two ended runs of service#210, as the runner records them: the daemon
+	// has no other way in for a run without a harness.
+	for i, cost := range []float64{4.00, 0.10} {
+		run := runner.Run{ID: "r_" + string(rune('a'+i)), Ticket: "gh:acme/service#210", Project: "billing", State: runner.RunEnded, Usage: harness.Usage{CostUSD: cost}}
+		data, err := json.Marshal(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		must(s.Append(ctx, store.Event{Type: runner.EventRunStarted, Actor: "system", Project: "billing", Ticket: run.Ticket, Payload: []byte("{}")},
+			store.Change{Kind: "run", ID: run.ID, Data: data}))
+	}
+}
+
+func TestTopOnTheTicketsTabShowsTheRowsAndThePreviewFromTheDaemon(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	reportFormatDaemon(t)
+	t.Setenv("NO_COLOR", "1")
+	m, err := cli.TopModel(context.Background(), &cli.Options{Config: themeInstall(t, billingConfig, nil)}, "", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range []tea.Msg{tea.WindowSizeMsg{Width: 160, Height: 31}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("2")}} {
+		next, _ := m.Update(msg)
+		m = next.(tui.Model)
+	}
+	frame := sgrRe.ReplaceAllString(m.View(), "")
+	for _, want := range []string{
+		"─ 5 open · 1 done today ─",
+		"new refining",
+		"service#210       L   New report format",
+		"├ service#211",
+		"└ core#57         ·   Add format to component",
+		"in_review 2/3",
+		"in_progress",
+		"service#198",
+		"╭─ service#210 ",
+		"P2 · size L · $4.10 / $30",
+		"branch istari/210/report-format",
+		"Last checkpoint  slice 1 green (77b0f13)",
+		"● checkpoint slice 1 green · 77b0f13",
+		"● ready → in_progress",
+	} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("the frame has no %q:\n%s", want, frame)
+		}
+	}
+	for _, row := range []struct{ ref, age, spend string }{
+		{"service#210", " 3h ", " 4.10 "},
+		{"service#211", " 35m ", " 0.00 "},
+	} {
+		line := ""
+		for l := range strings.SplitSeq(frame, "\n") {
+			if strings.Contains(l, row.ref+" ") && !strings.Contains(l, "╭─") {
+				line = l
+				break
+			}
+		}
+		if !strings.Contains(line, row.age) || !strings.Contains(line, row.spend) {
+			t.Errorf("the row of %s = %q, want the age%sand the spend%s", row.ref, line, row.age, row.spend)
+		}
+	}
+}
 
 // serveRun serves the istari API on a socket of its own, as serveDaemon
 // does, with the project billing: a ticket on hold, a ticket with a
-// claimed implementer task and its running run, whose transcript has a
-// Read and a message, and a ticket with a ready planner task.
-func serveRun(t *testing.T) {
+// claimed implementer task and its running run, and a ticket with a ready
+// planner task. The run started at the time serveRun returns; its
+// transcript has a message of the old format (no time), then a Read 1m
+// and a message 3m after the start.
+func serveRun(t *testing.T) time.Time {
 	t.Helper()
 	ctx := context.Background()
-	// A short directory: a socket path has a limit of about 100 bytes.
-	dir, err := os.MkdirTemp("", "itop")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	s, err := store.Open(filepath.Join(dir, "istari.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := serveStore(t, api.ServerOptions{})
 	k := core.NewTickets(s, core.TicketOptions{})
 	for _, ref := range []string{"gh:acme/service#2", "gh:acme/service#211", "gh:acme/service#214", "gh:acme/service#215"} {
 		if _, err := k.Create(ctx, "human:alex", ref, "billing"); err != nil {
@@ -58,10 +171,13 @@ func serveRun(t *testing.T) {
 	if _, err := tasks.Create(ctx, "system", core.NewTask{ID: "s_0000000214_r1_plan", Ticket: "gh:acme/service#214", Project: "billing", Role: "planner"}); err != nil {
 		t.Fatal(err)
 	}
+	started := time.Now().UTC().Add(-12*time.Minute - 30*time.Second).Truncate(time.Second)
+	at := func(d time.Duration) string { return started.Add(d).Format(time.RFC3339) }
 	transcript := filepath.Join(t.TempDir(), "r_1.jsonl")
-	lines := `{"kind":"tool_call","tool":"Read","tool_input":{"file_path":"src/report/format.go"}}` + "\n" +
-		`{"kind":"usage","usage":{"input_tokens":10,"output_tokens":5,"cache_read_tokens":0,"cache_write_tokens":0,"cost_usd":0.01}}` + "\n" +
-		`{"kind":"message","text":"Reading the report format."}` + "\n"
+	lines := `{"kind":"message","text":"Reading the report format."}` + "\n" +
+		`{"kind":"tool_call","tool":"Read","tool_input":{"file_path":"src/report/format.go"},"at":"` + at(time.Minute) + `"}` + "\n" +
+		`{"kind":"usage","usage":{"input_tokens":10,"output_tokens":5,"cache_read_tokens":0,"cache_write_tokens":0,"cost_usd":0.01},"at":"` + at(time.Minute+10*time.Second) + `"}` + "\n" +
+		`{"kind":"message","text":"Writing the format test.","at":"` + at(3*time.Minute) + `"}` + "\n"
 	if err := os.WriteFile(transcript, []byte(lines), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +190,6 @@ func serveRun(t *testing.T) {
 	if _, err := tasks.Claim(ctx, "agent:reviewer-1", review.ID); err != nil {
 		t.Fatal(err)
 	}
-	started := time.Now().UTC().Add(-12*time.Minute - 30*time.Second)
 	for _, run := range []runner.Run{
 		{ID: "r_1", Task: impl.ID, Ticket: "gh:acme/service#211", Project: "billing", Role: "implementer",
 			Profile: "implementer-1", Transcript: transcript, State: runner.RunRunning, Started: started},
@@ -91,19 +206,20 @@ func serveRun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	srv := api.NewServer(s, api.ServerOptions{})
-	t.Cleanup(srv.Close)
-	socket := filepath.Join(dir, api.SocketName)
-	l, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
+	// A checkpoint of an earlier run of service#211, then, between the Read
+	// and the last message, a checkpoint and a lease renewal of this run.
+	for _, e := range []store.Event{
+		{Type: journal.EventPrefix + string(journal.Checkpoint), At: started.Add(-time.Hour), Ticket: "gh:acme/service#211",
+			Payload: json.RawMessage(`{"checkpoint":{"done":"slice of an earlier run","commit":"0123456789ab","checks":{"unit":"green"}}}`)},
+		{Type: journal.EventPrefix + string(journal.Checkpoint), At: started.Add(2 * time.Minute), Ticket: "gh:acme/service#211",
+			Payload: json.RawMessage(`{"checkpoint":{"done":"slice 1 green","commit":"a41c9e2f0000","checks":{"unit":"green"}}}`)},
+		{Type: "task.renewed", At: started.Add(2*time.Minute + 30*time.Second), Ticket: "gh:acme/service#211", Task: impl.ID},
+	} {
+		if _, err := s.Append(ctx, e); err != nil {
+			t.Fatal(err)
+		}
 	}
-	hs := &http.Server{Handler: srv}
-	var wg sync.WaitGroup
-	wg.Go(func() { _ = hs.Serve(l) })
-	t.Cleanup(func() { _ = hs.Close(); wg.Wait() })
-	t.Setenv("ISTARI_SOCKET", socket)
-	t.Setenv("ISTARI_TOKEN", "")
+	return started
 }
 
 func TestTopShowsTheAgentsScreenWithTheRunItsQueueAndItsActivity(t *testing.T) {
@@ -114,7 +230,8 @@ func TestTopShowsTheAgentsScreenWithTheRunItsQueueAndItsActivity(t *testing.T) {
 	for _, want := range []*regexp.Regexp{
 		regexp.MustCompile(`╭─ Agents ─+ 2 of \d+ busy ─╮`),
 		regexp.MustCompile(`│ ⣾ implementer-1 +service#211  12m │`),
-		regexp.MustCompile(`│   implement · slice 1 +lease ━{8} │`),
+		// Two checkpoints of service#211: the implementer works on slice 3.
+		regexp.MustCompile(`│   implement · slice 3 +lease ━{8} │`),
 		// max_review_rounds is 3 by default.
 		regexp.MustCompile(`│   review · round 2 of 3 +lease ━{8} │`),
 		regexp.MustCompile(`│ ○ planner-1 +idle │`),
@@ -123,12 +240,59 @@ func TestTopShowsTheAgentsScreenWithTheRunItsQueueAndItsActivity(t *testing.T) {
 		regexp.MustCompile(`│ ◐ service#2 +decision  \d+s │`),
 		regexp.MustCompile(`╭─ service#211 ─+ P2 · size — · attempt 1 of \d+ ─╮`),
 		regexp.MustCompile(`│ ✓ refine ── ✓ plan ── ● implement ── ○ review`),
-		regexp.MustCompile(`│ {10}Read  src/report/format\.go +│`),
-		regexp.MustCompile(`│ {10}say   Reading the report format\. ▍ +│`),
 	} {
 		if !want.MatchString(frame) {
 			t.Errorf("the frame has no line that matches %q:\n%s", want, frame)
 		}
+	}
+}
+
+func TestTopShowsTheTimeOfEachTranscriptLineOfARunningRun(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	started := serveRun(t)
+	t.Setenv("NO_COLOR", "1")
+	frame := sgrRe.ReplaceAllString(top(t, "--config", themeInstall(t, billingConfig, nil)), "")
+	inOrder(t, frame,
+		`╭─ Activity `,
+		`│ {10}say   Reading the report format\. +│`,
+		`│ `+started.Add(time.Minute).Format("15:04:05")+` Read  src/report/format\.go +│`,
+		`│ `+started.Add(3*time.Minute).Format("15:04:05")+` say   Writing the format test\. ▍ +│`,
+	)
+}
+
+func TestTopPutsACheckpointAndALeaseRenewalBeforeTheFirstPollInTimeOrder(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	started := serveRun(t)
+	t.Setenv("NO_COLOR", "1")
+	frame := sgrRe.ReplaceAllString(top(t, "--config", themeInstall(t, billingConfig, nil)), "")
+	inOrder(t, frame,
+		`╭─ Activity `,
+		`│ `+started.Add(time.Minute).Format("15:04:05")+` Read  src/report/format\.go +│`,
+		`│ {10}✓ +green unit +│`,
+		`│ ─+ checkpoint · slice 1 green · a41c9e2 ─+ │`,
+		`│ `+started.Add(2*time.Minute+30*time.Second).Format("15:04:05")+` lease renewed \+\S+ +│`,
+		`│ `+started.Add(3*time.Minute).Format("15:04:05")+` say   Writing the format test\. ▍ +│`,
+	)
+	if strings.Contains(frame, "slice of an earlier run") {
+		t.Errorf("the activity has the checkpoint of an earlier run:\n%s", frame)
+	}
+}
+
+// inOrder fails the test unless the frame has a line that matches each of
+// the patterns, one line after the other.
+func inOrder(t *testing.T, frame string, patterns ...string) {
+	t.Helper()
+	ls := strings.Split(frame, "\n")
+	i := 0
+	for _, p := range patterns {
+		re := regexp.MustCompile(p)
+		for i < len(ls) && !re.MatchString(ls[i]) {
+			i++
+		}
+		if i == len(ls) {
+			t.Fatalf("after the lines before it, the frame has no line that matches %q:\n%s", p, frame)
+		}
+		i++
 	}
 }
 

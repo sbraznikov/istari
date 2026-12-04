@@ -194,8 +194,8 @@ func newestFailure(entries []journal.Entry) int {
 
 // selectEntries marks the entries a brief always keeps: every decision,
 // assumption, seams entry, size change, question and answer, the latest plan
-// and review and the replies to its findings, the latest checkpoints, and the comments newer
-// than the latest checkpoint.
+// and review and the replies to its findings, the latest checkpoints, and the
+// comments and humans' notes newer than the latest checkpoint (spec 4.6).
 func selectEntries(entries []journal.Entry) []bool {
 	keep := make([]bool, len(entries))
 	latest, _ := journal.LatestReview(entries)
@@ -208,6 +208,8 @@ func selectEntries(entries []journal.Entry) []bool {
 			keep[i] = true
 		case journal.Comment:
 			keep[i] = checkpoints == 0
+		case journal.Note: // a human's, such as the reason of istari gate reject (spec 4.3)
+			keep[i] = checkpoints == 0 && strings.HasPrefix(entries[i].Actor, "human:")
 		case journal.Plan:
 			if lastPlan < 0 {
 				lastPlan, keep[i] = i, true

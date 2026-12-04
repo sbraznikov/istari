@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -373,6 +374,108 @@ func TestTheRetentionPassRunsHourlyAndWithTheDefaultsRemovesNothing(t *testing.T
 	}
 	if !slices.Equal(payload.Tables, want) {
 		t.Errorf("retention.passed tables = %+v, want %+v", payload.Tables, want)
+	}
+}
+
+// daemonLogRetention starts a stepped server with daemonLog as its
+// [retention] daemon_log and a daemon log of 64 bytes in a temp dir. It
+// rotates the log at t0 and at t0+2h, then steps the scheduler at t0+4h. It
+// returns the files of the dir and the daemon_log table of the last
+// retention.passed event.
+func daemonLogRetention(t *testing.T, daemonLog config.RetentionRule) (files []string, table retentionTable) {
+	t.Helper()
+	c := newClock()
+	t0 := c.Now()
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(t.TempDir(), "istari.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	log, err := api.OpenDaemonLog(dir, api.DaemonLogOptions{MaxSize: 64, Clock: c.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := log.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	retention := config.DefaultRetention()
+	retention.DaemonLog = daemonLog
+	srv := api.NewServer(s, api.ServerOptions{Clock: c.Now, Stepped: true, Retention: &retention, DaemonLog: log})
+	rotate := func() {
+		t.Helper()
+		for range 2 { // each line is 40 bytes: the second write rotates the log
+			if _, err := log.Write([]byte("a line of forty bytes in the daemon log\n")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	rotate() // daemon.log.20261124T090000Z at t0
+	c.Advance(2 * time.Hour)
+	rotate() // daemon.log.20261124T110000Z at t0+2h
+	c.Advance(2 * time.Hour)
+	if err := srv.Step(ctx, api.LoopScheduler); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Now().Sub(t0); got != 4*time.Hour {
+		t.Fatalf("the step is at t0+%v, want t0+4h", got)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		files = append(files, e.Name())
+	}
+	passes, err := s.Read(ctx, "", store.Filter{TypePrefix: "retention.passed"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(passes) != 1 {
+		t.Fatalf("%d retention.passed events, want 1", len(passes))
+	}
+	var payload struct {
+		Tables []retentionTable `json:"tables"`
+	}
+	if err := json.Unmarshal(passes[0].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	for _, tb := range payload.Tables {
+		if tb.Table == "daemon_log" {
+			return files, tb
+		}
+	}
+	t.Fatalf("retention.passed has no daemon_log table: %+v", payload.Tables)
+	return nil, retentionTable{}
+}
+
+func TestTheRetentionPassWithModeDeleteRemovesOnlyTheRotatedDaemonLogsOlderThanAfter(t *testing.T) {
+	t.Parallel()
+	files, table := daemonLogRetention(t, config.RetentionRule{Mode: config.RetentionDelete, After: "3h"})
+	// The log rotated at t0 is 4h old and goes; the one of t0+2h is 2h old.
+	if want := []string{"daemon.log", "daemon.log.20261124T110000Z"}; !slices.Equal(files, want) {
+		t.Errorf("files = %v, want %v", files, want)
+	}
+	if want := (retentionTable{"daemon_log", "delete", 1}); table != want {
+		t.Errorf("daemon_log table = %+v, want %+v", table, want)
+	}
+}
+
+func TestTheRetentionPassWithModeKeepRemovesNoRotatedDaemonLog(t *testing.T) {
+	t.Parallel()
+	files, table := daemonLogRetention(t, config.RetentionRule{Mode: config.RetentionKeep})
+	if want := []string{"daemon.log", "daemon.log.20261124T090000Z", "daemon.log.20261124T110000Z"}; !slices.Equal(files, want) {
+		t.Errorf("files = %v, want %v", files, want)
+	}
+	if want := (retentionTable{"daemon_log", "keep", 0}); table != want {
+		t.Errorf("daemon_log table = %+v, want %+v", table, want)
 	}
 }
 

@@ -1,6 +1,7 @@
 package runner_test
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,11 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// childLease is the lease of the child runner. It must be longer than a stall
+// of the child process under -race: a renewal that comes after the lease ends
+// loses the claim (spec 4.2), and the child does not renew it again.
+const childLease = 3 * time.Second
+
 // childRunner runs one slot whose harness never ends, until it is killed.
 func childRunner(db, data, remotes string) {
 	s, err := store.Open(db)
@@ -30,10 +36,10 @@ func childRunner(db, data, remotes string) {
 		panic(err)
 	}
 	h := newFakeHarness("fake-child")
-	tasks := core.NewTasks(s, core.TaskOptions{Lease: 600 * time.Millisecond})
+	tasks := core.NewTasks(s, core.TaskOptions{Lease: childLease})
 	ws := runner.NewWorkspaces(s, runner.WorkspaceOptions{DataDir: data, Server: "file://" + remotes})
 	r := runner.New(s, tasks, core.NewTickets(s, core.TicketOptions{}), ws, runner.RunnerOptions{
-		DataDir: data, Projects: []string{"web"}, Lease: 600 * time.Millisecond, Poll: 50 * time.Millisecond,
+		DataDir: data, Projects: []string{"web"}, Lease: childLease, Poll: 50 * time.Millisecond,
 		Slots: []runner.Slot{{Profile: "implementer-1", Role: "implementer", Harness: harness.Profile{Harness: h.name}}},
 	})
 	go func() {
@@ -49,6 +55,15 @@ func TestAfterTheRunnerIsKilledTheTaskExpiresAndAnotherSlotTakesIt(t *testing.T)
 	_, task := f.readyTask(t, 6)
 	child := exec.Command(os.Args[0], "-test.run=^$")
 	child.Env = append(os.Environ(), "RUNNER_CHILD_DB="+filepath.Join(f.storeDir, "istari.db"), "RUNNER_CHILD_DATA="+f.data, "RUNNER_CHILD_REMOTES="+filepath.Join(f.root, "remotes"))
+	var stderr bytes.Buffer
+	child.Stderr = &stderr
+	// The cleanups run in reverse order: this one runs after child.Wait,
+	// when no goroutine writes to stderr.
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("the child's stderr:\n%s", stderr.String())
+		}
+	})
 	if err := child.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +74,7 @@ func TestAfterTheRunnerIsKilledTheTaskExpiresAndAnotherSlotTakesIt(t *testing.T)
 	if got := f.waitTask(t, task.ID, core.TaskClaimed); got.Owner != "agent:implementer-1" {
 		t.Fatalf("owner = %s, want the child's implementer-1", got.Owner)
 	}
-	f.waitRenewedPastTheClaim(t, 600*time.Millisecond) // the child renews: still its own
+	f.waitRenewedPastTheClaim(t, childLease) // the child renews: still its own
 	if got, _ := f.tasks.Get(ctx, task.ID); got.State != core.TaskClaimed || got.Owner != "agent:implementer-1" {
 		t.Fatalf("while the child lives the task is %s by %s", got.State, got.Owner)
 	}

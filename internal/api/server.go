@@ -110,6 +110,9 @@ type ServerOptions struct {
 	// retention pass with it once an hour (spec sections 8 and 12). nil: no
 	// retention pass.
 	Retention *config.Retention
+	// DaemonLog is the daemon's log: the retention pass removes its rotated
+	// log files by retention.daemon_log. nil: there are none to remove.
+	DaemonLog *DaemonLog
 	// DailyBudgetUSD is the installation's [daemon] daily_budget_usd, which
 	// budget.daily shows; 0: no cap (spec section 7.5).
 	DailyBudgetUSD float64
@@ -136,7 +139,11 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	}
 	schedOpts := scheduler.Options{Clock: opts.Clock, Tick: opts.Tick, Prepare: srv.Prepare}
 	if opts.Retention != nil {
-		schedOpts.Retention = srv.retentionPass(*opts.Retention)
+		repos := make([]string, len(opts.Repos))
+		for i, r := range opts.Repos {
+			repos[i] = r.Repo
+		}
+		schedOpts.Retention = srv.retentionPass(*opts.Retention, repos, opts.DaemonLog)
 	}
 	srv.sched = scheduler.New(ns, srv.tasks, srv.Do, schedOpts)
 	// One journal for the syncer, the runner and the watcher, so a ticket's
@@ -178,6 +185,10 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	if opts.Workspaces.DataDir != "" {
 		ws := opts.Workspaces
 		ws.Clock = opts.Clock
+		if opts.Retention != nil {
+			rule := opts.Retention.Workspaces
+			ws.Retention = runner.WorkspaceRetention{Keep: rule.Mode == config.RetentionKeep, After: rule.Age()}
+		}
 		srv.spaces = runner.NewWorkspaces(ns, ws)
 		var tokens vcs.Tokens
 		if opts.VCS != nil {
@@ -228,13 +239,21 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 			srv.refines = runner.NewRefines(rt, journal.New(jt, ns, opts.Clock), srv.tickets, opts.Standards)
 		}
 	}
+	// hasPlan counts only a plan of the ticket's current work: one recorded
+	// before its last reopen does not satisfy T4 (spec 4.1, T14).
 	hasPlan := func(ctx context.Context, ref string) (bool, error) {
 		r, err := tickets.ParseRef(ref)
 		if err != nil {
 			return false, nil
 		}
+		tk, err := srv.tickets.Get(ctx, ref)
+		if err != nil {
+			return false, err
+		}
 		entries, err := journal.New(nil, ns, nil).Stored(ctx, r)
-		return slices.ContainsFunc(entries, func(e journal.Entry) bool { return e.Kind == journal.Plan }), err
+		return slices.ContainsFunc(entries, func(e journal.Entry) bool {
+			return e.Kind == journal.Plan && !e.At.Before(tk.ReopenedAt)
+		}), err
 	}
 	var merged func(ctx context.Context, ref string) (bool, error)
 	var checks func(ctx context.Context, ref string) (string, bool)

@@ -32,6 +32,13 @@ type (
 		Actor string `json:"actor"`
 		ID    string `json:"id"`
 	}
+	// GateRejectRequest returns the ticket of the approve task ID for
+	// rework, for Reason (spec 4.3).
+	GateRejectRequest struct {
+		Actor  string `json:"actor"`
+		ID     string `json:"id"`
+		Reason string `json:"reason"`
+	}
 	TaskClaimRequest struct {
 		Actor string `json:"actor"`
 		ID    string `json:"id,omitempty"`   // claim this task, or
@@ -167,6 +174,14 @@ type (
 	}
 	Empty struct{}
 )
+
+// TicketJournal is the answer of ticket.journal: the stored journal entries
+// of a ticket in order, and the work state they give (spec section 4.6), the
+// source of the ticket's work state block in the tracker.
+type TicketJournal struct {
+	Entries   []journal.Entry   `json:"entries"`
+	WorkState journal.WorkState `json:"work_state"`
+}
 
 // DailyBudget is the answer of budget.daily: what the runs that started on
 // the day of the daemon's local time cost, and the daily budget of the
@@ -318,6 +333,22 @@ func (s *Server) operations() map[string]operation {
 			}
 			return views[0], nil
 		}),
+		// ticket.journal is for the operator (istari top, spec section
+		// 10.2): an agent reads its journal in its brief.
+		"ticket.journal": read(func(ctx context.Context, r TicketShowRequest) (any, error) {
+			if _, err := k.Get(ctx, r.Ref); err != nil {
+				return nil, err
+			}
+			ref, err := tickets.ParseRef(r.Ref)
+			if err != nil {
+				return nil, &core.Error{Code: core.CodeInvalidTicket, Message: err.Error()}
+			}
+			entries, err := s.journal.Stored(ctx, ref)
+			if err != nil {
+				return nil, err
+			}
+			return TicketJournal{Entries: entries, WorkState: journal.Summarize(entries)}, nil
+		}),
 		"ticket.create": write(ticketAgain, func(ctx context.Context, r TicketCreateRequest) (any, error) {
 			return k.Create(ctx, r.Actor, r.Ref, r.Project)
 		}),
@@ -416,6 +447,9 @@ func (s *Server) operations() map[string]operation {
 				return nil, err
 			}
 			return t.Get(ctx, r.ID)
+		}),
+		"gate.reject": write(s.rejectAgain, func(ctx context.Context, r GateRejectRequest) (any, error) {
+			return s.rejectMerge(ctx, r.Actor, r.ID, r.Reason)
 		}),
 		// Runs (spec sections 7.2 and 9).
 		"run.list": read(func(ctx context.Context, _ Empty) (any, error) { return s.runs.List(ctx) }),

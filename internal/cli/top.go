@@ -27,12 +27,12 @@ import (
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
-// frameWidth is the width of the one frame that istari top prints without
-// a terminal: the width of the mockups in docs/tui.
-const frameWidth = 160
-
-// frameHeight is the height of that frame: the height of the mockups.
-const frameHeight = 36
+// frameWidth and frameHeight are the size of the one frame that istari top
+// prints without a terminal: the size of the mockups in docs/tui.
+const (
+	frameWidth  = 160
+	frameHeight = 36
+)
 
 func newTopCommand(opts *Options) *cobra.Command {
 	var theme string
@@ -42,70 +42,80 @@ func newTopCommand(opts *Options) *cobra.Command {
 		Long:  "istari top shows the agents, tickets, events and decisions of the daemon.\nWithout a terminal it prints one frame and exits.",
 		Args:  Args(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := loadConfig(opts.Config)
-			if err != nil {
-				return err
-			}
-			path, err := configPath(opts)
-			if err != nil {
-				return err
-			}
-			dir, err := themeDir(opts)
-			if err != nil {
-				return err
-			}
-			// The flag wins over [tui] theme (spec section 10.6).
-			if theme == "" {
-				theme = cfg.TUI.Theme
-			}
-			th, err := tui.LoadTheme(dir, theme)
-			if err != nil {
-				return err
-			}
-			projects, err := topStatus(cmd, opts, cfg)
-			if err != nil {
-				return err
-			}
-			c, err := newClient(opts)
-			if err != nil {
-				return err
-			}
-			feed := newAgentsFeed(c, cfg, time.Now)
-			agents, err := feed.poll(cmd.Context())
-			if err != nil {
-				return err
-			}
 			out := cmd.OutOrStdout()
-			o := tui.Options{
-				Theme:     th,
-				Profile:   colorProfile(out),
-				Projects:  projects,
-				Themes:    loadableThemes(dir),
-				SaveTheme: func(name string) error { return config.SetTUITheme(path, name) },
-				Agents:    agents,
-				Poll:      func() (tui.AgentsData, error) { return feed.poll(cmd.Context()) },
+			m, err := TopModel(cmd.Context(), opts, theme, out)
+			if err != nil {
+				return err
 			}
 			f, ok := out.(*os.File)
 			if !ok || !isatty.IsTerminal(f.Fd()) {
-				o.Width, o.Height = frameWidth, frameHeight
-				_, err := fmt.Fprintln(out, tui.New(o).View())
+				next, _ := m.Update(tea.WindowSizeMsg{Width: frameWidth, Height: frameHeight})
+				_, err := fmt.Fprintln(out, next.View())
 				return err
 			}
-			o.Events = func(after store.Cursor) ([]store.Event, error) {
-				return c.events(cmd.Context(), after, store.Filter{})
-			}
-			// OSC 52: the terminal puts the text on its clipboard, also
-			// over SSH. A terminal without OSC 52 ignores it.
-			o.Copy = func(text string) error {
-				termenv.NewOutput(f).Copy(text)
-				return nil
-			}
-			_, err = tea.NewProgram(tui.New(o), tea.WithAltScreen(), tea.WithOutput(f), tea.WithContext(cmd.Context())).Run()
+			_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithOutput(f), tea.WithContext(cmd.Context())).Run()
 			return err
 		},
 	}
 	cmd.Flags().StringVar(&theme, "theme", "", "theme of this session (default [tui] theme of the config)")
 	return cmd
+}
+
+// TopModel is the TUI of istari top with the data of the daemon for the
+// config of opts. It uses the theme named theme ("": [tui] theme of the
+// config) and the colors that out supports.
+func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (tui.Model, error) {
+	cfg, err := loadConfig(opts.Config)
+	if err != nil {
+		return tui.Model{}, err
+	}
+	path, err := configPath(opts)
+	if err != nil {
+		return tui.Model{}, err
+	}
+	dir, err := themeDir(opts)
+	if err != nil {
+		return tui.Model{}, err
+	}
+	// The flag wins over [tui] theme (spec section 10.6).
+	if theme == "" {
+		theme = cfg.TUI.Theme
+	}
+	th, err := tui.LoadTheme(dir, theme)
+	if err != nil {
+		return tui.Model{}, err
+	}
+	c, err := newClient(opts)
+	if err != nil {
+		return tui.Model{}, err
+	}
+	projects, err := topStatus(ctx, c, cfg, time.Now())
+	if err != nil {
+		return tui.Model{}, err
+	}
+	feed := newAgentsFeed(c, cfg)
+	agents, err := feed.poll(ctx)
+	if err != nil {
+		return tui.Model{}, err
+	}
+	return tui.New(tui.Options{
+		Theme:     th,
+		Profile:   colorProfile(out),
+		Projects:  projects,
+		Themes:    loadableThemes(dir),
+		SaveTheme: func(name string) error { return config.SetTUITheme(path, name) },
+		Agents:    agents,
+		Poll:      func() (tui.AgentsData, error) { return feed.poll(ctx) },
+		Events: func(after store.Cursor) ([]store.Event, error) {
+			return c.events(ctx, after, store.Filter{})
+		},
+		// OSC 52: the terminal puts the text on its clipboard, also over
+		// SSH. A terminal without OSC 52 ignores it.
+		Copy: func(text string) error {
+			termenv.NewOutput(out).Copy(text)
+			return nil
+		},
+	}), nil
 }
 
 // colorProfile is the color support of the environment: none with NO_COLOR
@@ -146,14 +156,10 @@ func loadableThemes(dir string) []tui.Theme {
 // section 10.1). Between polls it keeps its place in each run's transcript
 // and in the event log, so that a poll reads only what is new.
 type agentsFeed struct {
-	c     *client
-	cfg   *config.Config
-	clock func() time.Time
-	// polled reports whether a poll was made: the transcript lines of the
-	// first poll were written before it, at a time not known.
-	polled bool
-	pos    map[string]runner.TranscriptPos
-	acts   map[string][]tui.Activity
+	c    *client
+	cfg  *config.Config
+	pos  map[string]runner.TranscriptPos
+	acts map[string][]tui.Activity
 	// after is the cursor of the last event read of each type prefix.
 	after map[string]store.Cursor
 	// checkpoints are the checkpoints of each ticket, the last one last.
@@ -166,9 +172,9 @@ type checkpointEvent struct {
 	Checkpoint *journal.CheckpointEntry `json:"checkpoint"`
 }
 
-func newAgentsFeed(c *client, cfg *config.Config, clock func() time.Time) *agentsFeed {
+func newAgentsFeed(c *client, cfg *config.Config) *agentsFeed {
 	return &agentsFeed{
-		c: c, cfg: cfg, clock: clock,
+		c: c, cfg: cfg,
 		pos: map[string]runner.TranscriptPos{}, acts: map[string][]tui.Activity{},
 		after: map[string]store.Cursor{}, checkpoints: map[string][]checkpointEvent{},
 	}
@@ -214,16 +220,14 @@ func (f *agentsFeed) poll(ctx context.Context) (tui.AgentsData, error) {
 		}
 	}
 
-	now := f.clock()
 	for _, r := range running {
-		if err := f.readTranscript(ctx, r, now); err != nil {
+		if err := f.readTranscript(ctx, r); err != nil {
 			return tui.AgentsData{}, err
 		}
 	}
 	if err := f.readEvents(ctx, running); err != nil {
 		return tui.AgentsData{}, err
 	}
-	f.polled = true
 
 	var data tui.AgentsData
 	busy := map[string]bool{}
@@ -286,20 +290,15 @@ func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]a
 }
 
 // readTranscript adds the new lines of the run's transcript to its
-// activity. A line read after the first poll is stamped with the time of
-// the poll: the transcript has no times.
-func (f *agentsFeed) readTranscript(ctx context.Context, r runner.Run, now time.Time) error {
+// activity, each at the time the runner wrote it.
+func (f *agentsFeed) readTranscript(ctx context.Context, r runner.Run) error {
 	var logs api.RunLogs
 	if err := f.c.call(ctx, "run.logs", "", api.RunLogsRequest{ID: r.ID, After: f.pos[r.ID]}, &logs); err != nil {
 		return err
 	}
 	f.pos[r.ID] = logs.Next
-	at := now
-	if !f.polled {
-		at = time.Time{}
-	}
 	for _, line := range logs.Lines {
-		if a, ok := tui.ParseActivity(at, line); ok {
+		if a, ok := tui.ParseActivity(line); ok {
 			f.acts[r.ID] = append(f.acts[r.ID], a)
 		}
 	}
@@ -307,8 +306,8 @@ func (f *agentsFeed) readTranscript(ctx context.Context, r runner.Run, now time.
 }
 
 // readEvents reads the new checkpoints and lease renewals. A checkpoint
-// counts for the slice of its ticket; after the first poll, both add to
-// the activity of the running run of their ticket or task.
+// counts for the slice of its ticket; both add to the activity of the
+// running run of their ticket or task, if they came after its start.
 func (f *agentsFeed) readEvents(ctx context.Context, running []runner.Run) error {
 	for _, prefix := range []string{journal.EventPrefix + string(journal.Checkpoint), "task.renewed"} {
 		for {
@@ -332,8 +331,8 @@ func (f *agentsFeed) readEvents(ctx context.Context, running []runner.Run) error
 func (f *agentsFeed) addEvent(e store.Event, running []runner.Run) {
 	if e.Type == "task.renewed" {
 		for _, r := range running {
-			if f.polled && r.Task == e.Task {
-				f.acts[r.ID] = append(f.acts[r.ID], tui.Activity{At: e.At, Kind: tui.ActivityLease, Renewed: core.DefaultLease})
+			if r.Task == e.Task && !e.At.Before(r.Started) {
+				f.insert(r.ID, tui.Activity{At: e.At, Kind: tui.ActivityLease, Renewed: core.DefaultLease})
 			}
 		}
 		return
@@ -344,15 +343,26 @@ func (f *agentsFeed) addEvent(e store.Event, running []runner.Run) {
 	}
 	f.checkpoints[e.Ticket] = append(f.checkpoints[e.Ticket], cp)
 	for _, r := range running {
-		if !f.polled || r.Ticket != e.Ticket {
+		if r.Ticket != e.Ticket || e.At.Before(r.Started) {
 			continue
 		}
 		c := cp.Checkpoint
 		checks := slices.Sorted(maps.Keys(c.Checks))
-		f.acts[r.ID] = append(f.acts[r.ID],
-			tui.Activity{At: e.At, Kind: tui.ActivityTest, Text: strings.Join(checks, ", "), Red: c.Red},
-			tui.Activity{At: e.At, Kind: tui.ActivityCheckpoint, Text: strings.Join(slices.DeleteFunc([]string{c.Done, shortCommit(c.Commit)}, func(s string) bool { return s == "" }), " · ")})
+		f.insert(r.ID, tui.Activity{At: e.At, Kind: tui.ActivityTest, Text: strings.Join(checks, ", "), Red: c.Red})
+		f.insert(r.ID, tui.Activity{At: e.At, Kind: tui.ActivityCheckpoint, Text: strings.Join(slices.DeleteFunc([]string{c.Done, shortCommit(c.Commit)}, func(s string) bool { return s == "" }), " · ")})
 	}
+}
+
+// insert puts a into the activity of the run after the last line whose
+// time is at or before a's time. A line without a time (a transcript of
+// the old format) keeps its place: a goes after it.
+func (f *agentsFeed) insert(run string, a tui.Activity) {
+	acts := f.acts[run]
+	i := len(acts)
+	for i > 0 && !acts[i-1].At.IsZero() && acts[i-1].At.After(a.At) {
+		i--
+	}
+	f.acts[run] = slices.Insert(acts, i, a)
 }
 
 // profiles are the slots of the config: role-1, role-2… for each role of
@@ -387,21 +397,40 @@ func shortRef(ref string) string {
 // shortCommit is the first 7 characters of a commit.
 func shortCommit(c string) string { return c[:min(len(c), 7)] }
 
-// topStatus is the header status of each project of the config, from the
-// tickets and runs of the daemon. The spend is the installation's: the
-// daily budget caps all runs of the installation (spec section 7.5).
-func topStatus(cmd *cobra.Command, opts *Options, cfg *config.Config) ([]tui.Status, error) {
+// topStatus is the header status and the open tickets of each project of
+// the config, from the tickets, runs and tasks of the daemon at now. The
+// spend is the installation's: the daily budget caps all runs of the
+// installation (spec section 7.5).
+func topStatus(ctx context.Context, c *client, cfg *config.Config, now time.Time) ([]tui.Status, error) {
 	var tickets []api.TicketView
-	if err := opts.call(cmd, "ticket.list", "", api.Empty{}, &tickets); err != nil {
+	if err := c.call(ctx, "ticket.list", "", api.Empty{}, &tickets); err != nil {
 		return nil, err
 	}
 	var runs []runner.Run
-	if err := opts.call(cmd, "run.list", "", api.Empty{}, &runs); err != nil {
+	if err := c.call(ctx, "run.list", "", api.Empty{}, &runs); err != nil {
 		return nil, err
 	}
 	var daily api.DailyBudget
-	if err := opts.call(cmd, "budget.daily", "", api.Empty{}, &daily); err != nil {
+	if err := c.call(ctx, "budget.daily", "", api.Empty{}, &daily); err != nil {
 		return nil, err
+	}
+	var tasks []core.Task
+	if err := c.call(ctx, "task.list", "", api.Empty{}, &tasks); err != nil {
+		return nil, err
+	}
+	rows := topRows{ctx: ctx, c: c, cfg: cfg, now: now, byRef: map[string]api.TicketView{}, spent: map[string]float64{},
+		round: map[string]int{}, refining: map[string]bool{}}
+	for _, tk := range tickets {
+		rows.byRef[tk.Ref] = tk
+	}
+	for _, r := range runs {
+		rows.spent[r.Ticket] += r.Usage.CostUSD
+	}
+	for _, task := range tasks {
+		rows.round[task.Ticket] = max(rows.round[task.Ticket], pipeline.RoundOf(task))
+		if task.Role == "refiner" && !finished(task.State) {
+			rows.refining[task.Ticket] = true
+		}
 	}
 	var out []tui.Status
 	for _, p := range cfg.Projects {
@@ -433,7 +462,88 @@ func topStatus(cmd *cobra.Command, opts *Options, cfg *config.Config) ([]tui.Sta
 				st.Waiting++
 			}
 		}
+		if err := rows.fill(&st, tickets); err != nil {
+			return nil, err
+		}
 		out = append(out, st)
 	}
 	return out, nil
+}
+
+// topRows makes the rows of the Tickets screen (spec section 10.2) from
+// what the daemon gave.
+type topRows struct {
+	ctx      context.Context
+	c        *client
+	cfg      *config.Config
+	now      time.Time
+	byRef    map[string]api.TicketView
+	spent    map[string]float64 // spend of the runs, by ticket
+	round    map[string]int     // the latest round of the tasks, by ticket
+	refining map[string]bool    // the tickets with an open refiner task
+}
+
+// fill gives st the open tickets of its project, with the open children of
+// those tickets from other projects, and the number done today.
+func (tr topRows) fill(st *tui.Status, tickets []api.TicketView) error {
+	var refs []string
+	for _, tk := range tickets {
+		if tk.Project != st.Project {
+			continue
+		}
+		if !tk.State.Finished() {
+			refs = append(refs, tk.Ref)
+		} else if tk.State == core.TicketDone && sameDay(tk.Updated, tr.now) {
+			st.DoneToday++
+		}
+	}
+	// A child of another project shows under its parent (spec section
+	// 10.2); refs grows while it is read, so children of children come too.
+	for i := 0; i < len(refs); i++ {
+		for _, c := range tr.byRef[refs[i]].Children {
+			if child, ok := tr.byRef[c]; ok && !child.State.Finished() && !slices.Contains(refs, c) {
+				refs = append(refs, c)
+			}
+		}
+	}
+	for _, ref := range refs {
+		row, err := tr.row(tr.byRef[ref].Ticket)
+		if err != nil {
+			return err
+		}
+		st.Tickets = append(st.Tickets, row)
+	}
+	return nil
+}
+
+// row is the row of one ticket, with its journal from ticket.journal.
+func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
+	var j api.TicketJournal
+	if err := tr.c.call(tr.ctx, "ticket.journal", "", api.TicketShowRequest{Ref: tk.Ref}, &j); err != nil {
+		return tui.TicketRow{}, err
+	}
+	// The age in state runs from the last transition to the state; a ticket
+	// without one in its journal counts from its last change.
+	since := tk.Updated
+	for _, e := range j.Entries {
+		if e.Kind == journal.Transition && e.Transition != nil && e.Transition.To == string(tk.State) {
+			since = e.At
+		}
+	}
+	return tui.TicketRow{
+		Ref: tk.Ref, Title: tk.Title, Priority: tk.Priority, Size: tk.Size, State: string(tk.State), Hold: tk.Hold,
+		Round: tr.round[tk.Ref], Rounds: tr.cfg.Defaults.MaxReviewRounds + tk.GrantedRounds, Refining: tr.refining[tk.Ref],
+		Age: tr.now.Sub(since), Spent: tr.spent[tk.Ref], Budget: tr.cfg.Defaults.BudgetUSD[tk.Size],
+		Needs: tk.Needs, Children: tk.Children, Journal: j.Entries, WorkState: j.WorkState,
+	}, nil
+}
+
+// finished reports whether a task is in an end state.
+func finished(s core.TaskState) bool {
+	return s == core.TaskCompleted || s == core.TaskFailed || s == core.TaskCanceled
+}
+
+// sameDay reports whether a and b are on the same day in UTC.
+func sameDay(a, b time.Time) bool {
+	return a.UTC().Format(time.DateOnly) == b.UTC().Format(time.DateOnly)
 }

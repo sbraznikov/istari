@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -101,6 +102,19 @@ func RunDaemon(ctx context.Context, opts DaemonOptions) (err error) {
 	}
 	defer unlock()
 
+	// The daemon's log goes to daemon.log in the data dir; it rotates by
+	// size, and the retention pass removes old rotated files (spec 12).
+	daemonLog, err := OpenDaemonLog(dataDir, DaemonLogOptions{})
+	if err != nil {
+		return err
+	}
+	previous := log.Writer()
+	log.SetOutput(daemonLog)
+	defer func() {
+		log.SetOutput(previous)
+		err = errors.Join(err, daemonLog.Close())
+	}()
+
 	st, err := store.Open(filepath.Join(dataDir, DatabaseName))
 	if err != nil {
 		return err
@@ -119,7 +133,7 @@ func RunDaemon(ctx context.Context, opts DaemonOptions) (err error) {
 	defer os.Remove(socket) //nolint:errcheck // a socket left behind is removed by the next start
 
 	srv := NewServer(st, ServerOptions{Clock: time.Now, Limits: opts.Limits, Priority: opts.Priority, Tracker: opts.Tracker, Repos: opts.Repos, Standards: opts.Standards,
-		Workspaces: runner.WorkspaceOptions{DataDir: dataDir, Server: opts.GitServer}, Runner: runnerOptions(opts.Runner, dataDir, socket), Defaults: opts.Defaults, VCS: opts.VCS, GitHubApp: opts.GitHubApp, GitHub: opts.GitHub, Stepped: opts.Stepped, Retention: opts.Retention, DailyBudgetUSD: opts.DailyBudgetUSD})
+		Workspaces: runner.WorkspaceOptions{DataDir: dataDir, Server: opts.GitServer}, Runner: runnerOptions(opts.Runner, dataDir, socket), Defaults: opts.Defaults, VCS: opts.VCS, GitHubApp: opts.GitHubApp, GitHub: opts.GitHub, Stepped: opts.Stepped, Retention: opts.Retention, DaemonLog: daemonLog, DailyBudgetUSD: opts.DailyBudgetUSD})
 	// The lock proves no other daemon owns a run still recorded running.
 	if err := srv.EndRunsLeftRunning(ctx); err != nil {
 		return fmt.Errorf("ending runs left running: %w", err)
@@ -159,6 +173,7 @@ func RunDaemon(ctx context.Context, opts DaemonOptions) (err error) {
 	httpSrv.RegisterOnShutdown(srv.Close)
 	served := make(chan error, 1)
 	go func() { served <- httpSrv.Serve(ln) }()
+	log.Printf("istari: the daemon serves on %s", socket)
 
 	select {
 	case err := <-served:

@@ -64,6 +64,9 @@ func (s *Server) requirePullRequest(ctx context.Context, run runner.Run) error {
 
 // RunLogs is a piece of a run's transcript.
 type RunLogs struct {
+	// Lines are harness events as the runner wrote them, each with "at",
+	// the time it wrote the line (UTC). A line of the old format has no
+	// "at".
 	Lines []json.RawMessage    `json:"lines"`
 	Next  runner.TranscriptPos `json:"next"`  // ask again from here for what follows
 	Ended bool                 `json:"ended"` // the run has ended: nothing will follow
