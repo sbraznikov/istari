@@ -392,7 +392,7 @@ func TestDeleteEventsRemovesOldEventsButKeepsTheLastOfEachTicketAndTask(t *testi
 	newOfA := at("ticket.done", "A", "", t0.Add(2*time.Hour))         // new: kept
 	atBefore := at("sync.done", "", "", before)                       // at before, not older: kept
 
-	removed, err := s.DeleteEvents(ctx, before)
+	removed, err := s.DeleteEvents(ctx, before, nil)
 	if err != nil {
 		t.Fatalf("DeleteEvents: %v", err)
 	}
@@ -409,6 +409,39 @@ func TestDeleteEventsRemovesOldEventsButKeepsTheLastOfEachTicketAndTask(t *testi
 	}
 }
 
+func TestDeleteEventsKeepsOldEventsWhoseTypeHasAKeptPrefix(t *testing.T) {
+	t.Parallel()
+	s := open(t, tempDB(t))
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	before := t0.Add(time.Hour)
+	at := func(typ, ticket, task string, when time.Time) store.Event {
+		return mustAppend(t, s, store.Event{Type: typ, Ticket: ticket, Task: task, At: when})
+	}
+	journal := at("journal.plan", "A", "", t0)                            // old, kept prefix journal.: kept
+	at("run.usage", "A", "t_1", t0.Add(time.Minute))                      // old, no kept prefix: removed
+	waited := at("merge.auto_waited", "A", "", t0.Add(2*time.Minute))     // old, kept prefix merge.auto_: kept
+	at("journalXplan", "A", "", t0.Add(3*time.Minute))                    // old, the dot of journal. is literal: removed
+	at("merge_auto_x", "A", "", t0.Add(4*time.Minute))                    // old, the _ of merge.auto_ is literal: removed
+	lastOfT1 := at("task.claimed", "A", "t_1", t0.Add(5*time.Minute))     // old, the last of t_1: kept
+	lastOfA := at("ticket.round_granted", "A", "", t0.Add(6*time.Minute)) // old, the last of A: kept
+
+	removed, err := s.DeleteEvents(ctx, before, []string{"journal.", "merge.auto_"})
+	if err != nil {
+		t.Fatalf("DeleteEvents: %v", err)
+	}
+	if removed != 3 {
+		t.Errorf("DeleteEvents removed %d events, want 3", removed)
+	}
+	var got []store.Cursor
+	for _, e := range readAll(t, s, "", store.Filter{}) {
+		got = append(got, e.Cursor)
+	}
+	want := []store.Cursor{journal.Cursor, waited.Cursor, lastOfT1.Cursor, lastOfA.Cursor}
+	if !slices.Equal(got, want) {
+		t.Errorf("log after DeleteEvents = %v, want %v", got, want)
+	}
+}
+
 func TestAReaderContinuesFromTheCursorOfARemovedEvent(t *testing.T) {
 	t.Parallel()
 	s := open(t, tempDB(t))
@@ -418,7 +451,7 @@ func TestAReaderContinuesFromTheCursorOfARemovedEvent(t *testing.T) {
 	mustAppend(t, s, store.Event{Type: "sync.failed", At: t0.Add(2 * time.Minute)})
 	next := mustAppend(t, s, store.Event{Type: "ticket.created", Ticket: "A", At: t0.Add(2 * time.Hour)})
 	last := mustAppend(t, s, store.Event{Type: "ticket.done", Ticket: "A", At: t0.Add(3 * time.Hour)})
-	if removed, err := s.DeleteEvents(ctx, t0.Add(time.Hour)); err != nil || removed != 3 {
+	if removed, err := s.DeleteEvents(ctx, t0.Add(time.Hour), nil); err != nil || removed != 3 {
 		t.Fatalf("DeleteEvents = %d, %v; want 3 removed", removed, err)
 	}
 
@@ -448,7 +481,7 @@ func TestDeleteEventsMakesTheWALFileSmaller(t *testing.T) {
 		t.Fatalf("the WAL file is %d bytes before the delete, want at least 1 MiB", grown)
 	}
 
-	if removed, err := s.DeleteEvents(ctx, t0.Add(time.Hour)); err != nil || removed != 50 {
+	if removed, err := s.DeleteEvents(ctx, t0.Add(time.Hour), nil); err != nil || removed != 50 {
 		t.Fatalf("DeleteEvents = %d, %v; want 50 removed", removed, err)
 	}
 	if after := walSize(t, path); after >= grown {

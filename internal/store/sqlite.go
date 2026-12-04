@@ -193,11 +193,17 @@ func (s *SQLite) Read(ctx context.Context, after Cursor, f Filter, limit int) ([
 }
 
 // DeleteEvents implements Store.
-func (s *SQLite) DeleteEvents(ctx context.Context, before time.Time) (int, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM events WHERE at < ?
+func (s *SQLite) DeleteEvents(ctx context.Context, before time.Time, keep []string) (int, error) {
+	query := `DELETE FROM events WHERE at < ?
 		AND seq NOT IN (SELECT max(seq) FROM events WHERE ticket != '' GROUP BY ticket)
-		AND seq NOT IN (SELECT max(seq) FROM events WHERE task != '' GROUP BY task)`,
-		before.UTC().UnixNano())
+		AND seq NOT IN (SELECT max(seq) FROM events WHERE task != '' GROUP BY task)`
+	args := []any{before.UTC().UnixNano()}
+	for _, prefix := range keep {
+		// substr instead of LIKE, as in Read: '_' and '%' in a prefix are literal.
+		query += ` AND substr(type, 1, length(?)) != ?`
+		args = append(args, prefix, prefix)
+	}
+	res, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("store: delete events: %w", err)
 	}

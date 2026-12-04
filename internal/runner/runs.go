@@ -69,6 +69,10 @@ type Run struct {
 	// TranscriptRemoved is when the retention pass removed the transcript
 	// (spec sections 8 and 12); zero: the transcript is kept.
 	TranscriptRemoved time.Time `json:"transcript_removed,omitzero"`
+	// Estimate is the running total of the run's run.usage events. It is
+	// not a budget figure (spec section 7.5); whoami reads it, because the
+	// retention pass may remove the events.
+	Estimate harness.Usage `json:"estimate,omitzero"`
 
 	version int64
 }

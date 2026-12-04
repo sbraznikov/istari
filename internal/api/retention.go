@@ -12,11 +12,38 @@ import (
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/vcs"
 )
 
 // EventRetentionPassed records one retention pass (spec sections 8 and 12).
 const EventRetentionPassed = "retention.passed"
+
+// keptEvents are the type prefixes of the events that the delete of
+// retention.events keeps at any age (spec section 12, [retention]): code
+// reads them from the start of a ticket's log as state, and an open ticket
+// can be older than after.
+//
+//   - journal.: the journal (tickets/journal Read, Stored).
+//   - ticket.plan_created: a repeat of a keyed plan (planAgain).
+//   - gate.approved: the merge gate approval (gateApproval).
+//   - ticket.round_granted: a repeat of a keyed grant (lastGrant).
+//   - ticket.transitioned: the split of a ticket (runner Workspaces.split).
+//   - ticket.hold_set, ticket.hold_cleared: a repeat that must not undo a
+//     later hold (holdChangedSince).
+//   - merge.auto_: the last auto-merge decision (waitingForApproval, pipeline).
+//   - vcs.closed: the closed pull request of a ticket (vcs Watch).
+var keptEvents = []string{
+	journal.EventPrefix,
+	EventPlanCreated,
+	EventGateApproved,
+	core.EventTicketRoundGranted,
+	core.EventTicketTransitioned,
+	core.EventTicketHoldSet,
+	core.EventTicketHoldCleared,
+	"merge.auto_",
+	vcs.EventClosed,
+}
 
 // retentionTable is one table of a retention.passed payload: its mode and
 // the number of items the pass removed.
@@ -39,7 +66,9 @@ func (s *Server) retentionPass(r config.Retention, repos []string, daemonLog *Da
 		// The server sets s.runs after it makes this pass, so the pass reads
 		// the removals when it runs.
 		removals := map[string]func(ctx context.Context, before time.Time) (int, error){
-			"events":      s.store.DeleteEvents,
+			"events": func(ctx context.Context, before time.Time) (int, error) {
+				return s.store.DeleteEvents(ctx, before, keptEvents)
+			},
 			"transcripts": s.runs.RemoveTranscripts,
 			"branches": func(ctx context.Context, before time.Time) (int, error) {
 				return s.removeBranches(ctx, repos, before)

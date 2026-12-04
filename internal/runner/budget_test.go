@@ -545,6 +545,33 @@ func TestARunWhoseUsagePassesItsBudgetIsStoppedWithACheckpoint(t *testing.T) {
 	stoppedForBudget(t, f, tk, task)
 }
 
+// The estimate of a running run does not count against a budget (spec
+// section 7.5): Usage stays empty until the run ends.
+func TestTheRunRecordHoldsTheEstimateButNoUsageWhileTheRunGoesOn(t *testing.T) {
+	t.Parallel()
+	f, _, _, s := budgetedImplementer(t, 104, 0)
+	defer s.Stop(0) //nolint:errcheck // the fake session's Stop always returns nil
+	s.out <- harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{InputTokens: 100, CostUSD: 0.5}}
+	s.out <- harness.Event{Kind: harness.EventUsage, Usage: harness.Usage{OutputTokens: 50, CostUSD: 0.25}}
+	want := harness.Usage{InputTokens: 100, OutputTokens: 50, CostUSD: 0.75}
+	id := s.spec.Env["ISTARI_RUN"]
+	for deadline := time.Now().Add(waitFor); ; time.Sleep(20 * time.Millisecond) {
+		run, err := f.runner.Runs().Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.Usage != (harness.Usage{}) {
+			t.Fatalf("the running run %s has usage %+v, want none until it ends", id, run.Usage)
+		}
+		if run.Estimate == want && run.State == runner.RunRunning {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the running run %s has estimate %+v, want the total of its usage events %+v", id, run.Estimate, want)
+		}
+	}
+}
+
 func TestARunWhoseTokensPassItsTokenLimitEndsAsABudgetStop(t *testing.T) {
 	t.Parallel()
 	// 600 + 500 input and output tokens pass the limit of 1000; the $0.20

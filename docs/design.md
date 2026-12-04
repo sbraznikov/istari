@@ -1098,7 +1098,7 @@ Event families: `ticket.*`, `task.*` (created, ready, claimed, renewed, released
 
 - Cursors are opaque and monotonic. `tail --after <cursor>` and the SSE subscription give at-least-once delivery; consumers are idempotent by cursor.
 - Slack Gateway, Ticket Sync and the TUI are ordinary log subscribers with a stored cursor. After a restart they catch up from where they stopped.
-- Run transcripts (`run.output`) are stored separately in rotated files; the log holds references to them. All other events are the audit of "who did what". `[retention.events]` (section 12) sets how long they are kept. The default is `keep`: no event is removed.
+- Run transcripts (`run.output`) are stored separately in rotated files; the log holds references to them. All other events are the audit of "who did what". `[retention.events]` (section 12) sets how long they are kept. The default is `keep`: no event is removed. With `delete`, the kinds of events that istari reads as the state of a ticket stay at all ages (section 12 names them).
 - Metrics (Prometheus endpoint): ticket time per stage, share of PRs merged without rework, cost per ticket, number of expired leases.
 
 ---
@@ -1361,7 +1361,7 @@ theme = "terminal"                    # "terminal" | "istari-dark" | "istari-lig
 at = "08:00"                          # morning report in Slack
 
 [retention]                           # how long istari keeps its data; the daemon removes old data in a pass once an hour
-events      = { mode = "keep" }       # "keep" | "delete": delete removes events older than after, except the last state of each ticket and task
+events      = { mode = "keep" }       # "keep" | "delete": delete removes events older than after, except the last state of each ticket and task and the kept kinds (below)
 transcripts = { mode = "keep" }       # "keep" | "delete": run transcripts of runs that ended more than after ago
 daemon_log  = { mode = "keep" }       # "keep" | "delete": rotated daemon log files older than after
 workspaces  = { mode = "delete", after = "0m" }   # "keep" | "delete": worktrees of tickets that finished more than after ago; "0m" — at once (T11, T13)
@@ -1392,6 +1392,8 @@ slack = { work = "#billing-agents", decisions = "#billing-decisions", owner = "@
 ```
 
 Each table of `[retention]` has `mode` and `after`. `mode` is `keep` or `delete`. An absent table gets the default of the example above. The default of `workspaces` is `delete` after `"0m"`: istari removes a worktree at once when its ticket is done or canceled (T11, T13). The default of the other tables is `keep`: istari keeps the data as before. A table that is present replaces its default; in it, an absent `mode` is `keep`. `after` is a time such as `"30d"`, `"12h"` or `"90m"`; the units are d, h and m. A table with mode `delete` must have `after`. An unknown table, an unknown mode, a bad `after` or `after` with mode `keep` is refused when the config loads. The pass records one `retention.passed` event with the mode and the number of removed items of each table.
+
+The delete of `events` keeps some kinds of events at all ages, because istari reads them from the start of a ticket's log as state. A ticket can stay open for longer than `after`. The kept kinds are `journal.*`, `ticket.plan_created`, `gate.approved`, `ticket.round_granted`, `ticket.transitioned`, `ticket.hold_set`, `ticket.hold_cleared`, `merge.auto_*` and `vcs.closed`. The delete removes the other events, for example `run.usage`, `run.tool`, `task.*` and `sync.*`. A run keeps the total of its `run.usage` events in its record as its estimate, so the spend of a run that `istari whoami` shows does not change after a delete. The estimate does not count against a budget (section 7.5).
 
 `.istari/pipeline.toml` — in the repository, versioned together with the code. Its `[checks]` (section 7.7) are read from the main branch:
 

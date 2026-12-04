@@ -128,21 +128,9 @@ func (s *Server) whoami(ctx context.Context) (Whoami, error) {
 	} else {
 		w.Permissions = append(w.Permissions, "read the repository; no push")
 	}
-	events, err := s.store.Read(ctx, "", store.Filter{Ticket: run.Ticket, TypePrefix: runner.EventRunUsage}, 0)
-	if err != nil {
-		return Whoami{}, err
-	}
-	for _, e := range events {
-		var p struct {
-			Run   string `json:"run"`
-			Usage struct {
-				CostUSD float64 `json:"cost_usd"`
-			} `json:"usage"`
-		}
-		if json.Unmarshal(e.Payload, &p) == nil && p.Run == run.ID {
-			w.SpentUSD += p.Usage.CostUSD
-		}
-	}
+	// The runner keeps the running total of the run's usage in its record:
+	// the retention pass may remove the run.usage events.
+	w.SpentUSD = run.Estimate.CostUSD
 	if w.BudgetUSD > 0 {
 		w.BudgetLeftUSD = max(0, w.BudgetUSD-w.SpentUSD)
 	}
