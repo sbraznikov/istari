@@ -1004,30 +1004,50 @@ func (e *Engine) expand(ctx context.Context, tk core.Ticket, n int, kind roundKi
 // do not count: they repair the main branch's movement, follow CI the change
 // did not break or a rejected spec change, not review findings.
 func (e *Engine) RequestChanges(ctx context.Context, refText, actor string) error {
-	ref, err := tickets.ParseRef(refText)
-	if err != nil {
-		return err
-	}
-	s, err := e.SettingsOf(ctx, ref.Repo)
-	if err != nil {
-		return err
-	}
-	all, err := e.tasks.List(ctx)
-	if err != nil {
-		return err
-	}
-	tk, err := e.tickets.Get(ctx, refText)
-	if err != nil {
-		return err
-	}
-	r := roundOf(tk, all)
-	if reviews, limit := r.n-r.uncounted, reviewLimit(s, tk); limit > 0 && reviews >= limit {
+	r, limitErr := e.reviewRoundLeft(ctx, refText)
+	if used, ok := errors.AsType[*core.Error](limitErr); ok && used.Code == core.CodeLimitReached {
 		if _, err := e.tickets.SetHold(ctx, actor, refText, "attempts_exhausted"); err != nil {
 			return err
 		}
-		return &core.Error{Code: core.CodeLimitReached, Message: fmt.Sprintf("%s has had %d review rounds, the max_review_rounds of its pipeline and the rounds humans granted", refText, reviews)}
+	}
+	if limitErr != nil {
+		return limitErr
 	}
 	return e.nextRound(ctx, refText, actor, r, reviewRound)
+}
+
+// ReviewRoundLeft tells whether the ticket may have one more review round:
+// a ticket that has used up max_review_rounds and the rounds humans granted
+// gets limit_reached. It changes nothing (spec 4.3, istari gate reject).
+func (e *Engine) ReviewRoundLeft(ctx context.Context, refText string) error {
+	_, err := e.reviewRoundLeft(ctx, refText)
+	return err
+}
+
+// reviewRoundLeft returns the ticket's current round, and limit_reached when
+// the ticket has no review round left.
+func (e *Engine) reviewRoundLeft(ctx context.Context, refText string) (round, error) {
+	ref, err := tickets.ParseRef(refText)
+	if err != nil {
+		return round{}, err
+	}
+	s, err := e.SettingsOf(ctx, ref.Repo)
+	if err != nil {
+		return round{}, err
+	}
+	all, err := e.tasks.List(ctx)
+	if err != nil {
+		return round{}, err
+	}
+	tk, err := e.tickets.Get(ctx, refText)
+	if err != nil {
+		return round{}, err
+	}
+	r := roundOf(tk, all)
+	if reviews, limit := r.n-r.uncounted, reviewLimit(s, tk); limit > 0 && reviews >= limit {
+		return r, &core.Error{Code: core.CodeLimitReached, Message: fmt.Sprintf("%s has had %d review rounds, the max_review_rounds of its pipeline and the rounds humans granted", refText, reviews)}
+	}
+	return r, nil
 }
 
 // reviewLimit is how many review rounds a ticket may have: max_review_rounds

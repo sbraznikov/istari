@@ -356,3 +356,153 @@ func TestInAutoModeAPullRequestThatMeetsEveryConditionMergesWithoutAHumanReview(
 		t.Fatalf("reviews = %+v, want no approval", reviews)
 	}
 }
+
+// approveTask returns the ticket's ready approve task.
+func (h *humanMerge) approveTask(t *testing.T) task {
+	t.Helper()
+	all := h.tasks(t)
+	i := slices.IndexFunc(all, func(tk task) bool { return tk.Role == "github_review" && tk.State == "ready" })
+	if i < 0 {
+		t.Fatalf("tasks = %+v, want a ready approve task\n%s", all, h.d.stderr)
+	}
+	return all[i]
+}
+
+// bob opened the pull request, so GitHub refuses his "Request changes";
+// istari gate reject returns the ticket for rework in its place (T9).
+func TestAHumansGateRejectReturnsTheTicketForReworkFromImplement(t *testing.T) {
+	t.Parallel()
+	h := recoveredWithPullRequest(t, "awaiting_approval")
+	h.gh.SetPermission("bob", "write")
+	approve, before := h.approveTask(t), h.tasks(t)
+	h.d.mustCLI(t, nil, "gate", "reject", approve.ID, "main does not build", "--actor", "human:bob")
+	if st, tr := h.state(t), h.lastTrigger(t); st != "in_progress" || tr != "changes_requested" {
+		t.Fatalf("after gate reject the ticket is %s by %q, want in_progress by changes_requested (T9)\n%s", st, tr, h.evidence(t))
+	}
+	after := h.tasks(t)
+	if i := slices.IndexFunc(after, func(tk task) bool { return tk.ID == approve.ID }); after[i].State != "canceled" {
+		t.Errorf("the approve task is %s, want canceled", after[i].State)
+	}
+	if !slices.ContainsFunc(after, func(tk task) bool {
+		return tk.Role == "implementer" && (tk.State == "ready" || tk.State == "claimed") && !slices.ContainsFunc(before, func(b task) bool { return b.ID == tk.ID })
+	}) {
+		t.Errorf("tasks = %+v, want a new open implement task", after)
+	}
+	var gates []task
+	h.d.mustCLI(t, &gates, "gate", "list")
+	if slices.ContainsFunc(gates, func(g task) bool { return g.ID == approve.ID }) {
+		t.Errorf("gate list = %+v, want no approve gate after gate reject", gates)
+	}
+	var notes []struct {
+		Actor   string
+		Payload struct{ Text string }
+	}
+	h.d.mustCLI(t, &notes, "tail", "--ticket", h.ref, "--type", "journal.note")
+	if !slices.ContainsFunc(notes, func(n struct {
+		Actor   string
+		Payload struct{ Text string }
+	}) bool {
+		return n.Actor == "human:bob" && n.Payload.Text == "returned for rework at the approve gate: main does not build"
+	}) {
+		t.Errorf("journal notes = %+v, want bob's with the reason", notes)
+	}
+}
+
+// briefLogger logs the implementer's brief and ends its run.
+const briefLogger = `#!/bin/sh
+[ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }
+log=%[2]q
+if [ "$ISTARI_ROLE" = implementer ]; then
+  printf 'BRIEF START\n%%s\nBRIEF END\n' "$*" >> "$log"
+fi
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+`
+
+func TestTheNextImplementersBriefAfterGateRejectListsTheReason(t *testing.T) {
+	t.Parallel()
+	r := recoverWith(t, briefLogger, "awaiting_approval", "", nil)
+	r.gh.SetPermission("bob", "write")
+	r.d.step(t, "pipeline") // the approve task of the recovered ticket
+	var all []task
+	r.d.mustCLI(t, &all, "task", "list")
+	i := slices.IndexFunc(all, func(tk task) bool { return tk.Role == "github_review" && tk.State == "ready" })
+	if i < 0 {
+		t.Fatalf("tasks = %+v, want a ready approve task", all)
+	}
+	r.d.mustCLI(t, nil, "gate", "reject", all[i].ID, "main does not build", "--actor", "human:bob")
+	r.d.step(t, "pipeline")
+	endedRuns(t, r.d, r.log, "implementer", 1)
+	out, _ := os.ReadFile(r.log)
+	briefs := strings.Split(string(out), "BRIEF START")
+	if brief := briefs[len(briefs)-1]; !strings.Contains(brief, "returned for rework at the approve gate: main does not build") {
+		t.Fatalf("the implementer's brief lacks the reason:\n%s", brief)
+	}
+}
+
+// refusedReject asserts a refused gate reject of the task id: the exit code
+// is code, stderr names want, and the ticket still awaits approval at its
+// open approve task.
+func (h *humanMerge) refusedReject(t *testing.T, code int, want string, args ...string) {
+	t.Helper()
+	approve := h.approveTask(t)
+	_, stderr, got := h.d.cli(t, append([]string{"gate", "reject"}, args...)...)
+	if got != code || !strings.Contains(stderr, want) {
+		t.Fatalf("gate reject %q: exit %d %q, want exit %d with %q", args, got, stderr, code, want)
+	}
+	if st := h.state(t); st != "awaiting_approval" {
+		t.Fatalf("after a refused gate reject the ticket is %s, want awaiting_approval\n%s", st, h.evidence(t))
+	}
+	if still := h.approveTask(t); still.ID != approve.ID {
+		t.Fatalf("after a refused gate reject the approve task is %s, want %s", still.ID, approve.ID)
+	}
+}
+
+func TestAGateRejectByAnAgentIsRefusedHumanOnly(t *testing.T) {
+	t.Parallel()
+	h := recoveredWithPullRequest(t, "awaiting_approval")
+	h.refusedReject(t, 1, "human_only", h.approveTask(t).ID, "main does not build", "--actor", "agent:implementer-1")
+}
+
+func TestAGateRejectByAMemberNotTrustedIsRefused(t *testing.T) {
+	t.Parallel()
+	h := recoveredWithPullRequest(t, "awaiting_approval") // bob reads only
+	h.refusedReject(t, 1, "not_trusted", h.approveTask(t).ID, "main does not build", "--actor", "human:bob")
+}
+
+func TestAGateRejectOfATaskThatIsNotTheOpenApproveTaskIsRefused(t *testing.T) {
+	t.Parallel()
+	h := recoveredWithPullRequest(t, "awaiting_approval")
+	h.gh.SetPermission("bob", "write")
+	all := h.tasks(t)
+	i := slices.IndexFunc(all, func(tk task) bool { return tk.Role != "github_review" })
+	if i < 0 {
+		t.Fatalf("tasks = %+v, want a task that is not the approve task", all)
+	}
+	h.refusedReject(t, 1, "invalid_state", all[i].ID, "main does not build", "--actor", "human:bob")
+}
+
+// Round 1 is a review round: with max_review_rounds = 1 the ticket has used
+// up its rounds, and gate reject grants none.
+func TestAGateRejectWhenTheReviewRoundsAreUsedUpIsRefusedAndChangesNothing(t *testing.T) {
+	t.Parallel()
+	h := recoveredWithPullRequestAndConfig(t, "awaiting_approval", "\n[defaults]\nmax_review_rounds = 1\n")
+	h.gh.SetPermission("bob", "write")
+	h.refusedReject(t, 1, "limit_reached", h.approveTask(t).ID, "main does not build", "--actor", "human:bob")
+	var tk struct{ Hold string }
+	h.d.mustCLI(t, &tk, "ticket", "show", h.ref)
+	if tk.Hold != "" {
+		t.Errorf("after a refused gate reject the hold is %q, want none", tk.Hold)
+	}
+	var notes []struct{ Actor string }
+	h.d.mustCLI(t, &notes, "tail", "--ticket", h.ref, "--type", "journal.note")
+	if slices.ContainsFunc(notes, func(n struct{ Actor string }) bool { return n.Actor == "human:bob" }) {
+		t.Errorf("journal notes = %+v, want no note of a refused gate reject", notes)
+	}
+}
+
+func TestAGateRejectWithoutAReasonIsAUsageError(t *testing.T) {
+	t.Parallel()
+	h := recoveredWithPullRequest(t, "awaiting_approval")
+	h.gh.SetPermission("bob", "write")
+	h.refusedReject(t, 2, "needs a reason", h.approveTask(t).ID, " ", "--actor", "human:bob")
+}
