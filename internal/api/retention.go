@@ -29,10 +29,10 @@ type retentionTable struct {
 // retentionPass returns the retention pass of the scheduler. It removes the
 // old data of each table with mode delete that has its removal, then records
 // one retention.passed event with each table of r. The events, the
-// transcripts, the branches of the repos and the daemon_log tables (the
-// rotated log files of daemonLog) have their removal yet (the other child
-// tickets of #318 add theirs); the other tables remove 0 items, also with
-// mode delete.
+// transcripts, the daemon_log (the rotated log files of daemonLog), the
+// workspaces (the worktrees of finished tickets), the repos (the unused
+// clones of repositories that no project names) and the branches of repos
+// tables have their removal.
 func (s *Server) retentionPass(r config.Retention, repos []string, daemonLog *DaemonLog) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		now := s.clock()
@@ -45,21 +45,39 @@ func (s *Server) retentionPass(r config.Retention, repos []string, daemonLog *Da
 				return s.removeBranches(ctx, repos, before)
 			},
 		}
+		// A failed removal of a rotated log file, a worktree or a clone does
+		// not stop the pass: the event still records the items that were
+		// removed.
+		files := map[string]func(ctx context.Context, before time.Time) (int, error){
+			"daemon_log": func(_ context.Context, before time.Time) (int, error) {
+				if daemonLog == nil {
+					return 0, nil
+				}
+				return daemonLog.removeRotatedBefore(before)
+			},
+			"workspaces": func(ctx context.Context, _ time.Time) (int, error) {
+				return s.removeFinishedWorktrees(ctx)
+			},
+			"repos": func(ctx context.Context, _ time.Time) (int, error) {
+				if s.spaces == nil {
+					return 0, nil
+				}
+				return s.spaces.RemoveUnusedClones(ctx, repos, r.Repos.Age())
+			},
+		}
 		rules := r.Tables()
 		tables := make([]retentionTable, len(rules))
-		// A failed removal of a rotated log file does not stop the pass: the
-		// event still records the items that were removed.
-		var removeErr error
+		var removeErrs []error
 		for i, table := range rules {
 			tables[i] = retentionTable{Table: table.Name, Mode: table.Rule.Mode}
 			if table.Rule.Mode != config.RetentionDelete {
 				continue
 			}
 			before := now.Add(-table.Rule.Age())
-			if table.Name == "daemon_log" {
-				if daemonLog != nil {
-					tables[i].Removed, removeErr = daemonLog.removeRotatedBefore(before)
-				}
+			if remove, ok := files[table.Name]; ok {
+				removed, err := remove(ctx, before)
+				tables[i].Removed = removed
+				removeErrs = append(removeErrs, err)
 				continue
 			}
 			remove, ok := removals[table.Name]
@@ -77,8 +95,22 @@ func (s *Server) retentionPass(r config.Retention, repos []string, daemonLog *Da
 			return err
 		}
 		_, err = s.store.Append(ctx, store.Event{Type: EventRetentionPassed, At: now, Actor: "system", Payload: payload})
-		return errors.Join(removeErr, err)
+		return errors.Join(append(removeErrs, err)...)
 	}
+}
+
+// removeFinishedWorktrees removes the worktrees of the finished tickets whose
+// retention.workspaces time is over. It returns how many it removed. Without
+// workspaces it removes none.
+func (s *Server) removeFinishedWorktrees(ctx context.Context) (int, error) {
+	if s.spaces == nil {
+		return 0, nil
+	}
+	all, err := s.tickets.List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return s.spaces.RemoveFinished(ctx, s.configured(all))
 }
 
 // removeBranches removes, on the code host, the ticket branches of repos

@@ -185,6 +185,10 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	if opts.Workspaces.DataDir != "" {
 		ws := opts.Workspaces
 		ws.Clock = opts.Clock
+		if opts.Retention != nil {
+			rule := opts.Retention.Workspaces
+			ws.Retention = runner.WorkspaceRetention{Keep: rule.Mode == config.RetentionKeep, After: rule.Age()}
+		}
 		srv.spaces = runner.NewWorkspaces(ns, ws)
 		var tokens vcs.Tokens
 		if opts.VCS != nil {
