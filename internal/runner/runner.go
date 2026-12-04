@@ -1066,7 +1066,7 @@ func (r *Runner) stream(ctx context.Context, run Run, events <-chan harness.Even
 	var seen streamed
 	worked := false
 	for e := range events {
-		if err := t.write(e); err != nil {
+		if err := t.write(e, r.opts.Clock()); err != nil {
 			log.Printf("istari: run %s: transcript: %v", run.ID, err)
 		}
 		switch e.Kind {

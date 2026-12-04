@@ -93,7 +93,7 @@ func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (
 	if err != nil {
 		return tui.Model{}, err
 	}
-	feed := newAgentsFeed(c, cfg, time.Now)
+	feed := newAgentsFeed(c, cfg)
 	agents, err := feed.poll(ctx)
 	if err != nil {
 		return tui.Model{}, err
@@ -156,14 +156,10 @@ func loadableThemes(dir string) []tui.Theme {
 // section 10.1). Between polls it keeps its place in each run's transcript
 // and in the event log, so that a poll reads only what is new.
 type agentsFeed struct {
-	c     *client
-	cfg   *config.Config
-	clock func() time.Time
-	// polled reports whether a poll was made: the transcript lines of the
-	// first poll were written before it, at a time not known.
-	polled bool
-	pos    map[string]runner.TranscriptPos
-	acts   map[string][]tui.Activity
+	c    *client
+	cfg  *config.Config
+	pos  map[string]runner.TranscriptPos
+	acts map[string][]tui.Activity
 	// after is the cursor of the last event read of each type prefix.
 	after map[string]store.Cursor
 	// checkpoints are the checkpoints of each ticket, the last one last.
@@ -176,9 +172,9 @@ type checkpointEvent struct {
 	Checkpoint *journal.CheckpointEntry `json:"checkpoint"`
 }
 
-func newAgentsFeed(c *client, cfg *config.Config, clock func() time.Time) *agentsFeed {
+func newAgentsFeed(c *client, cfg *config.Config) *agentsFeed {
 	return &agentsFeed{
-		c: c, cfg: cfg, clock: clock,
+		c: c, cfg: cfg,
 		pos: map[string]runner.TranscriptPos{}, acts: map[string][]tui.Activity{},
 		after: map[string]store.Cursor{}, checkpoints: map[string][]checkpointEvent{},
 	}
@@ -224,16 +220,14 @@ func (f *agentsFeed) poll(ctx context.Context) (tui.AgentsData, error) {
 		}
 	}
 
-	now := f.clock()
 	for _, r := range running {
-		if err := f.readTranscript(ctx, r, now); err != nil {
+		if err := f.readTranscript(ctx, r); err != nil {
 			return tui.AgentsData{}, err
 		}
 	}
 	if err := f.readEvents(ctx, running); err != nil {
 		return tui.AgentsData{}, err
 	}
-	f.polled = true
 
 	var data tui.AgentsData
 	busy := map[string]bool{}
@@ -296,20 +290,15 @@ func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]a
 }
 
 // readTranscript adds the new lines of the run's transcript to its
-// activity. A line read after the first poll is stamped with the time of
-// the poll: the transcript has no times.
-func (f *agentsFeed) readTranscript(ctx context.Context, r runner.Run, now time.Time) error {
+// activity, each at the time the runner wrote it.
+func (f *agentsFeed) readTranscript(ctx context.Context, r runner.Run) error {
 	var logs api.RunLogs
 	if err := f.c.call(ctx, "run.logs", "", api.RunLogsRequest{ID: r.ID, After: f.pos[r.ID]}, &logs); err != nil {
 		return err
 	}
 	f.pos[r.ID] = logs.Next
-	at := now
-	if !f.polled {
-		at = time.Time{}
-	}
 	for _, line := range logs.Lines {
-		if a, ok := tui.ParseActivity(at, line); ok {
+		if a, ok := tui.ParseActivity(line); ok {
 			f.acts[r.ID] = append(f.acts[r.ID], a)
 		}
 	}
@@ -317,8 +306,8 @@ func (f *agentsFeed) readTranscript(ctx context.Context, r runner.Run, now time.
 }
 
 // readEvents reads the new checkpoints and lease renewals. A checkpoint
-// counts for the slice of its ticket; after the first poll, both add to
-// the activity of the running run of their ticket or task.
+// counts for the slice of its ticket; both add to the activity of the
+// running run of their ticket or task, if they came after its start.
 func (f *agentsFeed) readEvents(ctx context.Context, running []runner.Run) error {
 	for _, prefix := range []string{journal.EventPrefix + string(journal.Checkpoint), "task.renewed"} {
 		for {
@@ -342,8 +331,8 @@ func (f *agentsFeed) readEvents(ctx context.Context, running []runner.Run) error
 func (f *agentsFeed) addEvent(e store.Event, running []runner.Run) {
 	if e.Type == "task.renewed" {
 		for _, r := range running {
-			if f.polled && r.Task == e.Task {
-				f.acts[r.ID] = append(f.acts[r.ID], tui.Activity{At: e.At, Kind: tui.ActivityLease, Renewed: core.DefaultLease})
+			if r.Task == e.Task && !e.At.Before(r.Started) {
+				f.insert(r.ID, tui.Activity{At: e.At, Kind: tui.ActivityLease, Renewed: core.DefaultLease})
 			}
 		}
 		return
@@ -354,15 +343,26 @@ func (f *agentsFeed) addEvent(e store.Event, running []runner.Run) {
 	}
 	f.checkpoints[e.Ticket] = append(f.checkpoints[e.Ticket], cp)
 	for _, r := range running {
-		if !f.polled || r.Ticket != e.Ticket {
+		if r.Ticket != e.Ticket || e.At.Before(r.Started) {
 			continue
 		}
 		c := cp.Checkpoint
 		checks := slices.Sorted(maps.Keys(c.Checks))
-		f.acts[r.ID] = append(f.acts[r.ID],
-			tui.Activity{At: e.At, Kind: tui.ActivityTest, Text: strings.Join(checks, ", "), Red: c.Red},
-			tui.Activity{At: e.At, Kind: tui.ActivityCheckpoint, Text: strings.Join(slices.DeleteFunc([]string{c.Done, shortCommit(c.Commit)}, func(s string) bool { return s == "" }), " · ")})
+		f.insert(r.ID, tui.Activity{At: e.At, Kind: tui.ActivityTest, Text: strings.Join(checks, ", "), Red: c.Red})
+		f.insert(r.ID, tui.Activity{At: e.At, Kind: tui.ActivityCheckpoint, Text: strings.Join(slices.DeleteFunc([]string{c.Done, shortCommit(c.Commit)}, func(s string) bool { return s == "" }), " · ")})
 	}
+}
+
+// insert puts a into the activity of the run after the last line whose
+// time is at or before a's time. A line without a time (a transcript of
+// the old format) keeps its place: a goes after it.
+func (f *agentsFeed) insert(run string, a tui.Activity) {
+	acts := f.acts[run]
+	i := len(acts)
+	for i > 0 && !acts[i-1].At.IsZero() && acts[i-1].At.After(a.At) {
+		i--
+	}
+	f.acts[run] = slices.Insert(acts, i, a)
 }
 
 // profiles are the slots of the config: role-1, role-2… for each role of

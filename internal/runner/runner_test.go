@@ -469,6 +469,41 @@ func TestATranscriptRotatedIntoPartsIsReadWhole(t *testing.T) {
 	}
 }
 
+func TestATranscriptLineHasTheTimeAtWhichTheRunnerWroteIt(t *testing.T) {
+	t.Parallel()
+	berlin := time.FixedZone("CET", 60*60)
+	clock := func() time.Time { return time.Date(2026, 12, 1, 13, 4, 5, 0, berlin) }
+	f := newRunner(t, runner.RunnerOptions{Clock: clock}, harness.Event{Kind: harness.EventMessage, Text: "reading the ticket"})
+	f.readyTask(t, 9)
+	f.start(t)
+	s := f.session(t)
+	s.finish <- harness.Result{ExitCode: 1}
+	run, err := f.runner.Runs().Get(ctx, runOf(t, f.waitEvent(t, "run.exited")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, _, err := runner.ReadTranscript(run.Transcript, runner.TranscriptPos{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 1 {
+		t.Fatalf("transcript lines = %d, want 1", len(lines))
+	}
+	var line struct {
+		At string `json:"at"`
+	}
+	if err := json.Unmarshal(lines[0], &line); err != nil {
+		t.Fatal(err)
+	}
+	if line.At != "2026-12-01T12:04:05Z" {
+		t.Errorf("line at = %q, want the clock's time in UTC 2026-12-01T12:04:05Z", line.At)
+	}
+	var e harness.Event
+	if err := json.Unmarshal(lines[0], &e); err != nil || e.Kind != harness.EventMessage || e.Text != "reading the ticket" {
+		t.Errorf("line decodes as %+v (%v), want the message event", e, err)
+	}
+}
+
 func TestTheInstructionComesFromTheMainBranchNotTheTicketBranch(t *testing.T) {
 	t.Parallel()
 	f := newRunner(t, runner.RunnerOptions{})

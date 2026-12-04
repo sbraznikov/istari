@@ -15,15 +15,14 @@ import (
 // utc is a time of the activity of docs/tui/agents.png.
 func utc(h, m, s int) time.Time { return time.Date(2026, 12, 1, h, m, s, 0, time.UTC) }
 
-// transcript returns the activity of harness event lines, each read at
-// the time beside it.
-func transcript(t *testing.T, lines map[time.Time]string, order []time.Time) []tui.Activity {
+// transcript returns the activity of transcript lines.
+func transcript(t *testing.T, lines ...string) []tui.Activity {
 	t.Helper()
 	var out []tui.Activity
-	for _, when := range order {
-		a, ok := tui.ParseActivity(when, []byte(lines[when]))
+	for _, line := range lines {
+		a, ok := tui.ParseActivity([]byte(line))
 		if !ok {
-			t.Fatalf("the line %s is not an activity", lines[when])
+			t.Fatalf("the line %s is not an activity", line)
 		}
 		out = append(out, a)
 	}
@@ -33,14 +32,13 @@ func transcript(t *testing.T, lines map[time.Time]string, order []time.Time) []t
 // exportV2 is the activity of the selected run in docs/tui/agents.png.
 func exportV2(t *testing.T) []tui.Activity {
 	t.Helper()
-	order := []time.Time{utc(23, 12, 11), utc(23, 12, 14), utc(23, 12, 31), utc(23, 13, 20), utc(23, 13, 55)}
-	acts := transcript(t, map[time.Time]string{
-		order[0]: `{"kind":"tool_call","tool":"Read","tool_input":{"file_path":"src/report/export.go"}}`,
-		order[1]: `{"kind":"tool_call","tool":"Edit","tool_input":{"file_path":"src/report/export_test.go","old_string":"","new_string":"a\nb\nc"}}`,
-		order[2]: `{"kind":"tool_call","tool":"Bash","tool_input":{"command":"go test ./report -run TestExportV2"}}`,
-		order[3]: `{"kind":"tool_call","tool":"Edit","tool_input":{"file_path":"src/report/export.go","old_string":"x\ny","new_string":"x\nz\nw"}}`,
-		order[4]: `{"kind":"message","text":"Slice 3 is green. Writing the checkpoint."}`,
-	}, order)
+	acts := transcript(t,
+		`{"kind":"tool_call","tool":"Read","tool_input":{"file_path":"src/report/export.go"},"at":"2026-12-01T23:12:11Z"}`,
+		`{"kind":"tool_call","tool":"Edit","tool_input":{"file_path":"src/report/export_test.go","old_string":"","new_string":"a\nb\nc"},"at":"2026-12-01T23:12:14Z"}`,
+		`{"kind":"tool_call","tool":"Bash","tool_input":{"command":"go test ./report -run TestExportV2"},"at":"2026-12-01T23:12:31Z"}`,
+		`{"kind":"tool_call","tool":"Edit","tool_input":{"file_path":"src/report/export.go","old_string":"x\ny","new_string":"x\nz\nw"},"at":"2026-12-01T23:13:20Z"}`,
+		`{"kind":"message","text":"Slice 3 is green. Writing the checkpoint.","at":"2026-12-01T23:13:55Z"}`,
+	)
 	return append(acts,
 		tui.Activity{At: utc(23, 14, 0), Kind: tui.ActivityTest, Text: "unit, vet", Red: true},
 		tui.Activity{At: utc(23, 14, 1), Kind: tui.ActivityCheckpoint, Text: "slice 2 green · a41c9e2"},
@@ -75,6 +73,34 @@ func TestTheActivityPanelShowsOneLinePerEventOfTheSelectedRun(t *testing.T) {
 	}
 }
 
+func TestAnActivityLineHasTheTimeOfItsTranscriptLineAndAnOldLineABlankTime(t *testing.T) {
+	t.Parallel()
+	timed, ok := tui.ParseActivity([]byte(`{"kind":"tool_call","tool":"Read","tool_input":{"file_path":"src/report/export.go"},"at":"2026-12-01T23:12:11Z"}`))
+	if !ok || !timed.At.Equal(utc(23, 12, 11)) {
+		t.Fatalf("the timed line gives %+v, %v, want an activity at 23:12:11", timed, ok)
+	}
+	old, ok := tui.ParseActivity([]byte(`{"kind":"message","text":"A line of the old format."}`))
+	if !ok || !old.At.IsZero() {
+		t.Fatalf("the old line gives %+v, %v, want an activity with no time", old, ok)
+	}
+	data := oneBusyOneFree()
+	data.Slots[0].Run.Activity = []tui.Activity{timed, old}
+	ls := lines(agentsModel(t, tui.ProfileNoColor, data))
+	i := lineWith(ls, "╭─ Activity ")
+	if i < 0 {
+		t.Fatalf("the view has no Activity panel:\n%s", strings.Join(ls, "\n"))
+	}
+	want := []string{
+		`│ 23:12:11 Read  src/report/export\.go +│  $`,
+		`│          say   A line of the old format\. ▍ +│  $`,
+	}
+	for k, w := range want {
+		if got := ls[i+1+k]; !regexp.MustCompile(w).MatchString(got) {
+			t.Errorf("activity line %d = %q, want it to match %q", k, got, w)
+		}
+	}
+}
+
 func TestANewHarnessEventAppearsInTheActivityWithinOneSecond(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -85,7 +111,7 @@ func TestANewHarnessEventAppearsInTheActivityWithinOneSecond(t *testing.T) {
 			Poll: func() (tui.AgentsData, error) { return polled, nil },
 		})
 		polled = oneBusyOneFree()
-		a, _ := tui.ParseActivity(utc(23, 14, 5), []byte(`{"kind":"tool_call","tool":"Bash","tool_input":{"command":"istari checkpoint \"slice 3 export v2\""}}`))
+		a, _ := tui.ParseActivity([]byte(`{"kind":"tool_call","tool":"Bash","tool_input":{"command":"istari checkpoint \"slice 3 export v2\""},"at":"2026-12-01T23:14:05Z"}`))
 		polled.Slots[0].Run.Activity = []tui.Activity{a}
 
 		// The fake clock of the bubble measures how long the tick waits.
