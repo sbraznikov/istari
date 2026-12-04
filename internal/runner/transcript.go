@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sbraznikov/istari/internal/harness"
 )
@@ -34,8 +35,18 @@ func partPath(path string, n int) string {
 	return strings.TrimSuffix(path, ".jsonl") + "." + strconv.Itoa(n) + ".jsonl"
 }
 
-func (t *transcript) write(e harness.Event) error {
-	line, err := json.Marshal(e)
+// transcriptLine is one line of a transcript: a harness event with the time
+// at which the runner wrote it. The event's fields stay at the top level, so
+// the line still decodes as a harness.Event; a line of the old format has no
+// "at".
+type transcriptLine struct {
+	harness.Event
+	At time.Time `json:"at"`
+}
+
+// write appends e to the transcript with the time at, in UTC.
+func (t *transcript) write(e harness.Event, at time.Time) error {
+	line, err := json.Marshal(transcriptLine{Event: e, At: at.UTC()})
 	if err != nil {
 		return err
 	}
