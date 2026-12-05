@@ -183,7 +183,7 @@ func (c *Checkpoints) check(ctx context.Context, run Run, ref tickets.Ref, ws Wo
 		// verify_red is red only when the new tests pass on the previous code.
 		_, _, eventErr := c.ws.timedCheck(ctx, run, MomentCheckpoint, "verify_red", func() (bool, string) {
 			judged, passed, err = c.onPrevious(ctx, ws, run.Dir, prev, prevTest, tests, gone, test)
-			return err == nil && !(judged && passed), ""
+			return err == nil && (!judged || !passed), ""
 		})
 		if err == nil {
 			err = eventErr

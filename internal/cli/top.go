@@ -325,11 +325,12 @@ func (f *agentsFeed) readTranscript(ctx context.Context, r runner.Run) error {
 	return nil
 }
 
-// readEvents reads the new checkpoints and lease renewals. A checkpoint
-// counts for the slice of its ticket; both add to the activity of the
-// running run of their ticket or task, if they came after its start.
+// readEvents reads the new checkpoints, lease renewals and check events. A
+// checkpoint counts for the slice of its ticket; all add to the activity of
+// the running run of their ticket, task or run, if they came after its
+// start.
 func (f *agentsFeed) readEvents(ctx context.Context, running []runner.Run) error {
-	for _, prefix := range []string{journal.EventPrefix + string(journal.Checkpoint), "task.renewed"} {
+	for _, prefix := range []string{journal.EventPrefix + string(journal.Checkpoint), "task.renewed", "check."} {
 		for {
 			page, err := f.c.events(ctx, f.after[prefix], store.Filter{TypePrefix: prefix})
 			if err != nil {
@@ -347,8 +348,14 @@ func (f *agentsFeed) readEvents(ctx context.Context, running []runner.Run) error
 	return nil
 }
 
-// addEvent records a checkpoint or a lease renewal event.
+// addEvent records a checkpoint, a lease renewal or a check event.
 func (f *agentsFeed) addEvent(e store.Event, running []runner.Run) {
+	if e.Type == runner.EventCheckStarted || e.Type == runner.EventCheckEnded {
+		if slices.ContainsFunc(running, func(r runner.Run) bool { return r.ID == e.Run }) {
+			f.addCheck(e)
+		}
+		return
+	}
 	if e.Type == "task.renewed" {
 		for _, r := range running {
 			if r.Task == e.Task && !e.At.Before(r.Started) {
@@ -370,6 +377,29 @@ func (f *agentsFeed) addEvent(e store.Event, running []runner.Run) {
 		checks := slices.Sorted(maps.Keys(c.Checks))
 		f.insert(r.ID, tui.Activity{At: e.At, Kind: tui.ActivityTest, Text: strings.Join(checks, ", "), Red: c.Red})
 		f.insert(r.ID, tui.Activity{At: e.At, Kind: tui.ActivityCheckpoint, Text: strings.Join(slices.DeleteFunc([]string{c.Done, shortCommit(c.Commit)}, func(s string) bool { return s == "" }), " · ")})
+	}
+}
+
+// addCheck adds the line of a started check to the activity of its run, or
+// shows the result and the time on the line of the check that ended.
+func (f *agentsFeed) addCheck(e store.Event) {
+	var p runner.CheckEvent
+	if json.Unmarshal(e.Payload, &p) != nil {
+		return
+	}
+	if e.Type == runner.EventCheckStarted {
+		f.insert(e.Run, tui.Activity{At: e.At, Kind: tui.ActivityCheck, Text: p.Check})
+		return
+	}
+	acts := f.acts[e.Run]
+	for i := len(acts) - 1; i >= 0; i-- {
+		if a := &acts[i]; a.Kind == tui.ActivityCheck && a.Text == p.Check && !a.Ended {
+			a.Ended, a.Red = true, p.Result != "green"
+			if p.Took != nil {
+				a.Took = time.Duration(*p.Took * float64(time.Second))
+			}
+			return
+		}
 	}
 }
 
