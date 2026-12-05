@@ -240,7 +240,11 @@ func (m Model) decisionsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 		if sel < 0 {
 			return m, false
 		}
-		p := actionPrompt(items[sel], msg.String())
+		it := items[sel]
+		if it.Kind == WaitingPullRequest && msg.String() == "g" {
+			return m.openPR(it), true
+		}
+		p := actionPrompt(it, msg.String())
 		if p == nil {
 			return m, false
 		}
@@ -249,13 +253,57 @@ func (m Model) decisionsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 	return m, true
 }
 
+// openPR opens the pull request of it with Options.OpenURL; the footer
+// shows why it failed.
+func (m Model) openPR(it WaitingItem) Model {
+	if m.opts.OpenURL == nil || it.PR == "" {
+		return m
+	}
+	if err := m.opts.OpenURL(it.PR); err != nil {
+		m.refusal = err.Error()
+	}
+	return m
+}
+
 // actionPrompt is the prompt of the action that key starts on it, or nil
-// when the key starts no action on an item of its kind.
+// when the key starts no action on an item of its kind (spec section 10.3).
 func actionPrompt(it WaitingItem, key string) *prompt {
 	ref := ticketRef(it.Ticket)
-	switch {
-	case it.Kind == WaitingQuestion && !it.Spec && key == "a":
-		return &prompt{d: Decision{Action: DecisionAnswer, Item: it}, typing: true, label: "answer " + ref, question: "answer " + ref + " with"}
+	ask := func(a DecisionAction, question string) *prompt {
+		return &prompt{d: Decision{Action: a, Item: it}, question: question}
+	}
+	text := func(a DecisionAction, label, question string) *prompt {
+		return &prompt{d: Decision{Action: a, Item: it}, typing: true, label: label, question: question}
+	}
+	switch it.Kind {
+	case WaitingQuestion:
+		switch {
+		case !it.Spec && key == "a":
+			return text(DecisionAnswer, "answer "+ref, "answer "+ref+" with")
+		case it.Spec && key == "a":
+			return ask(DecisionApprove, "approve the spec change of "+ref)
+		case it.Spec && key == "r":
+			return text(DecisionReject, "reason to reject the spec change of "+ref, "reject the spec change of "+ref+":")
+		}
+	case WaitingPullRequest:
+		pr := "PR #" + path.Base(it.PR) + " of " + ref
+		switch key {
+		case "a":
+			return ask(DecisionApprove, "approve "+pr)
+		case "r":
+			return text(DecisionReject, "reason to return "+ref+" for rework", "return "+pr+" for rework:")
+		}
+	case WaitingHold:
+		switch {
+		case key == "u":
+			return ask(DecisionUnhold, "lift the hold "+it.Hold+" of "+ref)
+		case key == "U" && it.Hold == holdBudget:
+			return ask(DecisionUnholdAnyway, "lift the hold "+it.Hold+" of "+ref+" with the budget spent")
+		case key == "t" && it.Hold == holdAttempts:
+			return ask(DecisionRetry, "retry the failed tasks of "+ref)
+		case key == "r" && it.Hold == holdPaused:
+			return ask(DecisionResume, "resume "+ref)
+		}
 	}
 	return nil
 }
@@ -312,18 +360,28 @@ func (m Model) decide(d Decision) Model {
 func (m Model) decisionsFooter(hints string) string {
 	s := m.st
 	text := s.fg(RoleText)
+	// room is the width up to "? help".
+	room := m.opts.Width - lipgloss.Width(m.hint(hint{"?", "help"})) - 2
 	switch p := m.prompt; {
 	case p != nil && p.typing:
-		return text.Render(p.label+": "+p.d.Text) + s.fg(RoleAccent).Render("▏") + s.space(2) +
-			m.hint(hint{"⏎", "confirm"}) + s.space(2) + m.hint(hint{"esc", "cancel"})
+		keys := s.space(2) + m.hint(hint{"⏎", "confirm"}) + s.space(2) + m.hint(hint{"esc", "cancel"})
+		// A long text shows its end, where the operator types.
+		typed := []rune(p.d.Text)
+		for len(typed) > 0 && lipgloss.Width(p.label+": "+string(typed)+"▏"+keys) > room {
+			typed = typed[1:]
+		}
+		return text.Render(p.label+": "+string(typed)) + s.fg(RoleAccent).Render("▏") + keys
 	case p != nil:
 		q := p.question
 		if p.d.Text != "" {
 			q += " " + strconv.Quote(p.d.Text)
 		}
-		return text.Bold(true).Render(q+"?") + s.space(2) + m.hint(hint{"y", "yes"}) + s.space(2) + m.hint(hint{"esc", "cancel"})
+		keys := s.space(2) + m.hint(hint{"y", "yes"}) + s.space(2) + m.hint(hint{"esc", "cancel"})
+		return text.Bold(true).Render(shorten(q+"?", room-lipgloss.Width(keys))) + keys
 	case m.refusal != "":
-		return s.fg(RoleErr).Render("✗ "+m.refusal) + s.space(2) + hints
+		// The reason takes the line up to "? help": the next key brings
+		// the key hints back.
+		return s.fg(RoleErr).Render(shorten("✗ "+m.refusal, room))
 	}
 	return hints
 }

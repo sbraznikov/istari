@@ -1,6 +1,8 @@
 package tui_test
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -190,6 +192,125 @@ func TestAnAnswerIsALineInTheFooterThatYConfirms(t *testing.T) {
 	want := tui.Decision{Action: tui.DecisionAnswer, Item: waitingItems()[1], Text: "API key"}
 	if len(d.got) != 1 || d.got[0] != want {
 		t.Fatalf("decisions after y = %+v, want %+v", d.got, want)
+	}
+}
+
+// The items of one kind each, as the actions use them.
+var (
+	specItem     = waitingItems()[0]
+	questionItem = waitingItems()[1]
+	prItem       = waitingItems()[2]
+	budgetHold   = waitingItems()[5]
+	attemptsHold = tui.WaitingItem{Kind: tui.WaitingHold, Ticket: "gh:acme/service#178", Title: "Import from CSV", Hold: "attempts_exhausted", Age: time.Hour}
+	pausedHold   = tui.WaitingItem{Kind: tui.WaitingHold, Ticket: "gh:acme/service#179", Title: "Export to XLSX", Hold: "paused", Age: time.Hour}
+)
+
+func TestEachKeyGivesTheDecisionOfItsItemKind(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		item tui.WaitingItem
+		keys []string
+		want tui.Decision
+	}{
+		{"a approves a spec change", specItem, []string{"a", "y"}, tui.Decision{Action: tui.DecisionApprove, Item: specItem}},
+		{"r rejects a spec change with a reason", specItem, []string{"r", "too wide", "enter", "y"}, tui.Decision{Action: tui.DecisionReject, Item: specItem, Text: "too wide"}},
+		{"a approves a pull request", prItem, []string{"a", "y"}, tui.Decision{Action: tui.DecisionApprove, Item: prItem}},
+		{"r rejects a pull request with a reason", prItem, []string{"r", "flaky", "enter", "y"}, tui.Decision{Action: tui.DecisionReject, Item: prItem, Text: "flaky"}},
+		{"u lifts a hold", budgetHold, []string{"u", "y"}, tui.Decision{Action: tui.DecisionUnhold, Item: budgetHold}},
+		{"U lifts a budget hold with the budget spent", budgetHold, []string{"U", "y"}, tui.Decision{Action: tui.DecisionUnholdAnyway, Item: budgetHold}},
+		{"t retries attempts_exhausted", attemptsHold, []string{"t", "y"}, tui.Decision{Action: tui.DecisionRetry, Item: attemptsHold}},
+		{"r resumes paused", pausedHold, []string{"r", "y"}, tui.Decision{Action: tui.DecisionResume, Item: pausedHold}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			d := &decided{}
+			press(decisionsScreen(t, []tui.WaitingItem{c.item}, tui.Options{Decide: d.decide}), c.keys...)
+			if len(d.got) != 1 || d.got[0] != c.want {
+				t.Errorf("decisions = %+v, want %+v", d.got, c.want)
+			}
+		})
+	}
+}
+
+func TestAReasonIsNeededBeforeTheConfirmation(t *testing.T) {
+	t.Parallel()
+	m := press(decisionsScreen(t, []tui.WaitingItem{prItem}, tui.Options{}), "r", " ", "enter")
+	if got, want := footerOf(m), "reason to return service#190 for rework:"; !strings.HasPrefix(got, want) {
+		t.Errorf("footer after enter without a reason = %q, want the text input %q", got, want)
+	}
+}
+
+func TestAKeyThatDoesNotFitTheItemKindDoesNothing(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		item tui.WaitingItem
+		key  string
+	}{
+		{"r on a question", questionItem, "r"},
+		{"u on a pull request", prItem, "u"},
+		{"t on a budget hold", budgetHold, "t"},
+		{"U on a paused hold", pausedHold, "U"},
+		{"r on attempts_exhausted", attemptsHold, "r"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			d := &decided{}
+			m := press(decisionsScreen(t, []tui.WaitingItem{c.item}, tui.Options{Decide: d.decide}), c.key)
+			if got, want := footerOf(m), " a  approve"; !strings.HasPrefix(got, want) {
+				t.Errorf("footer = %q, want the key hints %q", got, want)
+			}
+			press(m, "y")
+			if len(d.got) != 0 {
+				t.Errorf("decisions = %+v, want none", d.got)
+			}
+		})
+	}
+}
+
+func TestARefusedDecisionShowsTheReasonInTheFooterAndChangesNothing(t *testing.T) {
+	t.Parallel()
+	reason := errors.New("invalid_state: ticket gh:acme/service#177 is held for budget_exceeded: raise its size first, or use --anyway")
+	d := &decided{err: reason}
+	m := press(decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide}), "j", "j", "j", "j", "j")
+	body := func(m tui.Model) []string { ls := lines(m); return ls[1 : len(ls)-1] }
+	before := body(m)
+	m = press(m, "u", "y")
+	if got, want := footerOf(m), "✗ "+reason.Error(); !strings.HasPrefix(got, want) {
+		t.Errorf("footer = %q, want it to start with %q", got, want)
+	}
+	if got := body(m); !slices.Equal(got, before) {
+		t.Errorf("the items after the refusal =\n%s\nwant them unchanged\n%s", strings.Join(got, "\n"), strings.Join(before, "\n"))
+	}
+	if got, want := footerOf(press(m, "j")), " a  approve"; !strings.HasPrefix(got, want) {
+		t.Errorf("footer after the next key = %q, want the key hints %q", got, want)
+	}
+}
+
+func TestADecisionShowsTheItemsOfTheDaemonAfterIt(t *testing.T) {
+	t.Parallel()
+	after := billing()
+	after.Waiting = waitingItems()[:5] // the hold is lifted
+	d := &decided{statuses: []tui.Status{after}}
+	m := press(decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide}), "j", "j", "j", "j", "j", "u", "y")
+	if header := lines(m)[0]; !strings.Contains(header, " 3 Decisions 5 ") {
+		t.Errorf("header = %q, want the Decisions tab with the number 5", header)
+	}
+}
+
+func TestGOpensThePullRequestInTheBrowser(t *testing.T) {
+	t.Parallel()
+	var opened []string
+	open := func(url string) error {
+		opened = append(opened, url)
+		return nil
+	}
+	press(decisionsScreen(t, []tui.WaitingItem{prItem}, tui.Options{OpenURL: open}), "g")
+	if want := []string{prItem.PR}; !slices.Equal(opened, want) {
+		t.Errorf("opened = %v, want %v", opened, want)
 	}
 }
 

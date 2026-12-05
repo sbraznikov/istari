@@ -66,6 +66,9 @@ type Options struct {
 	// its CLI command and returns the status of each project after it
 	// (spec section 10.3); nil: the screen calls nothing.
 	Decide func(Decision) ([]Status, error)
+	// OpenURL opens a pull request in the browser (spec section 10.4);
+	// nil: g opens nothing.
+	OpenURL func(url string) error
 }
 
 // PollMsg asks the model to call Options.Poll. The model sends it to
