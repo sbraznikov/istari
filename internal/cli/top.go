@@ -8,6 +8,8 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -98,6 +100,9 @@ func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (
 	if err != nil {
 		return tui.Model{}, err
 	}
+	// The actor is looked up at the first decision: the screens open
+	// without a tracker login.
+	dc := decider{c: c, actor: func(ctx context.Context) (string, error) { return opts.actorOf(ctx, opts.Actor != "") }}
 	return tui.New(tui.Options{
 		Theme:     th,
 		Profile:   colorProfile(out),
@@ -106,7 +111,27 @@ func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (
 		SaveTheme: func(name string) error { return config.SetTUITheme(path, name) },
 		Agents:    agents,
 		Poll:      func() (tui.AgentsData, error) { return feed.poll(ctx) },
+		Decide: func(d tui.Decision) ([]tui.Status, error) {
+			if err := dc.decide(ctx, d); err != nil {
+				return nil, err
+			}
+			return topStatus(ctx, c, cfg, time.Now())
+		},
+		OpenURL: func(url string) error { return openURL(ctx, url) },
 	}), nil
+}
+
+// openURL opens url in the browser of the system: open on macOS,
+// xdg-open elsewhere.
+func openURL(ctx context.Context, url string) error {
+	opener := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		opener = "open"
+	}
+	if out, err := exec.CommandContext(ctx, opener, url).CombinedOutput(); err != nil {
+		return fmt.Errorf("open %s: %v: %s", url, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // colorProfile is the color support of the environment: none with NO_COLOR

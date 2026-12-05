@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"context"
+	"fmt"
 	"strings"
 
 	"github.com/sbraznikov/istari/internal/api"
@@ -47,6 +49,48 @@ func (tr topRows) waiting(st *tui.Status, tickets []api.TicketView) error {
 	}
 	st.Waiting = append(append(questions, prs...), holds...)
 	return nil
+}
+
+// specApproved is the answer that approves a spec change from the
+// Decisions screen: an answer without --reject approves (spec 4.3).
+const specApproved = "Approved on the Decisions screen of istari top."
+
+// decider does the decisions of the Decisions screen (spec section 10.3).
+// Each is the API call of its CLI command, as the actor of the CLI.
+type decider struct {
+	c     *client
+	actor func(ctx context.Context) (string, error)
+}
+
+// decide does d. The API's refusal comes back as the error.
+func (dc decider) decide(ctx context.Context, d tui.Decision) error {
+	actor, err := dc.actor(ctx)
+	if err != nil {
+		return err
+	}
+	it := d.Item
+	var ticket core.Ticket
+	switch {
+	case d.Action == tui.DecisionAnswer:
+		return dc.c.call(ctx, "ticket.answer", "", api.TicketAnswerRequest{Actor: actor, Ref: it.Ticket, Question: it.Question, Text: d.Text}, &ticket)
+	case d.Action == tui.DecisionApprove && it.Kind == tui.WaitingQuestion:
+		return dc.c.call(ctx, "ticket.answer", "", api.TicketAnswerRequest{Actor: actor, Ref: it.Ticket, Question: it.Question, Text: specApproved}, &ticket)
+	case d.Action == tui.DecisionReject && it.Kind == tui.WaitingQuestion:
+		return dc.c.call(ctx, "ticket.answer", "", api.TicketAnswerRequest{Actor: actor, Ref: it.Ticket, Question: it.Question, Reject: d.Text}, &ticket)
+	case d.Action == tui.DecisionApprove:
+		return dc.c.call(ctx, "gate.approve", "", api.TaskActRequest{Actor: actor, ID: it.Gate}, &core.Task{})
+	case d.Action == tui.DecisionReject:
+		return dc.c.call(ctx, "gate.reject", "", api.GateRejectRequest{Actor: actor, ID: it.Gate, Reason: d.Text}, &ticket)
+	case d.Action == tui.DecisionUnhold, d.Action == tui.DecisionUnholdAnyway:
+		req := api.TicketUnholdBudgetRequest{Actor: actor, Ref: it.Ticket, Anyway: d.Action == tui.DecisionUnholdAnyway}
+		return dc.c.call(ctx, "ticket.unhold_budget", "", req, &ticket)
+	case d.Action == tui.DecisionRetry:
+		_, _, err := retryTicket(ctx, dc.c, actor, it.Ticket, retryReason, "")
+		return err
+	case d.Action == tui.DecisionResume:
+		return dc.c.call(ctx, "ticket.resume", "", api.TicketResumeRequest{Actor: actor, Ref: it.Ticket}, &ticket)
+	}
+	return fmt.Errorf("decide: unknown action %d", d.Action)
 }
 
 // openQuestions are the questions of the entries without an answer, oldest

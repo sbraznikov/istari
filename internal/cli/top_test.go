@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -421,4 +422,69 @@ func TestTopOnTheDecisionsTabShowsTheItemsThatWaitForAHuman(t *testing.T) {
 		`AUTO-MERGE`,
 		`the change touches migrations/`,
 	)
+}
+
+// eventsOf are the events of the ticket ref in s as "type by actor".
+func eventsOf(t *testing.T, s store.Store, ref string) []string {
+	t.Helper()
+	events, err := s.Read(context.Background(), "", store.Filter{Ticket: ref}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range events {
+		out = append(out, e.Type+" by "+e.Actor)
+	}
+	return out
+}
+
+// The items of waitingDaemon are, in the order of the screen: the spec
+// approval of service#205, the question of service#209, the pull request
+// of service#190, the holds of service#177 and service#178.
+func TestADecisionIsTheAPICallOfItsCLICommandByTheOperator(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	cases := []struct {
+		name, ref string
+		keys      []string
+		want      []string
+	}{
+		{"an answer", "gh:acme/service#209", []string{"j", "a", "tenant", "enter", "y"},
+			[]string{"journal.answer by human:alex", "ticket.hold_cleared by human:alex"}},
+		{"a spec approval", "gh:acme/service#205", []string{"a", "y"},
+			[]string{"journal.answer by human:alex", "ticket.hold_cleared by human:alex"}},
+		{"an unhold", "gh:acme/service#178", []string{"j", "j", "j", "j", "u", "y"},
+			[]string{"ticket.hold_cleared by human:alex"}},
+		{"an unhold with the budget spent", "gh:acme/service#177", []string{"j", "j", "j", "U", "y"},
+			[]string{"ticket.budget_waived by human:alex", "ticket.hold_cleared by human:alex"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := waitingDaemon(t)
+			before := len(eventsOf(t, s, c.ref))
+			m := decisionsTop(t, c.keys...)
+			if got := eventsOf(t, s, c.ref)[before:]; !slices.Equal(got, c.want) {
+				t.Errorf("the events of %s = %v, want %v", c.ref, got, c.want)
+			}
+			if frame := sgrRe.ReplaceAllString(m.View(), ""); !strings.Contains(frame, " 3 Decisions 4 ") {
+				t.Errorf("the frame after the decision has no Decisions tab with the number 4:\n%s", frame)
+			}
+		})
+	}
+}
+
+func TestARefusedDecisionShowsTheReasonOfTheAPIAndChangesNothing(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	s := waitingDaemon(t)
+	const ref = "gh:acme/service#190"
+	before := eventsOf(t, s, ref)
+	// The daemon of the test watches no pull request: it refuses the
+	// approval of one.
+	m := decisionsTop(t, "j", "j", "a", "y")
+	lines := strings.Split(sgrRe.ReplaceAllString(m.View(), ""), "\n")
+	if footer := lines[len(lines)-1]; !strings.HasPrefix(footer, "✗ ") {
+		t.Errorf("footer = %q, want the reason of the refusal", footer)
+	}
+	if got := eventsOf(t, s, ref); !slices.Equal(got, before) {
+		t.Errorf("the events of %s after the refusal = %v, want them unchanged %v", ref, got, before)
+	}
 }

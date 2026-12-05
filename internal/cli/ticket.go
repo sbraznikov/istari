@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"slices"
 
@@ -130,45 +131,18 @@ func newTicketCommand(opts *Options) *cobra.Command {
 		Short: "Restart the ticket's failed tasks, grant one more review round when its rounds ran out, and lift its attempts_exhausted hold",
 		Args:  Args(cobra.ExactArgs(1)),
 	}
-	reason := retry.Flags().String("reason", "retry by a human", "why a review round is granted, for the journal")
+	reason := retry.Flags().String("reason", retryReason, "why a review round is granted, for the journal")
 	cmd.AddCommand(writeCommand(opts, retry, func(cmd *cobra.Command, args []string, key string) error {
-		ref := args[0]
 		actor, err := opts.actor(cmd)
 		if err != nil {
 			return err
 		}
-		var ticket core.Ticket
-		if err := opts.call(cmd, "ticket.show", "", api.TicketShowRequest{Ref: ref}, &ticket); err != nil {
+		c, err := newClient(opts)
+		if err != nil {
 			return err
 		}
-		if ticket.Hold != "attempts_exhausted" {
-			return refusal{api.ErrorBody{Code: core.CodeInvalidState, Message: fmt.Sprintf("ticket %s is not on hold for attempts_exhausted", ref)}}
-		}
-		var tasks []core.Task
-		if err := opts.call(cmd, "task.list", "", api.Empty{}, &tasks); err != nil {
-			return err
-		}
-		// Grant a review round first, while the failed tasks still tell a
-		// hold for attempts from one for rounds; restart the tasks next and
-		// lift the hold last, so an interrupted retry leaves the ticket held;
-		// a repeat finishes it. Each step has its own key derived from the
-		// command's.
-		var grant api.TicketGrantRoundResponse
-		if err := opts.call(cmd, "ticket.grant_round", subKey(key, "round"), api.TicketGrantRoundRequest{Actor: actor, Ref: ref, Reason: *reason}, &grant); err != nil {
-			return err
-		}
-		// The tasks from before the last reopen do not count for the
-		// ticket: they stay failed (spec 4.1, T14).
-		for _, task := range pipeline.OfCurrentWork(ticket, tasks) {
-			if task.Ticket != ref || task.State != core.TaskFailed {
-				continue
-			}
-			if err := opts.call(cmd, "task.retry", subKey(key, task.ID), api.TaskActRequest{Actor: actor, ID: task.ID}, &api.OK{}); err != nil {
-				return err
-			}
-		}
-		req := api.TicketHoldRequest{Actor: actor, Ref: ref, Reason: "attempts_exhausted"}
-		if err := opts.call(cmd, "ticket.unhold", subKey(key, "hold"), req, &ticket); err != nil {
+		ticket, grant, err := retryTicket(cmd.Context(), c, actor, args[0], *reason, key)
+		if err != nil {
 			return err
 		}
 		if grant.Granted && !opts.JSON {
@@ -223,6 +197,49 @@ func newTicketCommand(opts *Options) *cobra.Command {
 		return render(cmd.OutOrStdout(), opts, ticket, ticketHeader, ticketRows(ticket))
 	}))
 	return cmd
+}
+
+// retryReason is the reason of a review round that a retry grants when the
+// human gives none (spec section 4.3).
+const retryReason = "retry by a human"
+
+// retryTicket is istari ticket retry (spec section 4.3): it grants a review
+// round when the ticket's rounds ran out, restarts its failed tasks and
+// lifts its attempts_exhausted hold, as actor. key ("": none) is the key of
+// the retry; each step has its own key derived from it.
+func retryTicket(ctx context.Context, c *client, actor, ref, reason, key string) (core.Ticket, api.TicketGrantRoundResponse, error) {
+	var ticket core.Ticket
+	var grant api.TicketGrantRoundResponse
+	if err := c.call(ctx, "ticket.show", "", api.TicketShowRequest{Ref: ref}, &ticket); err != nil {
+		return ticket, grant, err
+	}
+	if ticket.Hold != "attempts_exhausted" {
+		return ticket, grant, refusal{api.ErrorBody{Code: core.CodeInvalidState, Message: fmt.Sprintf("ticket %s is not on hold for attempts_exhausted", ref)}}
+	}
+	var tasks []core.Task
+	if err := c.call(ctx, "task.list", "", api.Empty{}, &tasks); err != nil {
+		return ticket, grant, err
+	}
+	// Grant a review round first, while the failed tasks still tell a hold
+	// for attempts from one for rounds; restart the tasks next and lift the
+	// hold last, so an interrupted retry leaves the ticket held; a repeat
+	// finishes it.
+	if err := c.call(ctx, "ticket.grant_round", subKey(key, "round"), api.TicketGrantRoundRequest{Actor: actor, Ref: ref, Reason: reason}, &grant); err != nil {
+		return ticket, grant, err
+	}
+	// The tasks from before the last reopen do not count for the ticket:
+	// they stay failed (spec 4.1, T14).
+	for _, task := range pipeline.OfCurrentWork(ticket, tasks) {
+		if task.Ticket != ref || task.State != core.TaskFailed {
+			continue
+		}
+		if err := c.call(ctx, "task.retry", subKey(key, task.ID), api.TaskActRequest{Actor: actor, ID: task.ID}, &api.OK{}); err != nil {
+			return ticket, grant, err
+		}
+	}
+	req := api.TicketHoldRequest{Actor: actor, Ref: ref, Reason: "attempts_exhausted"}
+	err := c.call(ctx, "ticket.unhold", subKey(key, "hold"), req, &ticket)
+	return ticket, grant, err
 }
 
 // subKey derives the key of one step of a command from the command's key.

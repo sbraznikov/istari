@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -15,7 +16,13 @@ import (
 // lookup runs only for a command that sends an actor, and never falls back
 // to the local user name: trust is a list of tracker logins (spec 4.5).
 func (o *Options) actor(cmd *cobra.Command) (string, error) {
-	if cmd.Flags().Changed("actor") {
+	return o.actorOf(cmd.Context(), cmd.Flags().Changed("actor"))
+}
+
+// actorOf is actor for a request outside a command, such as a decision in
+// istari top; flagged reports whether --actor was given.
+func (o *Options) actorOf(ctx context.Context, flagged bool) (string, error) {
+	if flagged {
 		return o.Actor, nil
 	}
 	if a := os.Getenv("ISTARI_ACTOR"); a != "" {
@@ -24,7 +31,7 @@ func (o *Options) actor(cmd *cobra.Command) (string, error) {
 	if os.Getenv("ISTARI_TOKEN") != "" {
 		return "", nil
 	}
-	login, err := github.Login(cmd.Context())
+	login, err := github.Login(ctx)
 	if err != nil {
 		return "", fmt.Errorf("actor: no tracker login to act as; run `gh auth login`, pass --actor human:<login> or set ISTARI_ACTOR: %v", err)
 	}
