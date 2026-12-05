@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/sbraznikov/istari/internal/core"
 )
 
 // tabNames are the screens of spec section 10, keys 1-3.
@@ -188,6 +190,54 @@ func (m Model) helpLines() []string {
 	out = append(out, "", title(tabNames[m.tab]))
 	for _, h := range footers[m.tab] {
 		out = append(out, key(h))
+	}
+	return append(out, m.legendLines()...)
+}
+
+// legendSymbols are the symbols of spec section 10 and their meanings.
+var legendSymbols = []hint{
+	{"●", "run in progress"}, {"○", "slot free"}, {"◐", "ticket on hold"},
+	{"·", "task in the queue"}, {"★", "recommended option"},
+	{"stage bar", "how far a ticket is in the pipeline"},
+	{"lease bar", "how much of an agent's lease remains"},
+}
+
+// legendColors are the color roles that carry a meaning (spec section 10.0).
+var legendColors = []struct {
+	role    Role
+	meaning string
+}{
+	{RoleOK, "in progress or done"},
+	{RoleWarn, "waiting for a human"},
+	{RoleErr, "failure or limit"},
+	{RoleReview, "review"},
+	{RoleAccent, "tickets and focus"},
+}
+
+// legendLines is the legend of the help (spec section 10.0): the ticket
+// states and holds with their core texts (spec section 4.1), the symbols
+// and the color roles, one line each.
+func (m Model) legendLines() []string {
+	s := m.st
+	title := func(t string) string { return s.space(2) + s.fg(RoleText).Bold(true).Render(t) }
+	row := func(role Role, name, text string) string {
+		return s.space(2) + s.fg(role).Bold(true).Render(fmt.Sprintf("%-19s", name)) + s.space(1) + s.fg(RoleTextDim).Render(text)
+	}
+	out := []string{"", title("Legend"), "", title("States")}
+	for _, st := range core.States() {
+		out = append(out, row(RoleText, string(st), core.StateText(st)))
+	}
+	out = append(out, "", title("Holds"))
+	for _, r := range core.HoldReasons() {
+		out = append(out, row(RoleWarn, r, core.HoldText(r)))
+	}
+	out = append(out, "", title("Symbols"))
+	for _, h := range legendSymbols {
+		out = append(out, row(RoleText, h.key, h.label))
+	}
+	out = append(out, "", title("Colors"))
+	for _, c := range legendColors {
+		out = append(out, row(c.role, string(c.role), c.meaning))
 	}
 	return out
 }
