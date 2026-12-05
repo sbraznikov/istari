@@ -43,6 +43,33 @@ func (f *zoneFixture) planned(t *testing.T, ref string, zone ...string) {
 	f.finish(t, ref, "plan", "agent:planner-1")
 }
 
+// split takes a ready ticket to planning, where its planner publishes a plan
+// with the zone and splits the ticket into one child (T5): the ticket is a
+// split parent in progress.
+func (f *zoneFixture) split(t *testing.T, ref, child string, zone ...string) {
+	t.Helper()
+	f.readyTicket(t, ref)
+	f.reconcile(t)
+	r, err := tickets.ParseRef(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := journal.Entry{Kind: journal.Plan, Actor: "agent:planner-1", Plan: &journal.PlanEntry{Summary: "the split plan", Zone: zone}}
+	if err := f.journal.Append(ctx, r, plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.tickets.Create(ctx, "agent:planner-1", child, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.tickets.SetChildren(ctx, "agent:planner-1", ref, []string{child}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.tickets.Fire(ctx, "agent:planner-1", ref, "split"); err != nil {
+		t.Fatal(err)
+	}
+	f.finish(t, ref, "plan", "agent:planner-1")
+}
+
 // extended records a checkpoint that extends the ticket's zone by the paths.
 func (f *zoneFixture) extended(t *testing.T, ref string, paths ...string) {
 	t.Helper()
@@ -293,4 +320,15 @@ func TestInOffAndWarnModeAnExtensionOntoATicketInProgressStopsNothing(t *testing
 			f.wantState(t, refB, core.TicketInProgress, "")
 		})
 	}
+}
+
+func TestASplitParentsPlanZoneHoldsNoTicket(t *testing.T) {
+	t.Parallel()
+	f := newZoneEngine(t, "serialize")
+	f.split(t, refA, "gh:acme/web#21", "a.go")
+	f.reconcile(t)
+	f.wantState(t, refA, core.TicketInProgress, "")
+	f.planned(t, refB, "a.go")
+	f.reconcile(t)
+	f.wantState(t, refB, core.TicketInProgress, "")
 }

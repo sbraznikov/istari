@@ -89,8 +89,8 @@ func (e *Engine) zoneOverlaps(ctx context.Context, tk core.Ticket, tasks []core.
 	}
 	var overlaps []string
 	for _, other := range e.batch {
-		if other.Ref == tk.Ref {
-			continue
+		if other.Ref == tk.Ref || len(other.Children) > 0 {
+			continue // a split parent has no zone: its children declare theirs
 		}
 		ref, err := tickets.ParseRef(other.Ref)
 		if err != nil {
