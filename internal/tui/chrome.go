@@ -179,7 +179,7 @@ var globalKeys = []hint{
 // every screen, the keys of the current screen, then the legend.
 func (m Model) helpLines() []string {
 	s := m.st
-	title := func(t string) string { return s.space(2) + s.fg(RoleText).Bold(true).Render(t) }
+	title := m.helpTitle
 	key := func(h hint) string {
 		return s.space(2) + s.fg(RoleAccent).Bold(true).Render(fmt.Sprintf("%-5s", h.key)) + s.space(1) + s.fg(RoleText).Render(h.label)
 	}
@@ -192,6 +192,11 @@ func (m Model) helpLines() []string {
 		out = append(out, key(h))
 	}
 	return append(out, m.legendLines()...)
+}
+
+// helpTitle is the title of a section of the help.
+func (m Model) helpTitle(t string) string {
+	return m.st.space(2) + m.st.fg(RoleText).Bold(true).Render(t)
 }
 
 // legendSymbols are the symbols of spec section 10 and their meanings.
@@ -219,7 +224,7 @@ var legendColors = []struct {
 // and the color roles, one line each.
 func (m Model) legendLines() []string {
 	s := m.st
-	title := func(t string) string { return s.space(2) + s.fg(RoleText).Bold(true).Render(t) }
+	title := m.helpTitle
 	row := func(role Role, name, text string) string {
 		return s.space(2) + s.fg(role).Bold(true).Render(fmt.Sprintf("%-19s", name)) + s.space(1) + s.fg(RoleTextDim).Render(text)
 	}
