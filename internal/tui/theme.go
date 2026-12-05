@@ -77,11 +77,12 @@ func Builtin(name string) (th Theme, ok bool) {
 func builtinColors(name string) (map[Role]Color, bool) {
 	switch name {
 	case "terminal":
-		// The terminal's 16 colors, so that the TUI matches the theme the
-		// user has already configured in the terminal.
+		// The terminal's 16 colors, and its own background and foreground,
+		// so that the TUI matches the theme the user has already configured
+		// in the terminal.
 		return map[Role]Color{
-			RoleBg: "0", RoleSurface: "8", RoleBorder: "8",
-			RoleText: "7", RoleTextDim: "8", RoleAccent: "12",
+			RoleBg: ColorDefault, RoleSurface: "8", RoleBorder: "8",
+			RoleText: ColorDefault, RoleTextDim: "8", RoleAccent: "12",
 			RoleOK: "2", RoleWarn: "3", RoleErr: "1",
 			RoleReview: "5", RoleInfo: "6", RoleNote: "11",
 		}, true

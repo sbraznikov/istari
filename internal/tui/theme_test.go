@@ -56,11 +56,19 @@ func TestTheIstariDarkThemeHasThePaletteOfTheMockups(t *testing.T) {
 	}
 }
 
-func TestTheTerminalThemeUsesOnlyTheSixteenTerminalColors(t *testing.T) {
+func TestTheTerminalThemeUsesTheDefaultColorsAndTheSixteenTerminalColors(t *testing.T) {
 	t.Parallel()
 	th, _ := tui.Builtin("terminal")
+	for _, r := range []tui.Role{"bg", "text"} {
+		if th.Colors[r] != "default" {
+			t.Errorf("terminal %s = %q, want default", r, th.Colors[r])
+		}
+	}
 	sixteen := []tui.Color{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"}
 	for _, r := range tui.Roles() {
+		if r == "bg" || r == "text" {
+			continue
+		}
 		if !slices.Contains(sixteen, th.Colors[r]) {
 			t.Errorf("terminal %s = %q, want a color 0-15", r, th.Colors[r])
 		}
