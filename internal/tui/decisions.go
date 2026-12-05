@@ -418,7 +418,8 @@ var itemTitles = [...]string{WaitingQuestion: "Question", WaitingPullRequest: "P
 // itemPanel is the panel of the selected item (spec section 10.3): the
 // ticket title and the age, then a question's text, the spec change of the
 // spec approval, the summary of a pull request and why auto-merge did not
-// merge it, or a hold's reason and the command that lifts it.
+// merge it, or a hold's reason and the command that lifts it. The question,
+// the spec change and the pull request summary have Markdown highlighting.
 func (m Model) itemPanel(it WaitingItem, w, h int) []string {
 	s := m.st
 	inner := w - 4

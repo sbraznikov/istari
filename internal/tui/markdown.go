@@ -24,8 +24,8 @@ func (s styles) markdown(text string, w int) []string {
 // mdLine is the state of a source line that goes on from one of its
 // wrapped lines to the next.
 type mdLine struct {
-	// ticks is the number of backticks in the source line, seen the
-	// backticks before the current one.
+	// ticks is the number of backticks in the source line; seen is the
+	// number of backticks before the current rune.
 	ticks, seen int
 	// code reports whether a backtick span is open.
 	code bool
@@ -33,8 +33,9 @@ type mdLine struct {
 	// wrapped lines are bold.
 	heading bool
 	// sign is the number of runes at the start of the next wrapped line
-	// that are a list sign or a quote sign. Only the first wrapped line
-	// has a sign.
+	// that are a list sign or a quote sign: the signs are ASCII, so their
+	// byte length is their rune count. Only the first wrapped line has a
+	// sign.
 	sign int
 	// table reports whether the source line is a table line: each "|"
 	// outside a backtick span is border.
