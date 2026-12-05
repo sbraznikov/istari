@@ -6,12 +6,13 @@ import (
 
 // markdown breaks text into lines of at most w columns, as wrap does, and
 // highlights the Markdown signs with color roles (spec sections 10.3,
-// 10.5): code in backticks is info, the other text is text. The signs
-// stay, so the characters of each line are those of wrap.
+// 10.5): code in backticks is info, a heading line is bold, a list sign
+// and a quote sign are text_dim, the other text is text. The signs stay,
+// so the characters of each line are those of wrap.
 func (s styles) markdown(text string, w int) []string {
 	var out []string
 	for _, src := range strings.Split(text, "\n") {
-		md := mdLine{ticks: strings.Count(src, "`")}
+		md := newMDLine(src)
 		for _, wl := range wrap(src, w) {
 			out = append(out, md.render(s, wl))
 		}
@@ -27,22 +28,59 @@ type mdLine struct {
 	ticks, seen int
 	// code reports whether a backtick span is open.
 	code bool
+	// heading reports whether the source line is a heading: all its
+	// wrapped lines are bold.
+	heading bool
+	// sign is the number of runes at the start of the next wrapped line
+	// that are a list sign or a quote sign. Only the first wrapped line
+	// has a sign.
+	sign int
+}
+
+// newMDLine is the state of the source line src before its first wrapped
+// line. The first word of src tells a heading, a list sign or a quote
+// sign.
+func newMDLine(src string) mdLine {
+	md := mdLine{ticks: strings.Count(src, "`")}
+	words := strings.Fields(src)
+	if len(words) == 0 {
+		return md
+	}
+	first := words[0]
+	switch {
+	case strings.HasPrefix(first, "#"):
+		md.heading = true
+	case first == "-" || first == "*" || isNumberSign(first):
+		md.sign = len(first)
+	case strings.HasPrefix(first, ">"):
+		md.sign = len(first) - len(strings.TrimLeft(first, ">"))
+	}
+	return md
+}
+
+// isNumberSign reports whether word is the sign of a numbered list item:
+// digits followed by a dot, as "1.".
+func isNumberSign(word string) bool {
+	digits := strings.TrimSuffix(word, ".")
+	return len(digits) > 0 && len(digits) < len(word) && strings.Trim(digits, "0123456789") == ""
 }
 
 // render highlights wl, the next wrapped line of the source line.
 func (md *mdLine) render(s styles, wl string) string {
 	var b strings.Builder
 	run, role := "", RoleText
-	put := func(r Role, text string) {
-		if r != role && run != "" {
-			b.WriteString(s.fg(role).Render(run))
+	flush := func() {
+		if run != "" {
+			b.WriteString(s.fg(role).Bold(md.heading).Render(run))
 			run = ""
 		}
-		run, role = run+text, r
 	}
-	for _, c := range wl {
+	for i, c := range []rune(wl) {
 		r := RoleText
-		if c == '`' {
+		switch {
+		case i < md.sign:
+			r = RoleTextDim
+		case c == '`':
 			// A backtick opens a span when a backtick after it on the
 			// source line closes it; the last of an odd number stays text.
 			if md.code || md.seen+1 < md.ticks {
@@ -50,13 +88,16 @@ func (md *mdLine) render(s styles, wl string) string {
 				md.code = !md.code
 			}
 			md.seen++
-		} else if md.code {
+		case md.code:
 			r = RoleInfo
 		}
-		put(r, string(c))
+		if r != role {
+			flush()
+			role = r
+		}
+		run += string(c)
 	}
-	if run != "" {
-		b.WriteString(s.fg(role).Render(run))
-	}
+	flush()
+	md.sign = 0
 	return b.String()
 }

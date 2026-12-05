@@ -535,6 +535,40 @@ func TestABacktickSpanThatThePanelWrapsIsInTheInfoColorOnBothLines(t *testing.T)
 	hasLine(t, got, "{border}│{text} {info}and waits for the next round`{text} here. ")
 }
 
+func TestAHeadingLineIsBoldOnAllItsWrappedLines(t *testing.T) {
+	t.Parallel()
+	item := specItem
+	item.Text = "## The merge waits for the checks of the merge queue and a pull request that fails them goes back to `in_progress`"
+	got := markdownPanel(t, item)
+	hasLine(t, got, "{border}│{text} {text+b}## The merge waits for the checks of the merge queue and a pull request that fails them goes back{text}  {border}│")
+	hasLine(t, got, "{border}│{text} {text+b}to {info+b}`in_progress`{text} ")
+}
+
+func TestWithoutColorsAHeadingLineStaysBold(t *testing.T) {
+	t.Parallel()
+	item := specItem
+	item.Text = "# Merge queue"
+	st := billing()
+	st.Waiting = []tui.WaitingItem{item}
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 30}), "3")
+	var got []string
+	for _, l := range strings.Split(m.View(), "\n")[1:] {
+		got = append(got, markup(l))
+	}
+	hasLine(t, got, "{+b}# Merge queue{}")
+}
+
+func TestAListSignAndAQuoteSignAreInTheTextDimColor(t *testing.T) {
+	t.Parallel()
+	item := specItem
+	item.Text = "- 4.9: the merge waits\n* the daemon reads it\n12. first step\n>> a quote"
+	got := markdownPanel(t, item)
+	hasLine(t, got, "{border}│{text} {text_dim}-{text} 4.9: the merge waits ")
+	hasLine(t, got, "{border}│{text} {text_dim}*{text} the daemon reads it ")
+	hasLine(t, got, "{border}│{text} {text_dim}12.{text} first step ")
+	hasLine(t, got, "{border}│{text} {text_dim}>>{text} a quote ")
+}
+
 func TestWithoutColorsAMarkdownSpecChangeHasTheWrappedLinesOfItsText(t *testing.T) {
 	t.Parallel()
 	item := specItem
