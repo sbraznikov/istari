@@ -50,12 +50,36 @@ func TestTheBuiltinRGBThemesHaveEnoughContrast(t *testing.T) {
 
 func TestCheckThemeSaysWhenATerminalColorNumberCannotBeChecked(t *testing.T) {
 	t.Parallel()
-	th, _ := tui.Builtin("terminal")
-	want := []string{
-		"text on bg: contrast not checked: a terminal color number has no fixed RGB value",
-		"text_dim on bg: contrast not checked: a terminal color number has no fixed RGB value",
+	dir := t.TempDir()
+	writeTheme(t, dir, "numbered", "extends = \"istari-dark\"\ntext = 7\n")
+	th, err := tui.LoadTheme(dir, "numbered")
+	if err != nil {
+		t.Fatal(err)
 	}
+	want := []string{"text on bg: contrast not checked: a terminal color number has no fixed RGB value"}
 	if got := tui.CheckTheme(th); !slices.Equal(got, want) {
-		t.Errorf("CheckTheme(terminal) = %q, want %q", got, want)
+		t.Errorf("CheckTheme(numbered) = %q, want %q", got, want)
+	}
+}
+
+func TestCheckThemeDoesNotCheckAPairWithTheDefaultColor(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// bg is default: neither text nor text_dim is checked.
+	writeTheme(t, dir, "plain", "extends = \"istari-light\"\nbg = \"default\"\ntext_dim = \"#ffffff\"\n")
+	// text is default: only text_dim on the white bg is checked.
+	writeTheme(t, dir, "pale", "extends = \"istari-light\"\nbg = \"#ffffff\"\ntext = \"default\"\ntext_dim = \"#777777\"\n")
+	cases := map[string][]string{
+		"plain": nil,
+		"pale":  {"text_dim on bg: contrast 4.48:1 is below 4.5:1"},
+	}
+	for name, want := range cases {
+		th, err := tui.LoadTheme(dir, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tui.CheckTheme(th); !slices.Equal(got, want) {
+			t.Errorf("CheckTheme(%s) = %q, want %q", name, got, want)
+		}
 	}
 }
