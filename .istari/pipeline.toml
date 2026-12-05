@@ -17,6 +17,7 @@ format    = "test -z \"$(gofmt -l .)\""   # S0.1
 tidy      = { run = "go mod tidy -diff", at = ["pr"] }
 lint      = { run = "golangci-lint run ./...", at = ["pr"] }   # the linters of .golangci.yml, as in CI (#228)
 flaky     = { run = "sh scripts/flaky.sh {files}", at = ["checkpoint"] }   # the slice's new and changed tests, twenty times under -race (#265)
+mockups   = { run = "sh scripts/mockups.sh", at = [] }   # never run by istari: it needs Chrome; the check gives the implementer the command (#443)
 verify_red = true                     # a new test must fail on the code of the previous checkpoint
 
 [merge]
