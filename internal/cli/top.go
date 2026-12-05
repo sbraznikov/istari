@@ -39,7 +39,7 @@ func newTopCommand(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "top",
 		Short: "monitor the daemon in the terminal (spec section 10)",
-		Long:  "istari top shows the agents, tickets, events and decisions of the daemon.\nWithout a terminal it prints one frame and exits.",
+		Long:  "istari top shows the agents, tickets and decisions of the daemon.\nWithout a terminal it prints one frame and exits.",
 		Args:  Args(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
@@ -77,7 +77,7 @@ func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (
 	if err != nil {
 		return tui.Model{}, err
 	}
-	// The flag wins over [tui] theme (spec section 10.6).
+	// The flag wins over [tui] theme (spec section 10.5).
 	if theme == "" {
 		theme = cfg.TUI.Theme
 	}
@@ -106,20 +106,11 @@ func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (
 		SaveTheme: func(name string) error { return config.SetTUITheme(path, name) },
 		Agents:    agents,
 		Poll:      func() (tui.AgentsData, error) { return feed.poll(ctx) },
-		Events: func(after store.Cursor) ([]store.Event, error) {
-			return c.events(ctx, after, store.Filter{})
-		},
-		// OSC 52: the terminal puts the text on its clipboard, also over
-		// SSH. A terminal without OSC 52 ignores it.
-		Copy: func(text string) error {
-			termenv.NewOutput(out).Copy(text)
-			return nil
-		},
 	}), nil
 }
 
 // colorProfile is the color support of the environment: none with NO_COLOR
-// (spec section 10.6), else what COLORTERM and TERM give.
+// (spec section 10.5), else what COLORTERM and TERM give.
 func colorProfile(w io.Writer) tui.Profile {
 	if os.Getenv("NO_COLOR") != "" {
 		return tui.ProfileNoColor
@@ -445,7 +436,7 @@ func topStatus(ctx context.Context, c *client, cfg *config.Config, now time.Time
 			}
 		}
 		// The Decisions number is the sum of the items that wait for a
-		// human (spec section 10.4): the pull requests that wait for an
+		// human (spec section 10.3): the pull requests that wait for an
 		// approval and the holds that a human lifts. The daemon has no
 		// decision cards yet.
 		for _, tk := range tickets {

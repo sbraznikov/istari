@@ -93,7 +93,7 @@ func newTicketCommand(opts *Options) *cobra.Command {
 		}
 		return render(cmd.OutOrStdout(), opts, ticket, ticketHeader, ticketRows(ticket))
 	}))
-	// The human actions on a ticket (spec sections 4.1 and 10.5).
+	// The human actions on a ticket (spec sections 4.1 and 10.4).
 	for _, a := range []struct {
 		name, short, op string
 		req             func(actor, ref string) any

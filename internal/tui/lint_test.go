@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// Spec section 10.6: components contain no concrete colors; a color set
+// Spec section 10.5: components contain no concrete colors; a color set
 // directly in component code is a bug. Only theme.go, where the built-in
 // themes give the roles their colors, may hold a color.
 
@@ -87,7 +87,7 @@ func TestNoComponentUsesALiteralColor(t *testing.T) {
 			continue
 		}
 		if lines := literalColors(t, f); len(lines) > 0 {
-			t.Errorf("%s sets a literal color on lines %v: refer to a color role instead (spec section 10.6)", f, lines)
+			t.Errorf("%s sets a literal color on lines %v: refer to a color role instead (spec section 10.5)", f, lines)
 		}
 	}
 }

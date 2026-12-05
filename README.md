@@ -20,7 +20,7 @@ istari follows these principles of agentic engineering. Where istari does not ap
 8. **Costs have a limit before the work starts, and the business result measures efficiency.** Each agent works in a hard daily budget. Its costs are compared with the value that the business gets.
 9. **Systems that move money need full engineering discipline.** ERP, billing and other financially significant systems get this discipline. Fast experiments are only for prototypes of peripheral functions.
 
-> **Status: early.** On `main`: M1–M3 (tickets from GitHub Issues, a task queue, a git worktree for each ticket, the refine, plan and implement stages); from M6, the review and merge stages, merge modes, budgets and change zones; from M5, the Agents, Tickets and Events screens of the TUI. Not built: Slack (M4), the Decisions screen and operator actions of the TUI, cross-repository dependencies, metrics and M7. To try it, follow the [setup guide](docs/setup.md).
+> **Status: early.** On `main`: M1–M3 (tickets from GitHub Issues, a task queue, a git worktree for each ticket, the refine, plan and implement stages); from M6, the review and merge stages, merge modes, budgets and change zones; from M5, the Agents and Tickets screens of the TUI. Not built: Slack (M4), the Decisions screen and operator actions of the TUI, cross-repository dependencies, metrics and M7. To try it, follow the [setup guide](docs/setup.md).
 
 ![The Agents screen of the istari TUI](docs/tui/agents.png)
 

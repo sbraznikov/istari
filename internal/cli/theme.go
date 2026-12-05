@@ -10,7 +10,7 @@ import (
 )
 
 // themeDir is the directory of the custom themes: themes/ next to the
-// config, ~/.config/istari/themes by default (spec section 10.6).
+// config, ~/.config/istari/themes by default (spec section 10.5).
 func themeDir(opts *Options) (string, error) {
 	path, err := configPath(opts)
 	if err != nil {
