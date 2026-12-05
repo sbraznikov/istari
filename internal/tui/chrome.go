@@ -175,8 +175,8 @@ var globalKeys = []hint{
 	{"?", "help"}, {"esc", "close help"}, {"q", "quit"},
 }
 
-// helpLines is the full list of keys that ? opens (spec section 10.0):
-// the keys of every screen, then the keys of the current screen.
+// helpLines is the help that ? opens (spec section 10.0): the keys of
+// every screen, the keys of the current screen, then the legend.
 func (m Model) helpLines() []string {
 	s := m.st
 	title := func(t string) string { return s.space(2) + s.fg(RoleText).Bold(true).Render(t) }

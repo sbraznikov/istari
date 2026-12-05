@@ -73,7 +73,7 @@ type Model struct {
 	st      styles
 	tab     int
 	project int
-	// help reports whether the help with all keys is open.
+	// help reports whether the help with the keys and the legend is open.
 	help bool
 	// helpTop is the first help line on screen; j and k scroll the help
 	// when it is taller than the body (spec section 10.0).
@@ -154,9 +154,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.sel, m.row = 0, 0
 			}
 		case "?":
-			m.help = true
+			m.help, m.helpTop = !m.help, 0
 		case "esc":
-			m.help = false
+			m.help, m.helpTop = false, 0
 		case "T":
 			m = m.nextTheme()
 		case "j", "down":

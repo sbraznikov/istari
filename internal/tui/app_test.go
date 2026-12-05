@@ -237,6 +237,21 @@ func TestQuestionMarkOpensTheHelpAndEscapeClosesIt(t *testing.T) {
 	if got := press(m, "esc").View(); got != closed {
 		t.Errorf("after esc the view =\n%s\nwant the view without help\n%s", plain(got), plain(closed))
 	}
+	if got := press(m, "?").View(); got != closed {
+		t.Errorf("after a second ? the view =\n%s\nwant the view without help\n%s", plain(got), plain(closed))
+	}
+}
+
+func TestTheReopenedHelpStartsAtTheTop(t *testing.T) {
+	t.Parallel()
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Width: 120, Height: 24}), "?")
+	top := m.View()
+	for _, k := range []string{"j", "j", "j", "?", "?"} {
+		m = press(m, k)
+	}
+	if got := m.View(); got != top {
+		t.Errorf("the reopened help =\n%s\nwant its top\n%s", plain(got), plain(top))
+	}
 }
 
 func TestAt24LinesTheHelpScrollsWithJAndK(t *testing.T) {
