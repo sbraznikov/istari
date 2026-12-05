@@ -96,6 +96,8 @@ Then make `istari/ticket-link` a required status check in the branch protection 
 
 All work goes through tickets. Pick an open issue whose dependencies are closed, work on a branch named `istari/<issue-number>/<slug>`, and open one pull request per ticket. New tickets follow the ticket standard described in [section 4.5 of the spec](docs/design.md).
 
+Each pull request runs the checks `test`, `flaky` and `istari/ticket-link`. The long tests under `-race` are in the `nightly` workflow. It runs on `main` each day at 19:00 UTC. To start it on `main` at a different time, run `gh workflow run nightly.yml`.
+
 ## Acknowledgements
 
 The task and lease model is adapted from [Vercel Board](https://vercel.com/blog/introducing-vercel-board). The working rules of the implementer and reviewer roles follow [Matt Pocock's skills](https://github.com/mattpocock/skills).
