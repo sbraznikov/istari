@@ -51,7 +51,7 @@ Three design rules apply to all of this:
 
 - [Setup guide](docs/setup.md): install, configure and run istari, from the first ticket to a draft pull request.
 - [Design spec](docs/design.md): architecture, ticket state machine, ticket standard, pipeline, Slack, agents, CLI, TUI, configuration.
-- [TUI mockups](docs/tui/mockups.html): the four screens. They are part of the spec.
+- [TUI mockups](docs/tui/mockups.html): the three screens. They are part of the spec.
 - [AGENTS.md](AGENTS.md): rules for coding agents that work in this repository.
 
 ## Roadmap
