@@ -91,3 +91,69 @@ func TestTheDecisionsTabNumberIsTheSumOfTheGroups(t *testing.T) {
 		t.Errorf("panel title = %q, want 3 items", got)
 	}
 }
+
+// right is the text of the right panel: the part of each body line after
+// column 56, without the borders.
+func right(m tui.Model) string {
+	var out []string
+	for _, l := range lines(m)[1:] {
+		r := []rune(l)
+		if len(r) <= 56 {
+			continue
+		}
+		out = append(out, strings.Trim(string(r[56:]), " │╭╮╰╯─"))
+	}
+	return strings.Join(out, "\n")
+}
+
+// inOrder checks that text has each of want, in this order.
+func inOrder(t *testing.T, text string, want ...string) {
+	t.Helper()
+	rest := text
+	for _, w := range want {
+		i := strings.Index(rest, w)
+		if i < 0 {
+			t.Errorf("the panel has no %q after the text before it:\n%s", w, text)
+			return
+		}
+		rest = rest[i+len(w):]
+	}
+}
+
+func TestThePreviewShowsTheSelectedItem(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		down int
+		want []string
+	}{
+		{"a spec approval shows the spec change", 0, []string{
+			"Spec approval", "service#205", "Merge through the queue", "waiting 5h",
+			"SPEC CHANGE", "spec approval: docs/design.md", "- 7.4: the merge waits for the checks of the merge queue.",
+		}},
+		{"a question shows its text", 1, []string{
+			"Question", "service#209", "Rate limits", "waiting 3h",
+			"QUESTION", "Rate limit key: tenant or API key?",
+		}},
+		{"a pull request shows the summary and the auto-merge reason", 2, []string{
+			"Pull request", "service#190", "Retry webhook delivery", "waiting 6h",
+			"PULL REQUEST", "https://github.com/acme/service/pull/482",
+			"AUTO-MERGE", "the change touches migrations/",
+		}},
+		{"a hold shows its reason and the command that lifts it", 5, []string{
+			"Hold", "service#177", "Export to CSV", "waiting 9h",
+			"HOLD", "budget_exceeded", "the ticket budget is used up",
+			"LIFT WITH", "istari ticket unhold gh:acme/service#177",
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			m := decisionsScreen(t, waitingItems(), tui.Options{})
+			for range c.down {
+				m = press(m, "j")
+			}
+			inOrder(t, right(m), c.want...)
+		})
+	}
+}

@@ -1,12 +1,17 @@
 package tui
 
 import (
+	"cmp"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/sbraznikov/istari/internal/core"
 )
 
 // WaitingKind is the group of an item that waits for a human (spec
@@ -59,53 +64,90 @@ var waitingGroups = [...]struct {
 func decisionsLeft(w int) int { return (w - 6) * 34 / 100 }
 
 // decisionsScreen is the body of the Decisions tab, h lines high: the
-// items that wait for a human on the left (spec section 10.3).
+// items that wait for a human on the left, the selected one on the right
+// (spec section 10.3).
 func (m Model) decisionsScreen(h int) []string {
 	w := m.opts.Width
-	left := m.waitingPanel(decisionsLeft(w), h)
+	items := m.waiting()
+	sel := m.selectedItem(items)
+	right := func(w int) []string {
+		if sel < 0 {
+			return m.panel("", "", nil, w, h, false)
+		}
+		return m.itemPanel(items[sel], w, h)
+	}
+	var columns [][]string
+	switch {
+	case w >= narrowWidth:
+		left := decisionsLeft(w)
+		columns = [][]string{m.waitingPanel(items, sel, left, h), right(w - left - 6)}
+	case m.fullPreview:
+		columns = [][]string{right(w - 4)}
+	default:
+		columns = [][]string{m.waitingPanel(items, sel, w-4, h)}
+	}
 	out := make([]string, h)
 	for i := range h {
-		line := m.st.space(2) + left[i]
+		line := ""
+		for _, c := range columns {
+			line += m.st.space(2) + c[i]
+		}
 		out[i] = line + m.st.space(w-lipgloss.Width(line))
 	}
 	return out
 }
 
+// waiting are the items of the selected project in the order of the
+// screen: by group, in the order of Status.Waiting within a group.
+func (m Model) waiting() []WaitingItem {
+	items := slices.Clone(m.status().Waiting)
+	slices.SortStableFunc(items, func(a, b WaitingItem) int { return cmp.Compare(a.Kind, b.Kind) })
+	return items
+}
+
+// selectedItem is the index of the selected item, or -1 without items.
+func (m Model) selectedItem(items []WaitingItem) int {
+	if len(items) == 0 {
+		return -1
+	}
+	return min(m.item, len(items)-1)
+}
+
 // waitingPanel is the Waiting for you panel: the groups with their count,
-// each item on two lines.
-func (m Model) waitingPanel(w, h int) []string {
+// each item on two lines; the selected item sel is filled.
+func (m Model) waitingPanel(items []WaitingItem, sel, w, h int) []string {
 	s := m.st
 	inner := w - 4
-	items := m.status().Waiting
 	var body []string
-	for kind, g := range waitingGroups {
-		var group []WaitingItem
-		for _, it := range items {
-			if it.Kind == WaitingKind(kind) {
-				group = append(group, it)
+	for i, it := range items {
+		if i == 0 || it.Kind != items[i-1].Kind {
+			if i > 0 {
+				body = append(body, "")
 			}
+			n := 0
+			for _, other := range items {
+				if other.Kind == it.Kind {
+					n++
+				}
+			}
+			g := waitingGroups[it.Kind]
+			head := s.fg(g.role).Render("◆") + s.space(1) + s.fg(RoleTextDim).Bold(true).Render(g.title)
+			body = append(body, s.spread(head, s.fg(RoleTextDim).Bold(true).Render(strconv.Itoa(n)), inner))
 		}
-		if len(group) == 0 {
-			continue
-		}
-		if len(body) > 0 {
-			body = append(body, "")
-		}
-		head := s.fg(g.role).Render("◆") + s.space(1) + s.fg(RoleTextDim).Bold(true).Render(g.title)
-		body = append(body, s.spread(head, s.fg(RoleTextDim).Bold(true).Render(strconv.Itoa(len(group))), inner))
-		for _, it := range group {
-			body = append(body, m.waitingLines(it, inner)...)
-		}
+		body = append(body, m.waitingLines(it, inner, i == sel)...)
 	}
 	return m.panel("Waiting for you", strconv.Itoa(len(items))+" items", body, w, h, true)
 }
 
 // waitingLines are the two lines of an item: the ticket, its mark and its
-// age, then what it is about.
-func (m Model) waitingLines(it WaitingItem, w int) []string {
+// age, then what it is about. The lines of the selected item are filled.
+func (m Model) waitingLines(it WaitingItem, w int, selected bool) []string {
 	s := m.st
+	if selected {
+		s = s.filled()
+	}
 	dim := s.fg(RoleTextDim)
-	first := s.fg(RoleAccent).Render(ticketRef(it.Ticket))
+	first := s.fg(RoleAccent).Bold(selected).Render(ticketRef(it.Ticket))
 	second := it.Title
 	switch it.Kind {
 	case WaitingQuestion:
@@ -121,6 +163,106 @@ func (m Model) waitingLines(it WaitingItem, w int) []string {
 	}
 	return []string{
 		s.spread(first, dim.Render(age(it.Age)), w),
-		fit(w, seg{s.fg(RoleText), second}),
+		s.fit(fit(w, seg{s.fg(RoleText), second}), w),
 	}
+}
+
+// decisionsKey handles a key of the Decisions screen; ok reports whether
+// the key was one.
+func (m Model) decisionsKey(msg tea.KeyMsg) (_ Model, ok bool) {
+	if m.fullPreview {
+		if msg.Type != tea.KeyEsc {
+			return m, false
+		}
+		m.fullPreview = false
+		return m, true
+	}
+	switch msg.String() {
+	case "enter":
+		m.fullPreview = m.opts.Width < narrowWidth
+	case "j", "down":
+		m.item = max(min(m.item+1, len(m.status().Waiting)-1), 0)
+	case "k", "up":
+		m.item = max(m.item-1, 0)
+	default:
+		return m, false
+	}
+	return m, true
+}
+
+// itemTitles are the titles of the right panel for each group.
+var itemTitles = [...]string{WaitingQuestion: "Question", WaitingPullRequest: "Pull request", WaitingHold: "Hold"}
+
+// itemPanel is the panel of the selected item (spec section 10.3): the
+// ticket title and the age, then a question's text, the spec change of the
+// spec approval, the summary of a pull request and why auto-merge did not
+// merge it, or a hold's reason and the command that lifts it.
+func (m Model) itemPanel(it WaitingItem, w, h int) []string {
+	s := m.st
+	inner := w - 4
+	dim, text := s.fg(RoleTextDim), s.fg(RoleText)
+	waiting := "waiting " + age(it.Age)
+	body := []string{s.spread(fit(inner-lipgloss.Width(waiting)-2, seg{text.Bold(true), it.Title}), s.fg(RoleWarn).Bold(true).Render(waiting), inner)}
+	section := func(title string, lines ...string) {
+		body = append(body, "", dim.Bold(true).Render(title))
+		for _, l := range lines {
+			for _, wl := range wrap(l, inner) {
+				body = append(body, text.Render(wl))
+			}
+		}
+	}
+	title := itemTitles[it.Kind]
+	switch {
+	case it.Kind == WaitingQuestion && it.Spec:
+		title = "Spec approval"
+		section("SPEC CHANGE", strings.Split(it.Text, "\n")...)
+	case it.Kind == WaitingQuestion:
+		section("QUESTION", strings.Split(it.Text, "\n")...)
+	case it.Kind == WaitingPullRequest:
+		section("PULL REQUEST", cmp.Or(it.PR, "—"))
+		section("AUTO-MERGE", cmp.Or(it.Refusal, "—"))
+	case it.Kind == WaitingHold:
+		section("HOLD", it.Hold+": "+core.HoldText(it.Hold))
+		section("LIFT WITH", liftCommands(it)...)
+	}
+	return m.panel(title, ticketRef(it.Ticket), body, w, h, false)
+}
+
+// liftCommands are the commands that lift the hold of it (spec section
+// 4.1, hold table).
+func liftCommands(it WaitingItem) []string {
+	switch it.Hold {
+	case holdBudget:
+		return []string{"istari ticket unhold " + it.Ticket + " (after raising the size)", "istari ticket unhold --anyway " + it.Ticket}
+	case holdAttempts:
+		return []string{"istari ticket retry " + it.Ticket}
+	case holdPaused:
+		return []string{"istari ticket resume " + it.Ticket}
+	}
+	return []string{"istari ticket unhold " + it.Ticket}
+}
+
+// The holds that a human lifts with their own command (spec section 4.1).
+const (
+	holdAttempts = "attempts_exhausted"
+	holdPaused   = "paused"
+)
+
+// wrap breaks text into lines of at most w columns at spaces. A word wider
+// than w stays on a line of its own: the panel cuts it at its border.
+func wrap(text string, w int) []string {
+	var out []string
+	line := ""
+	for _, word := range strings.Fields(text) {
+		switch {
+		case line == "":
+			line = word
+		case lipgloss.Width(line)+1+lipgloss.Width(word) <= w:
+			line += " " + word
+		default:
+			out = append(out, line)
+			line = word
+		}
+	}
+	return append(out, line)
 }

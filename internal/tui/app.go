@@ -98,6 +98,8 @@ type Model struct {
 	frame int
 	// sel is the index of the selected run among the busy slots.
 	sel int
+	// item is the index of the selected item of the Decisions screen.
+	item int
 }
 
 // New returns the TUI on the first tab and the first project.
@@ -144,6 +146,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return next, nil
 			}
 		}
+		if m.tab == tabDecisions && !m.help {
+			if next, ok := m.decisionsKey(msg); ok {
+				return next, nil
+			}
+		}
 		switch k := msg.String(); k {
 		case "q", "ctrl+c":
 			return m, tea.Quit
@@ -152,7 +159,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "P":
 			if len(m.opts.Projects) > 0 {
 				m.project = (m.project + 1) % len(m.opts.Projects)
-				m.sel, m.row = 0, 0
+				m.sel, m.row, m.item = 0, 0, 0
 			}
 		case "?":
 			m.help, m.helpTop = !m.help, 0
