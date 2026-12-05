@@ -34,6 +34,19 @@ func (s styles) panel(title, counter string, focused bool, width, height int, co
 	return append(out, border.Render("╰"+strings.Repeat("─", max(width-2, 0))+"╯"))
 }
 
+// fillRange are the body lines from..to-1 of a panel that are filled: the
+// selected row (spec section 10.0). The zero value fills no line.
+type fillRange struct{ from, to int }
+
+// pad is the style of the padding of body line i: the surface for a
+// filled line, the screen background for the others.
+func (f fillRange) pad(s styles, i int) styles {
+	if i >= f.from && i < f.to {
+		return s.filled()
+	}
+	return s
+}
+
 // fit cuts or pads line to width columns.
 func (s styles) fit(line string, width int) string {
 	if w := lipgloss.Width(line); w <= width {

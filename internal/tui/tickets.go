@@ -133,7 +133,7 @@ func (m Model) ticketsScreen(h int) []string {
 		if sel := m.selectedRow(entries); sel >= 0 {
 			return m.preview(entries[sel], w, h)
 		}
-		return m.panel("", "", nil, w, h, false)
+		return m.panel("", "", nil, w, h, false, fillRange{})
 	}
 	var columns [][]string
 	switch {
@@ -186,7 +186,7 @@ func (m Model) ticketsPanel(entries []entry, w, h int) []string {
 		body = append(body, m.ticketLine(e, title, bg))
 	}
 	note := strconv.Itoa(len(rows)) + " open · " + strconv.Itoa(m.status().DoneToday) + " done today"
-	return m.panel(strings.TrimSpace("Tickets "+sortNames[m.sortBy]), note, body, w, h, true)
+	return m.panel(strings.TrimSpace("Tickets "+sortNames[m.sortBy]), note, body, w, h, true, fillRange{})
 }
 
 // stateRoles are the open states in pipeline order, with the color of
@@ -382,8 +382,9 @@ func padLeft(text string, w int) string {
 
 // panel draws body in a rounded border w columns wide and h lines high,
 // with title on the left of the top border and note on its right (spec
-// section 10.0). The border of the focused panel is accent.
-func (m Model) panel(title, note string, body []string, w, h int, focused bool) []string {
+// section 10.0). The border of the focused panel is accent. The padding
+// of the body lines in fill is on the surface, as the selected row.
+func (m Model) panel(title, note string, body []string, w, h int, focused bool, fill fillRange) []string {
 	s := m.st
 	border, titleStyle := s.fg(RoleBorder), s.fg(RoleTextDim)
 	if focused {
@@ -409,7 +410,8 @@ func (m Model) panel(title, note string, body []string, w, h int, focused bool) 
 		}
 		// A table row wider than a narrow panel is cut at its border.
 		line = s.r.NewStyle().MaxWidth(w - 4).Render(line)
-		out = append(out, border.Render("│")+s.space(1)+line+s.space(w-4-lipgloss.Width(line))+s.space(1)+border.Render("│"))
+		ps := fill.pad(s, i)
+		out = append(out, border.Render("│")+ps.space(1)+line+ps.space(w-4-lipgloss.Width(line))+ps.space(1)+border.Render("│"))
 	}
 	return append(out, border.Render("╰"+strings.Repeat("─", max(w-2, 0))+"╯"))
 }
@@ -574,7 +576,7 @@ func (m Model) preview(e entry, w, h int) []string {
 
 	body = append(body, "", dim.Bold(true).Render("JOURNAL"))
 	body = append(body, m.timeline(r.Journal, inner)...)
-	return m.panel(ticketRef(r.Ref), note, body, w, h, false)
+	return m.panel(ticketRef(r.Ref), note, body, w, h, false, fillRange{})
 }
 
 // timeline is the journal as the preview shows it, the newest entry first:
