@@ -30,16 +30,7 @@ func newZoneEngine(t *testing.T, mode string) *zoneFixture {
 // after the planner published a plan with the zone.
 func (f *zoneFixture) planned(t *testing.T, ref string, zone ...string) {
 	t.Helper()
-	f.readyTicket(t, ref)
-	f.reconcile(t)
-	r, err := tickets.ParseRef(ref)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan := journal.Entry{Kind: journal.Plan, Actor: "agent:planner-1", Plan: &journal.PlanEntry{Summary: "the plan", Zone: zone}}
-	if err := f.journal.Append(ctx, r, plan); err != nil {
-		t.Fatal(err)
-	}
+	f.publishPlan(t, ref, zone)
 	f.finish(t, ref, "plan", "agent:planner-1")
 }
 
@@ -48,16 +39,7 @@ func (f *zoneFixture) planned(t *testing.T, ref string, zone ...string) {
 // split parent in progress.
 func (f *zoneFixture) split(t *testing.T, ref, child string, zone ...string) {
 	t.Helper()
-	f.readyTicket(t, ref)
-	f.reconcile(t)
-	r, err := tickets.ParseRef(ref)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan := journal.Entry{Kind: journal.Plan, Actor: "agent:planner-1", Plan: &journal.PlanEntry{Summary: "the split plan", Zone: zone}}
-	if err := f.journal.Append(ctx, r, plan); err != nil {
-		t.Fatal(err)
-	}
+	f.publishPlan(t, ref, zone)
 	if _, err := f.tickets.Create(ctx, "agent:planner-1", child, "web"); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +50,22 @@ func (f *zoneFixture) split(t *testing.T, ref, child string, zone ...string) {
 		t.Fatal(err)
 	}
 	f.finish(t, ref, "plan", "agent:planner-1")
+}
+
+// publishPlan takes a ready ticket to planning, where its planner publishes
+// a plan with the zone. The plan task stays open.
+func (f *zoneFixture) publishPlan(t *testing.T, ref string, zone []string) {
+	t.Helper()
+	f.readyTicket(t, ref)
+	f.reconcile(t)
+	r, err := tickets.ParseRef(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := journal.Entry{Kind: journal.Plan, Actor: "agent:planner-1", Plan: &journal.PlanEntry{Summary: "the plan", Zone: zone}}
+	if err := f.journal.Append(ctx, r, plan); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // extended records a checkpoint that extends the ticket's zone by the paths.
