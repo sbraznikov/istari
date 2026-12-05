@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
@@ -223,6 +224,27 @@ func TestQuestionMarkOpensTheHelpAndEscapeClosesIt(t *testing.T) {
 	}
 	if got := press(m, "esc").View(); got != closed {
 		t.Errorf("after esc the view =\n%s\nwant the view without help\n%s", plain(got), plain(closed))
+	}
+}
+
+func TestTheHelpShowsALegendOfStatesHoldsSymbolsAndColors(t *testing.T) {
+	t.Parallel()
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 200}), "?")
+	help := strings.Join(lines(m), "\n")
+	want := []string{"Legend", "●", "○", "◐", "·", "★", "stage bar", "lease bar"}
+	for _, s := range core.States() {
+		want = append(want, string(s)+" ", core.StateText(s))
+	}
+	for _, r := range core.HoldReasons() {
+		want = append(want, r+" ", core.HoldText(r))
+	}
+	for _, role := range []string{"ok", "warn", "err", "review", "accent"} {
+		want = append(want, role+" ")
+	}
+	for _, w := range want {
+		if !strings.Contains(help, w) {
+			t.Errorf("the help has no %q:\n%s", w, help)
+		}
 	}
 }
 
