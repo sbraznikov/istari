@@ -7,7 +7,8 @@ import (
 // markdown breaks text into lines of at most w columns, as wrap does, and
 // highlights the Markdown signs with color roles (spec sections 10.3,
 // 10.5): code in backticks is info, a heading line is bold, a list sign
-// and a quote sign are text_dim, the other text is text. The signs stay,
+// and a quote sign are text_dim, a table separator is border, the other
+// text is text. The signs stay,
 // so the characters of each line are those of wrap.
 func (s styles) markdown(text string, w int) []string {
 	var out []string
@@ -35,11 +36,14 @@ type mdLine struct {
 	// that are a list sign or a quote sign. Only the first wrapped line
 	// has a sign.
 	sign int
+	// table reports whether the source line is a table line: each "|"
+	// outside a backtick span is border.
+	table bool
 }
 
 // newMDLine is the state of the source line src before its first wrapped
-// line. The first word of src tells a heading, a list sign or a quote
-// sign.
+// line. The first word of src tells a heading, a list sign, a quote sign
+// or a table line.
 func newMDLine(src string) mdLine {
 	md := mdLine{ticks: strings.Count(src, "`")}
 	words := strings.Fields(src)
@@ -54,6 +58,8 @@ func newMDLine(src string) mdLine {
 		md.sign = len(first)
 	case strings.HasPrefix(first, ">"):
 		md.sign = len(first) - len(strings.TrimLeft(first, ">"))
+	case strings.HasPrefix(first, "|"):
+		md.table = true
 	}
 	return md
 }
@@ -90,6 +96,8 @@ func (md *mdLine) render(s styles, wl string) string {
 			md.seen++
 		case md.code:
 			r = RoleInfo
+		case md.table && c == '|':
+			r = RoleBorder
 		}
 		if r != role {
 			flush()

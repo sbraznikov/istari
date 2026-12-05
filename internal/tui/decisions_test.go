@@ -569,6 +569,16 @@ func TestAListSignAndAQuoteSignAreInTheTextDimColor(t *testing.T) {
 	hasLine(t, got, "{border}│{text} {text_dim}>>{text} a quote ")
 }
 
+func TestATableSeparatorIsInTheBorderColorOutsideBackticks(t *testing.T) {
+	t.Parallel()
+	item := specItem
+	item.Text = "| key | value |\n| `a|b` | M |\nthe text a | b"
+	got := markdownPanel(t, item)
+	hasLine(t, got, "{border}│{text} {border}|{text} key {border}|{text} value {border}|{text} ")
+	hasLine(t, got, "{border}│{text} {border}|{text} {info}`a|b`{text} {border}|{text} M {border}|{text} ")
+	hasLine(t, got, "{border}│{text} the text a | b ")
+}
+
 func TestWithoutColorsAMarkdownSpecChangeHasTheWrappedLinesOfItsText(t *testing.T) {
 	t.Parallel()
 	item := specItem
