@@ -157,3 +157,60 @@ func TestThePreviewShowsTheSelectedItem(t *testing.T) {
 		})
 	}
 }
+
+// decided records the decisions that the TUI gives to Options.Decide, and
+// answers each with statuses and err.
+type decided struct {
+	got      []tui.Decision
+	statuses []tui.Status
+	err      error
+}
+
+func (d *decided) decide(dec tui.Decision) ([]tui.Status, error) {
+	d.got = append(d.got, dec)
+	return d.statuses, d.err
+}
+
+func TestAnAnswerIsALineInTheFooterThatYConfirms(t *testing.T) {
+	t.Parallel()
+	d := &decided{}
+	m := decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide})
+	m = press(m, "j", "a", "API", " ", "key")
+	if got, want := footerOf(m), "answer service#209: API key"; !strings.HasPrefix(got, want) {
+		t.Fatalf("footer while typing = %q, want it to start with %q", got, want)
+	}
+	m = press(m, "enter")
+	if got, want := footerOf(m), `answer service#209 with "API key"?`; !strings.HasPrefix(got, want) {
+		t.Fatalf("footer after enter = %q, want it to start with %q", got, want)
+	}
+	if len(d.got) != 0 {
+		t.Fatalf("decisions before y = %+v, want none", d.got)
+	}
+	press(m, "y")
+	want := tui.Decision{Action: tui.DecisionAnswer, Item: waitingItems()[1], Text: "API key"}
+	if len(d.got) != 1 || d.got[0] != want {
+		t.Fatalf("decisions after y = %+v, want %+v", d.got, want)
+	}
+}
+
+func TestEscInTheTextOrInTheConfirmationChangesNothing(t *testing.T) {
+	t.Parallel()
+	cases := map[string][]string{
+		"in the text":         {"j", "a", "API key", "esc"},
+		"in the confirmation": {"j", "a", "API key", "enter", "esc"},
+	}
+	for name, keys := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := &decided{}
+			m := press(decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide}), keys...)
+			if got, want := footerOf(m), " a  approve"; !strings.HasPrefix(got, want) {
+				t.Errorf("footer after esc = %q, want the key hints %q", got, want)
+			}
+			press(m, "y")
+			if len(d.got) != 0 {
+				t.Errorf("decisions = %+v, want none", d.got)
+			}
+		})
+	}
+}

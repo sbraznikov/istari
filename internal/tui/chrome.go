@@ -27,7 +27,7 @@ type hint struct{ key, label string }
 var footers = [len(tabNames)][]hint{
 	{{"⏎", "ticket"}, {"l", "full log"}, {"s", "stop run"}, {"p", "pause ticket"}, {"/", "filter"}, {"P", "project"}},
 	{{"⏎", "open"}, {"r", "resume"}, {"p", "pause"}, {"t", "retry"}, {"x", "cancel"}, {"o", "tracker"}, {"g", "PR"}, {"/", "filter"}, {"s", "sort"}},
-	{{"⏎", "open in Slack"}, {"o", "tracker"}, {"g", "PR"}, {"b", "raise budget"}, {"t", "retry"}, {"/", "filter"}},
+	{{"a", "approve"}, {"r", "reject"}, {"g", "PR"}, {"u", "unhold"}, {"t", "retry"}, {"esc", "cancel"}, {"/", "filter"}},
 }
 
 // meterCells is the width of the budget meter.
@@ -168,6 +168,9 @@ func (m Model) footer() string {
 		hints = append(hints, m.hint(h))
 	}
 	left := strings.Join(hints, s.space(2))
+	if m.tab == tabDecisions {
+		left = m.decisionsFooter(left)
+	}
 	right := m.hint(hint{"?", "help"})
 	return left + s.space(m.opts.Width-lipgloss.Width(left)-lipgloss.Width(right)) + right
 }

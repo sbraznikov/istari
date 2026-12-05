@@ -167,9 +167,59 @@ func (m Model) waitingLines(it WaitingItem, w int, selected bool) []string {
 	}
 }
 
+// DecisionAction is what the operator does with an item of the Decisions
+// screen (spec section 10.3). Each is the API call of a CLI command.
+type DecisionAction int
+
+// The actions of the Decisions screen.
+const (
+	// DecisionAnswer answers a question with Text (istari ticket answer).
+	DecisionAnswer DecisionAction = iota
+	// DecisionApprove approves the spec change of a spec approval (istari
+	// ticket answer) or a pull request (istari gate approve).
+	DecisionApprove
+	// DecisionReject rejects the spec change of a spec approval (istari
+	// ticket answer --reject) or returns a pull request for rework (istari
+	// gate reject), with the reason Text.
+	DecisionReject
+	// DecisionUnhold lifts a hold (istari ticket unhold).
+	DecisionUnhold
+	// DecisionUnholdAnyway lifts a budget_exceeded hold with the budget
+	// spent (istari ticket unhold --anyway).
+	DecisionUnholdAnyway
+	// DecisionRetry restarts the failed tasks of an attempts_exhausted
+	// hold and lifts it (istari ticket retry).
+	DecisionRetry
+	// DecisionResume lifts a paused hold (istari ticket resume).
+	DecisionResume
+)
+
+// Decision is an action of the operator on a waiting item.
+type Decision struct {
+	Action DecisionAction
+	Item   WaitingItem
+	// Text is the answer or the reason of a rejection; "": none.
+	Text string
+}
+
+// prompt is a decision in the footer: first its text input when it takes a
+// text, then its confirmation.
+type prompt struct {
+	d Decision
+	// typing reports whether the text input is open.
+	typing bool
+	// label is what the text input asks for; question is the confirmation
+	// without the text.
+	label, question string
+}
+
 // decisionsKey handles a key of the Decisions screen; ok reports whether
-// the key was one.
+// the key was one. While a prompt is open, every key goes to it.
 func (m Model) decisionsKey(msg tea.KeyMsg) (_ Model, ok bool) {
+	m.refusal = ""
+	if m.prompt != nil {
+		return m.promptKey(msg), true
+	}
 	if m.fullPreview {
 		if msg.Type != tea.KeyEsc {
 			return m, false
@@ -185,9 +235,97 @@ func (m Model) decisionsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 	case "k", "up":
 		m.item = max(m.item-1, 0)
 	default:
-		return m, false
+		items := m.waiting()
+		sel := m.selectedItem(items)
+		if sel < 0 {
+			return m, false
+		}
+		p := actionPrompt(items[sel], msg.String())
+		if p == nil {
+			return m, false
+		}
+		m.prompt = p
 	}
 	return m, true
+}
+
+// actionPrompt is the prompt of the action that key starts on it, or nil
+// when the key starts no action on an item of its kind.
+func actionPrompt(it WaitingItem, key string) *prompt {
+	ref := ticketRef(it.Ticket)
+	switch {
+	case it.Kind == WaitingQuestion && !it.Spec && key == "a":
+		return &prompt{d: Decision{Action: DecisionAnswer, Item: it}, typing: true, label: "answer " + ref, question: "answer " + ref + " with"}
+	}
+	return nil
+}
+
+// promptKey handles a key while a prompt is open: the text input takes
+// the text until ⏎, the confirmation takes y. esc closes the prompt and
+// changes nothing.
+func (m Model) promptKey(msg tea.KeyMsg) Model {
+	p := *m.prompt
+	switch {
+	case msg.Type == tea.KeyEsc:
+		m.prompt = nil
+		return m
+	case p.typing:
+		switch msg.Type {
+		case tea.KeyEnter:
+			// A decision with a text needs one: the reason of a rejection
+			// is mandatory (spec section 4.3).
+			p.typing = strings.TrimSpace(p.d.Text) == ""
+		case tea.KeyBackspace:
+			r := []rune(p.d.Text)
+			p.d.Text = string(r[:max(len(r)-1, 0)])
+		case tea.KeyRunes, tea.KeySpace:
+			p.d.Text += string(msg.Runes)
+		}
+		m.prompt = &p
+		return m
+	case msg.String() == "y":
+		return m.decide(p.d)
+	}
+	return m
+}
+
+// decide gives d to Options.Decide. The screen shows the statuses that it
+// returns; when it fails, the footer shows the reason and nothing changes.
+func (m Model) decide(d Decision) Model {
+	m.prompt = nil
+	if m.opts.Decide == nil {
+		return m
+	}
+	statuses, err := m.opts.Decide(d)
+	if err != nil {
+		m.refusal = err.Error()
+		return m
+	}
+	m.opts.Projects = statuses
+	m.project = min(m.project, max(len(statuses)-1, 0))
+	return m
+}
+
+// decisionsFooter is the left part of the footer of the Decisions screen:
+// the open prompt, else the refusal of the last decision before the key
+// hints, else the key hints.
+func (m Model) decisionsFooter(hints string) string {
+	s := m.st
+	text := s.fg(RoleText)
+	switch p := m.prompt; {
+	case p != nil && p.typing:
+		return text.Render(p.label+": "+p.d.Text) + s.fg(RoleAccent).Render("▏") + s.space(2) +
+			m.hint(hint{"⏎", "confirm"}) + s.space(2) + m.hint(hint{"esc", "cancel"})
+	case p != nil:
+		q := p.question
+		if p.d.Text != "" {
+			q += " " + strconv.Quote(p.d.Text)
+		}
+		return text.Bold(true).Render(q+"?") + s.space(2) + m.hint(hint{"y", "yes"}) + s.space(2) + m.hint(hint{"esc", "cancel"})
+	case m.refusal != "":
+		return s.fg(RoleErr).Render("✗ "+m.refusal) + s.space(2) + hints
+	}
+	return hints
 }
 
 // itemTitles are the titles of the right panel for each group.

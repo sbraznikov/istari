@@ -62,6 +62,10 @@ type Options struct {
 	// Clock is the clock of the TUI: run times, ages and leases use it;
 	// nil: time.Now.
 	Clock func() time.Time
+	// Decide does a decision of the Decisions screen with the API call of
+	// its CLI command and returns the status of each project after it
+	// (spec section 10.3); nil: the screen calls nothing.
+	Decide func(Decision) ([]Status, error)
 }
 
 // PollMsg asks the model to call Options.Poll. The model sends it to
@@ -100,6 +104,12 @@ type Model struct {
 	sel int
 	// item is the index of the selected item of the Decisions screen.
 	item int
+	// prompt is the text input or the confirmation of a decision in the
+	// footer; nil: none is open.
+	prompt *prompt
+	// refusal is why the API refused the last decision, for the footer;
+	// "": none.
+	refusal string
 }
 
 // New returns the TUI on the first tab and the first project.

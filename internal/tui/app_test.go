@@ -158,7 +158,7 @@ func TestTheDigitKeysSwitchTheTab(t *testing.T) {
 	// Each screen has the key hints of its mockup.
 	cases := map[string]string{
 		"2": " ⏎  open   r  resume   p  pause",
-		"3": " ⏎  open in Slack   o  tracker",
+		"3": " a  approve   r  reject   g  PR",
 		"1": " ⏎  ticket   l  full log",
 	}
 	for _, key := range []string{"2", "3", "1"} {
@@ -177,7 +177,7 @@ func TestThreeOpensDecisionsAndFourOpensNothing(t *testing.T) {
 	if got := lines(m)[0]; got != before {
 		t.Errorf("after 4 the header =\n%q, want it unchanged\n%q", got, before)
 	}
-	if got, want := footerOf(m), " ⏎  open in Slack   o  tracker"; !strings.HasPrefix(got, want) {
+	if got, want := footerOf(m), " a  approve   r  reject   g  PR"; !strings.HasPrefix(got, want) {
 		t.Errorf("after 3 and 4 the footer = %q, want it to start with %q", got, want)
 	}
 }
