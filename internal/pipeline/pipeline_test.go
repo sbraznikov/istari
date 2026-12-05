@@ -253,7 +253,7 @@ at  = ["checkpoint"]
 	}
 }
 
-func TestThisRepositoryChecksFormatAtEveryCheckpointAndTidyBeforeThePullRequest(t *testing.T) {
+func TestThisRepositoryChecksFormatAtEveryCheckpointTidyBeforeThePullRequestAndNeverMockups(t *testing.T) {
 	t.Parallel()
 	file, err := os.ReadFile("../../.istari/pipeline.toml")
 	if err != nil {
@@ -269,6 +269,7 @@ func TestThisRepositoryChecksFormatAtEveryCheckpointAndTidyBeforeThePullRequest(
 	}{
 		{"format", `test -z "$(gofmt -l .)"`, true, true},
 		{"tidy", "go mod tidy -diff", false, true},
+		{"mockups", "sh scripts/mockups.sh", false, false},
 	} {
 		c, ok := p.Checks.Get(tc.name)
 		if !ok {
