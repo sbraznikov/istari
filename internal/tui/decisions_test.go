@@ -525,3 +525,37 @@ func TestATermInBackticksOfASpecChangeIsInTheInfoColor(t *testing.T) {
 	item.Text = "spec approval: docs/design.md\nA failed pull request goes back to `in_progress` and waits."
 	hasLine(t, markdownPanel(t, item), "{border}│{text} A failed pull request goes back to {info}`in_progress`{text} and waits. ")
 }
+
+func TestABacktickSpanThatThePanelWrapsIsInTheInfoColorOnBothLines(t *testing.T) {
+	t.Parallel()
+	item := specItem
+	item.Text = "The merge queue runs the checks and then the TUI shows `the pull request goes back to in_progress and waits for the next round` here."
+	got := markdownPanel(t, item)
+	hasLine(t, got, "{border}│{text} The merge queue runs the checks and then the TUI shows {info}`the pull request goes back to in_progress{text}  {border}│")
+	hasLine(t, got, "{border}│{text} {info}and waits for the next round`{text} here. ")
+}
+
+func TestWithoutColorsAMarkdownSpecChangeHasTheWrappedLinesOfItsText(t *testing.T) {
+	t.Parallel()
+	item := specItem
+	item.Text = "# Merge queue\n" +
+		"- 4.9: the merge waits for the checks of the merge queue; a pull request that fails them goes back to `in_progress` and waits.\n" +
+		"* the daemon reads `merge_queue` from the config\n" +
+		"1. first step\n" +
+		"> a quote of the ticket\n" +
+		"| key | value |\n" +
+		"|---|---|\n" +
+		"| `size` | M |"
+	got := right(decisionsScreen(t, []tui.WaitingItem{item}, tui.Options{}))
+	inOrder(t, got,
+		"SPEC CHANGE\n"+
+			"# Merge queue\n"+
+			"- 4.9: the merge waits for the checks of the merge queue; a pull request that fails them goes back\n"+
+			"to `in_progress` and waits.\n"+
+			"* the daemon reads `merge_queue` from the config\n"+
+			"1. first step\n"+
+			"> a quote of the ticket\n"+
+			"| key | value |\n"+
+			"|---|---|\n"+
+			"| `size` | M |\n")
+}
