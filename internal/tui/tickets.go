@@ -624,7 +624,7 @@ func shortCommit(c string) string {
 }
 
 // entryText is the label, the text and the color role of the sign of a
-// journal entry (spec section 10.6: ok checkpoint, warn decision, info
+// journal entry (spec section 10.5: ok checkpoint, warn decision, info
 // question, note assumption, review transition and review).
 func entryText(e journal.Entry) (label, text string, role Role) {
 	switch {
@@ -674,4 +674,26 @@ func choice(d journal.DecisionEntry) string {
 		}
 	}
 	return "chosen " + d.Chosen + gist + " · " + actorName(d.ChosenBy)
+}
+
+// ticketRef is the short ticket reference of docs/tui/tickets.png:
+// "gh:acme/service#211" is "service#211".
+func ticketRef(ref string) string {
+	_, rest, ok := strings.Cut(ref, ":")
+	if !ok {
+		return ref
+	}
+	if i := strings.LastIndex(rest, "/"); i >= 0 {
+		return rest[i+1:]
+	}
+	return rest
+}
+
+// actorName is the actor without its kind: "agent:implementer-1" is
+// "implementer-1", "human:alex" is "alex".
+func actorName(actor string) string {
+	if _, name, ok := strings.Cut(actor, ":"); ok {
+		return name
+	}
+	return actor
 }

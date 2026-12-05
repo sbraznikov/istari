@@ -7,12 +7,12 @@ import (
 )
 
 // minContrast is the lowest contrast of text on the background that
-// istari theme check accepts (spec section 10.6, WCAG AA).
+// istari theme check accepts (spec section 10.5, WCAG AA).
 const minContrast = 4.5
 
 // CheckTheme returns the warnings of istari theme check for th: the text
 // roles whose contrast on bg is below 4.5:1, and the pairs it cannot check
-// because a color is a terminal color number (spec section 10.6).
+// because a color is a terminal color number (spec section 10.5).
 func CheckTheme(th Theme) []string {
 	var warnings []string
 	for _, fg := range []Role{RoleText, RoleTextDim} {
