@@ -11,7 +11,32 @@ names="agents tickets events decisions"
 dir=${1:-$(dirname "$0")/../docs/tui}
 dir=$(cd "$dir" && pwd) || exit 1
 html=$dir/mockups.html
+
+# paths are the places where the script looks for Chrome or Chromium when
+# CHROME is not set, one a line.
+paths='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+/Applications/Chromium.app/Contents/MacOS/Chromium
+/usr/bin/google-chrome
+/usr/bin/google-chrome-stable
+/usr/bin/chromium
+/usr/bin/chromium-browser'
+
 chrome=${CHROME:-}
+if [ -z "$chrome" ]; then
+	chrome=$(printf '%s\n' "$paths" | while IFS= read -r p; do
+		if [ -x "$p" ]; then
+			echo "$p"
+			break
+		fi
+	done)
+fi
+if [ -z "$chrome" ] || [ ! -x "$chrome" ]; then
+	{
+		echo "mockups.sh: no Chrome or Chromium found (CHROME=${CHROME:-}). Set CHROME or install it at one of:"
+		printf '%s\n' "$paths" | sed 's/^/  /'
+	} >&2
+	exit 1
+fi
 
 # Each frame must have a name and each name a frame.
 frames=$(grep -o 'class="frame"' "$html" | wc -l | tr -d ' ')

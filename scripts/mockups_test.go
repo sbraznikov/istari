@@ -132,6 +132,30 @@ func TestMockupsFailsBeforeChromeWhenFramesAndNamesDoNotMatch(t *testing.T) {
 	}
 }
 
+func TestMockupsWithoutChromeStopsWithAMessageThatNamesThePaths(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "no-chrome")
+	r := runMockups(t, realMockups(t), missing)
+	if r.code == 0 {
+		t.Errorf("exit 0, want a failure\n%s", r.output)
+	}
+	for _, path := range []string{
+		"CHROME=" + missing,
+		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+		"/Applications/Chromium.app/Contents/MacOS/Chromium",
+		"/usr/bin/google-chrome",
+		"/usr/bin/google-chrome-stable",
+		"/usr/bin/chromium",
+		"/usr/bin/chromium-browser",
+	} {
+		if !strings.Contains(r.output, path) {
+			t.Errorf("output = %q, want %q", r.output, path)
+		}
+	}
+	if len(r.calls) != 0 {
+		t.Errorf("chrome calls = %q, want none", r.calls)
+	}
+}
+
 func TestMockupsMakesEachPictureWithHeadlessChromeAt1180x740Scale2(t *testing.T) {
 	r := runMockups(t, realMockups(t), "")
 	if r.code != 0 {
