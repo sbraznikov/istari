@@ -200,6 +200,32 @@ func TestTheCardOfTheSelectedRunIsFilled(t *testing.T) {
 	}
 }
 
+func TestTheFillOfTheSelectedCardCoversTheInnerWidthOfThePanel(t *testing.T) {
+	t.Parallel()
+	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Height: 40, Agents: twoRuns(), Clock: clock}), "j")
+	ls := strings.Split(m.View(), "\n")
+	one, idle, two := leftPanelLine(ls, "implementer-1"), leftPanelLine(ls, "planner-1"), leftPanelLine(ls, "implementer-2")
+	if one < 0 || idle < 0 || two < 0 {
+		t.Fatalf("the Agents panel has not the three slots:\n%s", plain(m.View()))
+	}
+	cases := map[string]struct {
+		line int
+		want string
+	}{
+		"the first card line of the selected run":  {two, bgOfSurface},
+		"the second card line of the selected run": {two + 1, bgOfSurface},
+		"the blank line before the selected card":  {two - 1, bgOfScreen},
+		"the first card line of the other run":     {one, bgOfScreen},
+		"the second card line of the other run":    {one + 1, bgOfScreen},
+		"the idle slot":                            {idle, bgOfScreen},
+	}
+	for name, c := range cases {
+		if got := paddingBgs(t, ls[c.line]); got != [2]string{c.want, c.want} {
+			t.Errorf("the padding of %s %q has the backgrounds %q, want %q", name, plain(ls[c.line]), got, c.want)
+		}
+	}
+}
+
 func TestUnderOneHundredColumnsTheRightPanelsAreHidden(t *testing.T) {
 	t.Parallel()
 	data := twoRuns()

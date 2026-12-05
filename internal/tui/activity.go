@@ -165,7 +165,7 @@ func (m Model) activityPanel(width, height int) []string {
 		content = append(content, line)
 	}
 	counter := s.fg(RoleOK).Render("●") + s.fg(RoleTextDim).Render(" live")
-	return s.panel("Activity", counter, false, width, height, content)
+	return s.panel("Activity", counter, false, width, height, content, fillRange{})
 }
 
 // activityLine is one line of the stream: the time, the kind in its

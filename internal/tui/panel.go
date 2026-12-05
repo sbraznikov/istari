@@ -10,8 +10,10 @@ import (
 // title on the left and the counter on the right of the top line. The
 // border of the focused panel is in the accent color, the others are in
 // the border color. The panel is width columns wide and height lines high;
-// content lines that do not fit are cut, missing lines are blank.
-func (s styles) panel(title, counter string, focused bool, width, height int, content []string) []string {
+// content lines that do not fit are cut, missing lines are blank. The
+// padding of the content lines in fill is on the surface, as the selected
+// row.
+func (s styles) panel(title, counter string, focused bool, width, height int, content []string, fill fillRange) []string {
 	border, titleStyle := s.fg(RoleBorder), s.fg(RoleTextDim)
 	if focused {
 		border, titleStyle = s.fg(RoleAccent), s.fg(RoleAccent).Bold(true)
@@ -29,7 +31,8 @@ func (s styles) panel(title, counter string, focused bool, width, height int, co
 		if i < len(content) {
 			line = content[i]
 		}
-		out = append(out, border.Render("│")+s.space(1)+s.fit(line, inner)+s.space(1)+border.Render("│"))
+		ps := fill.pad(s, i)
+		out = append(out, border.Render("│")+ps.space(1)+ps.fit(line, inner)+ps.space(1)+border.Render("│"))
 	}
 	return append(out, border.Render("╰"+strings.Repeat("─", max(width-2, 0))+"╯"))
 }
