@@ -40,8 +40,6 @@ body{margin:0}
 .tl{display:grid;grid-template-columns:44px 12px minmax(0,1fr);column-gap:8px}
 .tl .ln{border-left:1px solid #303644;margin-left:5px}
 .chip{background:#262b36;padding:0 8px;border-radius:3px}
-.ev{display:grid;grid-template-columns:72px 176px 112px 124px minmax(0,1fr);column-gap:14px;white-space:pre;padding:2px 8px;margin:0 -8px;border-radius:4px}
-.ev.sel{background:#222836}
 .day{display:flex;align-items:center;gap:10px;color:#8b93a1;margin:6px 0}
 .day:after{content:"";flex:1;height:1px;background:#303644}
 .it{padding:2px 8px;margin:0 -8px;border-radius:4px}
@@ -62,7 +60,7 @@ h2{font:700 14px/20px 'JetBrains Mono',ui-monospace,Menlo,monospace;color:#8b93a
   <div class="bar">
     <span class="logo">istari</span><span class="b">billing</span><span class="dim">service · core</span>
     <span class="sp"></span>
-    <span class="tab on">1 Agents</span><span class="tab">2 Tickets</span><span class="tab">3 Events</span><span class="tab">4 Decisions <span class="y b">6</span></span>
+    <span class="tab on">1 Agents</span><span class="tab">2 Tickets</span><span class="tab">3 Decisions <span class="y b">6</span></span>
     <span class="sp"></span>
     <span><span class="g">●</span> 3 running</span><span><span class="y">◐</span> 2 on hold</span><span class="dim">$18.40 / $50</span><span class="meter"><i style="width:37%"></i></span>
   </div>
@@ -143,7 +141,7 @@ h2{font:700 14px/20px 'JetBrains Mono',ui-monospace,Menlo,monospace;color:#8b93a
   <div class="bar">
     <span class="logo">istari</span><span class="b">billing</span><span class="dim">service · core</span>
     <span class="sp"></span>
-    <span class="tab">1 Agents</span><span class="tab on">2 Tickets</span><span class="tab">3 Events</span><span class="tab">4 Decisions <span class="y b">6</span></span>
+    <span class="tab">1 Agents</span><span class="tab on">2 Tickets</span><span class="tab">3 Decisions <span class="y b">6</span></span>
     <span class="sp"></span>
     <span><span class="g">●</span> 3 running</span><span><span class="y">◐</span> 2 on hold</span><span class="dim">$18.40 / $50</span><span class="meter"><i style="width:37%"></i></span>
   </div>
@@ -201,52 +199,12 @@ h2{font:700 14px/20px 'JetBrains Mono',ui-monospace,Menlo,monospace;color:#8b93a
     <span><span class="k">?</span>help</span>
   </div>
 </div></div>
-<h2>3 Events</h2>
+<h2>3 Decisions</h2>
 <div class="frame"><div class="t">
   <div class="bar">
     <span class="logo">istari</span><span class="b">billing</span><span class="dim">service · core</span>
     <span class="sp"></span>
-    <span class="tab">1 Agents</span><span class="tab">2 Tickets</span><span class="tab on">3 Events</span><span class="tab">4 Decisions <span class="y b">6</span></span>
-    <span class="sp"></span>
-    <span><span class="g">●</span> 3 running</span><span><span class="y">◐</span> 2 on hold</span><span class="dim">$18.40 / $50</span><span class="meter"><i style="width:37%"></i></span>
-  </div>
-
-  <div class="pan f" style="flex:1">
-    <span class="pt">Events</span><span class="pc"><span class="g">●</span> following</span>
-    <div class="row" style="margin-bottom:10px;align-items:center"><span class="dim">/</span><span class="chip">project: billing</span><span class="chip">type: task, ticket, decision</span><span class="acc">▍</span><span class="sp"></span><span class="dim">214 events in the last hour</span></div>
-    <div class="ev th"><span>TIME</span><span>EVENT</span><span>TICKET</span><span>ACTOR</span><span>DETAIL</span></div>
-    <div class="ev sel"><span class="dim">23:14:05</span><span class="g b">ticket.checkpoint</span><span class="acc">service#211</span><span>implementer-1</span><span>slice 3 green <span class="dim">· c09d2aa</span></span></div>
-    <div class="ev"><span class="dim">23:14:02</span><span class="dim">task.renewed</span><span class="acc">service#211</span><span class="dim">implementer-1</span><span class="dim">lease +5m</span></div>
-    <div class="ev"><span class="dim">23:11:40</span><span class="acc">task.claimed</span><span class="acc">service#198</span><span>reviewer-1</span><span>review, round 2 of 3</span></div>
-    <div class="ev"><span class="dim">23:11:38</span><span class="p">ticket.transitioned</span><span class="acc">service#198</span><span class="dim">system</span><span>in_progress <span class="dim">→</span> in_review</span></div>
-    <div class="ev"><span class="dim">23:09:12</span><span class="y">ticket.hold</span><span class="acc">service#205</span><span class="dim">system</span><span>waiting for a decision</span></div>
-    <div class="ev"><span class="dim">23:09:12</span><span class="y">decision.proposed</span><span class="acc">service#205</span><span>planner-1</span><span>3 options, recommends B</span></div>
-    <div class="ev"><span class="dim">23:04:51</span><span class="acc">task.claimed</span><span class="acc">core#57</span><span>implementer-2</span><span>resumed from checkpoint <span class="dim">· 5e1b770</span></span></div>
-    <div class="ev"><span class="dim">23:04:50</span><span class="r">task.expired</span><span class="acc">core#57</span><span>implementer-2</span><span>lease lost, task back to ready</span></div>
-    <div class="ev"><span class="dim">23:02:44</span><span class="g">ticket.checkpoint</span><span class="acc">service#211</span><span>implementer-1</span><span>slice 2 green <span class="dim">· a41c9e2</span></span></div>
-    <div class="ev"><span class="dim">22:58:03</span><span class="p">ticket.transitioned</span><span class="acc">service#214</span><span class="dim">system</span><span>new <span class="dim">→</span> ready</span></div>
-    <div class="ev"><span class="dim">22:57:59</span><span class="c">ticket.refined</span><span class="acc">service#214</span><span>refiner-1</span><span>2 sections added, 1 assumption</span></div>
-    <div class="ev"><span class="dim">22:47:10</span><span class="g">ticket.checkpoint</span><span class="acc">service#211</span><span>implementer-1</span><span>slice 1 green <span class="dim">· 77b0f13</span></span></div>
-    <div class="ev"><span class="dim">22:40:31</span><span class="o">ticket.assumption</span><span class="acc">service#211</span><span>implementer-1</span><span>cache size taken from current config</span></div>
-    <div class="ev"><span class="dim">22:31:17</span><span class="y">decision.chosen</span><span class="acc">service#211</span><span>alex</span><span>option B, keep v1 exporter behind a flag</span></div>
-    <div class="ev"><span class="dim">22:20:48</span><span class="c">ticket.answer</span><span class="acc">service#211</span><span>alex</span><span>reverse format for v1 is not needed</span></div>
-    <div class="ev"><span class="dim">22:16:02</span><span class="c">ticket.question</span><span class="acc">service#211</span><span>planner-1</span><span>Is reverse format needed for v1 API?</span></div>
-    <div class="ev"><span class="dim">22:05:30</span><span class="p">ticket.plan</span><span class="acc">service#211</span><span>planner-1</span><span>3 slices, 2 seams</span></div>
-    <div class="ev"><span class="dim">21:58:14</span><span class="p">ticket.transitioned</span><span class="acc">service#211</span><span class="dim">system</span><span>ready <span class="dim">→</span> planning</span></div>
-  </div>
-
-  <div class="foot">
-    <span><span class="k">/</span>filter</span><span><span class="k">f</span>follow</span><span><span class="k">⏎</span>details</span><span><span class="k">t</span>go to ticket</span><span><span class="k">c</span>copy cursor</span>
-    <span class="sp"></span>
-    <span><span class="k">?</span>help</span>
-  </div>
-</div></div>
-<h2>4 Decisions</h2>
-<div class="frame"><div class="t">
-  <div class="bar">
-    <span class="logo">istari</span><span class="b">billing</span><span class="dim">service · core</span>
-    <span class="sp"></span>
-    <span class="tab">1 Agents</span><span class="tab">2 Tickets</span><span class="tab">3 Events</span><span class="tab on">4 Decisions <span class="y b">6</span></span>
+    <span class="tab">1 Agents</span><span class="tab">2 Tickets</span><span class="tab on">3 Decisions <span class="y b">6</span></span>
     <span class="sp"></span>
     <span><span class="g">●</span> 3 running</span><span><span class="y">◐</span> 2 on hold</span><span class="dim">$18.40 / $50</span><span class="meter"><i style="width:37%"></i></span>
   </div>

@@ -15,11 +15,11 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Role is a color role of spec section 10.6: a component refers to a role,
+// Role is a color role of spec section 10.5: a component refers to a role,
 // and the theme sets the role's color.
 type Role string
 
-// The color roles of spec section 10.6.
+// The color roles of spec section 10.5.
 const (
 	RoleBg      Role = "bg"
 	RoleSurface Role = "surface"
@@ -36,24 +36,24 @@ const (
 )
 
 // Roles returns the 12 color roles in the order of the table in spec
-// section 10.6.
+// section 10.5.
 func Roles() []Role {
 	return []Role{RoleBg, RoleSurface, RoleBorder, RoleText, RoleTextDim, RoleAccent, RoleOK, RoleWarn, RoleErr, RoleReview, RoleInfo, RoleNote}
 }
 
 // Color is the value of a role: "#rrggbb" or a terminal color number
-// "0"-"255" (spec section 10.6).
+// "0"-"255" (spec section 10.5).
 type Color string
 
 // Theme gives each color role a color. A theme changes only colors
-// (spec section 10.6).
+// (spec section 10.5).
 type Theme struct {
 	Name   string
 	Colors map[Role]Color
 }
 
 // BuiltinNames returns the names of the built-in themes; the first one is
-// the default (spec section 10.6).
+// the default (spec section 10.5).
 func BuiltinNames() []string {
 	return []string{"terminal", "istari-dark", "istari-light"}
 }
@@ -131,7 +131,7 @@ func ListThemes(dir string) (list []ListedTheme, err error) {
 }
 
 // LoadTheme returns the theme with the name name: a built-in theme, or the
-// custom theme in the file dir/<name>.toml (spec section 10.6).
+// custom theme in the file dir/<name>.toml (spec section 10.5).
 func LoadTheme(dir, name string) (Theme, error) {
 	if th, ok := Builtin(name); ok {
 		return th, nil

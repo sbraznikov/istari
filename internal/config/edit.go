@@ -139,7 +139,7 @@ func RemoveRepo(path, project, repo string) error {
 }
 
 // SetTUITheme sets [tui] theme in the config file at path: the theme that
-// the T key of istari top selected (spec section 10.6).
+// the T key of istari top selected (spec section 10.5).
 func SetTUITheme(path, name string) error {
 	return update(path, func(d *document) error {
 		key := "theme = " + strconv.Quote(name)

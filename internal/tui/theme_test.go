@@ -14,7 +14,7 @@ import (
 
 func TestRolesAreTheTwelveRolesOfTheSpec(t *testing.T) {
 	t.Parallel()
-	// Spec section 10.6, the table of color roles, in its order.
+	// Spec section 10.5, the table of color roles, in its order.
 	want := []tui.Role{"bg", "surface", "border", "text", "text_dim", "accent", "ok", "warn", "err", "review", "info", "note"}
 	if got := tui.Roles(); !slices.Equal(got, want) {
 		t.Errorf("Roles() = %v, want %v", got, want)

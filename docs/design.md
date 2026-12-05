@@ -1170,7 +1170,7 @@ Conventions: `--json` on every command, stable exit codes (0 success, 1 failure 
 
 The TUI is for monitoring and operator actions. It has no chat: conversation with agents and choices on decision cards happen in Slack. It connects to the daemon through the same API as the CLI, so it works both over SSH and remotely.
 
-**Common elements.** Top line: project, number of active runs, tickets on hold and ready tasks, spend for the day against the daily budget. The second line holds the tabs; the number next to Decisions shows how many items are waiting for a human. The bottom line shows the keys for the current screen. `P` switches the project, `1`–`4` switch tabs.
+**Common elements.** Top line: project, number of active runs, tickets on hold and ready tasks, spend for the day against the daily budget. The second line holds the tabs; the number next to Decisions shows how many items are waiting for a human. The bottom line shows the keys for the current screen. `P` switches the project, `1`–`3` switch tabs.
 
 **Symbols.** `●` run in progress, `○` slot free, `◐` ticket on hold, `·` task in the queue, `★` recommended option.
 
@@ -1190,9 +1190,9 @@ The mockups in this section are part of the specification: the implementation mu
 | Key hints are always on screen | lazygit, k9s | bottom line: a key on a background chip and a label; `?` opens the full list |
 | The selected row is a fill, not a cursor | gh-dash | the row background is slightly lighter than the screen background |
 
-**Colors.** Defined by the theme (section 10.6). The mockups show the built-in `istari-dark` theme.
+**Colors.** Defined by the theme (section 10.5). The mockups show the built-in `istari-dark` theme.
 
-**Motion.** Only what is actually running is animated: the indicator of a working agent and the cursor in the event stream. Everything else is static.
+**Motion.** Only what is actually running is animated: the indicator of a working agent. Everything else is static.
 
 **Narrow terminal.** When the width is under 100 columns the right panel is hidden and opens full-screen on `⏎`.
 
@@ -1214,20 +1214,14 @@ The default screen.
 - **Tickets** (left). Counters by state and a table of unfinished tickets sorted by priority; the priority itself is shown in the ticket panel on the right. The table shows: stage bar, state, hold, age in state, spend. Child tickets are shown under their parent, including those from a neighboring repository. Next to `in_review` is the review round number.
 - **Selected ticket** (right). Links, branch, the "Work state" summary and the journal as a timeline: checkpoints, assumptions, decisions, questions with answers, plan, transitions. This is the same content that is written in the ticket itself in the tracker (section 4.6). There is no separate ticket screen.
 
-### 10.3 Events
-
-![Events](tui/events.png)
-
-The shared event log. At the top is a filter line by project, ticket and type; in follow mode new events appear at the top. The event type is colored by family, housekeeping events (lease renewal) are dimmed.
-
-### 10.4 Decisions
+### 10.3 Decisions
 
 ![Decisions](tui/decisions.png)
 
 - **Waiting for you** (left). Everything that is waiting for a human, in three groups: Decision cards, Pull requests (PRs in review), Holds. The number on the tab is the sum across the groups.
 - **Selected item** (right). For a decision, the card is shown following the scheme of section 4.6: problem, current state, options, recommendation; the recommended option is highlighted. The choice is made in Slack: `⏎` opens the card there, in the TUI it is read-only.
 
-### 10.5 Operator actions
+### 10.4 Operator actions
 
 | Key | Action | Where |
 |---|---|---|
@@ -1242,7 +1236,7 @@ The shared event log. At the top is a filter line by project, ticket and type; i
 
 Every action is an ordinary API call and goes into the log with the operator's name.
 
-### 10.6 Themes
+### 10.5 Themes
 
 The TUI supports themes. A theme changes only colors; the set of screens, the panel layout and the key hints do not depend on it.
 

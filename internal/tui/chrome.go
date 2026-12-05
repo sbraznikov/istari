@@ -9,8 +9,11 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// tabNames are the screens of spec section 10, keys 1-4.
-var tabNames = [...]string{"Agents", "Tickets", "Events", "Decisions"}
+// tabNames are the screens of spec section 10, keys 1-3.
+var tabNames = [...]string{"Agents", "Tickets", "Decisions"}
+
+// tabTickets is the index of the Tickets screen in tabNames.
+const tabTickets = 1
 
 // hint is a key and its label on the footer.
 type hint struct{ key, label string }
@@ -19,7 +22,6 @@ type hint struct{ key, label string }
 var footers = [len(tabNames)][]hint{
 	{{"⏎", "ticket"}, {"l", "full log"}, {"s", "stop run"}, {"p", "pause ticket"}, {"/", "filter"}, {"P", "project"}},
 	{{"⏎", "open"}, {"r", "resume"}, {"p", "pause"}, {"t", "retry"}, {"x", "cancel"}, {"o", "tracker"}, {"g", "PR"}, {"/", "filter"}, {"s", "sort"}},
-	{{"/", "filter"}, {"f", "follow"}, {"⏎", "details"}, {"t", "go to ticket"}, {"c", "copy cursor"}},
 	{{"⏎", "open in Slack"}, {"o", "tracker"}, {"g", "PR"}, {"b", "raise budget"}, {"t", "retry"}, {"/", "filter"}},
 }
 
@@ -102,7 +104,7 @@ func (m Model) tabs(st Status) string {
 		label := fmt.Sprintf(" %d %s ", i+1, name)
 		style := s.fg(RoleTextDim)
 		if i == m.tab {
-			// The active tab is accent (spec section 10.6); bold and
+			// The active tab is accent (spec section 10.5); bold and
 			// underline mark it without color too.
 			style = s.fg(RoleAccent).Bold(true).Underline(true)
 		}
@@ -167,7 +169,7 @@ func (m Model) footer() string {
 
 // globalKeys work on every screen (spec section 10).
 var globalKeys = []hint{
-	{"1-4", "switch tab"}, {"P", "switch project"}, {"T", "next theme"},
+	{"1-3", "switch tab"}, {"P", "switch project"}, {"T", "next theme"},
 	{"?", "help"}, {"esc", "close help"}, {"q", "quit"},
 }
 
