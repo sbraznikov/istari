@@ -215,6 +215,13 @@ func serveRun(t *testing.T) time.Time {
 		{Type: journal.EventPrefix + string(journal.Checkpoint), At: started.Add(2 * time.Minute), Ticket: "gh:acme/service#211",
 			Payload: json.RawMessage(`{"checkpoint":{"done":"slice 1 green","commit":"a41c9e2f0000","checks":{"unit":"green"}}}`)},
 		{Type: "task.renewed", At: started.Add(2*time.Minute + 30*time.Second), Ticket: "gh:acme/service#211", Task: impl.ID},
+		// The checks of the next checkpoint: typecheck ended green, flaky runs.
+		{Type: runner.EventCheckStarted, At: started.Add(2*time.Minute + 40*time.Second), Ticket: "gh:acme/service#211", Task: impl.ID, Run: "r_1",
+			Payload: json.RawMessage(`{"check":"typecheck","moment":"checkpoint"}`)},
+		{Type: runner.EventCheckEnded, At: started.Add(2*time.Minute + 44*time.Second), Ticket: "gh:acme/service#211", Task: impl.ID, Run: "r_1",
+			Payload: json.RawMessage(`{"check":"typecheck","moment":"checkpoint","result":"green","took":4.2}`)},
+		{Type: runner.EventCheckStarted, At: started.Add(2*time.Minute + 50*time.Second), Ticket: "gh:acme/service#211", Task: impl.ID, Run: "r_1",
+			Payload: json.RawMessage(`{"check":"flaky","moment":"checkpoint"}`)},
 	} {
 		if _, err := s.Append(ctx, e); err != nil {
 			t.Fatal(err)
@@ -276,6 +283,23 @@ func TestTopPutsACheckpointAndALeaseRenewalBeforeTheFirstPollInTimeOrder(t *test
 	)
 	if strings.Contains(frame, "slice of an earlier run") {
 		t.Errorf("the activity has the checkpoint of an earlier run:\n%s", frame)
+	}
+}
+
+func TestTopShowsACheckThatRunsWithItsTimeAndAnEndedCheckOnItsOwnLineWithTheResult(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	started := serveRun(t)
+	t.Setenv("NO_COLOR", "1")
+	frame := sgrRe.ReplaceAllString(top(t, "--config", themeInstall(t, billingConfig, nil)), "")
+	// flaky started about 9m40s ago; the run time of the test adds seconds.
+	inOrder(t, frame,
+		`╭─ Activity `,
+		`│ `+started.Add(2*time.Minute+40*time.Second).Format("15:04:05")+` check typecheck green 4s +│`,
+		`│ `+started.Add(2*time.Minute+50*time.Second).Format("15:04:05")+` check flaky running 9m\d+s +│`,
+		`│ `+started.Add(3*time.Minute).Format("15:04:05")+` say   Writing the format test\. ▍ +│`,
+	)
+	if n := strings.Count(frame, "typecheck"); n != 1 {
+		t.Errorf("the frame has %d lines of typecheck, want one, updated at its end:\n%s", n, frame)
 	}
 }
 

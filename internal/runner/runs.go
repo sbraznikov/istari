@@ -27,6 +27,25 @@ const (
 	EventRunAccepted  = "run.accepted" // code accepted a submit after a refusal
 )
 
+// Event types of the checks that code runs for a run (spec section 8:
+// check.*), and the moments they run at.
+const (
+	EventCheckStarted = "check.started"
+	EventCheckEnded   = "check.ended"
+
+	MomentCheckpoint = "checkpoint" // istari checkpoint
+	MomentPR         = "pr"         // istari pr open
+)
+
+// CheckEvent is the payload of a check.* event. Result (green or red) and
+// Took, the duration in seconds, are only in check.ended.
+type CheckEvent struct {
+	Check  string   `json:"check"`
+	Moment string   `json:"moment"`
+	Result string   `json:"result,omitempty"`
+	Took   *float64 `json:"took,omitempty"`
+}
+
 const (
 	runKind      = "run"
 	runTokenKind = "run_token"

@@ -1,6 +1,7 @@
 package runner_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -619,5 +620,56 @@ func TestACheckpointExtendsNoZoneInOffModeOrWithoutAPlan(t *testing.T) {
 	write(t, filepath.Join(unplanned.ws.Dir, "b.txt"), "b\n")
 	if c := unplanned.checkpoint(t, "Unplanned"); c.Zone != nil {
 		t.Fatalf("without a plan: zone = %v, want none, as there is no declared zone", c.Zone)
+	}
+}
+
+// checkEvents returns the check.* events in the log, one line each: the
+// type, the check, the moment and, at the end, the result. It fails when an
+// event is not of run and ticket, or when an end carries no took.
+func (f *cpFixture) checkEvents(t *testing.T, run string) string {
+	t.Helper()
+	var got []string
+	for _, e := range f.events(t, "check.") {
+		var p struct {
+			Check, Moment, Result string
+			Took                  *float64
+		}
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			t.Fatal(err)
+		}
+		if e.Run != run || e.Ticket != f.tk.Ref {
+			t.Fatalf("event %s: run %q ticket %q, want %q %q", e.Type, e.Run, e.Ticket, run, f.tk.Ref)
+		}
+		line := e.Type + " " + p.Check + " " + p.Moment
+		if e.Type == "check.ended" {
+			if p.Took == nil || *p.Took < 0 {
+				t.Fatalf("%s %s carries no took: %s", e.Type, p.Check, e.Payload)
+			}
+			line += " " + p.Result
+		}
+		got = append(got, line)
+	}
+	return strings.Join(got, ", ")
+}
+
+func TestACheckpointRecordsTheStartAndTheEndOfEachCheckInOrder(t *testing.T) {
+	t.Parallel()
+	f := newCheckpointsWith(t, "[checks]\ntypecheck = \"true\"\ntest = \"exit 1\"\nverify_red = false\n")
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\n")
+	f.checkpoint(t, "Two checks")
+	want := "check.started typecheck checkpoint, check.ended typecheck checkpoint green, check.started test checkpoint, check.ended test checkpoint red"
+	if got := f.checkEvents(t, "r_1"); got != want {
+		t.Fatalf("check events = %q, want %q", got, want)
+	}
+}
+
+func TestTheRunOfTheNewTestsOnThePreviousCodeIsTheCheckVerifyRed(t *testing.T) {
+	t.Parallel()
+	f := newCheckpointsWith(t, pipelineFile)
+	f.slice(t, "first")
+	f.checkpoint(t, "First slice")
+	want := "check.started typecheck checkpoint, check.ended typecheck checkpoint green, check.started test checkpoint, check.ended test checkpoint green, check.started verify_red checkpoint, check.ended verify_red checkpoint green"
+	if got := f.checkEvents(t, "r_1"); got != want {
+		t.Fatalf("check events = %q, want %q", got, want)
 	}
 }

@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/pipeline"
+	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
@@ -77,6 +79,10 @@ func (s *Server) waitingForTasks(ctx context.Context, tk core.Ticket, open []cor
 	for _, task := range open {
 		// Only a run holds a task as an agent; code's own claim is no run.
 		if profile, ok := strings.CutPrefix(task.Owner, "agent:"); ok && task.State == core.TaskClaimed {
+			check, err := s.runningCheck(ctx, tk, task)
+			if err != nil || check != "" {
+				return check, err
+			}
 			return fmt.Sprintf("agent: %s (%s)", profile, stageOf(task)), nil
 		}
 	}
@@ -109,6 +115,50 @@ func (s *Server) waitingForTasks(ctx context.Context, tk core.Ticket, open []cor
 		}
 	}
 	return noWait, nil
+}
+
+// checkMoments names the moment of a check as the waiting value gives it.
+var checkMoments = map[string]string{runner.MomentCheckpoint: "checkpoint", runner.MomentPR: "pr open"}
+
+// runningCheck is the check that the run holding task runs now, as
+// "<moment>: <check> running <time>", or "" when the last check event of
+// that run is no check.started. The run is the one of the last claim of the
+// task: a check event before that claim in the log is of an earlier run.
+func (s *Server) runningCheck(ctx context.Context, tk core.Ticket, task core.Task) (string, error) {
+	events, err := s.store.Read(ctx, "", store.Filter{Ticket: tk.Ref}, 0)
+	if err != nil {
+		return "", err
+	}
+	var last *store.Event
+	for i := range events {
+		switch e := &events[i]; {
+		case e.Task != task.ID:
+		case e.Type == "task.claimed":
+			last = nil
+		case e.Type == runner.EventCheckStarted || e.Type == runner.EventCheckEnded:
+			last = e
+		}
+	}
+	if last == nil || last.Type != runner.EventCheckStarted {
+		return "", nil
+	}
+	var p runner.CheckEvent
+	if err := json.Unmarshal(last.Payload, &p); err != nil {
+		return "", err
+	}
+	moment := cmp.Or(checkMoments[p.Moment], p.Moment)
+	return fmt.Sprintf("%s: %s running %s", moment, p.Check, wholeUnit(s.clock().Sub(last.At))), nil
+}
+
+// wholeUnit is d in its largest whole unit: 45s, 3m, 1h.
+func wholeUnit(d time.Duration) string {
+	switch {
+	case d >= time.Hour:
+		return fmt.Sprintf("%dh", int(d/time.Hour))
+	case d >= time.Minute:
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	}
+	return fmt.Sprintf("%ds", int(max(d, 0)/time.Second))
 }
 
 // mainWaits names a CI state of the main head as the waiting value gives it.

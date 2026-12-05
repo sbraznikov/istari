@@ -169,7 +169,10 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 			entry.Notes = append(entry.Notes, check.Name+": not run, it runs the slice's tests through {files} or {dirs}; the whole suite is full")
 			continue
 		}
-		passed, output := recordCheck(ctx, entry, run.Dir, check.Name, check.Run)
+		passed, output, err := p.cp.ws.recordCheck(ctx, run, MomentPR, entry, check.Name, check.Run)
+		if err != nil {
+			return vcs.Opened{}, err
+		}
 		if passed {
 			continue
 		}
