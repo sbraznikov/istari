@@ -77,8 +77,13 @@ func (e *Engine) zoneStop(ctx context.Context, tk core.Ticket, tasks []core.Task
 // waiting_zone that go first by priority, then by age (spec 4.9). For a
 // ticket in progress, whose zone a checkpoint extended, only the tickets in
 // work that go first count. A zone path is relative to the ticket's
-// repository, so tickets of other repositories never overlap.
+// repository, so tickets of other repositories never overlap. A split parent
+// (T5) has no zone: its children declare theirs, so it neither overlaps nor
+// is overlapped.
 func (e *Engine) zoneOverlaps(ctx context.Context, tk core.Ticket, tasks []core.Task) ([]string, error) {
+	if len(tk.Children) > 0 {
+		return nil, nil
+	}
 	zone, err := e.zoneOf(ctx, tk.Ref)
 	if err != nil || len(zone) == 0 {
 		return nil, err
@@ -89,8 +94,8 @@ func (e *Engine) zoneOverlaps(ctx context.Context, tk core.Ticket, tasks []core.
 	}
 	var overlaps []string
 	for _, other := range e.batch {
-		if other.Ref == tk.Ref {
-			continue
+		if other.Ref == tk.Ref || len(other.Children) > 0 {
+			continue // a split parent has no zone: its children declare theirs (T5, spec 4.9)
 		}
 		ref, err := tickets.ParseRef(other.Ref)
 		if err != nil {

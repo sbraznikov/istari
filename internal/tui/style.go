@@ -8,7 +8,7 @@ import (
 	"github.com/muesli/termenv"
 )
 
-// Profile is the color support of the terminal (spec section 10.6).
+// Profile is the color support of the terminal (spec section 10.5).
 type Profile int
 
 // The color profiles. ProfileTrueColor is the zero value: theme colors as
@@ -20,12 +20,12 @@ const (
 	// Profile16 maps the theme colors to the nearest of 16 colors.
 	Profile16
 	// ProfileNoColor has no colors; bold, dimming and signs remain
-	// (NO_COLOR, spec section 10.6).
+	// (NO_COLOR, spec section 10.5).
 	ProfileNoColor
 )
 
 // styles makes the lipgloss styles of a theme. Components ask it for a
-// role; they never name a color (spec section 10.6).
+// role; they never name a color (spec section 10.5).
 type styles struct {
 	r       *lipgloss.Renderer
 	th      Theme
