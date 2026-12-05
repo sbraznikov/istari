@@ -410,6 +410,14 @@ func paddingBgs(t *testing.T, line string) [2]string {
 	return [2]string{bgAt(line, first+1), bgAt(line, second-1)}
 }
 
+// leftPanelLine returns the index of the first body line of the left panel
+// in ls that holds text, or -1.
+func leftPanelLine(ls []string, text string) int {
+	return slices.IndexFunc(ls, func(l string) bool {
+		return strings.HasPrefix(plain(l), "  │ ") && strings.Contains(plain(l), text)
+	})
+}
+
 func TestTheFillOfTheSelectedItemCoversTheInnerWidthOfThePanel(t *testing.T) {
 	t.Parallel()
 	st := billing()
@@ -417,7 +425,7 @@ func TestTheFillOfTheSelectedItemCoversTheInnerWidthOfThePanel(t *testing.T) {
 	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "3", "j")
 	ls := strings.Split(m.View(), "\n")
 	for ticket, want := range map[string]string{"service#209": bgOfSurface, "service#205": bgOfScreen} {
-		i := slices.IndexFunc(ls, func(l string) bool { return strings.HasPrefix(plain(l), "  │ ") && strings.Contains(plain(l), ticket) })
+		i := leftPanelLine(ls, ticket)
 		if i < 0 {
 			t.Fatalf("the view has no item %s", ticket)
 		}

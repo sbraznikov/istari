@@ -178,6 +178,11 @@ func (m Model) ticketsPanel(entries []entry, w, h int) []string {
 	sel := m.selectedRow(entries)
 	shown := max(h-2-len(body), 1)
 	from := max(sel-shown+1, 0)
+	fill := fillRange{}
+	if sel >= 0 {
+		row := len(body) + sel - from
+		fill = fillRange{row, row + 1}
+	}
 	for i, e := range entries[from:] {
 		bg := RoleBg
 		if from+i == sel {
@@ -186,7 +191,7 @@ func (m Model) ticketsPanel(entries []entry, w, h int) []string {
 		body = append(body, m.ticketLine(e, title, bg))
 	}
 	note := strconv.Itoa(len(rows)) + " open · " + strconv.Itoa(m.status().DoneToday) + " done today"
-	return m.panel(strings.TrimSpace("Tickets "+sortNames[m.sortBy]), note, body, w, h, true, fillRange{})
+	return m.panel(strings.TrimSpace("Tickets "+sortNames[m.sortBy]), note, body, w, h, true, fill)
 }
 
 // stateRoles are the open states in pipeline order, with the color of
