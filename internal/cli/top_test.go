@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -306,5 +307,184 @@ func TestTopShowsTheSpendOfTheDayAgainstTheDailyBudgetInTheHeader(t *testing.T) 
 	// docs/tui/agents.png: 18.40 of 50 is 37%, 4 of 10 meter cells.
 	if want := "$18.40 / $50 ━━━━──────"; !strings.HasSuffix(header, want) {
 		t.Errorf("header = %q, want it to end with %q", header, want)
+	}
+}
+
+// waitingDaemon serves the project billing with the items of
+// docs/tui/decisions.png and tickets that wait for no human, and returns
+// its store. ISTARI_SOCKET points the CLI at it.
+func waitingDaemon(t *testing.T) store.Store {
+	t.Helper()
+	ctx := context.Background()
+	s := serveStore(t, api.ServerOptions{})
+	k := core.NewTickets(s, core.TicketOptions{})
+	must := func(_ any, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tk := range []struct {
+		ref, title string
+		state      core.TicketState
+		hold       string
+	}{
+		{"gh:acme/service#205", "Merge through the queue", core.TicketPlanning, "needs_input"},
+		{"gh:acme/service#209", "Rate limits", core.TicketNew, "needs_input"},
+		{"gh:acme/service#190", "Retry webhook delivery", core.TicketAwaitingApproval, ""},
+		{"gh:acme/service#177", "Export to CSV", core.TicketInProgress, "budget_exceeded"},
+		{"gh:acme/service#178", "Add CI", core.TicketInProgress, "needs_input"},
+		{"gh:acme/service#180", "Use rate limits", core.TicketReady, "waiting_dependency"},
+		{"gh:acme/service#181", "Fix typo", core.TicketInProgress, ""},
+	} {
+		must(k.Recover(ctx, "system", core.NewTicket{Ref: tk.ref, Project: "billing", Title: tk.title}, tk.state, tk.hold))
+	}
+	must(core.NewTasks(s, core.TaskOptions{}).Create(ctx, "system", core.NewTask{ID: "s_0123456789_r1_approve", Ticket: "gh:acme/service#190", Project: "billing", Role: "github_review"}))
+
+	now := time.Now().UTC()
+	j := journal.New(nil, s, nil)
+	for _, e := range []struct {
+		ref   string
+		entry journal.Entry
+	}{
+		{"gh:acme/service#205", journal.Entry{Kind: journal.Question, At: now.Add(-5 * time.Hour), Actor: "agent:planner-1", ID: "r_1-spec",
+			Text: "spec approval: docs/design.md\n- 7.4: the merge waits for the checks of the merge queue."}},
+		{"gh:acme/service#209", journal.Entry{Kind: journal.Question, At: now.Add(-4 * time.Hour), Actor: "agent:refiner-1", ID: "r_2-q1", Text: "Which endpoints?"}},
+		{"gh:acme/service#209", journal.Entry{Kind: journal.Answer, At: now.Add(-4 * time.Hour), Actor: "human:alex", ID: "r_2-q1", Text: "The public ones."}},
+		{"gh:acme/service#209", journal.Entry{Kind: journal.Question, At: now.Add(-3 * time.Hour), Actor: "agent:refiner-1", ID: "r_2-q2", Text: "Rate limit key: tenant or API key?"}},
+		{"gh:acme/service#190", journal.Entry{Kind: journal.Checkpoint, At: now.Add(-7 * time.Hour), Actor: "agent:implementer-1",
+			Checkpoint: &journal.CheckpointEntry{Done: "slice 3 green", PR: "https://github.com/acme/service/pull/482"}}},
+		{"gh:acme/service#190", journal.Entry{Kind: journal.Note, At: now.Add(-6 * time.Hour), Actor: "system",
+			Text: "auto-merge refused at h1: the change touches migrations/. The pull request waits for a human's approval as in after_approval (spec 4.8)"}},
+	} {
+		r, err := tickets.ParseRef(e.ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := j.Append(ctx, r, e.entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s
+}
+
+// decisionsTop is istari top of the waitingDaemon on the Decisions tab,
+// with keys pressed, as the operator human:alex.
+func decisionsTop(t *testing.T, keys ...string) tui.Model {
+	t.Helper()
+	t.Setenv("NO_COLOR", "1")
+	m, err := cli.TopModel(context.Background(), &cli.Options{Config: themeInstall(t, billingConfig, nil), Actor: "human:alex"}, "", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := []tea.Msg{tea.WindowSizeMsg{Width: 160, Height: 36}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("3")}}
+	for _, k := range keys {
+		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		if k == "enter" {
+			msg = tea.KeyMsg{Type: tea.KeyEnter}
+		}
+		msgs = append(msgs, msg)
+	}
+	for _, msg := range msgs {
+		next, _ := m.Update(msg)
+		m = next.(tui.Model)
+	}
+	return m
+}
+
+func TestTopOnTheDecisionsTabShowsTheItemsThatWaitForAHuman(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	waitingDaemon(t)
+	frame := sgrRe.ReplaceAllString(decisionsTop(t).View(), "")
+	if header := strings.Split(frame, "\n")[0]; !strings.Contains(header, " 3 Decisions 5 ") {
+		t.Errorf("header = %q, want the Decisions tab with the number 5", header)
+	}
+	inOrder(t, frame,
+		`Waiting for you .* 5 items .* Spec approval .* service#205`,
+		`◆ QUESTIONS +2 │`,
+		`│ service#205 spec +5h │`,
+		`│ Merge through the queue `,
+		`│ service#209 +3h │`,
+		`│ Rate limit key: tenant or API key\? `,
+		`◆ PULL REQUESTS +1 │`,
+		`│ service#190 PR #482 +\d+[smh] │`,
+		`│ Retry webhook delivery `,
+		`◆ HOLDS +2 │`,
+		`│ service#177 `,
+		`│ budget_exceeded `,
+		`│ service#178 `,
+		`│ needs_input `,
+	)
+	inOrder(t, sgrRe.ReplaceAllString(decisionsTop(t, "j", "j").View(), ""),
+		`Pull request .* service#190`,
+		`PULL REQUEST`,
+		`https://github.com/acme/service/pull/482`,
+		`AUTO-MERGE`,
+		`the change touches migrations/`,
+	)
+}
+
+// eventsOf are the events of the ticket ref in s as "type by actor".
+func eventsOf(t *testing.T, s store.Store, ref string) []string {
+	t.Helper()
+	events, err := s.Read(context.Background(), "", store.Filter{Ticket: ref}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range events {
+		out = append(out, e.Type+" by "+e.Actor)
+	}
+	return out
+}
+
+// The items of waitingDaemon are, in the order of the screen: the spec
+// approval of service#205, the question of service#209, the pull request
+// of service#190, the holds of service#177 and service#178.
+func TestADecisionIsTheAPICallOfItsCLICommandByTheOperator(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	cases := []struct {
+		name, ref string
+		keys      []string
+		want      []string
+	}{
+		{"an answer", "gh:acme/service#209", []string{"j", "a", "tenant", "enter", "y"},
+			[]string{"journal.answer by human:alex", "ticket.hold_cleared by human:alex"}},
+		{"a spec approval", "gh:acme/service#205", []string{"a", "y"},
+			[]string{"journal.answer by human:alex", "ticket.hold_cleared by human:alex"}},
+		{"an unhold", "gh:acme/service#178", []string{"j", "j", "j", "j", "u", "y"},
+			[]string{"ticket.hold_cleared by human:alex"}},
+		{"an unhold with the budget spent", "gh:acme/service#177", []string{"j", "j", "j", "U", "y"},
+			[]string{"ticket.budget_waived by human:alex", "ticket.hold_cleared by human:alex"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := waitingDaemon(t)
+			before := len(eventsOf(t, s, c.ref))
+			m := decisionsTop(t, c.keys...)
+			if got := eventsOf(t, s, c.ref)[before:]; !slices.Equal(got, c.want) {
+				t.Errorf("the events of %s = %v, want %v", c.ref, got, c.want)
+			}
+			if frame := sgrRe.ReplaceAllString(m.View(), ""); !strings.Contains(frame, " 3 Decisions 4 ") {
+				t.Errorf("the frame after the decision has no Decisions tab with the number 4:\n%s", frame)
+			}
+		})
+	}
+}
+
+func TestARefusedDecisionShowsTheReasonOfTheAPIAndChangesNothing(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	s := waitingDaemon(t)
+	const ref = "gh:acme/service#190"
+	before := eventsOf(t, s, ref)
+	// The daemon of the test watches no pull request: it refuses the
+	// approval of one.
+	m := decisionsTop(t, "j", "j", "a", "y")
+	lines := strings.Split(sgrRe.ReplaceAllString(m.View(), ""), "\n")
+	if footer := lines[len(lines)-1]; !strings.HasPrefix(footer, "✗ ") {
+		t.Errorf("footer = %q, want the reason of the refusal", footer)
+	}
+	if got := eventsOf(t, s, ref); !slices.Equal(got, before) {
+		t.Errorf("the events of %s after the refusal = %v, want them unchanged %v", ref, got, before)
 	}
 }

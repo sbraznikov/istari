@@ -18,9 +18,10 @@ type Status struct {
 	Running int
 	// OnHold is the number of tickets on hold.
 	OnHold int
-	// Waiting is the number of items waiting for a human: the number on
-	// the Decisions tab.
-	Waiting int
+	// Waiting are the items that wait for a human, in the order of the
+	// Decisions screen; their number is the number on the Decisions tab
+	// (spec section 10.3).
+	Waiting []WaitingItem
 	// Spend is the spend of the day against the daily budget; nil: not
 	// known, the header shows "$—".
 	Spend *Spend
@@ -61,6 +62,13 @@ type Options struct {
 	// Clock is the clock of the TUI: run times, ages and leases use it;
 	// nil: time.Now.
 	Clock func() time.Time
+	// Decide does a decision of the Decisions screen with the API call of
+	// its CLI command and returns the status of each project after it
+	// (spec section 10.3); nil: the screen calls nothing.
+	Decide func(Decision) ([]Status, error)
+	// OpenURL opens a pull request in the browser (spec section 10.4);
+	// nil: g opens nothing.
+	OpenURL func(url string) error
 }
 
 // PollMsg asks the model to call Options.Poll. The model sends it to
@@ -97,6 +105,14 @@ type Model struct {
 	frame int
 	// sel is the index of the selected run among the busy slots.
 	sel int
+	// item is the index of the selected item of the Decisions screen.
+	item int
+	// prompt is the text input or the confirmation of a decision in the
+	// footer; nil: none is open.
+	prompt *prompt
+	// refusal is why the API refused the last decision, for the footer;
+	// "": none.
+	refusal string
 }
 
 // New returns the TUI on the first tab and the first project.
@@ -143,6 +159,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return next, nil
 			}
 		}
+		if m.tab == tabDecisions && !m.help {
+			if next, ok := m.decisionsKey(msg); ok {
+				return next, nil
+			}
+		}
 		switch k := msg.String(); k {
 		case "q", "ctrl+c":
 			return m, tea.Quit
@@ -151,7 +172,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "P":
 			if len(m.opts.Projects) > 0 {
 				m.project = (m.project + 1) % len(m.opts.Projects)
-				m.sel, m.row = 0, 0
+				m.sel, m.row, m.item = 0, 0, 0
 			}
 		case "?":
 			m.help, m.helpTop = !m.help, 0
@@ -221,6 +242,8 @@ func (m Model) View() string {
 		body = append(body, m.agentsBody(height-len(body))...)
 	case m.tab == tabTickets:
 		body = append(body, m.ticketsScreen(height-len(body))...)
+	case m.tab == tabDecisions:
+		body = append(body, m.decisionsScreen(height-len(body))...)
 	}
 	out := make([]string, 0, height+2)
 	out = append(out, m.header())

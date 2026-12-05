@@ -22,7 +22,7 @@ func plain(s string) string { return sgrRe.ReplaceAllString(s, "") }
 
 // billing is the project of docs/tui/agents.png.
 func billing() tui.Status {
-	return tui.Status{Project: "billing", Repos: []string{"service", "core"}, Running: 3, OnHold: 2, Waiting: 6, Spend: &tui.Spend{Spent: 18.40, Budget: 50}}
+	return tui.Status{Project: "billing", Repos: []string{"service", "core"}, Running: 3, OnHold: 2, Waiting: waitingItems(), Spend: &tui.Spend{Spent: 18.40, Budget: 50}}
 }
 
 func TestAnUnknownSpendShowsADash(t *testing.T) {
@@ -158,7 +158,7 @@ func TestTheDigitKeysSwitchTheTab(t *testing.T) {
 	// Each screen has the key hints of its mockup.
 	cases := map[string]string{
 		"2": " ⏎  open   r  resume   p  pause",
-		"3": " ⏎  open in Slack   o  tracker",
+		"3": " a  approve   r  reject   g  PR",
 		"1": " ⏎  ticket   l  full log",
 	}
 	for _, key := range []string{"2", "3", "1"} {
@@ -177,7 +177,7 @@ func TestThreeOpensDecisionsAndFourOpensNothing(t *testing.T) {
 	if got := lines(m)[0]; got != before {
 		t.Errorf("after 4 the header =\n%q, want it unchanged\n%q", got, before)
 	}
-	if got, want := footerOf(m), " ⏎  open in Slack   o  tracker"; !strings.HasPrefix(got, want) {
+	if got, want := footerOf(m), " a  approve   r  reject   g  PR"; !strings.HasPrefix(got, want) {
 		t.Errorf("after 3 and 4 the footer = %q, want it to start with %q", got, want)
 	}
 }

@@ -213,64 +213,50 @@ h2{font:700 14px/20px 'JetBrains Mono',ui-monospace,Menlo,monospace;color:#8b93a
     <div class="pan f" style="width:400px">
       <span class="pt">Waiting for you</span><span class="pc">6 items</span>
 
-      <div class="row grp" style="margin-top:0"><span class="y">◆</span><span>DECISION CARDS</span><span class="sp"></span><span>2</span></div>
+      <div class="row grp" style="margin-top:0"><span class="y">◆</span><span>QUESTIONS</span><span class="sp"></span><span>2</span></div>
       <div class="it sel">
-        <div class="row"><span class="acc b">service#205</span><span class="sp"></span><span class="dim">5h</span></div>
-        <div class="row"><span>Where should sessions live?</span></div>
+        <div class="row"><span class="acc b">service#205</span><span class="y">spec</span><span class="sp"></span><span class="dim">5h</span></div>
+        <div class="row"><span>Merge through the queue</span></div>
       </div>
       <div class="it">
-        <div class="row"><span class="acc">service#209</span><span class="sp"></span><span class="dim">deferred · 3h</span></div>
+        <div class="row"><span class="acc">service#209</span><span class="sp"></span><span class="dim">3h</span></div>
         <div class="row dim"><span>Rate limit key: tenant or API key?</span></div>
       </div>
 
       <div class="row grp"><span class="o">◆</span><span>PULL REQUESTS</span><span class="sp"></span><span>3</span></div>
       <div class="it">
         <div class="row"><span class="acc">service#190</span><span class="dim">PR #482</span><span class="sp"></span><span class="dim">6h</span></div>
-        <div class="row dim"><span>Retry webhook delivery</span><span class="sp"></span><span class="g">✓ checks</span></div>
+        <div class="row dim"><span>Retry webhook delivery</span></div>
       </div>
       <div class="it">
         <div class="row"><span class="acc">core#55</span><span class="dim">PR #91</span><span class="sp"></span><span class="dim">2h</span></div>
-        <div class="row dim"><span>Drop legacy codec</span><span class="sp"></span><span class="g">✓ checks</span></div>
+        <div class="row dim"><span>Drop legacy codec</span></div>
       </div>
       <div class="it">
         <div class="row"><span class="acc">service#187</span><span class="dim">PR #479</span><span class="sp"></span><span class="dim">1h</span></div>
-        <div class="row dim"><span>Paginate invoices</span><span class="sp"></span><span class="g">✓ checks</span></div>
+        <div class="row dim"><span>Paginate invoices</span></div>
       </div>
 
       <div class="row grp"><span class="r">◆</span><span>HOLDS</span><span class="sp"></span><span>1</span></div>
       <div class="it">
         <div class="row"><span class="acc">service#177</span><span class="sp"></span><span class="dim">9h</span></div>
-        <div class="row dim"><span>Budget exceeded: $15.00 of $15</span></div>
+        <div class="row dim"><span>budget_exceeded</span></div>
       </div>
     </div>
 
     <div class="pan" style="flex:1;min-width:0;gap:2px">
-      <span class="pt">Decision card</span><span class="pc">service#205 · by planner-1</span>
-      <div class="row"><span class="b" style="font-size:15px">Where should sessions live?</span><span class="sp"></span><span class="pill" style="background:#e6c36a">waiting 5h</span></div>
+      <span class="pt">Spec approval</span><span class="pc">service#205</span>
+      <div class="row"><span class="b" style="font-size:15px">Merge through the queue</span><span class="sp"></span><span class="pill" style="background:#e6c36a">waiting 5h</span></div>
 
-      <div class="h">PROBLEM</div>
-      <div class="txt">The session store must move off local disk before the service can run more than one instance.</div>
-
-      <div class="h">CURRENT STATE</div>
-      <div class="txt">Sessions live in a BoltDB file next to the binary. One instance, 40 requests per second at peak. Postgres is already deployed and backed up.</div>
-
-      <div class="h" style="margin-bottom:6px">OPTIONS</div>
-      <div style="display:flex;flex-direction:column;gap:6px">
-        <div class="opt"><span class="b">A</span><span><span class="b">Redis</span><br><span class="dim">Fast and purpose-built. Adds a dependency to run and monitor.</span></span><span class="dim">size M</span></div>
-        <div class="opt rec"><span class="b g">B</span><span><span class="b">Postgres table</span><span class="g">  ★ recommended</span><br><span class="dim">Reuses the existing database. One migration, no new service.</span></span><span class="dim">size S</span></div>
-        <div class="opt"><span class="b">C</span><span><span class="b">Sticky sessions</span><br><span class="dim">No code change. Ties users to instances and limits the balancer.</span></span><span class="dim">size XS</span></div>
-      </div>
-
-      <div class="h">RECOMMENDATION</div>
-      <div class="txt">B. The load is far below what Postgres handles, and backups already cover it. I would pick A instead if peak load grows past a few thousand requests per second.</div>
-
-      <span class="sp"></span>
-      <div class="row dim" style="border-top:1px solid #303644;padding-top:8px"><span>The choice is made in Slack:</span><span><span class="k">⏎</span>open the card there</span></div>
+      <div class="h">SPEC CHANGE</div>
+      <div class="txt">spec approval: docs/design.md</div>
+      <div class="txt">- 4.9: the merge waits for the checks of the merge queue; a pull request that fails them goes back to in_progress.</div>
+      <div class="txt">- 4.8: auto mode merges through the queue too.</div>
     </div>
   </div>
 
   <div class="foot">
-    <span><span class="k">⏎</span>open in Slack</span><span><span class="k">o</span>tracker</span><span><span class="k">g</span>PR</span><span><span class="k">b</span>raise budget</span><span><span class="k">t</span>retry</span><span><span class="k">/</span>filter</span>
+    <span><span class="k">a</span>approve</span><span><span class="k">r</span>reject</span><span><span class="k">g</span>PR</span><span><span class="k">u</span>unhold</span><span><span class="k">t</span>retry</span><span><span class="k">esc</span>cancel</span><span><span class="k">/</span>filter</span>
     <span class="sp"></span>
     <span><span class="k">?</span>help</span>
   </div>
