@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/pipeline"
+	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/vcs"
@@ -171,7 +173,9 @@ func (c *Checkpoints) check(ctx context.Context, run Run, ref tickets.Ref, ws Wo
 			entry.Notes = append(entry.Notes, check.Name+": not run, the slice has no test change to fill {files} or {dirs}")
 			continue
 		}
-		recordCheck(ctx, entry, run.Dir, check.Name, command)
+		if _, _, err := c.ws.recordCheck(ctx, run, MomentCheckpoint, entry, check.Name, command); err != nil {
+			return journal.Entry{}, err
+		}
 	}
 	if test, ok := checks.Get("test"); ok && checks.VerifyRed && len(tests) > 0 {
 		judged, passed, err := c.onPrevious(ctx, ws, run.Dir, prev, prevTest, tests, gone, test)
@@ -480,21 +484,55 @@ func runCheck(ctx context.Context, dir, command string) (bool, string) {
 	return err == nil, strings.TrimSpace(tail)
 }
 
-// recordCheck runs the command of a check in dir and records it in entry by
-// name: green, or red with its output kept. It tells whether the check
-// passed, with that output.
-func recordCheck(ctx context.Context, entry *journal.CheckpointEntry, dir, name, command string) (bool, string) {
-	passed, output := runCheck(ctx, dir, command)
+// recordCheck runs the command of a check in the run's worktree and records
+// it in entry by name: green, or red with its output kept. It tells whether
+// the check passed, with that output. The log gets check.started and
+// check.ended of the run at moment (spec section 8).
+func (w *Workspaces) recordCheck(ctx context.Context, run Run, moment string, entry *journal.CheckpointEntry, name, command string) (bool, string, error) {
+	passed, output, err := w.timedCheck(ctx, run, moment, name, func() (bool, string) { return runCheck(ctx, run.Dir, command) })
+	if err != nil {
+		return false, "", err
+	}
 	if passed {
 		entry.Checks[name] = "green"
-		return true, output
+		return true, output, nil
 	}
 	entry.Checks[name], entry.Red = "red", true
 	if entry.Failures == nil {
 		entry.Failures = map[string]string{}
 	}
 	entry.Failures[name] = output
-	return false, output
+	return false, output, nil
+}
+
+// timedCheck runs check between a check.started and a check.ended of the
+// run at moment. The result in check.ended is green when check passed.
+func (w *Workspaces) timedCheck(ctx context.Context, run Run, moment, name string, check func() (bool, string)) (bool, string, error) {
+	started := w.opts.Clock()
+	if err := w.checkEvent(ctx, run, EventCheckStarted, CheckEvent{Check: name, Moment: moment}, started); err != nil {
+		return false, "", err
+	}
+	passed, output := check()
+	ended := w.opts.Clock()
+	took := ended.Sub(started).Seconds()
+	result := "red"
+	if passed {
+		result = "green"
+	}
+	// The end is recorded also when ctx ended the check: a later reader
+	// must not see the check as running.
+	err := w.checkEvent(context.WithoutCancel(ctx), run, EventCheckEnded, CheckEvent{Check: name, Moment: moment, Result: result, Took: &took}, ended)
+	return passed, output, err
+}
+
+// checkEvent appends a check.* event of the run.
+func (w *Workspaces) checkEvent(ctx context.Context, run Run, typ string, payload CheckEvent, at time.Time) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = w.store.Append(ctx, store.Event{Type: typ, At: at.UTC(), Actor: "system", Project: run.Project, Ticket: run.Ticket, Task: run.Task, Run: run.ID, Payload: raw})
+	return err
 }
 
 // checkEnv is the daemon's environment without its secrets: tokens, keys,
