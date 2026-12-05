@@ -56,6 +56,20 @@ func TestTheIstariDarkThemeHasThePaletteOfTheMockups(t *testing.T) {
 	}
 }
 
+func TestTheIstariLightThemeKeepsItsPalette(t *testing.T) {
+	t.Parallel()
+	want := map[tui.Role]tui.Color{
+		"bg": "#f6f7f9", "surface": "#e4e7ed", "border": "#c9ced8",
+		"text": "#1f2329", "text_dim": "#5c6370", "accent": "#2f6fdb",
+		"ok": "#2e8540", "warn": "#946200", "err": "#c62828",
+		"review": "#7a4fd1", "info": "#0f7c76", "note": "#b35a00",
+	}
+	th, _ := tui.Builtin("istari-light")
+	if !maps.Equal(th.Colors, want) {
+		t.Errorf("istari-light = %v, want %v", th.Colors, want)
+	}
+}
+
 func TestTheTerminalThemeUsesTheDefaultColorsAndTheSixteenTerminalColors(t *testing.T) {
 	t.Parallel()
 	th, _ := tui.Builtin("terminal")
