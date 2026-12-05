@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"cmp"
 	"errors"
 	"regexp"
 	"slices"
@@ -435,4 +436,192 @@ func TestTheFillOfTheSelectedItemCoversTheInnerWidthOfThePanel(t *testing.T) {
 			}
 		}
 	}
+}
+
+// markdownTheme gives the roles of the Markdown highlighting each a color
+// of its own (spec sections 10.3, 10.5).
+func markdownTheme() tui.Theme {
+	th := signalTheme()
+	th.Colors[tui.RoleTextDim] = "#808080"
+	th.Colors[tui.RoleInfo] = "#0000ff"
+	th.Colors[tui.RoleAccent] = "#ff8000"
+	return th
+}
+
+// markdownRoles names the foreground colors of markdownTheme.
+var markdownRoles = map[string]string{
+	"38;2;255;255;255": "text", "38;2;128;128;128": "text_dim", "38;2;0;0;255": "info", "38;2;0;255;255": "border",
+}
+
+// markup writes a rendered line as its text with the style before each
+// change of it: "{text}", "{info}" or, for bold, "{text+b}".
+func markup(line string) string {
+	var b strings.Builder
+	fg, bold, last := "", false, ""
+	for _, m := range sgrOrRuneRe.FindAllStringSubmatch(line, -1) {
+		if !strings.HasPrefix(m[0], "\x1b") {
+			style := "{" + cmp.Or(markdownRoles[fg], fg) + "}"
+			if bold {
+				style = strings.TrimSuffix(style, "}") + "+b}"
+			}
+			if style != last {
+				b.WriteString(style)
+				last = style
+			}
+			b.WriteString(m[0])
+			continue
+		}
+		ps := strings.Split(m[1], ";")
+		for i := 0; i < len(ps); i++ {
+			switch {
+			case ps[i] == "" || ps[i] == "0":
+				fg, bold = "", false
+			case ps[i] == "1":
+				bold = true
+			case ps[i] == "22":
+				bold = false
+			case ps[i] == "39":
+				fg = ""
+			case (ps[i] == "38" || ps[i] == "48") && i+4 < len(ps) && ps[i+1] == "2":
+				if ps[i] == "38" {
+					fg = strings.Join(ps[i:i+5], ";")
+				}
+				i += 4
+			}
+		}
+	}
+	return b.String()
+}
+
+// markdownPanel is the markup of each line of the right panel of a
+// Decisions screen with markdownTheme in ProfileTrueColor, where item is
+// the selected item.
+func markdownPanel(t *testing.T, item tui.WaitingItem) []string {
+	t.Helper()
+	st := billing()
+	st.Waiting = []tui.WaitingItem{item}
+	m := press(newModel(t, tui.Options{Theme: markdownTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "3")
+	var out []string
+	for _, l := range strings.Split(m.View(), "\n")[1:] {
+		out = append(out, markup(l))
+	}
+	return out
+}
+
+// hasLine checks that one of the lines has want.
+func hasLine(t *testing.T, lines []string, want string) {
+	t.Helper()
+	for _, l := range lines {
+		if strings.Contains(l, want) {
+			return
+		}
+	}
+	t.Errorf("the lines of the panel are:\n%s\nnone has\n%s", strings.Join(lines, "\n"), want)
+}
+
+func TestATermInBackticksOfASpecChangeIsInTheInfoColor(t *testing.T) {
+	t.Parallel()
+	item := specItem
+	item.Text = "spec approval: docs/design.md\nA failed pull request goes back to `in_progress` and waits."
+	hasLine(t, markdownPanel(t, item), "{border}│{text} A failed pull request goes back to {info}`in_progress`{text} and waits. ")
+}
+
+func TestABacktickSpanThatThePanelWrapsIsInTheInfoColorOnBothLines(t *testing.T) {
+	t.Parallel()
+	item := specItem
+	item.Text = "The merge queue runs the checks and then the TUI shows `the pull request goes back to in_progress and waits for the next round` here."
+	got := markdownPanel(t, item)
+	hasLine(t, got, "{border}│{text} The merge queue runs the checks and then the TUI shows {info}`the pull request goes back to in_progress{text}  {border}│")
+	hasLine(t, got, "{border}│{text} {info}and waits for the next round`{text} here. ")
+}
+
+func TestAHeadingLineIsBoldOnAllItsWrappedLines(t *testing.T) {
+	t.Parallel()
+	item := specItem
+	item.Text = "## The merge waits for the checks of the merge queue and a pull request that fails them goes back to `in_progress`"
+	got := markdownPanel(t, item)
+	hasLine(t, got, "{border}│{text} {text+b}## The merge waits for the checks of the merge queue and a pull request that fails them goes back{text}  {border}│")
+	hasLine(t, got, "{border}│{text} {text+b}to {info+b}`in_progress`{text} ")
+}
+
+func TestWithoutColorsAHeadingLineStaysBold(t *testing.T) {
+	t.Parallel()
+	item := specItem
+	item.Text = "# Merge queue"
+	st := billing()
+	st.Waiting = []tui.WaitingItem{item}
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 30}), "3")
+	var got []string
+	for _, l := range strings.Split(m.View(), "\n")[1:] {
+		got = append(got, markup(l))
+	}
+	hasLine(t, got, "{+b}# Merge queue{}")
+}
+
+func TestAListSignAndAQuoteSignAreInTheTextDimColor(t *testing.T) {
+	t.Parallel()
+	item := specItem
+	item.Text = "- 4.9: the merge waits\n* the daemon reads it\n12. first step\n>> a quote"
+	got := markdownPanel(t, item)
+	hasLine(t, got, "{border}│{text} {text_dim}-{text} 4.9: the merge waits ")
+	hasLine(t, got, "{border}│{text} {text_dim}*{text} the daemon reads it ")
+	hasLine(t, got, "{border}│{text} {text_dim}12.{text} first step ")
+	hasLine(t, got, "{border}│{text} {text_dim}>>{text} a quote ")
+}
+
+func TestATableSeparatorIsInTheBorderColorOutsideBackticks(t *testing.T) {
+	t.Parallel()
+	item := specItem
+	item.Text = "| key | value |\n| `a|b` | M |\nthe text a | b"
+	got := markdownPanel(t, item)
+	hasLine(t, got, "{border}│{text} {border}|{text} key {border}|{text} value {border}|{text} ")
+	hasLine(t, got, "{border}│{text} {border}|{text} {info}`a|b`{text} {border}|{text} M {border}|{text} ")
+	hasLine(t, got, "{border}│{text} the text a | b ")
+}
+
+func TestAQuestionAndAPullRequestSummaryShowABacktickTermInTheInfoColor(t *testing.T) {
+	t.Parallel()
+	q := questionItem
+	q.Text = "Rate limit key: `tenant` or API key?"
+	hasLine(t, markdownPanel(t, q), "{border}│{text} Rate limit key: {info}`tenant`{text} or API key? ")
+	pr := prItem
+	pr.PR = "Retry the `webhook` delivery"
+	pr.Refusal = "the change touches `migrations/`"
+	got := markdownPanel(t, pr)
+	hasLine(t, got, "{border}│{text} Retry the {info}`webhook`{text} delivery ")
+	hasLine(t, got, "{border}│{text} the change touches `migrations/` ")
+}
+
+func TestTheSectionsOfAHoldStayInTheTextColor(t *testing.T) {
+	t.Parallel()
+	hold := budgetHold
+	hold.Hold = "`budget_exceeded`"
+	got := markdownPanel(t, hold)
+	hasLine(t, got, "{border}│{text} `budget_exceeded`: ")
+	hasLine(t, got, "{border}│{text} istari ticket unhold gh:acme/service#177 ")
+}
+
+func TestWithoutColorsAMarkdownSpecChangeHasTheWrappedLinesOfItsText(t *testing.T) {
+	t.Parallel()
+	item := specItem
+	item.Text = "# Merge queue\n" +
+		"- 4.9: the merge waits for the checks of the merge queue; a pull request that fails them goes back to `in_progress` and waits.\n" +
+		"* the daemon reads `merge_queue` from the config\n" +
+		"1. first step\n" +
+		"> a quote of the ticket\n" +
+		"| key | value |\n" +
+		"|---|---|\n" +
+		"| `size` | M |"
+	got := right(decisionsScreen(t, []tui.WaitingItem{item}, tui.Options{}))
+	inOrder(t, got,
+		"SPEC CHANGE\n"+
+			"# Merge queue\n"+
+			"- 4.9: the merge waits for the checks of the merge queue; a pull request that fails them goes back\n"+
+			"to `in_progress` and waits.\n"+
+			"* the daemon reads `merge_queue` from the config\n"+
+			"1. first step\n"+
+			"> a quote of the ticket\n"+
+			"| key | value |\n"+
+			"|---|---|\n"+
+			"| `size` | M |\n")
 }
