@@ -1,10 +1,12 @@
 package scripts_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -53,8 +55,8 @@ func runMockups(t *testing.T, html []byte, chrome string) mockupsRun {
 	cmd.Env = append(os.Environ(), "CHROME="+chrome, "CHROME_LOG="+log)
 	out, err := cmd.CombinedOutput()
 	r := mockupsRun{dir: dir, output: string(out)}
-	if exitErr, ok := err.(*exec.ExitError); ok {
-		r.code = exitErr.ExitCode()
+	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
+		r.code = exit.ExitCode()
 	} else if err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +86,7 @@ func screenshotName(call string) string {
 }
 
 func TestMockupsNamesEachPictureByTheHeadingOfItsFrame(t *testing.T) {
+	t.Parallel()
 	html := realMockups(t)
 	// The heading text before each frame, "1 Agents", gives agents.png.
 	frames := regexp.MustCompile(`<h2>\d+ (\w+)</h2>\s*<div class="frame"`).FindAllSubmatch(html, -1)
@@ -99,12 +102,13 @@ func TestMockupsNamesEachPictureByTheHeadingOfItsFrame(t *testing.T) {
 	for _, call := range r.calls {
 		got = append(got, screenshotName(call))
 	}
-	if strings.Join(got, " ") != strings.Join(want, " ") {
+	if !slices.Equal(got, want) {
 		t.Errorf("pictures = %q, want %q (from the headings)\n%s", got, want, r.output)
 	}
 }
 
 func TestMockupsFailsBeforeChromeWhenFramesAndNamesDoNotMatch(t *testing.T) {
+	t.Parallel()
 	frame := "<h2>n Screen</h2>\n<div class=\"frame\"><div class=\"t\"></div></div>\n"
 	page := func(frames int) []byte {
 		return []byte("<html><head><style></style>\n</head>\n<body>\n" + strings.Repeat(frame, frames) + "</body></html>\n")
@@ -118,6 +122,7 @@ func TestMockupsFailsBeforeChromeWhenFramesAndNamesDoNotMatch(t *testing.T) {
 		{"a frame without a name", 5, "frame 5 has no name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			r := runMockups(t, page(tc.frames), "")
 			if r.code == 0 {
 				t.Errorf("exit 0, want a failure\n%s", r.output)
@@ -133,6 +138,7 @@ func TestMockupsFailsBeforeChromeWhenFramesAndNamesDoNotMatch(t *testing.T) {
 }
 
 func TestMockupsWithoutChromeStopsWithAMessageThatNamesThePaths(t *testing.T) {
+	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "no-chrome")
 	r := runMockups(t, realMockups(t), missing)
 	if r.code == 0 {
@@ -157,6 +163,7 @@ func TestMockupsWithoutChromeStopsWithAMessageThatNamesThePaths(t *testing.T) {
 }
 
 func TestMockupsMakesEachPictureWithHeadlessChromeAt1180x740Scale2(t *testing.T) {
+	t.Parallel()
 	r := runMockups(t, realMockups(t), "")
 	if r.code != 0 {
 		t.Fatalf("exit %d, want 0\n%s", r.code, r.output)
