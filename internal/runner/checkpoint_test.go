@@ -662,3 +662,14 @@ func TestACheckpointRecordsTheStartAndTheEndOfEachCheckInOrder(t *testing.T) {
 		t.Fatalf("check events = %q, want %q", got, want)
 	}
 }
+
+func TestTheRunOfTheNewTestsOnThePreviousCodeIsTheCheckVerifyRed(t *testing.T) {
+	t.Parallel()
+	f := newCheckpointsWith(t, pipelineFile)
+	f.slice(t, "first")
+	f.checkpoint(t, "First slice")
+	want := "check.started typecheck checkpoint, check.ended typecheck checkpoint green, check.started test checkpoint, check.ended test checkpoint green, check.started verify_red checkpoint, check.ended verify_red checkpoint green"
+	if got := f.checkEvents(t, "r_1"); got != want {
+		t.Fatalf("check events = %q, want %q", got, want)
+	}
+}

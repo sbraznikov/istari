@@ -275,6 +275,20 @@ func TestPrOpenJournalsTheFullChecksItRan(t *testing.T) {
 	}
 }
 
+func TestPrOpenRecordsTheStartAndTheEndOfEachCheckAtThePR(t *testing.T) {
+	t.Parallel()
+	f, _, prs := prFixture(t, "[checks]\ntypecheck = \"true\"\nfull = \"exit 1\"\n")
+	if _, err := prs.Open(ctx, f.run, "Add the cache", description); err == nil {
+		t.Fatal("pr open with a red full check was accepted")
+	}
+	// typecheck runs only at a checkpoint, and the run of full on main is
+	// no check of the ticket's branch.
+	want := "check.started full pr, check.ended full pr red"
+	if got := f.checkEvents(t, "r_1"); got != want {
+		t.Fatalf("check events = %q, want %q", got, want)
+	}
+}
+
 func TestPrOpenWithoutAnyCheckSaysSoInTheJournal(t *testing.T) {
 	t.Parallel()
 	f, gh, prs := prFixture(t, "[checks]\ntypecheck = \"true\"\n")

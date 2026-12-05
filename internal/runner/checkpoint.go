@@ -178,7 +178,16 @@ func (c *Checkpoints) check(ctx context.Context, run Run, ref tickets.Ref, ws Wo
 		}
 	}
 	if test, ok := checks.Get("test"); ok && checks.VerifyRed && len(tests) > 0 {
-		judged, passed, err := c.onPrevious(ctx, ws, run.Dir, prev, prevTest, tests, gone, test)
+		var judged, passed bool
+		var err error
+		// verify_red is red only when the new tests pass on the previous code.
+		_, _, eventErr := c.ws.timedCheck(ctx, run, MomentCheckpoint, "verify_red", func() (bool, string) {
+			judged, passed, err = c.onPrevious(ctx, ws, run.Dir, prev, prevTest, tests, gone, test)
+			return err == nil && !(judged && passed), ""
+		})
+		if err == nil {
+			err = eventErr
+		}
 		switch {
 		case err != nil:
 			return journal.Entry{}, err
