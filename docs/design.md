@@ -1094,7 +1094,9 @@ One ordered log per installation. A record:
   "payload": { "lease_until": "…" } }
 ```
 
-Event families: `ticket.*`, `task.*` (created, ready, claimed, renewed, released, blocked, unblocked, completed, failed, expired, canceled), `run.*` (started, output, tool, usage, exited), `harness.*` (limited), `gate.*`, `message.*`, `sync.*`, `retention.*` (passed).
+Event families: `ticket.*`, `task.*` (created, ready, claimed, renewed, released, blocked, unblocked, completed, failed, expired, canceled), `run.*` (started, output, tool, usage, exited), `harness.*` (limited), `check.*` (started, ended), `gate.*`, `message.*`, `sync.*`, `retention.*` (passed).
+
+- `istari checkpoint` and `istari pr open` record `check.started` when code starts a check and `check.ended` when the check ends. Both events carry the run, the ticket and the payload `check` (the check name) and `moment` (`checkpoint` or `pr`). `check.ended` also carries `result` (`green` or `red`) and `took` (the duration in seconds). The run of the slice's new tests on the previous code is the check `verify_red`. The events do not carry the output of a check.
 
 - Cursors are opaque and monotonic. `tail --after <cursor>` and the SSE subscription give at-least-once delivery; consumers are idempotent by cursor.
 - Slack Gateway, Ticket Sync and the TUI are ordinary log subscribers with a stored cursor. After a restart they catch up from where they stopped.
@@ -1146,7 +1148,7 @@ istari theme list|check              # TUI themes
 
 Conventions: `--json` on every command, stable exit codes (0 success, 1 failure or timeout, 2 usage error), `--idempotency-key` on writing commands. The CLI talks to the daemon over a unix socket locally or over HTTPS with a token remotely.
 
-**What a ticket waits for.** `istari ticket list` has the column `WAITING`. `istari ticket show` has the line "Waiting for: <value>". With `--json` both give the same value in the field `waiting`. The value comes from the tasks of the current round, the hold, the journal that istari stored, the state that the PR watch recorded at its last poll, and the last `merge.auto_refused` or `merge.auto_waited` event. The commands send no request to GitHub or to the tracker. The first row that applies gives the value:
+**What a ticket waits for.** `istari ticket list` has the column `WAITING`. `istari ticket show` has the line "Waiting for: <value>". With `--json` both give the same value in the field `waiting`. The value comes from the tasks of the current round, the hold, the journal that istari stored, the state that the PR watch recorded at its last poll, the last `merge.auto_refused` or `merge.auto_waited` event, and the last check event of the run. The commands send no request to GitHub or to the tracker. The first row that applies gives the value:
 
 | Ticket | WAITING |
 |---|---|
@@ -1154,6 +1156,7 @@ Conventions: `--json` on every command, stable exit codes (0 success, 1 failure 
 | hold `needs_input` | `hold: needs_input (<the first line of the oldest open question>)`; with no open question, `hold: needs_input` |
 | hold `waiting_dependency` | `hold: waiting_dependency (<the open needs>)`, for example `hold: waiting_dependency (#3)` |
 | another hold | `hold: <reason>` |
+| a run holds a task of the ticket, and the last `check.started` of that run has no `check.ended` | `<moment>: <check> running <time>`, where the moment is `checkpoint` or `pr open` and the time is the time since the start in its largest whole unit (`45s`, `3m`, `1h`), for example `checkpoint: flaky running 3m` |
 | a run holds a task of the ticket | `agent: <profile> (<stage>)`, for example `agent: implementer-1 (implement)` |
 | the verify task is open | `verify: CI pending (<the names of the checks that still run on the head>)`; when the PR watch does not know the names, `verify: CI pending` |
 | an implement task of a rework round is ready and the head is red | `verify: CI red, rework round` |
@@ -1207,7 +1210,7 @@ The default screen.
 - **Agents** (top left). A card per slot: activity indicator, name, ticket, run time; the second line shows the stage and the remaining lease as a bar. Free slots are dimmed.
 - **Queue** (bottom left). Ready tasks with their stage, and tickets on hold with the reason and age.
 - **Ticket of the selected run** (top right). Title, state, stage stepper, branch, dependencies, spend, last checkpoint.
-- **Activity** (bottom right). Live stream of harness events. Tools are colored by kind, test results are shown on a separate line (red or green), checkpoints as a separator.
+- **Activity** (bottom right). Live stream of harness events. Tools are colored by kind, test results are shown on a separate line (red or green), checkpoints as a separator. A check that code runs at a checkpoint or at `istari pr open` has a line of its own: `check`, the check name, and `running` with the time since its start, for example `check  flaky  running 3m12s`; the time goes on while the check runs. When the check ends, the same line shows the result, green or red, and the time the check took.
 
 ### 10.2 Tickets
 
