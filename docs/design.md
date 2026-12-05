@@ -1268,15 +1268,17 @@ The TUI supports themes. A theme changes only colors; the set of screens, the pa
 | `info` | questions and answers, file reads |
 | `note` | assumptions, PRs in review |
 
+A role color can also be `default`: the TUI sets no color for the role, and the terminal shows its own foreground or background color.
+
 **Built-in themes.**
 
 | Theme | Description |
 |---|---|
-| `terminal` (default) | the terminal's 16 colors: the TUI matches the theme the user has already configured |
+| `terminal` (default) | the terminal's 16 colors; `bg` and `text` are `default`: the TUI matches the theme the user has already configured |
 | `istari-dark` | the palette from the mockups |
 | `istari-light` | a light variant of the same palette |
 
-**Custom themes.** A file `~/.config/istari/themes/<name>.toml` in which each role is given a color: hexadecimal or a terminal color number. A theme can inherit from a built-in one (`extends = "istari-dark"`) and override only some of the roles.
+**Custom themes.** A file `~/.config/istari/themes/<name>.toml` in which each role is given a color: hexadecimal, a terminal color number or `default`. A theme can inherit from a built-in one (`extends = "istari-dark"`) and override only some of the roles.
 
 **Choosing a theme.** In the config (`[tui] theme = "…"`), with the flag `istari top --theme <name>`, or with the `T` key right in the TUI; a choice made with the key is saved to the config. `istari theme list` shows the available themes, `istari theme check <file>` validates a custom one.
 
@@ -1285,7 +1287,7 @@ The TUI supports themes. A theme changes only colors; the set of screens, the pa
 - Meaning is never conveyed by color alone: every state also has a sign (`●`, `◐`, `✓`, `✗`) or a label. The TUI stays readable in monochrome and with color vision deficiencies.
 - If the terminal does not support full color, theme values are mapped to the nearest of 256 or 16 colors.
 - The `NO_COLOR` environment variable turns colors off; bold, dimming and signs remain.
-- `istari theme check` warns if the contrast between text and background in a theme is below 4.5:1.
+- `istari theme check` warns if the contrast between text and background in a theme is below 4.5:1. It does not check a pair that has a `default` color: the terminal sets that color.
 
 ---
 

@@ -56,11 +56,33 @@ func TestTheIstariDarkThemeHasThePaletteOfTheMockups(t *testing.T) {
 	}
 }
 
-func TestTheTerminalThemeUsesOnlyTheSixteenTerminalColors(t *testing.T) {
+func TestTheIstariLightThemeKeepsItsPalette(t *testing.T) {
+	t.Parallel()
+	want := map[tui.Role]tui.Color{
+		"bg": "#f6f7f9", "surface": "#e4e7ed", "border": "#c9ced8",
+		"text": "#1f2329", "text_dim": "#5c6370", "accent": "#2f6fdb",
+		"ok": "#2e8540", "warn": "#946200", "err": "#c62828",
+		"review": "#7a4fd1", "info": "#0f7c76", "note": "#b35a00",
+	}
+	th, _ := tui.Builtin("istari-light")
+	if !maps.Equal(th.Colors, want) {
+		t.Errorf("istari-light = %v, want %v", th.Colors, want)
+	}
+}
+
+func TestTheTerminalThemeUsesTheDefaultColorsAndTheSixteenTerminalColors(t *testing.T) {
 	t.Parallel()
 	th, _ := tui.Builtin("terminal")
+	for _, r := range []tui.Role{"bg", "text"} {
+		if th.Colors[r] != "default" {
+			t.Errorf("terminal %s = %q, want default", r, th.Colors[r])
+		}
+	}
 	sixteen := []tui.Color{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"}
 	for _, r := range tui.Roles() {
+		if r == "bg" || r == "text" {
+			continue
+		}
 		if !slices.Contains(sixteen, th.Colors[r]) {
 			t.Errorf("terminal %s = %q, want a color 0-15", r, th.Colors[r])
 		}
@@ -99,6 +121,19 @@ func TestACustomThemeThatExtendsABuiltinOneOverridesOnlyTheRolesItSets(t *testin
 	}
 }
 
+func TestACustomThemeCanGiveARoleTheDefaultColor(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTheme(t, dir, "mine", "extends = \"istari-dark\"\nbg = \"default\"\n")
+	th, err := tui.LoadTheme(dir, "mine")
+	if err != nil {
+		t.Fatalf("LoadTheme: %v", err)
+	}
+	if th.Colors["bg"] != "default" {
+		t.Errorf("bg = %q, want default", th.Colors["bg"])
+	}
+}
+
 func TestLoadThemeReturnsABuiltinThemeByItsName(t *testing.T) {
 	t.Parallel()
 	th, err := tui.LoadTheme(t.TempDir(), "istari-light")
@@ -114,6 +149,8 @@ func TestABadCustomThemeIsRefused(t *testing.T) {
 		"bad color":       "extends = \"terminal\"\naccent = \"blue\"\n",
 		"short hex":       "extends = \"terminal\"\naccent = \"#fff\"\n",
 		"number too big":  "extends = \"terminal\"\naccent = 256\n",
+		"default upper":   "extends = \"terminal\"\nbg = \"Default\"\n",
+		"none":            "extends = \"terminal\"\nbg = \"none\"\n",
 		"unknown extends": "extends = \"solarized\"\n",
 		"missing roles":   "accent = \"#ffffff\"\n",
 		"bad toml":        "accent = \n",

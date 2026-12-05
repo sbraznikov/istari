@@ -12,10 +12,15 @@ const minContrast = 4.5
 
 // CheckTheme returns the warnings of istari theme check for th: the text
 // roles whose contrast on bg is below 4.5:1, and the pairs it cannot check
-// because a color is a terminal color number (spec section 10.5).
+// because a color is a terminal color number. It does not check a pair
+// with a default color (spec section 10.5).
 func CheckTheme(th Theme) []string {
 	var warnings []string
 	for _, fg := range []Role{RoleText, RoleTextDim} {
+		if th.Colors[fg] == ColorDefault || th.Colors[RoleBg] == ColorDefault {
+			// The terminal sets a default color, so there is nothing to check.
+			continue
+		}
 		f, fok := th.Colors[fg].rgb()
 		b, bok := th.Colors[RoleBg].rgb()
 		if !fok || !bok {
