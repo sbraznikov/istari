@@ -6,7 +6,7 @@
 set -u
 
 # names gives the picture of each frame of mockups.html, in frame order.
-names="agents tickets events decisions"
+names="agents tickets decisions"
 
 dir=${1:-$(dirname "$0")/../docs/tui}
 dir=$(cd "$dir" && pwd) || exit 1

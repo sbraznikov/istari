@@ -10,7 +10,7 @@ When you change `mockups.html`, make the pictures again in the same commit:
 sh scripts/mockups.sh
 ```
 
-The script makes one picture for each screen frame of `mockups.html`, in the order of the frames: `agents.png`, `tickets.png`, `events.png`, `decisions.png`. Each picture is 2360x1480 pixels: the frame at 1180x740 CSS pixels and device scale factor 2, without its border.
+The script makes one picture for each screen frame of `mockups.html`, in the order of the frames: `agents.png`, `tickets.png`, `decisions.png`. Each picture is 2360x1480 pixels: the frame at 1180x740 CSS pixels and device scale factor 2, without its border.
 
 ## Chrome
 
