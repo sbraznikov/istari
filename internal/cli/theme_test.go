@@ -80,6 +80,15 @@ func TestThemeCheckOfAGoodThemeSaysOK(t *testing.T) {
 	}
 }
 
+func TestThemeCheckAcceptsTheDefaultColorForTheBackground(t *testing.T) {
+	t.Parallel()
+	cfg := themeInstall(t, "", map[string]string{"plain": "extends = \"istari-dark\"\nbg = \"default\"\n"})
+	code, stdout, stderr := run(t, "theme", "check", filepath.Join(filepath.Dir(cfg), "themes", "plain.toml"))
+	if code != cli.ExitOK || stdout != "theme plain: ok\n" {
+		t.Errorf("istari theme check = %d, %q, stderr %q; want 0, \"theme plain: ok\"", code, stdout, stderr)
+	}
+}
+
 func TestThemeCheckOfABadThemeFails(t *testing.T) {
 	t.Parallel()
 	cfg := themeInstall(t, "", map[string]string{"bad": "extends = \"istari-dark\"\nbackground = \"#000000\"\n"})

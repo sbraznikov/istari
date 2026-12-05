@@ -41,9 +41,13 @@ func Roles() []Role {
 	return []Role{RoleBg, RoleSurface, RoleBorder, RoleText, RoleTextDim, RoleAccent, RoleOK, RoleWarn, RoleErr, RoleReview, RoleInfo, RoleNote}
 }
 
-// Color is the value of a role: "#rrggbb" or a terminal color number
-// "0"-"255" (spec section 10.5).
+// Color is the value of a role: "#rrggbb", a terminal color number
+// "0"-"255" or ColorDefault (spec section 10.5).
 type Color string
+
+// ColorDefault is the color of a role that the TUI does not set: the
+// terminal shows its own foreground or background color (spec section 10.5).
+const ColorDefault Color = "default"
 
 // Theme gives each color role a color. A theme changes only colors
 // (spec section 10.5).
@@ -73,11 +77,12 @@ func Builtin(name string) (th Theme, ok bool) {
 func builtinColors(name string) (map[Role]Color, bool) {
 	switch name {
 	case "terminal":
-		// The terminal's 16 colors, so that the TUI matches the theme the
-		// user has already configured in the terminal.
+		// The terminal's 16 colors, and its own background and foreground,
+		// so that the TUI matches the theme the user has already configured
+		// in the terminal.
 		return map[Role]Color{
-			RoleBg: "0", RoleSurface: "8", RoleBorder: "8",
-			RoleText: "7", RoleTextDim: "8", RoleAccent: "12",
+			RoleBg: ColorDefault, RoleSurface: "8", RoleBorder: "8",
+			RoleText: ColorDefault, RoleTextDim: "8", RoleAccent: "12",
 			RoleOK: "2", RoleWarn: "3", RoleErr: "1",
 			RoleReview: "5", RoleInfo: "6", RoleNote: "11",
 		}, true
@@ -144,9 +149,10 @@ func LoadTheme(dir, name string) (Theme, error) {
 }
 
 // LoadThemeFile reads a custom theme from the file path; the theme's name is
-// the file name without ".toml". Each key is a role with a color, "#rrggbb"
-// or a terminal color number 0-255. With extends = "<built-in theme>" the
-// file sets only the roles it overrides; without it, the file sets all 12.
+// the file name without ".toml". Each key is a role with a color, "#rrggbb",
+// a terminal color number 0-255 or "default". With
+// extends = "<built-in theme>" the file sets only the roles it overrides;
+// without it, the file sets all 12.
 func LoadThemeFile(path string) (Theme, error) {
 	name := strings.TrimSuffix(filepath.Base(path), ".toml")
 	var keys map[string]any
@@ -189,11 +195,14 @@ func LoadThemeFile(path string) (Theme, error) {
 
 var hexRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
-// parseColor accepts "#rrggbb", or a terminal color number 0-255 as an
-// integer or a string.
+// parseColor accepts "#rrggbb", a terminal color number 0-255 as an
+// integer or a string, or "default".
 func parseColor(v any) (Color, error) {
 	switch v := v.(type) {
 	case string:
+		if v == string(ColorDefault) {
+			return ColorDefault, nil
+		}
 		if hexRe.MatchString(v) {
 			return Color(strings.ToLower(v)), nil
 		}
@@ -205,5 +214,5 @@ func parseColor(v any) (Color, error) {
 			return Color(strconv.FormatInt(v, 10)), nil
 		}
 	}
-	return "", fmt.Errorf("%v is not a color: give \"#rrggbb\" or a terminal color number 0-255", v)
+	return "", fmt.Errorf("%v is not a color: give \"#rrggbb\", a terminal color number 0-255 or \"default\"", v)
 }

@@ -395,6 +395,19 @@ func TestIn256ColorsTheThemeColorsAreMappedToAColorNumber(t *testing.T) {
 	}
 }
 
+func TestTheTerminalThemeSetsNoColorForTheScreenBackgroundAndThePrimaryText(t *testing.T) {
+	t.Parallel()
+	th, _ := tui.Builtin("terminal")
+	view := newModel(t, tui.Options{Theme: th, Profile: tui.Profile16}).View()
+	for _, ps := range sgrParams(view) {
+		// 40 is the background of terminal color 0, 37 the foreground of
+		// terminal color 7.
+		if slices.Contains(ps, "40") || slices.Contains(ps, "37") {
+			t.Fatalf("the view has the color sequence %q", strings.Join(ps, ";"))
+		}
+	}
+}
+
 func TestIn16ColorsTheThemeColorsAreMappedToTheSixteenColors(t *testing.T) {
 	t.Parallel()
 	view := newModel(t, tui.Options{Profile: tui.Profile16}).View()

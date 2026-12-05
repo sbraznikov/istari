@@ -351,6 +351,30 @@ func TestJAndKMoveTheSelectionFill(t *testing.T) {
 	}
 }
 
+func TestWithTheTerminalThemeTheSelectedRowAndTheKeyChipsKeepTheSurfaceFill(t *testing.T) {
+	t.Parallel()
+	th, _ := tui.Builtin("terminal")
+	st := billing()
+	st.Tickets = reportFormatRows()
+	view := press(newModel(t, tui.Options{Theme: th, Profile: tui.Profile16, Projects: []tui.Status{st}, Height: 30}), "2").View()
+	// 100 is the background of terminal color 8, the surface.
+	hasSurface := func(line string) bool {
+		for _, ps := range sgrParams(line) {
+			if slices.Contains(ps, "100") {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasSurface(lineOf(t, view, "service#210 ")) {
+		t.Errorf("the selected row has no surface fill:\n%q", lineOf(t, view, "service#210 "))
+	}
+	lines := strings.Split(view, "\n")
+	if footer := lines[len(lines)-1]; !hasSurface(footer) {
+		t.Errorf("the key chips of the footer have no surface fill:\n%q", footer)
+	}
+}
+
 // sortRows are three tickets that each sort order puts in another order.
 func sortRows() []tui.TicketRow {
 	return []tui.TicketRow{

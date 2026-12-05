@@ -58,9 +58,10 @@ func newStyles(th Theme, p Profile) styles {
 	return styles{r: r, th: th, noColor: p == ProfileNoColor}
 }
 
-// color returns the color of a role, or no color without colors.
+// color returns the color of a role, or no color without colors or for
+// the color default: then the terminal shows its own color.
 func (s styles) color(role Role) lipgloss.TerminalColor {
-	if s.noColor {
+	if s.noColor || s.th.Colors[role] == ColorDefault {
 		return lipgloss.NoColor{}
 	}
 	return lipgloss.Color(string(s.th.Colors[role]))
