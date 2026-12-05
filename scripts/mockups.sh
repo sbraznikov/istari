@@ -13,6 +13,19 @@ dir=$(cd "$dir" && pwd) || exit 1
 html=$dir/mockups.html
 chrome=${CHROME:-}
 
+# Each frame must have a name and each name a frame.
+frames=$(grep -o 'class="frame"' "$html" | wc -l | tr -d ' ')
+set -- $names
+if [ "$frames" -gt $# ]; then
+	echo "mockups.sh: frame $(($# + 1)) has no name: add it to names in $0" >&2
+	exit 1
+fi
+if [ "$frames" -lt $# ]; then
+	shift "$frames"
+	echo "mockups.sh: $1 has no frame in $html: remove it from names in $0" >&2
+	exit 1
+fi
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 

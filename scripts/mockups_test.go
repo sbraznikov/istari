@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -70,6 +71,65 @@ func realMockups(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// screenshotName gives the file name of the --screenshot argument of a call.
+func screenshotName(call string) string {
+	for _, a := range strings.Fields(call) {
+		if path, ok := strings.CutPrefix(a, "--screenshot="); ok {
+			return filepath.Base(path)
+		}
+	}
+	return ""
+}
+
+func TestMockupsNamesEachPictureByTheHeadingOfItsFrame(t *testing.T) {
+	html := realMockups(t)
+	// The heading text before each frame, "1 Agents", gives agents.png.
+	frames := regexp.MustCompile(`<h2>\d+ (\w+)</h2>\s*<div class="frame"`).FindAllSubmatch(html, -1)
+	if got := strings.Count(string(html), `class="frame"`); got != len(frames) {
+		t.Fatalf("%d frames, %d of them after a heading", got, len(frames))
+	}
+	var want []string
+	for _, f := range frames {
+		want = append(want, strings.ToLower(string(f[1]))+".png")
+	}
+	r := runMockups(t, html, "")
+	var got []string
+	for _, call := range r.calls {
+		got = append(got, screenshotName(call))
+	}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("pictures = %q, want %q (from the headings)\n%s", got, want, r.output)
+	}
+}
+
+func TestMockupsFailsBeforeChromeWhenFramesAndNamesDoNotMatch(t *testing.T) {
+	frame := "<h2>n Screen</h2>\n<div class=\"frame\"><div class=\"t\"></div></div>\n"
+	page := func(frames int) []byte {
+		return []byte("<html><head><style></style>\n</head>\n<body>\n" + strings.Repeat(frame, frames) + "</body></html>\n")
+	}
+	for _, tc := range []struct {
+		name    string
+		frames  int
+		message string
+	}{
+		{"a name without a frame", 3, "decisions has no frame"},
+		{"a frame without a name", 5, "frame 5 has no name"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := runMockups(t, page(tc.frames), "")
+			if r.code == 0 {
+				t.Errorf("exit 0, want a failure\n%s", r.output)
+			}
+			if !strings.Contains(r.output, tc.message) {
+				t.Errorf("output = %q, want %q", r.output, tc.message)
+			}
+			if len(r.calls) != 0 {
+				t.Errorf("chrome calls = %q, want none", r.calls)
+			}
+		})
+	}
 }
 
 func TestMockupsMakesEachPictureWithHeadlessChromeAt1180x740Scale2(t *testing.T) {
