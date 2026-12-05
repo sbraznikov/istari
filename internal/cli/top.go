@@ -115,7 +115,11 @@ func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (
 			if err := dc.decide(ctx, d); err != nil {
 				return nil, err
 			}
-			return topStatus(ctx, c, cfg, time.Now())
+			statuses, err := topStatus(ctx, c, cfg, time.Now())
+			if err != nil {
+				return nil, fmt.Errorf("the decision is done, but the screen did not read the daemon again: %v", err)
+			}
+			return statuses, nil
 		},
 		OpenURL: func(url string) error { return openURL(ctx, url) },
 	}), nil

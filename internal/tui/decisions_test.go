@@ -3,6 +3,7 @@ package tui_test
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -298,6 +299,20 @@ func TestADecisionShowsTheItemsOfTheDaemonAfterIt(t *testing.T) {
 	m := press(decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide}), "j", "j", "j", "j", "j", "u", "y")
 	if header := lines(m)[0]; !strings.Contains(header, " 3 Decisions 5 ") {
 		t.Errorf("header = %q, want the Decisions tab with the number 5", header)
+	}
+}
+
+func TestThePanelScrollsSoThatTheSelectedItemStaysInIt(t *testing.T) {
+	t.Parallel()
+	var items []tui.WaitingItem
+	keys := []string{}
+	for i := range 20 {
+		items = append(items, tui.WaitingItem{Kind: tui.WaitingHold, Ticket: "gh:acme/service#" + strconv.Itoa(300+i), Hold: "paused", Age: time.Hour})
+		keys = append(keys, "j")
+	}
+	m := press(decisionsScreen(t, items, tui.Options{}), keys...)
+	if got := strings.Join(left(m), "\n"); !strings.Contains(got, "service#319 ") {
+		t.Errorf("the panel does not show the selected last item service#319:\n%s", got)
 	}
 }
 

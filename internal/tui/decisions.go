@@ -119,6 +119,8 @@ func (m Model) waitingPanel(items []WaitingItem, sel, w, h int) []string {
 	s := m.st
 	inner := w - 4
 	var body []string
+	// selEnd is the line after the selected item.
+	selEnd := 0
 	for i, it := range items {
 		if i == 0 || it.Kind != items[i-1].Kind {
 			if i > 0 {
@@ -135,7 +137,12 @@ func (m Model) waitingPanel(items []WaitingItem, sel, w, h int) []string {
 			body = append(body, s.spread(head, s.fg(RoleTextDim).Bold(true).Render(strconv.Itoa(n)), inner))
 		}
 		body = append(body, m.waitingLines(it, inner, i == sel)...)
+		if i == sel {
+			selEnd = len(body)
+		}
 	}
+	// The panel scrolls so that the selected item stays in it.
+	body = body[max(selEnd-(h-2), 0):]
 	return m.panel("Waiting for you", strconv.Itoa(len(items))+" items", body, w, h, true)
 }
 
@@ -147,6 +154,12 @@ func (m Model) waitingLines(it WaitingItem, w int, selected bool) []string {
 		s = s.filled()
 	}
 	dim := s.fg(RoleTextDim)
+	// Only the selected item has its second line in the text color
+	// (docs/tui/decisions.png).
+	secondRole := RoleTextDim
+	if selected {
+		secondRole = RoleText
+	}
 	first := s.fg(RoleAccent).Bold(selected).Render(ticketRef(it.Ticket))
 	second := it.Title
 	switch it.Kind {
@@ -165,7 +178,7 @@ func (m Model) waitingLines(it WaitingItem, w int, selected bool) []string {
 	}
 	return []string{
 		s.spread(first, dim.Render(age(it.Age)), w),
-		s.fit(fit(w, seg{s.fg(RoleText), second}), w),
+		s.fit(fit(w, seg{s.fg(secondRole), second}), w),
 	}
 }
 
