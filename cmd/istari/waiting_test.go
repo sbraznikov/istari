@@ -381,8 +381,11 @@ func TestATicketWhoseRunIsInACheckWaitsForTheCheckUntilItEnds(t *testing.T) {
 	}
 	check(runner.EventCheckEnded, `{"check":"flaky","moment":"checkpoint","result":"red","took":190}`, time.Now())
 	check(runner.EventCheckStarted, `{"check":"full","moment":"pr"}`, time.Now().Add(-45*time.Second))
-	if got, want := waitingOf(t, d, ref), "pr open: full running 45s"; got != want {
-		t.Fatalf("with full running at pr open the ticket waits for %q, want %q", got, want)
+	// The daemon reads its own clock a moment later: allow up to 10 seconds.
+	got := waitingOf(t, d, ref)
+	var secs int
+	if _, err := fmt.Sscanf(got, "pr open: full running %ds", &secs); err != nil || secs < 45 || secs > 55 || got != fmt.Sprintf("pr open: full running %ds", secs) {
+		t.Fatalf("with full running at pr open the ticket waits for %q, want %q", got, "pr open: full running 45s")
 	}
 	check(runner.EventCheckEnded, `{"check":"full","moment":"pr","result":"green","took":45}`, time.Now())
 	if got, want := waitingOf(t, d, ref), "agent: implementer-1 (implement)"; got != want {
