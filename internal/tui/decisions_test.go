@@ -516,7 +516,7 @@ func hasLine(t *testing.T, lines []string, want string) {
 			return
 		}
 	}
-	t.Errorf("no line of the panel has\n%s\nthe lines are:\n%s", want, strings.Join(lines, "\n"))
+	t.Errorf("the lines of the panel are:\n%s\nnone has\n%s", strings.Join(lines, "\n"), want)
 }
 
 func TestATermInBackticksOfASpecChangeIsInTheInfoColor(t *testing.T) {
