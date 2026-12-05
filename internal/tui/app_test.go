@@ -239,6 +239,27 @@ func TestQuestionMarkOpensTheHelpAndEscapeClosesIt(t *testing.T) {
 	}
 }
 
+func TestAt24LinesTheHelpScrollsWithJAndK(t *testing.T) {
+	t.Parallel()
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Width: 120, Height: 24}), "?")
+	shows := func(m tui.Model, s string) bool { return strings.Contains(strings.Join(lines(m), "\n"), s) }
+	if !shows(m, "Keys") || shows(m, "tickets and focus") {
+		t.Fatalf("the open help does not start at the top:\n%s", plain(m.View()))
+	}
+	for range 100 {
+		m = press(m, "j")
+	}
+	if shows(m, "Keys") || !shows(m, "tickets and focus") {
+		t.Errorf("after j the help does not show its end:\n%s", plain(m.View()))
+	}
+	for range 100 {
+		m = press(m, "k")
+	}
+	if !shows(m, "Keys") || shows(m, "tickets and focus") {
+		t.Errorf("after k the help does not show its start:\n%s", plain(m.View()))
+	}
+}
+
 func TestTheHelpShowsALegendOfStatesHoldsSymbolsAndColors(t *testing.T) {
 	t.Parallel()
 	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 200}), "?")
