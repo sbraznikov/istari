@@ -32,7 +32,7 @@ func decisionsScreen(t *testing.T, items []tui.WaitingItem, o tui.Options) tui.M
 	st := billing()
 	st.Waiting = items
 	o.Profile, o.Projects, o.Height = tui.ProfileNoColor, []tui.Status{st}, 30
-	return press(newModel(t, o), "4")
+	return press(newModel(t, o), "3")
 }
 
 // left is the part of each line of the view in the left panel: before
@@ -50,7 +50,7 @@ func TestTheDecisionsScreenShowsTheGroupsWithCountsAndAges(t *testing.T) {
 	t.Parallel()
 	m := decisionsScreen(t, waitingItems(), tui.Options{})
 	want := []string{
-		"  ╭─ Waiting for you ─────────────────────── 6 items ─╮",
+		"  ╭─ Waiting for you ────────────────────── 6 items ─╮",
 		"  │ ◆ QUESTIONS                                    2 │",
 		"  │ service#205 spec                              5h │",
 		"  │ Merge through the queue                          │",
@@ -75,7 +75,7 @@ func TestTheDecisionsScreenShowsTheGroupsWithCountsAndAges(t *testing.T) {
 			t.Errorf("left line %d =\n%q, want\n%q", i, got[i], w)
 		}
 	}
-	if header := lines(m)[0]; !strings.Contains(header, " 4 Decisions 6 ") {
+	if header := lines(m)[0]; !strings.Contains(header, " 3 Decisions 6 ") {
 		t.Errorf("header = %q, want the Decisions tab with the number 6", header)
 	}
 }
@@ -84,7 +84,7 @@ func TestTheDecisionsTabNumberIsTheSumOfTheGroups(t *testing.T) {
 	t.Parallel()
 	items := waitingItems()[1:4] // a question and two pull requests
 	m := decisionsScreen(t, items, tui.Options{})
-	if header := lines(m)[0]; !strings.Contains(header, " 4 Decisions 3 ") {
+	if header := lines(m)[0]; !strings.Contains(header, " 3 Decisions 3 ") {
 		t.Errorf("header = %q, want the Decisions tab with the number 3", header)
 	}
 	if got := left(m)[0]; !strings.Contains(got, " 3 items ") {

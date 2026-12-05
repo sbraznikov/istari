@@ -22,7 +22,7 @@ func plain(s string) string { return sgrRe.ReplaceAllString(s, "") }
 
 // billing is the project of docs/tui/agents.png.
 func billing() tui.Status {
-	return tui.Status{Project: "billing", Repos: []string{"service", "core"}, Running: 3, OnHold: 2, Waiting: 6, Spend: &tui.Spend{Spent: 18.40, Budget: 50}}
+	return tui.Status{Project: "billing", Repos: []string{"service", "core"}, Running: 3, OnHold: 2, Waiting: waitingItems(), Spend: &tui.Spend{Spent: 18.40, Budget: 50}}
 }
 
 func TestAnUnknownSpendShowsADash(t *testing.T) {

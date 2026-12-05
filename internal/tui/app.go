@@ -18,9 +18,10 @@ type Status struct {
 	Running int
 	// OnHold is the number of tickets on hold.
 	OnHold int
-	// Waiting is the number of items waiting for a human: the number on
-	// the Decisions tab.
-	Waiting int
+	// Waiting are the items that wait for a human, in the order of the
+	// Decisions screen; their number is the number on the Decisions tab
+	// (spec section 10.3).
+	Waiting []WaitingItem
 	// Spend is the spend of the day against the daily budget; nil: not
 	// known, the header shows "$—".
 	Spend *Spend
@@ -221,6 +222,8 @@ func (m Model) View() string {
 		body = append(body, m.agentsBody(height-len(body))...)
 	case m.tab == tabTickets:
 		body = append(body, m.ticketsScreen(height-len(body))...)
+	case m.tab == tabDecisions:
+		body = append(body, m.decisionsScreen(height-len(body))...)
 	}
 	out := make([]string, 0, height+2)
 	out = append(out, m.header())

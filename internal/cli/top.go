@@ -447,10 +447,10 @@ func topStatus(ctx context.Context, c *client, cfg *config.Config, now time.Time
 				st.OnHold++
 			}
 			if core.HumanHold(tk.Hold) {
-				st.Waiting++
+				st.Waiting = append(st.Waiting, tui.WaitingItem{Kind: tui.WaitingHold, Ticket: tk.Ref, Title: tk.Title, Hold: tk.Hold})
 			}
 			if tk.State == core.TicketAwaitingApproval {
-				st.Waiting++
+				st.Waiting = append(st.Waiting, tui.WaitingItem{Kind: tui.WaitingPullRequest, Ticket: tk.Ref, Title: tk.Title})
 			}
 		}
 		if err := rows.fill(&st, tickets); err != nil {

@@ -14,8 +14,11 @@ import (
 // tabNames are the screens of spec section 10, keys 1-3.
 var tabNames = [...]string{"Agents", "Tickets", "Decisions"}
 
-// tabTickets is the index of the Tickets screen in tabNames.
-const tabTickets = 1
+// The indexes of the Tickets and the Decisions screens in tabNames.
+const (
+	tabTickets   = 1
+	tabDecisions = 2
+)
 
 // hint is a key and its label on the footer.
 type hint struct{ key, label string }
@@ -111,8 +114,8 @@ func (m Model) tabs(st Status) string {
 			style = s.fg(RoleAccent).Bold(true).Underline(true)
 		}
 		tab := style.Render(label)
-		if i == len(tabNames)-1 && st.Waiting > 0 {
-			tab = style.Render(label) + s.fg(RoleWarn).Bold(true).Render(strconv.Itoa(st.Waiting)) + style.Render(" ")
+		if i == tabDecisions && len(st.Waiting) > 0 {
+			tab = style.Render(label) + s.fg(RoleWarn).Bold(true).Render(strconv.Itoa(len(st.Waiting))) + style.Render(" ")
 		}
 		tabs = append(tabs, tab)
 	}
