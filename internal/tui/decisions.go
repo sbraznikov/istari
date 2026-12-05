@@ -2,6 +2,7 @@ package tui
 
 import (
 	"cmp"
+	"fmt"
 	"path"
 	"slices"
 	"strconv"
@@ -318,15 +319,11 @@ func actionPrompt(it WaitingItem, key string) *prompt {
 			return text(DecisionReject, "reason to return "+ref+" for rework", "return "+pr+" for rework:")
 		}
 	case WaitingHold:
-		switch {
-		case key == "u":
+		if key == "u" {
 			return ask(DecisionUnhold, "lift the hold "+it.Hold+" of "+ref)
-		case key == "U" && it.Hold == holdBudget:
-			return ask(DecisionUnholdAnyway, "lift the hold "+it.Hold+" of "+ref+" with the budget spent")
-		case key == "t" && it.Hold == holdAttempts:
-			return ask(DecisionRetry, "retry the failed tasks of "+ref)
-		case key == "r" && it.Hold == holdPaused:
-			return ask(DecisionResume, "resume "+ref)
+		}
+		if l, ok := holdLifts[it.Hold]; ok && key == l.key {
+			return ask(l.action, fmt.Sprintf(l.question, ref))
 		}
 	}
 	return nil
@@ -451,15 +448,34 @@ func (m Model) itemPanel(it WaitingItem, w, h int) []string {
 // liftCommands are the commands that lift the hold of it (spec section
 // 4.1, hold table).
 func liftCommands(it WaitingItem) []string {
-	switch it.Hold {
-	case holdBudget:
-		return []string{"istari ticket unhold " + it.Ticket + " (after raising the size)", "istari ticket unhold --anyway " + it.Ticket}
-	case holdAttempts:
-		return []string{"istari ticket retry " + it.Ticket}
-	case holdPaused:
-		return []string{"istari ticket resume " + it.Ticket}
+	commands := []string{"istari ticket unhold %s"}
+	if l, ok := holdLifts[it.Hold]; ok {
+		commands = l.commands
 	}
-	return []string{"istari ticket unhold " + it.Ticket}
+	out := make([]string, len(commands))
+	for i, c := range commands {
+		out[i] = fmt.Sprintf(c, it.Ticket)
+	}
+	return out
+}
+
+// holdLift is the action of a hold that a human lifts with more than
+// "istari ticket unhold": the key on the Decisions screen, the decision,
+// the confirmation question (%s: the ticket reference) and the commands
+// that the panel shows (%s: the ticket).
+type holdLift struct {
+	key      string
+	action   DecisionAction
+	question string
+	commands []string
+}
+
+// holdLifts are the hold actions by hold reason (spec sections 4.1, 10.4).
+// u unholds every hold; a reason that is not here shows only unhold.
+var holdLifts = map[string]holdLift{
+	holdBudget:   {"U", DecisionUnholdAnyway, "lift the hold " + holdBudget + " of %s with the budget spent", []string{"istari ticket unhold %s (after raising the size)", "istari ticket unhold --anyway %s"}},
+	holdAttempts: {"t", DecisionRetry, "retry the failed tasks of %s", []string{"istari ticket retry %s"}},
+	holdPaused:   {"r", DecisionResume, "resume %s", []string{"istari ticket resume %s"}},
 }
 
 // The holds that a human lifts with their own command (spec section 4.1).
