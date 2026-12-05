@@ -1,11 +1,18 @@
 package main_test
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/sbraznikov/istari/internal/api"
+	"github.com/sbraznikov/istari/internal/runner"
+	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
 )
 
@@ -336,5 +343,52 @@ func TestATicketWaitsForTheAgentThatHoldsItsTaskOrForAFreeSlot(t *testing.T) {
 	d.mustCLI(t, nil, "task", "claim", "s_0123456789_r1_implement", "--actor", "agent:implementer-1")
 	if got, want := waitingOf(t, d, ref), "agent: implementer-1 (implement)"; got != want {
 		t.Fatalf("with a claimed implement task the ticket waits for %q, want %q", got, want)
+	}
+}
+
+// appendEvent appends e to the log of the daemon's data directory, as the
+// runner of the daemon does.
+func appendEvent(t *testing.T, dataDir string, e store.Event) {
+	t.Helper()
+	s, err := store.Open(filepath.Join(dataDir, api.DatabaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close() //nolint:errcheck // only read back through the daemon
+	if _, err := s.Append(context.Background(), e); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestATicketWhoseRunIsInACheckWaitsForTheCheckUntilItEnds(t *testing.T) {
+	t.Parallel()
+	dataDir := newDataDir(t)
+	d := startDaemon(t, dataDir) //nolint:forbidigo // no project and no due timer: no loop pass decides the outcome
+	ref := "gh:acme/web#1"
+	createTicket(t, d, ref)
+	task := "s_0123456789_r1_implement"
+	d.createTaskOf(t, ref, task, "implementer")
+	d.mustCLI(t, nil, "task", "claim", task, "--actor", "agent:implementer-1")
+	check := func(typ, payload string, at time.Time) {
+		appendEvent(t, dataDir, store.Event{Type: typ, At: at, Actor: "system", Project: "web", Ticket: ref, Task: task, Run: "r_1", Payload: json.RawMessage(payload)})
+	}
+	started := time.Now().Add(-3*time.Minute - 10*time.Second)
+	check(runner.EventCheckStarted, `{"check":"typecheck","moment":"checkpoint"}`, started.Add(-5*time.Second))
+	check(runner.EventCheckEnded, `{"check":"typecheck","moment":"checkpoint","result":"green","took":4}`, started.Add(-time.Second))
+	check(runner.EventCheckStarted, `{"check":"flaky","moment":"checkpoint"}`, started)
+	if got, want := waitingOf(t, d, ref), "checkpoint: flaky running 3m"; got != want {
+		t.Fatalf("with flaky running the ticket waits for %q, want %q", got, want)
+	}
+	check(runner.EventCheckEnded, `{"check":"flaky","moment":"checkpoint","result":"red","took":190}`, time.Now())
+	check(runner.EventCheckStarted, `{"check":"full","moment":"pr"}`, time.Now().Add(-45*time.Second))
+	// The daemon reads its own clock a moment later: allow up to 10 seconds.
+	got := waitingOf(t, d, ref)
+	var secs int
+	if _, err := fmt.Sscanf(got, "pr open: full running %ds", &secs); err != nil || secs < 45 || secs > 55 || got != fmt.Sprintf("pr open: full running %ds", secs) {
+		t.Fatalf("with full running at pr open the ticket waits for %q, want %q", got, "pr open: full running 45s")
+	}
+	check(runner.EventCheckEnded, `{"check":"full","moment":"pr","result":"green","took":45}`, time.Now())
+	if got, want := waitingOf(t, d, ref), "agent: implementer-1 (implement)"; got != want {
+		t.Fatalf("after the checks ended the ticket waits for %q, want %q", got, want)
 	}
 }

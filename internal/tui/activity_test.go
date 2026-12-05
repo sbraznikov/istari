@@ -134,6 +134,39 @@ func TestANewHarnessEventAppearsInTheActivityWithinOneSecond(t *testing.T) {
 	})
 }
 
+func TestACheckLineShowsTheTimeSinceItsStartAndAtItsEndTheResultAndTheTimeItTook(t *testing.T) {
+	t.Parallel()
+	data := oneBusyOneFree()
+	// The clock is at 23:14:10.
+	data.Slots[0].Run.Activity = []tui.Activity{
+		{At: utc(23, 0, 0), Kind: tui.ActivityCheck, Text: "typecheck", Ended: true, Took: 4 * time.Second},
+		{At: utc(23, 0, 4), Kind: tui.ActivityCheck, Text: "test", Ended: true, Red: true, Took: 7*time.Minute + 6*time.Second},
+		{At: utc(23, 10, 58), Kind: tui.ActivityCheck, Text: "flaky"},
+	}
+	ls := lines(agentsModel(t, tui.ProfileNoColor, data))
+	i := lineWith(ls, "╭─ Activity ")
+	if i < 0 {
+		t.Fatalf("the view has no Activity panel:\n%s", strings.Join(ls, "\n"))
+	}
+	want := []string{
+		`│ 23:00:00 check typecheck green 4s +│  $`,
+		`│ 23:00:04 check test red 7m6s +│  $`,
+		`│ 23:10:58 check flaky running 3m12s ▍ +│  $`,
+	}
+	for k, w := range want {
+		if got := ls[i+1+k]; !regexp.MustCompile(w).MatchString(got) {
+			t.Errorf("activity line %d = %q, want it to match %q", k, got, w)
+		}
+	}
+	view := agentsModel(t, tui.ProfileTrueColor, data).View()
+	// istari-dark: err #f08a8a, ok #8fd694 (see TestToolsAreColoredByKindAndTestResultsByOutcome).
+	for text, color := range map[string]string{"green": "38;2;14[34];214;14[78]", "red": "38;2;240;138;138"} {
+		if !regexp.MustCompile("\x1b\\[[0-9;]*" + color + "[0-9;]*m" + text).MatchString(view) {
+			t.Errorf("the check result %q is not in the color %s", text, color)
+		}
+	}
+}
+
 func TestToolsAreColoredByKindAndTestResultsByOutcome(t *testing.T) {
 	t.Parallel()
 	data := oneBusyOneFree()

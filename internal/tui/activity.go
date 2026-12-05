@@ -26,6 +26,10 @@ const (
 	ActivityCheckpoint
 	// ActivityLease is a lease renewal; it is dimmed.
 	ActivityLease
+	// ActivityCheck is a check that code runs at a checkpoint or at istari
+	// pr open: Text is the check name and At its start. It runs until
+	// Ended; then Red tells the result and Took the time it took.
+	ActivityCheck
 )
 
 // Activity is a line of the activity stream of a run.
@@ -42,8 +46,12 @@ type Activity struct {
 	Renewed time.Duration
 	// Detail is dimmed text after Text: the changed lines of an edit.
 	Detail string
-	// Red reports whether an ActivityTest failed.
+	// Red reports whether an ActivityTest or an ended ActivityCheck failed.
 	Red bool
+	// Ended reports whether an ActivityCheck ended.
+	Ended bool
+	// Took is the time an ended ActivityCheck took.
+	Took time.Duration
 }
 
 // ParseActivity reads a line of a run's transcript: a harness event as
@@ -193,6 +201,16 @@ func (m Model) activityLine(a Activity, width int) string {
 			sign, word, role = "✗", "red", RoleErr
 		}
 		return dim.Render("        ") + s.space(1) + s.fg(role).Render(fmt.Sprintf("%-5s", sign)) + s.space(1) + s.fg(role).Render(word) + s.space(1) + dim.Render(a.Text)
+	case ActivityCheck:
+		line := head + s.fg(RoleInfo).Render("check") + s.space(1) + s.fg(RoleText).Render(a.Text) + s.space(1)
+		if !a.Ended {
+			return line + s.fg(RoleWarn).Render("running") + s.space(1) + dim.Render(m.now().Sub(a.At).Truncate(time.Second).String())
+		}
+		word, role := "green", RoleOK
+		if a.Red {
+			word, role = "red", RoleErr
+		}
+		return line + s.fg(role).Render(word) + s.space(1) + dim.Render(a.Took.Truncate(time.Second).String())
 	case ActivityCheckpoint:
 		label := dim.Render(" checkpoint · " + a.Text + " ")
 		rest := max(width-lipgloss.Width(label), 0)
