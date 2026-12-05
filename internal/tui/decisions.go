@@ -444,9 +444,9 @@ func (m Model) itemPanel(it WaitingItem, w, h int) []string {
 		title = "Spec approval"
 		markdownSection("SPEC CHANGE", it.Text)
 	case it.Kind == WaitingQuestion:
-		section("QUESTION", strings.Split(it.Text, "\n")...)
+		markdownSection("QUESTION", it.Text)
 	case it.Kind == WaitingPullRequest:
-		section("PULL REQUEST", cmp.Or(it.PR, "—"))
+		markdownSection("PULL REQUEST", cmp.Or(it.PR, "—"))
 		section("AUTO-MERGE", cmp.Or(it.Refusal, "—"))
 	case it.Kind == WaitingHold:
 		section("HOLD", it.Hold+": "+core.HoldText(it.Hold))

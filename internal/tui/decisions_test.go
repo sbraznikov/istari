@@ -579,6 +579,28 @@ func TestATableSeparatorIsInTheBorderColorOutsideBackticks(t *testing.T) {
 	hasLine(t, got, "{border}│{text} the text a | b ")
 }
 
+func TestAQuestionAndAPullRequestSummaryShowABacktickTermInTheInfoColor(t *testing.T) {
+	t.Parallel()
+	q := questionItem
+	q.Text = "Rate limit key: `tenant` or API key?"
+	hasLine(t, markdownPanel(t, q), "{border}│{text} Rate limit key: {info}`tenant`{text} or API key? ")
+	pr := prItem
+	pr.PR = "Retry the `webhook` delivery"
+	pr.Refusal = "the change touches `migrations/`"
+	got := markdownPanel(t, pr)
+	hasLine(t, got, "{border}│{text} Retry the {info}`webhook`{text} delivery ")
+	hasLine(t, got, "{border}│{text} the change touches `migrations/` ")
+}
+
+func TestTheSectionsOfAHoldStayInTheTextColor(t *testing.T) {
+	t.Parallel()
+	hold := budgetHold
+	hold.Hold = "`budget_exceeded`"
+	got := markdownPanel(t, hold)
+	hasLine(t, got, "{border}│{text} `budget_exceeded`: ")
+	hasLine(t, got, "{border}│{text} istari ticket unhold gh:acme/service#177 ")
+}
+
 func TestWithoutColorsAMarkdownSpecChangeHasTheWrappedLinesOfItsText(t *testing.T) {
 	t.Parallel()
 	item := specItem
