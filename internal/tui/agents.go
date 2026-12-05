@@ -179,7 +179,7 @@ func (m Model) ticketPanel(width int) []string {
 	inner := width - 4
 	r := m.selected()
 	if r == nil {
-		return s.panel("Ticket", "", false, width, 3, []string{s.fg(RoleTextDim).Render("no run")})
+		return s.panel("Ticket", "", false, width, 3, []string{s.fg(RoleTextDim).Render("no run")}, fillRange{})
 	}
 	c := r.Card
 	dim := s.fg(RoleTextDim)
@@ -208,7 +208,7 @@ func (m Model) ticketPanel(width int) []string {
 		s.fit(field("branch", s.fg(RoleText).Render(c.Branch)), half) + field("run", spend),
 		s.fit(field("needs", needs), half) + field("checkpoint", checkpoint),
 	}
-	return s.panel(r.Ticket, counter, false, width, len(content)+2, content)
+	return s.panel(r.Ticket, counter, false, width, len(content)+2, content, fillRange{})
 }
 
 // stepper is the stage stepper: the stages before stage done (✓, green),
@@ -237,6 +237,7 @@ func (m Model) agentsPanel(width int) []string {
 	inner := width - 4
 	now := m.now()
 	var content []string
+	var fill fillRange
 	busy := 0
 	for i, sl := range m.opts.Agents.Slots {
 		if i > 0 {
@@ -251,6 +252,7 @@ func (m Model) agentsPanel(width int) []string {
 		cs := s
 		if r == m.selected() {
 			cs = s.filled()
+			fill = fillRange{len(content), len(content) + 2}
 		}
 		color := RoleOK
 		if r.Stage == "review" {
@@ -267,7 +269,7 @@ func (m Model) agentsPanel(width int) []string {
 		content = append(content, cs.spread(cs.fg(RoleTextDim).Render("  "+stage), cs.fg(RoleTextDim).Render("lease ")+cs.leaseBar(r, now), inner))
 	}
 	counter := s.fg(RoleTextDim).Render(fmt.Sprintf("%d of %d busy", busy, len(m.opts.Agents.Slots)))
-	return s.panel("Agents", counter, true, width, len(content)+2, content)
+	return s.panel("Agents", counter, true, width, len(content)+2, content, fill)
 }
 
 // queuePanel is the Queue panel in height lines: the ready tasks with
@@ -293,7 +295,7 @@ func (m Model) queuePanel(width, height int) []string {
 		content = append(content, s.spread(s.fg(role).Render("◐")+s.space(1)+s.fg(RoleAccent).Render(q.Ticket), right, inner))
 	}
 	counter := s.fg(RoleTextDim).Render(fmt.Sprintf("%d ready · %d on hold", ready, held))
-	return s.panel("Queue", counter, false, width, height, content)
+	return s.panel("Queue", counter, false, width, height, content, fillRange{})
 }
 
 // leaseCells is the width of the lease bar.

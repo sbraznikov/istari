@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -348,5 +349,90 @@ func TestEscInTheTextOrInTheConfirmationChangesNothing(t *testing.T) {
 				t.Errorf("decisions = %+v, want none", d.got)
 			}
 		})
+	}
+}
+
+// fillTheme is signalTheme with a surface of its own color, so that a
+// filled column is told from a column on the screen background.
+func fillTheme() tui.Theme {
+	th := signalTheme()
+	th.Colors[tui.RoleSurface] = "#808080"
+	return th
+}
+
+// The backgrounds of fillTheme in ProfileTrueColor.
+const (
+	bgOfScreen  = "48;2;0;0;0"
+	bgOfSurface = "48;2;128;128;128"
+)
+
+// sgrOrRuneRe matches an SGR sequence or a rune.
+var sgrOrRuneRe = regexp.MustCompile("\x1b\\[([0-9;]*)m|.")
+
+// bgAt returns the true color background of the rune at column col of a
+// rendered line, as "48;2;r;g;b", or "" without a background.
+func bgAt(line string, col int) string {
+	bg, at := "", 0
+	for _, m := range sgrOrRuneRe.FindAllStringSubmatch(line, -1) {
+		if !strings.HasPrefix(m[0], "\x1b") {
+			if at == col {
+				return bg
+			}
+			at++
+			continue
+		}
+		ps := strings.Split(m[1], ";")
+		for i := 0; i < len(ps); i++ {
+			switch {
+			case ps[i] == "" || ps[i] == "0" || ps[i] == "49":
+				bg = ""
+			case ps[i] == "48" && i+4 < len(ps) && ps[i+1] == "2":
+				bg = strings.Join(ps[i:i+5], ";")
+				i += 4
+			case ps[i] == "38" && i+4 < len(ps) && ps[i+1] == "2":
+				i += 4
+			}
+		}
+	}
+	return ""
+}
+
+// paddingBgs returns the backgrounds of the column after the first
+// border "│" of line and of the column before the second.
+func paddingBgs(t *testing.T, line string) [2]string {
+	t.Helper()
+	r := []rune(plain(line))
+	first := slices.Index(r, '│')
+	if first < 0 || slices.Index(r[first+1:], '│') < 0 {
+		t.Fatalf("the line %q has no two borders", plain(line))
+	}
+	second := first + 1 + slices.Index(r[first+1:], '│')
+	return [2]string{bgAt(line, first+1), bgAt(line, second-1)}
+}
+
+// leftPanelLine returns the index of the first body line of the left panel
+// in ls that holds text, or -1.
+func leftPanelLine(ls []string, text string) int {
+	return slices.IndexFunc(ls, func(l string) bool {
+		return strings.HasPrefix(plain(l), "  │ ") && strings.Contains(plain(l), text)
+	})
+}
+
+func TestTheFillOfTheSelectedItemCoversTheInnerWidthOfThePanel(t *testing.T) {
+	t.Parallel()
+	st := billing()
+	st.Waiting = waitingItems()
+	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "3", "j")
+	ls := strings.Split(m.View(), "\n")
+	for ticket, want := range map[string]string{"service#209": bgOfSurface, "service#205": bgOfScreen} {
+		i := leftPanelLine(ls, ticket)
+		if i < 0 {
+			t.Fatalf("the view has no item %s", ticket)
+		}
+		for _, l := range ls[i : i+2] {
+			if got := paddingBgs(t, l); got != [2]string{want, want} {
+				t.Errorf("the padding of the line %q has the backgrounds %q, want %q", plain(l), got, want)
+			}
+		}
 	}
 }

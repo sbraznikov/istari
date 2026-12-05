@@ -3,6 +3,7 @@ package tui_test
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -457,5 +458,38 @@ func TestTheTicketsTableHasTheColumnsOfTheMockup(t *testing.T) {
 	row := regexp.MustCompile(`service#214 +S +Export audit log +\S+ ready +— +10m +0\.00`)
 	if view := strings.Join(lines(m), "\n"); !row.MatchString(view) {
 		t.Errorf("the view has no row %q:\n%s", row, view)
+	}
+}
+
+func TestTheFillOfTheSelectedRowCoversTheInnerWidthOfThePanel(t *testing.T) {
+	t.Parallel()
+	var rows []tui.TicketRow
+	for i := range 40 {
+		rows = append(rows, tui.TicketRow{Ref: "gh:acme/service#" + strconv.Itoa(100+i), Title: "Row", State: "ready", Age: time.Hour})
+	}
+	st := billing()
+	st.Tickets = rows
+	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "2")
+	cases := map[string]struct {
+		keys []string
+		bgs  map[string]string
+	}{
+		"the first row":                  {nil, map[string]string{"service#100": bgOfSurface, "service#101": bgOfScreen}},
+		"a row after the table scrolled": {slices.Repeat([]string{"j"}, 30), map[string]string{"service#130": bgOfSurface, "service#129": bgOfScreen}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ls := strings.Split(press(m, c.keys...).View(), "\n")
+			for ticket, want := range c.bgs {
+				i := leftPanelLine(ls, ticket)
+				if i < 0 {
+					t.Fatalf("the table has no row %s", ticket)
+				}
+				if got := paddingBgs(t, ls[i]); got != [2]string{want, want} {
+					t.Errorf("the padding of the row %q has the backgrounds %q, want %q", plain(ls[i]), got, want)
+				}
+			}
+		})
 	}
 }

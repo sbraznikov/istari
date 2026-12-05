@@ -73,7 +73,7 @@ func (m Model) decisionsScreen(h int) []string {
 	sel := m.selectedItem(items)
 	right := func(w int) []string {
 		if sel < 0 {
-			return m.panel("", "", nil, w, h, false)
+			return m.panel("", "", nil, w, h, false, fillRange{})
 		}
 		return m.itemPanel(items[sel], w, h)
 	}
@@ -143,8 +143,13 @@ func (m Model) waitingPanel(items []WaitingItem, sel, w, h int) []string {
 		}
 	}
 	// The panel scrolls so that the selected item stays in it.
-	body = body[max(selEnd-(h-2), 0):]
-	return m.panel("Waiting for you", strconv.Itoa(len(items))+" items", body, w, h, true)
+	from := max(selEnd-(h-2), 0)
+	body = body[from:]
+	fill := fillRange{}
+	if sel >= 0 {
+		fill = fillRange{selEnd - 2 - from, selEnd - from}
+	}
+	return m.panel("Waiting for you", strconv.Itoa(len(items))+" items", body, w, h, true, fill)
 }
 
 // waitingLines are the two lines of an item: the ticket, its mark and its
@@ -442,7 +447,7 @@ func (m Model) itemPanel(it WaitingItem, w, h int) []string {
 		section("HOLD", it.Hold+": "+core.HoldText(it.Hold))
 		section("LIFT WITH", liftCommands(it)...)
 	}
-	return m.panel(title, ticketRef(it.Ticket), body, w, h, false)
+	return m.panel(title, ticketRef(it.Ticket), body, w, h, false, fillRange{})
 }
 
 // liftCommands are the commands that lift the hold of it (spec section
