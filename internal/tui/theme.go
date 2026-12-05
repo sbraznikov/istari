@@ -150,8 +150,9 @@ func LoadTheme(dir, name string) (Theme, error) {
 
 // LoadThemeFile reads a custom theme from the file path; the theme's name is
 // the file name without ".toml". Each key is a role with a color, "#rrggbb",
-// a terminal color number 0-255 or "default". With extends = "<built-in theme>" the
-// file sets only the roles it overrides; without it, the file sets all 12.
+// a terminal color number 0-255 or "default". With
+// extends = "<built-in theme>" the file sets only the roles it overrides;
+// without it, the file sets all 12.
 func LoadThemeFile(path string) (Theme, error) {
 	name := strings.TrimSuffix(filepath.Base(path), ".toml")
 	var keys map[string]any
