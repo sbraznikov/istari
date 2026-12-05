@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"cmp"
 	"errors"
 	"regexp"
 	"slices"
@@ -435,4 +436,92 @@ func TestTheFillOfTheSelectedItemCoversTheInnerWidthOfThePanel(t *testing.T) {
 			}
 		}
 	}
+}
+
+// markdownTheme gives the roles of the Markdown highlighting each a color
+// of its own (spec sections 10.3, 10.5).
+func markdownTheme() tui.Theme {
+	th := signalTheme()
+	th.Colors[tui.RoleTextDim] = "#808080"
+	th.Colors[tui.RoleInfo] = "#0000ff"
+	th.Colors[tui.RoleAccent] = "#ff8000"
+	return th
+}
+
+// markdownRoles names the foreground colors of markdownTheme.
+var markdownRoles = map[string]string{
+	"38;2;255;255;255": "text", "38;2;128;128;128": "text_dim", "38;2;0;0;255": "info", "38;2;0;255;255": "border",
+}
+
+// markup writes a rendered line as its text with the style before each
+// change of it: "{text}", "{info}" or, for bold, "{text+b}".
+func markup(line string) string {
+	var b strings.Builder
+	fg, bold, last := "", false, ""
+	for _, m := range sgrOrRuneRe.FindAllStringSubmatch(line, -1) {
+		if !strings.HasPrefix(m[0], "\x1b") {
+			style := "{" + cmp.Or(markdownRoles[fg], fg) + "}"
+			if bold {
+				style = strings.TrimSuffix(style, "}") + "+b}"
+			}
+			if style != last {
+				b.WriteString(style)
+				last = style
+			}
+			b.WriteString(m[0])
+			continue
+		}
+		ps := strings.Split(m[1], ";")
+		for i := 0; i < len(ps); i++ {
+			switch {
+			case ps[i] == "" || ps[i] == "0":
+				fg, bold = "", false
+			case ps[i] == "1":
+				bold = true
+			case ps[i] == "22":
+				bold = false
+			case ps[i] == "39":
+				fg = ""
+			case (ps[i] == "38" || ps[i] == "48") && i+4 < len(ps) && ps[i+1] == "2":
+				if ps[i] == "38" {
+					fg = strings.Join(ps[i:i+5], ";")
+				}
+				i += 4
+			}
+		}
+	}
+	return b.String()
+}
+
+// markdownPanel is the markup of each line of the right panel of a
+// Decisions screen with markdownTheme in ProfileTrueColor, where item is
+// the selected item.
+func markdownPanel(t *testing.T, item tui.WaitingItem) []string {
+	t.Helper()
+	st := billing()
+	st.Waiting = []tui.WaitingItem{item}
+	m := press(newModel(t, tui.Options{Theme: markdownTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "3")
+	var out []string
+	for _, l := range strings.Split(m.View(), "\n")[1:] {
+		out = append(out, markup(l))
+	}
+	return out
+}
+
+// hasLine checks that one of the lines has want.
+func hasLine(t *testing.T, lines []string, want string) {
+	t.Helper()
+	for _, l := range lines {
+		if strings.Contains(l, want) {
+			return
+		}
+	}
+	t.Errorf("no line of the panel has\n%s\nthe lines are:\n%s", want, strings.Join(lines, "\n"))
+}
+
+func TestATermInBackticksOfASpecChangeIsInTheInfoColor(t *testing.T) {
+	t.Parallel()
+	item := specItem
+	item.Text = "spec approval: docs/design.md\nA failed pull request goes back to `in_progress` and waits."
+	hasLine(t, markdownPanel(t, item), "{border}│{text} A failed pull request goes back to {info}`in_progress`{text} and waits. ")
 }

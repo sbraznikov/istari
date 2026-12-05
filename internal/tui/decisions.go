@@ -433,11 +433,16 @@ func (m Model) itemPanel(it WaitingItem, w, h int) []string {
 			}
 		}
 	}
+	// markdownSection is a section with the Markdown text of a ticket.
+	markdownSection := func(title, md string) {
+		body = append(body, "", dim.Bold(true).Render(title))
+		body = append(body, s.markdown(md, inner)...)
+	}
 	title := itemTitles[it.Kind]
 	switch {
 	case it.Kind == WaitingQuestion && it.Spec:
 		title = "Spec approval"
-		section("SPEC CHANGE", strings.Split(it.Text, "\n")...)
+		markdownSection("SPEC CHANGE", it.Text)
 	case it.Kind == WaitingQuestion:
 		section("QUESTION", strings.Split(it.Text, "\n")...)
 	case it.Kind == WaitingPullRequest:
