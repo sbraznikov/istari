@@ -30,6 +30,32 @@ func newZoneEngine(t *testing.T, mode string) *zoneFixture {
 // after the planner published a plan with the zone.
 func (f *zoneFixture) planned(t *testing.T, ref string, zone ...string) {
 	t.Helper()
+	f.publishPlan(t, ref, zone)
+	f.finish(t, ref, "plan", "agent:planner-1")
+}
+
+// split takes a ready ticket to planning, where its planner publishes a plan
+// with the zone and splits the ticket into one child (T5): the ticket is a
+// split parent in progress.
+func (f *zoneFixture) split(t *testing.T, ref, child string, zone ...string) {
+	t.Helper()
+	f.publishPlan(t, ref, zone)
+	if _, err := f.tickets.Create(ctx, "agent:planner-1", child, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.tickets.SetChildren(ctx, "agent:planner-1", ref, []string{child}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.tickets.Fire(ctx, "agent:planner-1", ref, "split"); err != nil {
+		t.Fatal(err)
+	}
+	f.finish(t, ref, "plan", "agent:planner-1")
+}
+
+// publishPlan takes a ready ticket to planning, where its planner publishes
+// a plan with the zone. The plan task stays open.
+func (f *zoneFixture) publishPlan(t *testing.T, ref string, zone []string) {
+	t.Helper()
 	f.readyTicket(t, ref)
 	f.reconcile(t)
 	r, err := tickets.ParseRef(ref)
@@ -40,7 +66,6 @@ func (f *zoneFixture) planned(t *testing.T, ref string, zone ...string) {
 	if err := f.journal.Append(ctx, r, plan); err != nil {
 		t.Fatal(err)
 	}
-	f.finish(t, ref, "plan", "agent:planner-1")
 }
 
 // extended records a checkpoint that extends the ticket's zone by the paths.
@@ -293,4 +318,44 @@ func TestInOffAndWarnModeAnExtensionOntoATicketInProgressStopsNothing(t *testing
 			f.wantState(t, refB, core.TicketInProgress, "")
 		})
 	}
+}
+
+func TestASplitParentsPlanZoneHoldsNoTicket(t *testing.T) {
+	t.Parallel()
+	f := newZoneEngine(t, "serialize")
+	f.split(t, refA, "gh:acme/web#21", "a.go")
+	f.reconcile(t)
+	f.wantState(t, refA, core.TicketInProgress, "")
+	f.planned(t, refB, "a.go")
+	f.reconcile(t)
+	f.wantState(t, refB, core.TicketInProgress, "")
+}
+
+func TestATicketHeldByAZoneStartsWhenOnlyASplitParentOverlaps(t *testing.T) {
+	t.Parallel()
+	f := newZoneEngine(t, "serialize")
+	f.split(t, refA, "gh:acme/web#21", "a.go")
+	f.planned(t, refC, "a.go")
+	f.reconcile(t)
+	f.wantState(t, refC, core.TicketInProgress, "")
+	f.planned(t, refB, "a.go")
+	f.reconcile(t)
+	f.wantState(t, refB, core.TicketPlanning, "waiting_zone")
+	f.reconcile(t)
+	f.wantState(t, refB, core.TicketPlanning, "waiting_zone")
+	f.fire(t, refC, "cancel")
+	f.reconcile(t)
+	f.wantState(t, refB, core.TicketInProgress, "")
+	f.wantState(t, refA, core.TicketInProgress, "")
+}
+
+func TestASplitParentIsNotStoppedByAZoneOverlap(t *testing.T) {
+	t.Parallel()
+	f := newZoneEngine(t, "serialize")
+	f.planned(t, refC, "a.go")
+	f.reconcile(t)
+	f.wantState(t, refC, core.TicketInProgress, "")
+	f.split(t, refA, "gh:acme/web#21", "a.go")
+	f.reconcile(t)
+	f.wantState(t, refA, core.TicketInProgress, "")
 }
