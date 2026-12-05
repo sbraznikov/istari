@@ -99,6 +99,19 @@ func TestACustomThemeThatExtendsABuiltinOneOverridesOnlyTheRolesItSets(t *testin
 	}
 }
 
+func TestACustomThemeCanGiveARoleTheDefaultColor(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTheme(t, dir, "mine", "extends = \"istari-dark\"\nbg = \"default\"\n")
+	th, err := tui.LoadTheme(dir, "mine")
+	if err != nil {
+		t.Fatalf("LoadTheme: %v", err)
+	}
+	if th.Colors["bg"] != "default" {
+		t.Errorf("bg = %q, want default", th.Colors["bg"])
+	}
+}
+
 func TestLoadThemeReturnsABuiltinThemeByItsName(t *testing.T) {
 	t.Parallel()
 	th, err := tui.LoadTheme(t.TempDir(), "istari-light")
@@ -114,6 +127,8 @@ func TestABadCustomThemeIsRefused(t *testing.T) {
 		"bad color":       "extends = \"terminal\"\naccent = \"blue\"\n",
 		"short hex":       "extends = \"terminal\"\naccent = \"#fff\"\n",
 		"number too big":  "extends = \"terminal\"\naccent = 256\n",
+		"default upper":   "extends = \"terminal\"\nbg = \"Default\"\n",
+		"none":            "extends = \"terminal\"\nbg = \"none\"\n",
 		"unknown extends": "extends = \"solarized\"\n",
 		"missing roles":   "accent = \"#ffffff\"\n",
 		"bad toml":        "accent = \n",
