@@ -21,7 +21,7 @@ import (
 )
 
 // themeInstall makes a config file with body and custom themes next to it,
-// in themes/<name>.toml as in ~/.config/istari (spec section 10.6), and
+// in themes/<name>.toml as in ~/.config/istari (spec section 10.5), and
 // returns the config's path.
 func themeInstall(t *testing.T, body string, themes map[string]string) string {
 	t.Helper()
@@ -194,7 +194,7 @@ func TestTopShowsTheProjectWithItsCountersInTheHeader(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	cfg := themeInstall(t, billingConfig, nil)
 	header := strings.Split(sgrRe.ReplaceAllString(top(t, "--config", cfg), ""), "\n")[0]
-	for _, want := range []string{" istari  billing service · core ", " 4 Decisions 1 ", "● 0 running  ◐ 1 on hold  $0"} {
+	for _, want := range []string{" istari  billing service · core ", " 3 Decisions 1 ", "● 0 running  ◐ 1 on hold  $0"} {
 		if !strings.Contains(header, want) {
 			t.Errorf("header = %q, want %q in it", header, want)
 		}
@@ -222,7 +222,7 @@ func TestTheDecisionsNumberCountsOnlyTheItemsThatWaitForAHuman(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	cfg := themeInstall(t, billingConfig, nil)
 	header := strings.Split(sgrRe.ReplaceAllString(top(t, "--config", cfg), ""), "\n")[0]
-	for _, want := range []string{" 4 Decisions 2 ", "◐ 2 on hold"} {
+	for _, want := range []string{" 3 Decisions 2 ", "◐ 2 on hold"} {
 		if !strings.Contains(header, want) {
 			t.Errorf("header = %q, want %q in it", header, want)
 		}
@@ -246,7 +246,7 @@ func TestAHoldThatTheSystemLiftsIsOnHoldButNotADecision(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	cfg := themeInstall(t, billingConfig, nil)
 	header := strings.Split(sgrRe.ReplaceAllString(top(t, "--config", cfg), ""), "\n")[0]
-	for _, want := range []string{" 4 Decisions 1 ", "◐ 3 on hold"} {
+	for _, want := range []string{" 3 Decisions 1 ", "◐ 3 on hold"} {
 		if !strings.Contains(header, want) {
 			t.Errorf("header = %q, want %q in it", header, want)
 		}

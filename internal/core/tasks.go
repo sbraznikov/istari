@@ -531,7 +531,7 @@ func (t *Tasks) Unblock(ctx context.Context, actor, id string) error {
 }
 
 // Retry returns a failed task to ready with no attempts used. It is the
-// human's answer to attempts_exhausted (spec sections 4.1 and 10.5).
+// human's answer to attempts_exhausted (spec sections 4.1 and 10.4).
 func (t *Tasks) Retry(ctx context.Context, actor, id string) error {
 	return t.byActor(ctx, actor, id, "task.retried", func(task *Task) (map[string]any, error) {
 		if task.State != TaskFailed {

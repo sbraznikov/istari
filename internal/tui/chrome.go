@@ -7,10 +7,15 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/sbraznikov/istari/internal/core"
 )
 
-// tabNames are the screens of spec section 10, keys 1-4.
-var tabNames = [...]string{"Agents", "Tickets", "Events", "Decisions"}
+// tabNames are the screens of spec section 10, keys 1-3.
+var tabNames = [...]string{"Agents", "Tickets", "Decisions"}
+
+// tabTickets is the index of the Tickets screen in tabNames.
+const tabTickets = 1
 
 // hint is a key and its label on the footer.
 type hint struct{ key, label string }
@@ -19,7 +24,6 @@ type hint struct{ key, label string }
 var footers = [len(tabNames)][]hint{
 	{{"⏎", "ticket"}, {"l", "full log"}, {"s", "stop run"}, {"p", "pause ticket"}, {"/", "filter"}, {"P", "project"}},
 	{{"⏎", "open"}, {"r", "resume"}, {"p", "pause"}, {"t", "retry"}, {"x", "cancel"}, {"o", "tracker"}, {"g", "PR"}, {"/", "filter"}, {"s", "sort"}},
-	{{"/", "filter"}, {"f", "follow"}, {"⏎", "details"}, {"t", "go to ticket"}, {"c", "copy cursor"}},
 	{{"⏎", "open in Slack"}, {"o", "tracker"}, {"g", "PR"}, {"b", "raise budget"}, {"t", "retry"}, {"/", "filter"}},
 }
 
@@ -102,7 +106,7 @@ func (m Model) tabs(st Status) string {
 		label := fmt.Sprintf(" %d %s ", i+1, name)
 		style := s.fg(RoleTextDim)
 		if i == m.tab {
-			// The active tab is accent (spec section 10.6); bold and
+			// The active tab is accent (spec section 10.5); bold and
 			// underline mark it without color too.
 			style = s.fg(RoleAccent).Bold(true).Underline(true)
 		}
@@ -167,15 +171,15 @@ func (m Model) footer() string {
 
 // globalKeys work on every screen (spec section 10).
 var globalKeys = []hint{
-	{"1-4", "switch tab"}, {"P", "switch project"}, {"T", "next theme"},
+	{"1-3", "switch tab"}, {"P", "switch project"}, {"T", "next theme"},
 	{"?", "help"}, {"esc", "close help"}, {"q", "quit"},
 }
 
-// helpLines is the full list of keys that ? opens (spec section 10.0):
-// the keys of every screen, then the keys of the current screen.
+// helpLines is the help that ? opens (spec section 10.0): the keys of
+// every screen, the keys of the current screen, then the legend.
 func (m Model) helpLines() []string {
 	s := m.st
-	title := func(t string) string { return s.space(2) + s.fg(RoleText).Bold(true).Render(t) }
+	title := m.helpTitle
 	key := func(h hint) string {
 		return s.space(2) + s.fg(RoleAccent).Bold(true).Render(fmt.Sprintf("%-5s", h.key)) + s.space(1) + s.fg(RoleText).Render(h.label)
 	}
@@ -186,6 +190,59 @@ func (m Model) helpLines() []string {
 	out = append(out, "", title(tabNames[m.tab]))
 	for _, h := range footers[m.tab] {
 		out = append(out, key(h))
+	}
+	return append(out, m.legendLines()...)
+}
+
+// helpTitle is the title of a section of the help.
+func (m Model) helpTitle(t string) string {
+	return m.st.space(2) + m.st.fg(RoleText).Bold(true).Render(t)
+}
+
+// legendSymbols are the symbols of spec section 10 and their meanings.
+var legendSymbols = []hint{
+	{"●", "run in progress"}, {"○", "slot free"}, {"◐", "ticket on hold"},
+	{"·", "task in the queue"}, {"★", "recommended option"},
+	{"stage bar", "how far a ticket is in the pipeline"},
+	{"lease bar", "how much of an agent's lease remains"},
+}
+
+// legendColors are the color roles that carry a meaning (spec section 10.0).
+var legendColors = []struct {
+	role    Role
+	meaning string
+}{
+	{RoleOK, "in progress or done"},
+	{RoleWarn, "waiting for a human"},
+	{RoleErr, "failure or limit"},
+	{RoleReview, "review"},
+	{RoleAccent, "tickets and focus"},
+}
+
+// legendLines is the legend of the help (spec section 10.0): the ticket
+// states and holds with their core texts (spec section 4.1), the symbols
+// and the color roles, one line each.
+func (m Model) legendLines() []string {
+	s := m.st
+	title := m.helpTitle
+	row := func(role Role, name, text string) string {
+		return s.space(2) + s.fg(role).Bold(true).Render(fmt.Sprintf("%-19s", name)) + s.space(1) + s.fg(RoleTextDim).Render(text)
+	}
+	out := []string{"", title("Legend"), "", title("States")}
+	for _, st := range core.States() {
+		out = append(out, row(RoleText, string(st), core.StateText(st)))
+	}
+	out = append(out, "", title("Holds"))
+	for _, r := range core.HoldReasons() {
+		out = append(out, row(RoleWarn, r, core.HoldText(r)))
+	}
+	out = append(out, "", title("Symbols"))
+	for _, h := range legendSymbols {
+		out = append(out, row(RoleText, h.key, h.label))
+	}
+	out = append(out, "", title("Colors"))
+	for _, c := range legendColors {
+		out = append(out, row(c.role, string(c.role), c.meaning))
 	}
 	return out
 }

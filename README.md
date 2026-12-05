@@ -20,7 +20,7 @@ istari follows these principles of agentic engineering. Where istari does not ap
 8. **Costs have a limit before the work starts, and the business result measures efficiency.** Each agent works in a hard daily budget. Its costs are compared with the value that the business gets.
 9. **Systems that move money need full engineering discipline.** ERP, billing and other financially significant systems get this discipline. Fast experiments are only for prototypes of peripheral functions.
 
-> **Status: early.** On `main`: M1–M3 (tickets from GitHub Issues, a task queue, a git worktree for each ticket, the refine, plan and implement stages); from M6, the review and merge stages, merge modes, budgets and change zones; from M5, the Agents, Tickets and Events screens of the TUI. Not built: Slack (M4), the Decisions screen and operator actions of the TUI, cross-repository dependencies, metrics and M7. To try it, follow the [setup guide](docs/setup.md).
+> **Status: early.** On `main`: M1–M3 (tickets from GitHub Issues, a task queue, a git worktree for each ticket, the refine, plan and implement stages); from M6, the review and merge stages, merge modes, budgets and change zones; from M5, the Agents and Tickets screens of the TUI. Not built: Slack (M4), the Decisions screen and operator actions of the TUI, cross-repository dependencies, metrics and M7. To try it, follow the [setup guide](docs/setup.md).
 
 ![The Agents screen of the istari TUI](docs/tui/agents.png)
 
@@ -51,7 +51,7 @@ Three design rules apply to all of this:
 
 - [Setup guide](docs/setup.md): install, configure and run istari, from the first ticket to a draft pull request.
 - [Design spec](docs/design.md): architecture, ticket state machine, ticket standard, pipeline, Slack, agents, CLI, TUI, configuration.
-- [TUI mockups](docs/tui/mockups.html): the four screens. They are part of the spec.
+- [TUI mockups](docs/tui/mockups.html): the three screens. They are part of the spec.
 - [AGENTS.md](AGENTS.md): rules for coding agents that work in this repository.
 
 ## Roadmap
@@ -95,6 +95,8 @@ Then make `istari/ticket-link` a required status check in the branch protection 
 ## Contributing
 
 All work goes through tickets. Pick an open issue whose dependencies are closed, work on a branch named `istari/<issue-number>/<slug>`, and open one pull request per ticket. New tickets follow the ticket standard described in [section 4.5 of the spec](docs/design.md).
+
+Each pull request runs the checks `test`, `flaky` and `istari/ticket-link`. The long tests under `-race` are in the `nightly` workflow. It runs on `main` each day at 19:00 UTC. To start it on `main` at a different time, run `gh workflow run nightly.yml`.
 
 ## Acknowledgements
 

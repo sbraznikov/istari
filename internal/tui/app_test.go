@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
@@ -69,8 +70,8 @@ func TestTheHeaderHasTheContentAndOrderOfTheAgentsMockup(t *testing.T) {
 	// docs/tui/agents.png: the istari chip, the project and its
 	// repositories; the tabs; the counters, the spend and the budget meter
 	// (18.40 of 50 is 37%: 4 of 10 cells).
-	want := " istari  billing service · core" + strings.Repeat(" ", 15) +
-		" 1 Agents   2 Tickets   3 Events   4 Decisions 6 " + strings.Repeat(" ", 16) +
+	want := " istari  billing service · core" + strings.Repeat(" ", 21) +
+		" 1 Agents   2 Tickets   3 Decisions 6 " + strings.Repeat(" ", 21) +
 		"● 3 running  ◐ 2 on hold  $18.40 / $50 ━━━━──────"
 	if got := lines(m)[0]; got != want {
 		t.Errorf("header =\n%q, want\n%q", got, want)
@@ -98,9 +99,9 @@ func TestANarrowHeaderShortensALongProjectName(t *testing.T) {
 	st := billing()
 	st.Project, st.Repos, st.Spend = "billing-platform-and-payments", nil, nil
 	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Width: 100, Projects: []tui.Status{st}})
-	// 100 cells: the tabs take 49, the counters 28 and the gap 2, so the
-	// chip and its space take 9 and the project keeps 12 cells.
-	want := " istari  billing-pla…  1 Agents   2 Tickets   3 Events   4 Decisions 6  ● 3 running  ◐ 2 on hold  $—"
+	// 100 cells: the tabs take 38, the counters 28 and the gap 2, so the
+	// chip and its space take 9 and the project keeps 23 cells.
+	want := " istari  billing-platform-and-p…  1 Agents   2 Tickets   3 Decisions 6  ● 3 running  ◐ 2 on hold  $—"
 	if got := lines(m)[0]; got != want {
 		t.Errorf("header =\n%q, want\n%q", got, want)
 	}
@@ -157,11 +158,10 @@ func TestTheDigitKeysSwitchTheTab(t *testing.T) {
 	// Each screen has the key hints of its mockup.
 	cases := map[string]string{
 		"2": " ⏎  open   r  resume   p  pause",
-		"3": " /  filter   f  follow   ⏎  details",
-		"4": " ⏎  open in Slack   o  tracker",
+		"3": " ⏎  open in Slack   o  tracker",
 		"1": " ⏎  ticket   l  full log",
 	}
-	for _, key := range []string{"2", "3", "4", "1"} {
+	for _, key := range []string{"2", "3", "1"} {
 		m = press(m, key)
 		if got := footerOf(m); !strings.HasPrefix(got, cases[key]) {
 			t.Errorf("after %s the footer = %q, want it to start with %q", key, got, cases[key])
@@ -169,17 +169,30 @@ func TestTheDigitKeysSwitchTheTab(t *testing.T) {
 	}
 }
 
+func TestThreeOpensDecisionsAndFourOpensNothing(t *testing.T) {
+	t.Parallel()
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor}), "3")
+	before := lines(m)[0]
+	m = press(m, "4")
+	if got := lines(m)[0]; got != before {
+		t.Errorf("after 4 the header =\n%q, want it unchanged\n%q", got, before)
+	}
+	if got, want := footerOf(m), " ⏎  open in Slack   o  tracker"; !strings.HasPrefix(got, want) {
+		t.Errorf("after 3 and 4 the footer = %q, want it to start with %q", got, want)
+	}
+}
+
 func TestTheActiveTabIsBoldAndUnderlined(t *testing.T) {
 	t.Parallel()
 	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor}), "3")
 	header := strings.Split(m.View(), "\n")[0]
-	// The label "Events" of the active tab comes as underlined, bold runes.
-	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mE").FindStringSubmatch(header)
+	// The label "Decisions" of the active tab comes as underlined, bold runes.
+	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mD").FindStringSubmatch(header)
 	if m3 == nil {
-		t.Fatalf("the header has no styled Events tab:\n%q", header)
+		t.Fatalf("the header has no styled Decisions tab:\n%q", header)
 	}
 	if ps := strings.Split(m3[1], ";"); !slices.Contains(ps, "1") || !slices.Contains(ps, "4") {
-		t.Errorf("the Events tab has the SGR %q, want bold (1) and underline (4)", m3[1])
+		t.Errorf("the Decisions tab has the SGR %q, want bold (1) and underline (4)", m3[1])
 	}
 }
 
@@ -187,14 +200,14 @@ func TestTheActiveTabHasTheAccentColor(t *testing.T) {
 	t.Parallel()
 	m := press(newModel(t, tui.Options{Profile: tui.ProfileTrueColor}), "3")
 	header := strings.Split(m.View(), "\n")[0]
-	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mE").FindStringSubmatch(header)
+	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mD").FindStringSubmatch(header)
 	if m3 == nil {
-		t.Fatalf("the header has no styled Events tab:\n%q", header)
+		t.Fatalf("the header has no styled Decisions tab:\n%q", header)
 	}
 	// accent of istari-dark is #8ab4ff; termenv shows it as 138;179;255
 	// (see TestInTrueColorTheThemeColorsAreUsedAsTheyAre).
 	if !strings.Contains(m3[1], "38;2;138;179;255") {
-		t.Errorf("the Events tab has the SGR %q, want the accent foreground 38;2;138;179;255", m3[1])
+		t.Errorf("the Decisions tab has the SGR %q, want the accent foreground 38;2;138;179;255", m3[1])
 	}
 }
 
@@ -216,13 +229,70 @@ func TestQuestionMarkOpensTheHelpAndEscapeClosesIt(t *testing.T) {
 	closed := m.View()
 	m = press(m, "?")
 	help := strings.Join(lines(m), "\n")
-	for _, want := range []string{"Keys", "1-4", "switch tab", "P", "switch project", "T", "next theme", "esc", "close help", "q", "quit", "stop run"} {
+	for _, want := range []string{"Keys", "1-3", "switch tab", "P", "switch project", "T", "next theme", "esc", "close help", "q", "quit", "stop run"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("the help has no %q:\n%s", want, help)
 		}
 	}
 	if got := press(m, "esc").View(); got != closed {
 		t.Errorf("after esc the view =\n%s\nwant the view without help\n%s", plain(got), plain(closed))
+	}
+	if got := press(m, "?").View(); got != closed {
+		t.Errorf("after a second ? the view =\n%s\nwant the view without help\n%s", plain(got), plain(closed))
+	}
+}
+
+func TestTheReopenedHelpStartsAtTheTop(t *testing.T) {
+	t.Parallel()
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Width: 120, Height: 24}), "?")
+	top := m.View()
+	for _, k := range []string{"j", "j", "j", "?", "?"} {
+		m = press(m, k)
+	}
+	if got := m.View(); got != top {
+		t.Errorf("the reopened help =\n%s\nwant its top\n%s", plain(got), plain(top))
+	}
+}
+
+func TestAt24LinesTheHelpScrollsWithJAndK(t *testing.T) {
+	t.Parallel()
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Width: 120, Height: 24}), "?")
+	shows := func(m tui.Model, s string) bool { return strings.Contains(strings.Join(lines(m), "\n"), s) }
+	if !shows(m, "Keys") || shows(m, "tickets and focus") {
+		t.Fatalf("the open help does not start at the top:\n%s", plain(m.View()))
+	}
+	for range 100 {
+		m = press(m, "j")
+	}
+	if shows(m, "Keys") || !shows(m, "tickets and focus") {
+		t.Errorf("after j the help does not show its end:\n%s", plain(m.View()))
+	}
+	for range 100 {
+		m = press(m, "k")
+	}
+	if !shows(m, "Keys") || shows(m, "tickets and focus") {
+		t.Errorf("after k the help does not show its start:\n%s", plain(m.View()))
+	}
+}
+
+func TestTheHelpShowsALegendOfStatesHoldsSymbolsAndColors(t *testing.T) {
+	t.Parallel()
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 200}), "?")
+	help := strings.Join(lines(m), "\n")
+	want := []string{"Legend", "●", "○", "◐", "·", "★", "stage bar", "lease bar"}
+	for _, s := range core.States() {
+		want = append(want, string(s)+" ", core.StateText(s))
+	}
+	for _, r := range core.HoldReasons() {
+		want = append(want, r+" ", core.HoldText(r))
+	}
+	for _, role := range []string{"ok", "warn", "err", "review", "accent"} {
+		want = append(want, role+" ")
+	}
+	for _, w := range want {
+		if !strings.Contains(help, w) {
+			t.Errorf("the help has no %q:\n%s", w, help)
+		}
 	}
 }
 
