@@ -51,6 +51,39 @@ func HumanHold(reason string) bool {
 	return false
 }
 
+// stateTexts are the one-line meanings of the ticket states, the "Meaning"
+// column of spec section 4.1. The help of istari top shows them.
+var stateTexts = map[TicketState]string{
+	TicketNew:              "created; the refiner checks it against the standard",
+	TicketReady:            "admitted to work; waits for a free slot",
+	TicketPlanning:         "the planner writes the technical plan",
+	TicketInProgress:       "the implementer writes the code; CI runs",
+	TicketInReview:         "an agent reviews the pull request",
+	TicketAwaitingApproval: "the pull request waits for a human review and merge",
+	TicketDone:             "the pull request is merged; the ticket is closed",
+	TicketCanceled:         "the work is stopped",
+}
+
+// StateText is the one-line meaning of a ticket state (spec section 4.1),
+// or "" for a state that is not in States.
+func StateText(s TicketState) string { return stateTexts[s] }
+
+// holdTexts are the one-line meanings of the holds and who clears them, the
+// hold table of spec section 4.1. The help of istari top shows them.
+var holdTexts = map[string]string{
+	"needs_input":        "an agent asked a question; a human answers it",
+	"attempts_exhausted": "the attempts or review rounds are used up; a human retries",
+	"budget_exceeded":    "the ticket budget is used up; a human raises the size and unholds",
+	"paused":             "a human paused the ticket; a human resumes it",
+	"waiting_dependency": "a need is not done; the system clears it when every need is done",
+	"waiting_zone":       "the change zone overlaps a ticket in progress; the system clears it when that ticket ends",
+}
+
+// HoldText is the one-line meaning of a hold and who clears it (the hold
+// table of spec section 4.1), or "" for a reason that is not in
+// HoldReasons.
+func HoldText(reason string) string { return holdTexts[reason] }
+
 // Event types of the ticket machine.
 const (
 	EventTicketTransitioned = "ticket.transitioned"

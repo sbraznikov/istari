@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
@@ -235,6 +236,63 @@ func TestQuestionMarkOpensTheHelpAndEscapeClosesIt(t *testing.T) {
 	}
 	if got := press(m, "esc").View(); got != closed {
 		t.Errorf("after esc the view =\n%s\nwant the view without help\n%s", plain(got), plain(closed))
+	}
+	if got := press(m, "?").View(); got != closed {
+		t.Errorf("after a second ? the view =\n%s\nwant the view without help\n%s", plain(got), plain(closed))
+	}
+}
+
+func TestTheReopenedHelpStartsAtTheTop(t *testing.T) {
+	t.Parallel()
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Width: 120, Height: 24}), "?")
+	top := m.View()
+	for _, k := range []string{"j", "j", "j", "?", "?"} {
+		m = press(m, k)
+	}
+	if got := m.View(); got != top {
+		t.Errorf("the reopened help =\n%s\nwant its top\n%s", plain(got), plain(top))
+	}
+}
+
+func TestAt24LinesTheHelpScrollsWithJAndK(t *testing.T) {
+	t.Parallel()
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Width: 120, Height: 24}), "?")
+	shows := func(m tui.Model, s string) bool { return strings.Contains(strings.Join(lines(m), "\n"), s) }
+	if !shows(m, "Keys") || shows(m, "tickets and focus") {
+		t.Fatalf("the open help does not start at the top:\n%s", plain(m.View()))
+	}
+	for range 100 {
+		m = press(m, "j")
+	}
+	if shows(m, "Keys") || !shows(m, "tickets and focus") {
+		t.Errorf("after j the help does not show its end:\n%s", plain(m.View()))
+	}
+	for range 100 {
+		m = press(m, "k")
+	}
+	if !shows(m, "Keys") || shows(m, "tickets and focus") {
+		t.Errorf("after k the help does not show its start:\n%s", plain(m.View()))
+	}
+}
+
+func TestTheHelpShowsALegendOfStatesHoldsSymbolsAndColors(t *testing.T) {
+	t.Parallel()
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 200}), "?")
+	help := strings.Join(lines(m), "\n")
+	want := []string{"Legend", "●", "○", "◐", "·", "★", "stage bar", "lease bar"}
+	for _, s := range core.States() {
+		want = append(want, string(s)+" ", core.StateText(s))
+	}
+	for _, r := range core.HoldReasons() {
+		want = append(want, r+" ", core.HoldText(r))
+	}
+	for _, role := range []string{"ok", "warn", "err", "review", "accent"} {
+		want = append(want, role+" ")
+	}
+	for _, w := range want {
+		if !strings.Contains(help, w) {
+			t.Errorf("the help has no %q:\n%s", w, help)
+		}
 	}
 }
 

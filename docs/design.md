@@ -1172,7 +1172,7 @@ The TUI is for monitoring and operator actions. It has no chat: conversation wit
 
 **Common elements.** Top line: project, number of active runs, tickets on hold and ready tasks, spend for the day against the daily budget. The second line holds the tabs; the number next to Decisions shows how many items are waiting for a human. The bottom line shows the keys for the current screen. `P` switches the project, `1`–`3` switch tabs.
 
-**Symbols.** `●` run in progress, `○` slot free, `◐` ticket on hold, `·` task in the queue, `★` recommended option.
+**Symbols.** `●` run in progress, `○` slot free, `◐` ticket on hold, `·` task in the queue, `★` recommended option. The stage bar shows how far a ticket is in the pipeline; the lease bar shows how much of an agent's lease remains.
 
 ### 10.0 Visual language
 
@@ -1187,8 +1187,10 @@ The mockups in this section are part of the specification: the implementation mu
 | Color carries meaning, it does not decorate | k9s | green — in progress or done, yellow — waiting for a human, red — failure or limit, purple — review, accent — tickets and focus |
 | Secondary content is dimmed | helix, gh-dash | times, paths, field labels are in the dimmed color; only names and titles are bold |
 | State is visible without reading | btop | stage bar in the ticket table, remaining-lease bar for an agent, budget spend indicator |
-| Key hints are always on screen | lazygit, k9s | bottom line: a key on a background chip and a label; `?` opens the full list |
+| Key hints are always on screen | lazygit, k9s | bottom line: a key on a background chip and a label; `?` opens the keys of the current screen and a legend; `?` or `esc` closes it |
 | The selected row is a fill, not a cursor | gh-dash | the row background is slightly lighter than the screen background |
+
+**Help.** The help that `?` opens shows the global keys, the keys of the current screen and a legend. The legend explains, in one line each: each ticket state (4.1); each hold and who removes it (4.1, hold table); each symbol: `●`, `○`, `◐`, `·`, `★`, the stage bar and the lease bar; each color role that carries a meaning: `ok`, `warn`, `err`, `review` and `accent`. When the help is taller than the screen, `j`/`k` scroll it.
 
 **Colors.** Defined by the theme (section 10.5). The mockups show the built-in `istari-dark` theme.
 

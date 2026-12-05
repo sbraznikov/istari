@@ -73,8 +73,11 @@ type Model struct {
 	st      styles
 	tab     int
 	project int
-	// help reports whether the help with all keys is open.
+	// help reports whether the help with the keys and the legend is open.
 	help bool
+	// helpTop is the first help line on screen; j and k scroll the help
+	// when it is taller than the body (spec section 10.0).
+	helpTop int
 	// failure is the last failure to show under the header, or "".
 	failure string
 	// row is the selected line of the Tickets table.
@@ -151,14 +154,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.sel, m.row = 0, 0
 			}
 		case "?":
-			m.help = true
+			m.help, m.helpTop = !m.help, 0
 		case "esc":
-			m.help = false
+			m.help, m.helpTop = false, 0
 		case "T":
 			m = m.nextTheme()
 		case "j", "down":
+			if m.help {
+				m.helpTop = min(m.helpTop+1, m.helpBottom())
+				break
+			}
 			m.sel = min(m.sel+1, max(m.busy()-1, 0))
 		case "k", "up":
+			if m.help {
+				m.helpTop = max(m.helpTop-1, 0)
+				break
+			}
 			m.sel = max(min(m.sel, m.busy()-1)-1, 0)
 		}
 	}
@@ -201,16 +212,11 @@ func (m Model) nextTheme() Model {
 // View draws the header, the body and the footer. The body is the help
 // when it is open, else the screen of the tab.
 func (m Model) View() string {
-	height := max(m.opts.Height-2, 1)
-	var body []string
-	for _, f := range []string{m.pollFailure, m.failure} {
-		if f != "" {
-			body = append(body, m.st.space(2)+m.st.fg(RoleErr).Render("✗ "+f))
-		}
-	}
+	height := m.bodyHeight()
+	body := m.failureLines()
 	switch {
 	case m.help:
-		body = append(body, m.helpLines()...)
+		body = append(body, m.helpLines()[min(m.helpTop, m.helpBottom()):]...)
 	case m.tab == 0:
 		body = append(body, m.agentsBody(height-len(body))...)
 	case m.tab == tabTickets:
@@ -227,6 +233,26 @@ func (m Model) View() string {
 	}
 	out = append(out, m.footer())
 	return strings.Join(out, "\n")
+}
+
+// bodyHeight is the number of lines between the header and the footer.
+func (m Model) bodyHeight() int { return max(m.opts.Height-2, 1) }
+
+// failureLines are the failures that the body shows above the screen.
+func (m Model) failureLines() []string {
+	var out []string
+	for _, f := range []string{m.pollFailure, m.failure} {
+		if f != "" {
+			out = append(out, m.st.space(2)+m.st.fg(RoleErr).Render("✗ "+f))
+		}
+	}
+	return out
+}
+
+// helpBottom is the largest helpTop: the one that puts the last help line
+// on the last line of the body.
+func (m Model) helpBottom() int {
+	return max(len(m.helpLines())-(m.bodyHeight()-len(m.failureLines())), 0)
 }
 
 // status is the status of the selected project.
