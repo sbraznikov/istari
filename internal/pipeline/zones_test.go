@@ -332,3 +332,32 @@ func TestASplitParentsPlanZoneHoldsNoTicket(t *testing.T) {
 	f.reconcile(t)
 	f.wantState(t, refB, core.TicketInProgress, "")
 }
+
+func TestATicketHeldByAZoneStartsWhenOnlyASplitParentOverlaps(t *testing.T) {
+	t.Parallel()
+	f := newZoneEngine(t, "serialize")
+	f.split(t, refA, "gh:acme/web#21", "a.go")
+	f.planned(t, refC, "a.go")
+	f.reconcile(t)
+	f.wantState(t, refC, core.TicketInProgress, "")
+	f.planned(t, refB, "a.go")
+	f.reconcile(t)
+	f.wantState(t, refB, core.TicketPlanning, "waiting_zone")
+	f.reconcile(t)
+	f.wantState(t, refB, core.TicketPlanning, "waiting_zone")
+	f.fire(t, refC, "cancel")
+	f.reconcile(t)
+	f.wantState(t, refB, core.TicketInProgress, "")
+	f.wantState(t, refA, core.TicketInProgress, "")
+}
+
+func TestASplitParentIsNotStoppedByAZoneOverlap(t *testing.T) {
+	t.Parallel()
+	f := newZoneEngine(t, "serialize")
+	f.planned(t, refC, "a.go")
+	f.reconcile(t)
+	f.wantState(t, refC, core.TicketInProgress, "")
+	f.split(t, refA, "gh:acme/web#21", "a.go")
+	f.reconcile(t)
+	f.wantState(t, refA, core.TicketInProgress, "")
+}
