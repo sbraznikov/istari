@@ -410,7 +410,7 @@ func topStatus(ctx context.Context, c *client, cfg *config.Config, now time.Time
 		return nil, err
 	}
 	rows := topRows{ctx: ctx, c: c, cfg: cfg, now: now, byRef: map[string]api.TicketView{}, spent: map[string]float64{},
-		round: map[string]int{}, refining: map[string]bool{}}
+		round: map[string]int{}, refining: map[string]bool{}, approve: map[string]string{}, journals: map[string]api.TicketJournal{}}
 	for _, tk := range tickets {
 		rows.byRef[tk.Ref] = tk
 	}
@@ -421,6 +421,9 @@ func topStatus(ctx context.Context, c *client, cfg *config.Config, now time.Time
 		rows.round[task.Ticket] = max(rows.round[task.Ticket], pipeline.RoundOf(task))
 		if task.Role == "refiner" && !finished(task.State) {
 			rows.refining[task.Ticket] = true
+		}
+		if pipeline.StageOf(task) == "approve" && task.State == core.TaskReady {
+			rows.approve[task.Ticket] = task.ID
 		}
 	}
 	var out []tui.Status
@@ -435,25 +438,16 @@ func topStatus(ctx context.Context, c *client, cfg *config.Config, now time.Time
 				st.Running++
 			}
 		}
-		// The Decisions number is the sum of the items that wait for a
-		// human (spec section 10.3): the pull requests that wait for an
-		// approval and the holds that a human lifts. The daemon has no
-		// decision cards yet.
 		for _, tk := range tickets {
-			if tk.Project != p.Name || tk.State.Finished() {
-				continue
-			}
-			if tk.Hold != "" {
+			if tk.Project == p.Name && !tk.State.Finished() && tk.Hold != "" {
 				st.OnHold++
-			}
-			if core.HumanHold(tk.Hold) {
-				st.Waiting = append(st.Waiting, tui.WaitingItem{Kind: tui.WaitingHold, Ticket: tk.Ref, Title: tk.Title, Hold: tk.Hold})
-			}
-			if tk.State == core.TicketAwaitingApproval {
-				st.Waiting = append(st.Waiting, tui.WaitingItem{Kind: tui.WaitingPullRequest, Ticket: tk.Ref, Title: tk.Title})
 			}
 		}
 		if err := rows.fill(&st, tickets); err != nil {
+			return nil, err
+		}
+		// The daemon has no decision cards yet (#39).
+		if err := rows.waiting(&st, tickets); err != nil {
 			return nil, err
 		}
 		out = append(out, st)
@@ -472,6 +466,23 @@ type topRows struct {
 	spent    map[string]float64 // spend of the runs, by ticket
 	round    map[string]int     // the latest round of the tasks, by ticket
 	refining map[string]bool    // the tickets with an open refiner task
+	approve  map[string]string  // the ready approve task, by ticket
+	// journals are the journals read so far, by ticket: the Tickets and
+	// the Decisions screens read each journal once.
+	journals map[string]api.TicketJournal
+}
+
+// journal is the journal of the ticket ref, from ticket.journal.
+func (tr topRows) journal(ref string) (api.TicketJournal, error) {
+	if j, ok := tr.journals[ref]; ok {
+		return j, nil
+	}
+	var j api.TicketJournal
+	if err := tr.c.call(tr.ctx, "ticket.journal", "", api.TicketShowRequest{Ref: ref}, &j); err != nil {
+		return api.TicketJournal{}, err
+	}
+	tr.journals[ref] = j
+	return j, nil
 }
 
 // fill gives st the open tickets of its project, with the open children of
@@ -509,24 +520,28 @@ func (tr topRows) fill(st *tui.Status, tickets []api.TicketView) error {
 
 // row is the row of one ticket, with its journal from ticket.journal.
 func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
-	var j api.TicketJournal
-	if err := tr.c.call(tr.ctx, "ticket.journal", "", api.TicketShowRequest{Ref: tk.Ref}, &j); err != nil {
+	j, err := tr.journal(tk.Ref)
+	if err != nil {
 		return tui.TicketRow{}, err
-	}
-	// The age in state runs from the last transition to the state; a ticket
-	// without one in its journal counts from its last change.
-	since := tk.Updated
-	for _, e := range j.Entries {
-		if e.Kind == journal.Transition && e.Transition != nil && e.Transition.To == string(tk.State) {
-			since = e.At
-		}
 	}
 	return tui.TicketRow{
 		Ref: tk.Ref, Title: tk.Title, Priority: tk.Priority, Size: tk.Size, State: string(tk.State), Hold: tk.Hold,
 		Round: tr.round[tk.Ref], Rounds: tr.cfg.Defaults.MaxReviewRounds + tk.GrantedRounds, Refining: tr.refining[tk.Ref],
-		Age: tr.now.Sub(since), Spent: tr.spent[tk.Ref], Budget: tr.cfg.Defaults.BudgetUSD[tk.Size],
+		Age: tr.now.Sub(inStateSince(tk, j.Entries)), Spent: tr.spent[tk.Ref], Budget: tr.cfg.Defaults.BudgetUSD[tk.Size],
 		Needs: tk.Needs, Children: tk.Children, Journal: j.Entries, WorkState: j.WorkState,
 	}, nil
+}
+
+// inStateSince is when tk came into its state: the last transition to the
+// state in its journal; a ticket without one counts from its last change.
+func inStateSince(tk core.Ticket, entries []journal.Entry) time.Time {
+	since := tk.Updated
+	for _, e := range entries {
+		if e.Kind == journal.Transition && e.Transition != nil && e.Transition.To == string(tk.State) {
+			since = e.At
+		}
+	}
+	return since
 }
 
 // finished reports whether a task is in an end state.

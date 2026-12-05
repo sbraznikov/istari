@@ -157,7 +157,9 @@ func (m Model) waitingLines(it WaitingItem, w int, selected bool) []string {
 			second, _, _ = strings.Cut(it.Text, "\n")
 		}
 	case WaitingPullRequest:
-		first += s.space(1) + dim.Render("PR #"+path.Base(it.PR))
+		if it.PR != "" {
+			first += s.space(1) + dim.Render(prName(it))
+		}
 	case WaitingHold:
 		second = it.Hold
 	}
@@ -253,6 +255,15 @@ func (m Model) decisionsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 	return m, true
 }
 
+// prName is "PR #<number>" for the pull request URL of it, or "the pull
+// request" without one.
+func prName(it WaitingItem) string {
+	if it.PR == "" {
+		return "the pull request"
+	}
+	return "PR #" + path.Base(it.PR)
+}
+
 // openPR opens the pull request of it with Options.OpenURL; the footer
 // shows why it failed.
 func (m Model) openPR(it WaitingItem) Model {
@@ -286,7 +297,7 @@ func actionPrompt(it WaitingItem, key string) *prompt {
 			return text(DecisionReject, "reason to reject the spec change of "+ref, "reject the spec change of "+ref+":")
 		}
 	case WaitingPullRequest:
-		pr := "PR #" + path.Base(it.PR) + " of " + ref
+		pr := prName(it) + " of " + ref
 		switch key {
 		case "a":
 			return ask(DecisionApprove, "approve "+pr)
