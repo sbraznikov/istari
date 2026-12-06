@@ -19,3 +19,4 @@ The script uses headless Chrome or Chromium. It uses the path in `CHROME`. If `C
 ## A new screen
 
 When you add, remove or move a frame, change the name list `names` in `scripts/mockups.sh` too. The script stops before Chrome starts when a frame has no name or a name has no frame.
+
