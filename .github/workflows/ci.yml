@@ -1,7 +1,18 @@
 name: ci
 
+# A pull request that changes only documentation does not run this workflow
+# (#433): the jobs test and flaky cannot find a fault in such a change. The
+# required check istari/ticket-link is in ticket-link.yml and still runs on
+# each pull request (spec 4.3). The filter is not '**.md': the Markdown in
+# skill/ and internal/project/templates/ is go:embed input that tests check.
+# '*.md' matches only the files in the repository root.
+# The push to main has no filter: merge mode auto merges only when the last
+# CI run on the head of main is green (spec 4.8), so each push must run.
 on:
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
   push:
     branches: [main]
 
