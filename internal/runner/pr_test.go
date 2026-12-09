@@ -251,6 +251,49 @@ func TestPrOpenPushesAndOpensADraftLinkedToTheTicket(t *testing.T) {
 	}
 }
 
+func TestPrOpenAppendsTheJournalsAssumptionsToTheDescription(t *testing.T) {
+	t.Parallel()
+	f, gh, prs := prFixture(t, "[checks]\ntypecheck = \"true\"\ntest = \"true\"\nfull = \"true\"\n")
+	ref, _ := tickets.ParseRef(f.tk.Ref)
+	j := journal.New(nil, f.store, nil)
+	for _, e := range []journal.Entry{
+		{Kind: journal.Seams, Actor: "agent:planner-1", Text: "Seams agreed by the planner, without a human: Cache.Get"},
+		{Kind: journal.Assumption, Actor: "agent:planner-1", Text: "LRU: the ticket names no eviction order."},
+		{Kind: journal.Assumption, Actor: "agent:implementer-1", Text: "The old API stays."},
+	} {
+		if err := j.Append(ctx, ref, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, filepath.Join(f.ws.Dir, "cache.go"), "package cache\n")
+	gitIn(t, f.ws.Dir, "add", ".")
+	gitIn(t, f.ws.Dir, "commit", "-q", "-m", "cache")
+	pr, err := prs.Open(ctx, f.run, "Add the cache", description)
+	if err != nil {
+		t.Fatalf("pr open: %v", err)
+	}
+	body := gh.Issue(pr.Number).Body
+	want := description + "\n## Assumptions\n\n- LRU: the ticket names no eviction order.\n- The old API stays.\n"
+	if !strings.HasPrefix(body, want) || strings.Contains(body, "Seams agreed") {
+		t.Fatalf("body = %q, want the description and then the two assumptions:\n%q", body, want)
+	}
+}
+
+func TestPrOpenWithoutAssumptionsSendsTheDescriptionAsWritten(t *testing.T) {
+	t.Parallel()
+	f, gh, prs := prFixture(t, "[checks]\ntypecheck = \"true\"\ntest = \"true\"\nfull = \"true\"\n")
+	write(t, filepath.Join(f.ws.Dir, "cache.go"), "package cache\n")
+	gitIn(t, f.ws.Dir, "add", ".")
+	gitIn(t, f.ws.Dir, "commit", "-q", "-m", "cache")
+	pr, err := prs.Open(ctx, f.run, "Add the cache", description)
+	if err != nil {
+		t.Fatalf("pr open: %v", err)
+	}
+	if body := gh.Issue(pr.Number).Body; !strings.HasPrefix(body, description) || strings.Contains(body, "## Assumptions") {
+		t.Fatalf("body = %q, want the description without an Assumptions section", body)
+	}
+}
+
 func TestPrOpenIsRefusedWhileTheWorktreeHasUncommittedChanges(t *testing.T) {
 	t.Parallel()
 	f, gh, prs := prFixture(t, "[checks]\ntypecheck = \"true\"\ntest = \"true\"\nfull = \"true\"\n")

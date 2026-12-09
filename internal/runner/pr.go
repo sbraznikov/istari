@@ -86,6 +86,22 @@ func anyCheckpoint(*journal.CheckpointEntry) bool { return true }
 // characters, so that entries compare by the same string.
 func shortCommit(sha string) string { return sha[:min(12, len(sha))] }
 
+// withAssumptions is the description with the agents' assumptions of the
+// journal in an Assumptions section at its end (spec 7.1); without
+// assumptions it is the description as written.
+func withAssumptions(body string, assumptions []string) string {
+	if len(assumptions) == 0 {
+		return body
+	}
+	var b strings.Builder
+	b.WriteString(strings.TrimRight(body, "\n"))
+	b.WriteString("\n\n## Assumptions\n\n")
+	for _, a := range assumptions {
+		b.WriteString("- " + a + "\n")
+	}
+	return b.String()
+}
+
 // PullRequests opens the pull requests of tickets (spec section 7.7: opening
 // is gated by the full check suite run by code).
 type PullRequests struct {
@@ -213,7 +229,7 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 		return vcs.Opened{}, err
 	}
 	// One pull request per ticket: a later round updates it (spec 4.3).
-	np := vcs.NewPullRequest{Repo: ref.Repo, Ticket: run.Ticket, Head: ws.Branch, Base: base, Title: title, Body: body, Draft: true}
+	np := vcs.NewPullRequest{Repo: ref.Repo, Ticket: run.Ticket, Head: ws.Branch, Base: base, Title: title, Body: withAssumptions(body, journal.Assumptions(entries)), Draft: true}
 	done := "opened"
 	var pr vcs.Opened
 	if t, err := p.watch.PullRequestOf(ctx, run.Ticket); err == nil && !t.Done {
