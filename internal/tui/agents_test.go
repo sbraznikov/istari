@@ -4,6 +4,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -242,6 +243,28 @@ func TestUnderOneHundredColumnsTheRightPanelsAreHidden(t *testing.T) {
 	}
 }
 
+func TestAtNinetyColumnsEnterOpensTheTicketAndActivityFullScreenAndEscGoesBack(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 30, Width: 90, Agents: twoRuns(), Clock: clock})
+	m = press(m, "enter")
+	ls := lines(m)
+	view := strings.Join(ls, "\n")
+	for _, want := range []string{"╭─ service#211 ", "╭─ Activity "} {
+		if !strings.Contains(view, want) {
+			t.Errorf("after enter the view has no %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "╭─ Agents ") {
+		t.Errorf("after enter the view still has the Agents panel:\n%s", view)
+	}
+	if top := ls[1]; len([]rune(top)) != 90 || !strings.HasSuffix(top, "╮  ") {
+		t.Errorf("the ticket border = %q, want it over the whole width of 90 columns", top)
+	}
+	if back := strings.Join(lines(press(m, "esc")), "\n"); !strings.Contains(back, "╭─ Agents ") {
+		t.Errorf("after esc the view has no Agents panel:\n%s", back)
+	}
+}
+
 func TestAFailedPollIsShownUntilAPollSucceeds(t *testing.T) {
 	t.Parallel()
 	pollErr := errors.New("istari daemon is not running")
@@ -299,5 +322,172 @@ func TestTheLeaseBarDecreasesAndIsFullAgainAfterARenewal(t *testing.T) {
 	next, _ := m.Update(tui.PollMsg{})
 	if got, want := leaseBar(t, next.(tui.Model)), "━━━━━━━━"; got != want {
 		t.Errorf("after the renewal the bar = %q, want %q", got, want)
+	}
+}
+
+// busyRun is oneBusyOneFree with the run id and the ticket of its run.
+func busyRun() tui.AgentsData {
+	data := oneBusyOneFree()
+	data.Slots[0].Run.ID = "r_5e1"
+	data.Slots[0].Run.Ref = "gh:acme/service#211"
+	return data
+}
+
+func actionsModel(t *testing.T, data tui.AgentsData, o tui.Options) tui.Model {
+	t.Helper()
+	o.Profile, o.Height, o.Agents, o.Clock = tui.ProfileNoColor, 40, data, clock
+	return newModel(t, o)
+}
+
+func TestSStopsTheSelectedRunAfterY(t *testing.T) {
+	t.Parallel()
+	d := &decided{}
+	m := press(actionsModel(t, busyRun(), tui.Options{Decide: d.decide}), "s")
+	if got, want := footerOf(m), "stop the run r_5e1 of service#211?"; !strings.HasPrefix(got, want) {
+		t.Fatalf("footer after s = %q, want it to start with %q", got, want)
+	}
+	if len(d.got) != 0 {
+		t.Fatalf("decisions before y = %+v, want none", d.got)
+	}
+	press(m, "y")
+	want := tui.Decision{Action: tui.DecisionStop, Item: tui.WaitingItem{Ticket: "gh:acme/service#211"}, Run: "r_5e1"}
+	if len(d.got) != 1 || d.got[0] != want {
+		t.Errorf("decisions after y = %+v, want %+v", d.got, want)
+	}
+}
+
+func TestPOnTheAgentsScreenPausesTheTicketOfTheRunAndUnpausesAPausedOneAfterY(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		hold, question string
+		action         tui.DecisionAction
+	}{
+		"a ticket without a hold": {"", "pause service#211?", tui.DecisionPause},
+		"a paused ticket":         {"paused", "unpause service#211?", tui.DecisionResume},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			data := busyRun()
+			data.Slots[0].Run.Hold = c.hold
+			d := &decided{}
+			m := press(actionsModel(t, data, tui.Options{Decide: d.decide}), "p")
+			if got := footerOf(m); !strings.HasPrefix(got, c.question) {
+				t.Fatalf("footer after p = %q, want it to start with %q", got, c.question)
+			}
+			press(m, "y")
+			want := tui.Decision{Action: c.action, Item: tui.WaitingItem{Ticket: "gh:acme/service#211"}}
+			if len(d.got) != 1 || d.got[0] != want {
+				t.Errorf("decisions after y = %+v, want %+v", d.got, want)
+			}
+		})
+	}
+}
+
+func TestARefusedStopShowsTheReasonInTheFooter(t *testing.T) {
+	t.Parallel()
+	reason := errors.New("invalid_state: run r_5e1 has ended")
+	d := &decided{err: reason}
+	m := press(actionsModel(t, busyRun(), tui.Options{Decide: d.decide}), "s", "y")
+	if got, want := footerOf(m), "✗ "+reason.Error(); !strings.HasPrefix(got, want) {
+		t.Errorf("footer = %q, want it to start with %q", got, want)
+	}
+}
+
+// opened records the URLs that the TUI gives to Options.OpenURL, and
+// answers each with err.
+type opened struct {
+	got []string
+	err error
+}
+
+func (o *opened) open(url string) error {
+	o.got = append(o.got, url)
+	return o.err
+}
+
+func TestOAndGOnTheAgentsScreenOpenTheTicketAndThePullRequestOfTheRun(t *testing.T) {
+	t.Parallel()
+	data := busyRun()
+	data.Slots[0].Run.URL = "https://github.com/acme/service/issues/211"
+	data.Slots[0].Run.PR = "https://github.com/acme/service/pull/230"
+	for key, want := range map[string]string{"o": data.Slots[0].Run.URL, "g": data.Slots[0].Run.PR} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			o := &opened{}
+			press(actionsModel(t, data, tui.Options{OpenURL: o.open}), key)
+			if !slices.Equal(o.got, []string{want}) {
+				t.Errorf("opened = %v, want %v", o.got, []string{want})
+			}
+		})
+	}
+}
+
+func TestWithoutAPullRequestGOpensNothingAndAFailedOpenShowsInTheFooter(t *testing.T) {
+	t.Parallel()
+	data := busyRun()
+	data.Slots[0].Run.URL = "https://github.com/acme/service/issues/211"
+	o := &opened{err: errors.New("open: no browser")}
+	m := press(actionsModel(t, data, tui.Options{OpenURL: o.open}), "g")
+	if len(o.got) != 0 {
+		t.Errorf("opened after g = %v, want nothing", o.got)
+	}
+	m = press(m, "o")
+	if got, want := footerOf(m), "✗ open: no browser"; !strings.HasPrefix(got, want) {
+		t.Errorf("footer after o = %q, want it to start with %q", got, want)
+	}
+}
+
+func TestLShowsTheFullLogOfTheRunFullScreenAndEscClosesIt(t *testing.T) {
+	t.Parallel()
+	var asked []string
+	var log []string
+	for i := range 60 {
+		log = append(log, "▸ step "+strconv.Itoa(i))
+	}
+	runLog := func(run string) ([]string, error) {
+		asked = append(asked, run)
+		return log, nil
+	}
+	m := press(actionsModel(t, busyRun(), tui.Options{RunLog: runLog}), "l")
+	if !slices.Equal(asked, []string{"r_5e1"}) {
+		t.Fatalf("RunLog was asked for %v, want [r_5e1]", asked)
+	}
+	view := strings.Join(lines(m), "\n")
+	for _, want := range []string{"Log r_5e1", "▸ step 0 ", "▸ step 1 "} {
+		if !strings.Contains(view, want) {
+			t.Errorf("the view after l has no %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "Agents ─") {
+		t.Errorf("the view after l still shows the Agents panel:\n%s", view)
+	}
+	scrolled := strings.Join(lines(press(m, "j")), "\n")
+	if strings.Contains(scrolled, "▸ step 0 ") || !strings.Contains(scrolled, "▸ step 1 ") {
+		t.Errorf("the view after j does not start at step 1:\n%s", scrolled)
+	}
+	if closed := strings.Join(lines(press(m, "esc")), "\n"); !strings.Contains(closed, "Agents ─") {
+		t.Errorf("the view after esc has no Agents panel:\n%s", closed)
+	}
+}
+
+func TestAFailedRunLogShowsInTheFooter(t *testing.T) {
+	t.Parallel()
+	runLog := func(string) ([]string, error) { return nil, errors.New("not_found: run r_5e1") }
+	m := press(actionsModel(t, busyRun(), tui.Options{RunLog: runLog}), "l")
+	if got, want := footerOf(m), "✗ not_found: run r_5e1"; !strings.HasPrefix(got, want) {
+		t.Errorf("footer = %q, want it to start with %q", got, want)
+	}
+}
+
+func TestEscAfterSStopsNothing(t *testing.T) {
+	t.Parallel()
+	d := &decided{}
+	m := press(actionsModel(t, busyRun(), tui.Options{Decide: d.decide}), "s", "esc", "y")
+	if len(d.got) != 0 {
+		t.Errorf("decisions = %+v, want none", d.got)
+	}
+	if got, want := footerOf(m), " ⏎  ticket"; !strings.HasPrefix(got, want) {
+		t.Errorf("footer = %q, want the key hints %q", got, want)
 	}
 }
