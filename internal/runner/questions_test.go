@@ -39,7 +39,10 @@ func newQuestions(t *testing.T) *questionsFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref, _ := tickets.ParseRef(tk.Ref)
+	ref, err := tickets.ParseRef(tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
 	j := journal.New(nil, s, nil)
 	return &questionsFixture{questions: runner.NewQuestions(j, k), journal: j, tickets: k, ref: ref,
 		run: runner.Run{ID: "r_q", Ticket: tk.Ref, Role: "implementer", Profile: "implementer-1"}}
