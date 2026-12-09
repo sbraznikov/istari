@@ -208,6 +208,51 @@ func TestTicketPrioritySetsTheLabelForAHumanOnly(t *testing.T) {
 	}
 }
 
+// sizedDaemon starts a stepped daemon over one synced issue with the labels
+// size:S and bug, and returns the daemon, the fake GitHub, the issue number
+// and its reference.
+func sizedDaemon(t *testing.T) (*daemon, *githubtest.Server, int, string) {
+	t.Helper()
+	gh := githubtest.New(t)
+	n := gh.Seed("Add rate limits", "", "bob", "size:S", "bug")
+	dataDir := newDataDir(t)
+	config := filepath.Join(t.TempDir(), "config.toml")
+	cfg := fmt.Sprintf("[daemon]\ndata_dir = %q\n\n[[project]]\nname = \"web\"\nrepo = %q\n", dataDir, githubtest.Repo)
+	if err := os.WriteFile(config, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=" + fakeGH(t, gh.Token), "GITHUB_API_URL=" + gh.URL}
+	// Stepped, with no pass: istari sync is the only sync and the only
+	// writer of labels besides ticket size.
+	d := startSteppedDaemon(t, dataDir, config, env...)
+	d.mustCLI(t, nil, "sync")
+	return d, gh, n, fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+}
+
+func TestTicketSizeRaisesTheSizeLabelForATrustedMember(t *testing.T) {
+	t.Parallel()
+	d, gh, n, ref := sizedDaemon(t)
+
+	var tk struct{ Size string }
+	d.mustCLI(t, &tk, "ticket", "size", ref, "M", "--actor", "human:alex")
+	if tk.Size != "M" {
+		t.Fatalf("ticket size answered %+v, want M", tk)
+	}
+	labels := gh.Issue(n).Labels
+	if !slices.Contains(labels, "size:M") || slices.Contains(labels, "size:S") || !slices.Contains(labels, "bug") {
+		t.Fatalf("issue labels = %v, want size:M written at once, size:S gone, bug kept", labels)
+	}
+	var events []struct {
+		Actor   string
+		Payload struct{ From, Size string }
+	}
+	d.mustCLI(t, &events, "tail", "--ticket", ref, "--type", "ticket.sized")
+	last := events[len(events)-1]
+	if last.Actor != "human:alex" || last.Payload.From != "S" || last.Payload.Size != "M" {
+		t.Fatalf("ticket.sized events = %+v, want the last by human:alex from S to M", events)
+	}
+}
+
 func TestARawTicketOfAnOutsiderIsRefinedOnlyAfterATrustedReady(t *testing.T) {
 	t.Parallel()
 	gh := githubtest.New(t)
