@@ -19,6 +19,8 @@ type TicketRow struct {
 	// service#210.
 	Ref   string
 	Title string
+	// URL is the ticket in the tracker; "": not known.
+	URL string
 	// Priority is P0…P3; "": the default, P2.
 	Priority string
 	// Size is XS…XL; "": not sized, the table shows "·".
@@ -494,6 +496,10 @@ func (m Model) ticketAction(key string) (_ Model, ok bool) {
 		m.prompt = ask(DecisionRetry, "retry the failed tasks of "+ref)
 	case "x":
 		m.prompt = ask(DecisionCancel, "cancel "+ref)
+	case "o":
+		return m.open(r.URL), true
+	case "g":
+		return m.open(r.WorkState.PR), true
 	default:
 		return m, false
 	}

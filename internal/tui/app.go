@@ -69,6 +69,9 @@ type Options struct {
 	// OpenURL opens a pull request in the browser (spec section 10.4);
 	// nil: g opens nothing.
 	OpenURL func(url string) error
+	// RunLog gives the lines of the full log of a run, for l on the Agents
+	// screen (spec section 10.4); nil: l shows nothing.
+	RunLog func(run string) ([]string, error)
 }
 
 // PollMsg asks the model to call Options.Poll. The model sends it to
@@ -113,6 +116,16 @@ type Model struct {
 	// refusal is why the API refused the last decision, for the footer;
 	// "": none.
 	refusal string
+	// log is the full run log that l opened; nil: none is open.
+	log *runLog
+}
+
+// runLog is the full log of a run, full-screen on the Agents screen.
+type runLog struct {
+	run   string
+	lines []string
+	// top is the first line on screen; j and k scroll the log.
+	top int
 }
 
 // New returns the TUI on the first tab and the first project.
@@ -179,7 +192,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "q", "ctrl+c":
 			return m, tea.Quit
 		case "1", "2", "3":
-			m.tab = int(k[0] - '1')
+			// The full-screen panel belongs to the screen it opened on.
+			m.tab, m.fullPreview = int(k[0]-'1'), false
 		case "P":
 			if len(m.opts.Projects) > 0 {
 				m.project = (m.project + 1) % len(m.opts.Projects)

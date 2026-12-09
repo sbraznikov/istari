@@ -64,8 +64,11 @@ type SlotRun struct {
 	// reference, gh:acme/service#211.
 	Ticket, Ref string
 	// Hold is the hold reason of the ticket; "": no hold.
-	Hold  string
-	Stage string
+	Hold string
+	// URL is the ticket in the tracker, PR the URL of its pull request;
+	// "": none.
+	URL, PR string
+	Stage   string
 	// Detail is the progress in the stage: "slice 3", "round 2 of 3".
 	Detail  string
 	Started time.Time
@@ -118,7 +121,23 @@ func leftWidth(width int) int { return (width - 6) * 37 / 100 }
 
 // agentsBody is the body of the Agents screen in height lines.
 func (m Model) agentsBody(height int) []string {
+	if m.log != nil {
+		return m.logPanel(height)
+	}
 	narrow := m.opts.Width < narrowWidth
+	// right are the ticket and the activity of the selected run, rw wide.
+	right := func(rw int) []string {
+		out := m.ticketPanel(rw)
+		out = append(out, m.st.space(rw))
+		return append(out, m.activityPanel(rw, height-len(out))...)
+	}
+	if narrow && m.fullPreview {
+		out := right(m.opts.Width - 4)
+		for i := range out {
+			out[i] = m.st.space(2) + out[i] + m.st.space(2)
+		}
+		return out
+	}
 	lw := leftWidth(m.opts.Width)
 	if narrow {
 		lw = m.opts.Width - 4
@@ -126,12 +145,10 @@ func (m Model) agentsBody(height int) []string {
 	left := m.agentsPanel(lw)
 	left = append(left, m.st.space(lw))
 	left = append(left, m.queuePanel(lw, height-len(left))...)
-	var right []string
 	rw := m.opts.Width - lw - 6
+	var rightLines []string
 	if !narrow {
-		right = m.ticketPanel(rw)
-		right = append(right, m.st.space(rw))
-		right = append(right, m.activityPanel(rw, height-len(right))...)
+		rightLines = right(rw)
 	}
 	out := make([]string, height)
 	for i := range out {
@@ -144,8 +161,8 @@ func (m Model) agentsBody(height int) []string {
 			continue
 		}
 		r := m.st.space(rw)
-		if i < len(right) {
-			r = right[i]
+		if i < len(rightLines) {
+			r = rightLines[i]
 		}
 		out[i] += r + m.st.space(2)
 	}
@@ -155,6 +172,20 @@ func (m Model) agentsBody(height int) []string {
 // agentsKey handles a key of the Agents screen; ok reports whether the key
 // was one (spec section 10.4).
 func (m Model) agentsKey(msg tea.KeyMsg) (_ Model, ok bool) {
+	if m.log != nil {
+		return m.logKey(msg)
+	}
+	if m.fullPreview {
+		if msg.Type != tea.KeyEsc {
+			return m, false
+		}
+		m.fullPreview = false
+		return m, true
+	}
+	if msg.Type == tea.KeyEnter {
+		m.fullPreview = m.opts.Width < narrowWidth
+		return m, true
+	}
 	r := m.selected()
 	if r == nil {
 		return m, false
@@ -167,10 +198,65 @@ func (m Model) agentsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 		}
 	case "p":
 		m.prompt = pausePrompt(WaitingItem{Ticket: r.Ref}, r.Hold)
+	case "o":
+		return m.open(r.URL), true
+	case "g":
+		return m.open(r.PR), true
+	case "l":
+		return m.openLog(r.ID), true
 	default:
 		return m, false
 	}
 	return m, true
+}
+
+// openLog opens the full log of the run with Options.RunLog; the footer
+// shows why it failed.
+func (m Model) openLog(run string) Model {
+	if m.opts.RunLog == nil {
+		return m
+	}
+	lines, err := m.opts.RunLog(run)
+	if err != nil {
+		m.refusal = err.Error()
+		return m
+	}
+	m.log = &runLog{run: run, lines: lines}
+	return m
+}
+
+// logKey handles a key while the run log is open: j and k scroll it, esc
+// closes it.
+func (m Model) logKey(msg tea.KeyMsg) (_ Model, ok bool) {
+	l := *m.log
+	switch msg.String() {
+	case "esc":
+		m.log = nil
+		return m, true
+	case "j", "down":
+		l.top = min(l.top+1, max(len(l.lines)-(m.bodyHeight()-2), 0))
+	case "k", "up":
+		l.top = max(l.top-1, 0)
+	default:
+		return m, false
+	}
+	m.log = &l
+	return m, true
+}
+
+// logPanel is the open run log full-screen, in height lines.
+func (m Model) logPanel(height int) []string {
+	w := m.opts.Width - 4
+	var body []string
+	for _, line := range m.log.lines[min(m.log.top, len(m.log.lines)):] {
+		body = append(body, m.st.fg(RoleText).Render(line))
+	}
+	counter := fmt.Sprintf("%d lines", len(m.log.lines))
+	out := m.panel("Log "+m.log.run, counter, body, w, height, true, fillRange{})
+	for i := range out {
+		out[i] = m.st.space(2) + out[i]
+	}
+	return out
 }
 
 // narrowWidth is the width under which the right panels are hidden (spec

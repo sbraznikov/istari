@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"strconv"
@@ -544,6 +545,32 @@ func TestRTAndXOnTheTicketsScreenResumeRetryAndCancelAfterY(t *testing.T) {
 			want := tui.Decision{Action: c.action, Item: tui.WaitingItem{Ticket: row.Ref, Title: row.Title}}
 			if len(d.got) != 1 || d.got[0] != want {
 				t.Errorf("decisions after y = %+v, want %+v", d.got, want)
+			}
+		})
+	}
+}
+
+func TestARefusedTicketActionShowsTheReasonInTheFooter(t *testing.T) {
+	t.Parallel()
+	reason := errors.New("invalid_state: ticket gh:acme/service#214 is done")
+	d := &decided{err: reason}
+	m := press(ticketsActions(t, tui.Options{Decide: d.decide}, tui.TicketRow{Ref: "gh:acme/service#214", State: "ready"}), "x", "y")
+	if got, want := footerOf(m), "✗ "+reason.Error(); !strings.HasPrefix(got, want) {
+		t.Errorf("footer = %q, want it to start with %q", got, want)
+	}
+}
+
+func TestOAndGOnTheTicketsScreenOpenTheTicketAndItsPullRequest(t *testing.T) {
+	t.Parallel()
+	row := tui.TicketRow{Ref: "gh:acme/service#214", State: "in_review", URL: "https://github.com/acme/service/issues/214",
+		WorkState: journal.WorkState{PR: "https://github.com/acme/service/pull/231"}}
+	for key, want := range map[string]string{"o": row.URL, "g": row.WorkState.PR} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			o := &opened{}
+			press(ticketsActions(t, tui.Options{OpenURL: o.open}, row), key)
+			if !slices.Equal(o.got, []string{want}) {
+				t.Errorf("opened = %v, want %v", o.got, []string{want})
 			}
 		})
 	}

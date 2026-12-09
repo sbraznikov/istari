@@ -34,8 +34,9 @@ const (
 // request or a hold (spec section 10.3).
 type WaitingItem struct {
 	Kind WaitingKind
-	// Ticket is the ref of the item's ticket, Title its title.
-	Ticket, Title string
+	// Ticket is the ref of the item's ticket, Title its title and URL the
+	// ticket in the tracker ("": not known).
+	Ticket, Title, URL string
 	// Question is the id of a question; Spec reports whether it asks for
 	// the spec approval. Text is the text of the question.
 	Question string
@@ -277,8 +278,11 @@ func (m Model) decisionsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 			return m, false
 		}
 		it := items[sel]
-		if it.Kind == WaitingPullRequest && msg.String() == "g" {
-			return m.openPR(it), true
+		switch msg.String() {
+		case "o":
+			return m.open(it.URL), true
+		case "g":
+			return m.open(it.PR), true
 		}
 		p := actionPrompt(it, msg.String())
 		if p == nil {
@@ -298,13 +302,14 @@ func prName(it WaitingItem) string {
 	return "PR #" + path.Base(it.PR)
 }
 
-// openPR opens the pull request of it with Options.OpenURL; the footer
-// shows why it failed.
-func (m Model) openPR(it WaitingItem) Model {
-	if m.opts.OpenURL == nil || it.PR == "" {
+// open opens url with Options.OpenURL (spec section 10.4: o the ticket in
+// the tracker, g the pull request); "" opens nothing. The footer shows why
+// it failed.
+func (m Model) open(url string) Model {
+	if m.opts.OpenURL == nil || url == "" {
 		return m
 	}
-	if err := m.opts.OpenURL(it.PR); err != nil {
+	if err := m.opts.OpenURL(url); err != nil {
 		m.refusal = err.Error()
 	}
 	return m
