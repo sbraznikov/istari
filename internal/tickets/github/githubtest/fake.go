@@ -105,6 +105,7 @@ type Issue struct {
 	Reviews     []Review // a pull request's reviews
 	Merged      bool
 	MergeMethod string
+	MergeCommit string // a merged pull request's merge commit: "merge-" + its head
 	Draft       bool
 	ClosedAt    time.Time
 	Commits     []string // a pull request's commit messages
@@ -748,7 +749,7 @@ func (s *Server) HumanMerge(pr int, login string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.issues[pr]
-	p.Merged, p.MergeMethod = true, "merge"
+	p.Merged, p.MergeMethod, p.MergeCommit = true, "merge", "merge-"+p.HeadSHA
 	s.setState(p, login, "closed", "")
 }
 
