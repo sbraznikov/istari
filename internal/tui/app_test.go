@@ -242,6 +242,26 @@ func TestQuestionMarkOpensTheHelpAndEscapeClosesIt(t *testing.T) {
 	}
 }
 
+func TestTheHelpListsTheActionKeysOfEachScreen(t *testing.T) {
+	t.Parallel()
+	cases := map[string][]string{
+		"1": {"s     stop run", "p     pause ticket", "l     full log", "o     tracker", "g     PR"},
+		"2": {"p     pause", "r     resume", "t     retry", "x     cancel", "o     tracker", "g     PR"},
+		"3": {"o     tracker", "g     PR"},
+	}
+	for tab, want := range cases {
+		t.Run(tab, func(t *testing.T) {
+			t.Parallel()
+			help := strings.Join(lines(press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 200}), tab, "?")), "\n")
+			for _, w := range want {
+				if !strings.Contains(help, w) {
+					t.Errorf("the help of tab %s has no %q:\n%s", tab, w, help)
+				}
+			}
+		})
+	}
+}
+
 func TestTheReopenedHelpStartsAtTheTop(t *testing.T) {
 	t.Parallel()
 	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Width: 120, Height: 24}), "?")

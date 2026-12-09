@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -29,6 +30,14 @@ var footers = [len(tabNames)][]hint{
 	{{"⏎", "ticket"}, {"l", "full log"}, {"s", "stop run"}, {"p", "pause ticket"}, {"/", "filter"}, {"P", "project"}},
 	{{"⏎", "open"}, {"r", "resume"}, {"p", "pause"}, {"t", "retry"}, {"x", "cancel"}, {"o", "tracker"}, {"g", "PR"}, {"/", "filter"}, {"s", "sort"}},
 	{{"a", "approve"}, {"r", "reject"}, {"g", "PR"}, {"u", "unhold"}, {"t", "retry"}, {"esc", "cancel"}, {"/", "filter"}},
+}
+
+// helpOnly are the keys of each screen that the help lists after the
+// footer keys: the footer of the mockup has no room for them.
+var helpOnly = [len(tabNames)][]hint{
+	{{"o", "tracker"}, {"g", "PR"}},
+	nil,
+	{{"o", "tracker"}},
 }
 
 // meterCells is the width of the budget meter.
@@ -192,7 +201,7 @@ func (m Model) helpLines() []string {
 		out = append(out, key(h))
 	}
 	out = append(out, "", title(tabNames[m.tab]))
-	for _, h := range footers[m.tab] {
+	for _, h := range append(slices.Clone(footers[m.tab]), helpOnly[m.tab]...) {
 		out = append(out, key(h))
 	}
 	return append(out, m.legendLines()...)
