@@ -272,6 +272,9 @@ func (w *Workspaces) remove(ctx context.Context, ref string, now bool) (Workspac
 	if err := os.RemoveAll(redDir(ws)); err != nil {
 		return Workspace{}, err
 	}
+	if err := w.removeSiblings(ctx, ws); err != nil {
+		return Workspace{}, err
+	}
 	if _, err := gitOut(ctx, clone, "worktree", "prune"); err != nil {
 		return Workspace{}, err
 	}
@@ -599,6 +602,33 @@ func (w *Workspaces) siblingCheckout(ctx context.Context, repo, dir string) erro
 	}
 	_, err = gitOut(ctx, clone, "worktree", "add", "--detach", dir, "origin/"+main)
 	return err
+}
+
+// removeSiblings deletes the ticket's checkouts of the other repositories of
+// its project, and their records in istari's clones of these repositories.
+func (w *Workspaces) removeSiblings(ctx context.Context, ws Workspace) error {
+	root := siblingsDir(ws)
+	dirs, err := filepath.Glob(filepath.Join(root, "*", "*"))
+	if err != nil {
+		return err
+	}
+	if err := os.RemoveAll(root); err != nil {
+		return err
+	}
+	for _, dir := range dirs {
+		repo, err := filepath.Rel(root, dir)
+		if err != nil {
+			return err
+		}
+		clone := w.clonePath(filepath.ToSlash(repo))
+		if _, err := os.Stat(clone); err != nil {
+			continue // no clone, no record of the checkout
+		}
+		if _, err := gitOut(ctx, clone, "worktree", "prune"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // siblingsDir holds the ticket's checkouts of the other repositories of its

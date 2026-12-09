@@ -744,3 +744,33 @@ func TestTheNextRunFindsTheSiblingCheckoutOnTheNewMainWithoutLocalChanges(t *tes
 		t.Fatal("an untracked file stays in the checkout")
 	}
 }
+
+func TestRemovingTheWorktreeRemovesTheSiblingCheckoutsAndLeavesNoOrphan(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	ws := f.withSibling(t)
+	tk := f.ticket(t, 9, "Use the api")
+	if _, err := ws.Ensure(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	sib, err := ws.Siblings(ctx, tk.Ref)
+	if err != nil || len(sib) != 1 {
+		t.Fatalf("Siblings: %+v, %v", sib, err)
+	}
+	if orphans, err := ws.Orphans(ctx, []core.Ticket{tk}); err != nil || len(orphans) != 0 {
+		t.Fatalf("orphans of a ticket in work = %+v, %v; want none", orphans, err)
+	}
+	if _, err := ws.Remove(ctx, tk); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if repos := filepath.Join(f.data, "workspaces", "web", "web", "9.repos"); exists(repos) {
+		t.Fatalf("%s is left after the removal", repos)
+	}
+	list := gitIn(t, filepath.Join(f.data, "repos", "acme", "api.git"), "worktree", "list")
+	if strings.Contains(list, "9.repos") {
+		t.Fatalf("the clone of acme/api still lists the checkout:\n%s", list)
+	}
+	if orphans, err := ws.Orphans(ctx, []core.Ticket{tk}); err != nil || len(orphans) != 0 {
+		t.Fatalf("orphans after the removal = %+v, %v; want none", orphans, err)
+	}
+}
