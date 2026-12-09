@@ -38,8 +38,13 @@ func (s TicketState) Finished() bool { return s == TicketDone || s == TicketCanc
 
 // HoldReasons are the reasons a ticket can be held (spec section 4.1).
 func HoldReasons() []string {
-	return []string{"needs_input", "attempts_exhausted", "budget_exceeded", "paused", "waiting_dependency", "waiting_zone"}
+	return []string{"needs_input", "attempts_exhausted", "budget_exceeded", "paused", "waiting_dependency", "waiting_zone", HoldWaitingRelease}
 }
+
+// HoldWaitingRelease is the hold of a ticket whose PR is merged in a
+// repository with done_when = released: T17 finishes it when a release
+// contains the merge commit (spec section 4.1).
+const HoldWaitingRelease = "waiting_release"
 
 // HumanHold reports whether a human lifts the hold (the hold table of spec
 // section 4.1). The system lifts waiting_dependency and waiting_zone.
@@ -77,6 +82,7 @@ var holdTexts = map[string]string{
 	"paused":             "a human paused the ticket; a human resumes it",
 	"waiting_dependency": "a need is not done; the system clears it when every need is done",
 	"waiting_zone":       "the change zone overlaps a ticket in progress; the system clears it when that ticket ends",
+	HoldWaitingRelease:   "the pull request is merged; the system finishes the ticket when a release has the merge commit",
 }
 
 // HoldText is the one-line meaning of a hold and who clears it (the hold
@@ -184,6 +190,10 @@ var transitions = func() []transition {
 		{"T11", TicketInReview, "merged", TicketDone},
 		{"T11", TicketCanceled, "merged", TicketDone},
 		{"T14", TicketCanceled, "reopen", TicketNew},
+		{"T17", TicketInProgress, TriggerReleased, TicketDone},
+		{"T17", TicketInReview, TriggerReleased, TicketDone},
+		{"T17", TicketAwaitingApproval, TriggerReleased, TicketDone},
+		{"T17", TicketCanceled, TriggerReleased, TicketDone},
 		{"T15", TicketReady, "edited", TicketNew},
 	}
 	// T13: any state except done and canceled → canceled. T16: a human who
