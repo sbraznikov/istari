@@ -517,3 +517,71 @@ func TestTheFillOfTheSelectedRowCoversTheInnerWidthOfThePanel(t *testing.T) {
 		})
 	}
 }
+
+func TestRTAndXOnTheTicketsScreenResumeRetryAndCancelAfterY(t *testing.T) {
+	t.Parallel()
+	row := tui.TicketRow{Ref: "gh:acme/service#214", Title: "Export audit log", State: "in_progress", Hold: "attempts_exhausted"}
+	cases := map[string]struct {
+		question string
+		action   tui.DecisionAction
+	}{
+		"r": {"resume service#214?", tui.DecisionResume},
+		"t": {"retry the failed tasks of service#214?", tui.DecisionRetry},
+		"x": {"cancel service#214?", tui.DecisionCancel},
+	}
+	for key, c := range cases {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			d := &decided{}
+			m := press(ticketsActions(t, tui.Options{Decide: d.decide}, row), key)
+			if got := footerOf(m); !strings.HasPrefix(got, c.question) {
+				t.Fatalf("footer after %s = %q, want it to start with %q", key, got, c.question)
+			}
+			if press(m, "esc", "y"); len(d.got) != 0 {
+				t.Fatalf("decisions after esc = %+v, want none", d.got)
+			}
+			press(m, "y")
+			want := tui.Decision{Action: c.action, Item: tui.WaitingItem{Ticket: row.Ref, Title: row.Title}}
+			if len(d.got) != 1 || d.got[0] != want {
+				t.Errorf("decisions after y = %+v, want %+v", d.got, want)
+			}
+		})
+	}
+}
+
+// ticketsActions is the TUI on the Tickets tab with the options o and the
+// open tickets rows.
+func ticketsActions(t *testing.T, o tui.Options, rows ...tui.TicketRow) tui.Model {
+	t.Helper()
+	st := billing()
+	st.Tickets = rows
+	o.Profile, o.Projects, o.Height = tui.ProfileNoColor, []tui.Status{st}, 30
+	return press(newModel(t, o), "2")
+}
+
+func TestPOnTheTicketsScreenPausesATicketAndUnpausesAPausedOneAfterY(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		row      tui.TicketRow
+		question string
+		action   tui.DecisionAction
+	}{
+		"a ticket without a hold": {tui.TicketRow{Ref: "gh:acme/service#214", Title: "Export audit log", State: "in_progress"}, "pause service#214?", tui.DecisionPause},
+		"a paused ticket":         {tui.TicketRow{Ref: "gh:acme/service#214", Title: "Export audit log", State: "in_progress", Hold: "paused"}, "unpause service#214?", tui.DecisionResume},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := &decided{}
+			m := press(ticketsActions(t, tui.Options{Decide: d.decide}, c.row), "p")
+			if got := footerOf(m); !strings.HasPrefix(got, c.question) {
+				t.Fatalf("footer after p = %q, want it to start with %q", got, c.question)
+			}
+			press(m, "y")
+			want := tui.Decision{Action: c.action, Item: tui.WaitingItem{Ticket: c.row.Ref, Title: c.row.Title}}
+			if len(d.got) != 1 || d.got[0] != want {
+				t.Errorf("decisions after y = %+v, want %+v", d.got, want)
+			}
+		})
+	}
+}

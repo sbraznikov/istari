@@ -215,7 +215,21 @@ const (
 	DecisionResume
 	// DecisionStop stops the run Run (istari run stop).
 	DecisionStop
+	// DecisionPause puts a ticket on the paused hold (istari ticket pause).
+	DecisionPause
+	// DecisionCancel cancels a ticket (istari ticket cancel).
+	DecisionCancel
 )
+
+// pausePrompt is the prompt of p on the ticket of it with the hold hold:
+// a paused ticket is unpaused (istari ticket resume), another one paused.
+func pausePrompt(it WaitingItem, hold string) *prompt {
+	ref := ticketRef(it.Ticket)
+	if hold == holdPaused {
+		return &prompt{d: Decision{Action: DecisionResume, Item: it}, question: "unpause " + ref}
+	}
+	return &prompt{d: Decision{Action: DecisionPause, Item: it}, question: "pause " + ref}
+}
 
 // Decision is an action of the operator on a waiting item. An action of
 // the Agents or the Tickets screen has an item with only its ticket.

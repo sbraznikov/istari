@@ -63,7 +63,9 @@ type SlotRun struct {
 	// Ticket is the ticket as the screen shows it, service#211; Ref is its
 	// reference, gh:acme/service#211.
 	Ticket, Ref string
-	Stage  string
+	// Hold is the hold reason of the ticket; "": no hold.
+	Hold  string
+	Stage string
 	// Detail is the progress in the stage: "slice 3", "round 2 of 3".
 	Detail  string
 	Started time.Time
@@ -163,6 +165,8 @@ func (m Model) agentsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 			d:        Decision{Action: DecisionStop, Item: WaitingItem{Ticket: r.Ref}, Run: r.ID},
 			question: "stop the run " + r.ID + " of " + r.Ticket,
 		}
+	case "p":
+		m.prompt = pausePrompt(WaitingItem{Ticket: r.Ref}, r.Hold)
 	default:
 		return m, false
 	}

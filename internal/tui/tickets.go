@@ -466,6 +466,35 @@ func (m Model) ticketsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 	case "s":
 		m.sortBy = (m.sortBy + 1) % len(sortNames)
 	default:
+		return m.ticketAction(msg.String())
+	}
+	return m, true
+}
+
+// ticketAction opens the prompt of the action that key starts on the
+// selected ticket (spec section 10.4); ok reports whether key starts one.
+func (m Model) ticketAction(key string) (_ Model, ok bool) {
+	entries := m.entries()
+	sel := m.selectedRow(entries)
+	if sel < 0 {
+		return m, false
+	}
+	r := entries[sel].row
+	it := WaitingItem{Ticket: r.Ref, Title: r.Title}
+	ref := ticketRef(r.Ref)
+	ask := func(a DecisionAction, question string) *prompt {
+		return &prompt{d: Decision{Action: a, Item: it}, question: question}
+	}
+	switch key {
+	case "p":
+		m.prompt = pausePrompt(it, r.Hold)
+	case "r":
+		m.prompt = ask(DecisionResume, "resume "+ref)
+	case "t":
+		m.prompt = ask(DecisionRetry, "retry the failed tasks of "+ref)
+	case "x":
+		m.prompt = ask(DecisionCancel, "cancel "+ref)
+	default:
 		return m, false
 	}
 	return m, true

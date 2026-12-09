@@ -333,6 +333,34 @@ func TestSStopsTheSelectedRunAfterY(t *testing.T) {
 	}
 }
 
+func TestPOnTheAgentsScreenPausesTheTicketOfTheRunAndUnpausesAPausedOneAfterY(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		hold, question string
+		action         tui.DecisionAction
+	}{
+		"a ticket without a hold": {"", "pause service#211?", tui.DecisionPause},
+		"a paused ticket":         {"paused", "unpause service#211?", tui.DecisionResume},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			data := busyRun()
+			data.Slots[0].Run.Hold = c.hold
+			d := &decided{}
+			m := press(actionsModel(t, data, tui.Options{Decide: d.decide}), "p")
+			if got := footerOf(m); !strings.HasPrefix(got, c.question) {
+				t.Fatalf("footer after p = %q, want it to start with %q", got, c.question)
+			}
+			press(m, "y")
+			want := tui.Decision{Action: c.action, Item: tui.WaitingItem{Ticket: "gh:acme/service#211"}}
+			if len(d.got) != 1 || d.got[0] != want {
+				t.Errorf("decisions after y = %+v, want %+v", d.got, want)
+			}
+		})
+	}
+}
+
 func TestEscAfterSStopsNothing(t *testing.T) {
 	t.Parallel()
 	d := &decided{}
