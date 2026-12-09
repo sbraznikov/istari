@@ -49,8 +49,14 @@ func newApprovalWait(t *testing.T) *approvalWait {
 // and setup run on the fake GitHub before the daemon starts.
 func newApprovalWaitWith(t *testing.T, extra string, setup func(gh *githubtest.Server)) *approvalWait {
 	t.Helper()
+	return newApprovalWaitAgent(t, silentReviewer, extra, setup)
+}
+
+// newApprovalWaitAgent is newApprovalWaitWith whose claude is agent.
+func newApprovalWaitAgent(t *testing.T, agent, extra string, setup func(gh *githubtest.Server)) *approvalWait {
+	t.Helper()
 	w := &approvalWait{}
-	w.reviewed = recoverWith(t, silentReviewer, "awaiting_approval", "[defaults.merge]\nmethod = \"merge\"\n"+extra, func(gh *githubtest.Server, pr int) {
+	w.reviewed = recoverWith(t, agent, "awaiting_approval", "[defaults.merge]\nmethod = \"merge\"\n"+extra, func(gh *githubtest.Server, pr int) {
 		if setup != nil {
 			setup(gh)
 		}
@@ -124,6 +130,48 @@ func TestAfterApprovalAnOwnersApprovalOfTheHeadMergesAndFinishesTheTicket(t *tes
 	w.d.mustCLI(t, nil, "sync")
 	if i := w.gh.Issue(w.ref.Number); i.State != "closed" || i.StateReason != "completed" {
 		t.Fatalf("the issue is %s/%s, want closed as completed", i.State, i.StateReason)
+	}
+}
+
+// plannerBriefLogger logs the planner's brief and ends its run.
+const plannerBriefLogger = `#!/bin/sh
+[ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }
+log=%[2]q
+if [ "$ISTARI_ROLE" = planner ]; then
+  printf 'BRIEF START\n%%s\nBRIEF END\n' "$*" >> "$log"
+fi
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+`
+
+func TestTheDependentStartsOnlyAfterItsHardNeedIsDoneAndItsBriefNamesTheMergeCommit(t *testing.T) {
+	t.Parallel()
+	w := newApprovalWaitAgent(t, plannerBriefLogger, "", nil)
+	var dep struct{ State, Hold string }
+	w.d.mustCLI(t, &dep, "ticket", "show", w.depRef)
+	if dep.State != "ready" || dep.Hold != "waiting_dependency" {
+		t.Fatalf("before its need is done the dependent ticket is %s, hold %q; want ready on waiting_dependency", dep.State, dep.Hold)
+	}
+	var runs []agentRun
+	w.d.mustCLI(t, &runs, "run", "list")
+	if len(runs) != 0 {
+		t.Fatalf("runs = %+v before the need is done, want none", runs)
+	}
+	w.gh.AddReview(w.pr, "kim", "APPROVED")
+	w.d.step(t, "watch")
+	w.d.step(t, "pipeline") // istari merges the need at head h1
+	w.d.step(t, "pipeline") // the dependent starts (T3), its planner runs
+	if st := w.state(t, w.depRef); st != "planning" {
+		t.Fatalf("after the merge of its need the dependent ticket is %s, want planning\n%s", st, w.d.stderr)
+	}
+	endedRuns(t, w.d, w.log, "planner", 1)
+	out, err := os.ReadFile(w.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	briefs := strings.Split(string(out), "BRIEF START")
+	brief := briefs[len(briefs)-1]
+	if !strings.Contains(brief, "## Done needs") || !strings.Contains(brief, "- "+w.ref.String()+" Add rate limits: merge commit merge-h1") {
+		t.Fatalf("the planner's brief does not name the done need %s with its merge commit merge-h1:\n%s", w.ref, brief)
 	}
 }
 
