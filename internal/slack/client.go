@@ -93,11 +93,10 @@ func (c *Client) EnsureChannel(ctx context.Context, token, name string) (id stri
 		} `json:"channel"`
 	}
 	err = c.call(ctx, token, "conversations.create", url.Values{"name": {name}, "is_private": {"false"}}, &made)
-	var se *Error
 	if err == nil {
 		return made.Channel.ID, true, nil
 	}
-	if !errors.As(err, &se) || se.Code != "name_taken" {
+	if se := (*Error)(nil); !errors.As(err, &se) || se.Code != "name_taken" {
 		return "", false, err
 	}
 	ch, found, err := c.findChannel(ctx, token, name)

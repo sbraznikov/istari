@@ -23,7 +23,6 @@ type Server struct {
 	AppToken string // the valid app-level token
 
 	mu       sync.Mutex // serializes the requests and the test's calls
-	calls    []string   // the methods called, in order
 	channels []Channel
 	pageSize int // channels per conversations.list page
 }
@@ -38,18 +37,10 @@ func New(t testing.TB) *Server {
 	return s
 }
 
-// Calls returns the Web API methods called so far, in order.
-func (s *Server) Calls() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]string(nil), s.calls...)
-}
-
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	method := strings.TrimPrefix(r.URL.Path, "/")
-	s.calls = append(s.calls, method)
 	if r.Method != http.MethodPost {
 		reply(w, map[string]any{"ok": false, "error": "method_not_allowed"})
 		return
