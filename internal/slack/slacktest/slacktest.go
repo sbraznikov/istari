@@ -1,0 +1,174 @@
+// Package slacktest is an in-memory Slack Web API for the methods the slack
+// client uses, for tests. It knows one bot token and one app token; every other
+// token is invalid_auth.
+package slacktest
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// Server is the fake.
+type Server struct {
+	URL      string // the API base URL to give the client
+	BotToken string // the valid bot token
+	AppToken string // the valid app-level token
+
+	mu       sync.Mutex // serializes the requests and the test's calls
+	channels []Channel
+	pageSize int // channels per conversations.list page
+}
+
+// New starts the fake and stops it when the test ends.
+func New(t testing.TB) *Server {
+	t.Helper()
+	s := &Server{BotToken: "xoxb-test-bot-token", AppToken: "xapp-test-app-token", pageSize: 100}
+	srv := httptest.NewServer(http.HandlerFunc(s.serve))
+	t.Cleanup(srv.Close)
+	s.URL = srv.URL
+	return s
+}
+
+func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	method := strings.TrimPrefix(r.URL.Path, "/")
+	if r.Method != http.MethodPost {
+		reply(w, map[string]any{"ok": false, "error": "method_not_allowed"})
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		reply(w, map[string]any{"ok": false, "error": "invalid_form_data"})
+		return
+	}
+	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	switch method {
+	case "auth.test":
+		if token != s.BotToken && token != s.AppToken {
+			reply(w, map[string]any{"ok": false, "error": "invalid_auth"})
+			return
+		}
+		reply(w, map[string]any{"ok": true, "url": "https://acme.slack.com/", "team": "Acme", "team_id": "T0001", "user": "istari", "user_id": "U0001", "bot_id": "B0001"})
+	case "apps.connections.open":
+		switch token {
+		case s.AppToken:
+			reply(w, map[string]any{"ok": true, "url": "wss://wss.slack.test/link/?ticket=1"})
+		case s.BotToken:
+			reply(w, map[string]any{"ok": false, "error": "not_allowed_token_type"})
+		default:
+			reply(w, map[string]any{"ok": false, "error": "invalid_auth"})
+		}
+	case "conversations.create", "conversations.list", "conversations.join":
+		switch token {
+		case s.BotToken:
+			s.conversations(w, r, method)
+		case s.AppToken:
+			reply(w, map[string]any{"ok": false, "error": "not_allowed_token_type"})
+		default:
+			reply(w, map[string]any{"ok": false, "error": "invalid_auth"})
+		}
+	default:
+		reply(w, map[string]any{"ok": false, "error": "unknown_method"})
+	}
+}
+
+// conversations serves the channel methods as Slack does for a bot: a private
+// channel is visible only to its members, and a bot cannot join one.
+func (s *Server) conversations(w http.ResponseWriter, r *http.Request, method string) {
+	switch method {
+	case "conversations.create":
+		name := r.PostForm.Get("name")
+		if slices.ContainsFunc(s.channels, func(c Channel) bool { return c.Name == name }) {
+			reply(w, map[string]any{"ok": false, "error": "name_taken"})
+			return
+		}
+		c := s.add(Channel{Name: name, Private: r.PostForm.Get("is_private") == "true", Member: true})
+		reply(w, map[string]any{"ok": true, "channel": c.json()})
+	case "conversations.list":
+		var visible []Channel
+		for _, c := range s.channels {
+			if !c.Private || c.Member {
+				visible = append(visible, c)
+			}
+		}
+		start, err := strconv.Atoi(cmp.Or(r.PostForm.Get("cursor"), "0"))
+		if err != nil || start > len(visible) {
+			reply(w, map[string]any{"ok": false, "error": "invalid_cursor"})
+			return
+		}
+		end := min(start+s.pageSize, len(visible))
+		page := []map[string]any{}
+		for _, c := range visible[start:end] {
+			page = append(page, c.json())
+		}
+		next := ""
+		if end < len(visible) {
+			next = strconv.Itoa(end)
+		}
+		reply(w, map[string]any{"ok": true, "channels": page, "response_metadata": map[string]any{"next_cursor": next}})
+	case "conversations.join":
+		i := slices.IndexFunc(s.channels, func(c Channel) bool { return c.ID == r.PostForm.Get("channel") })
+		switch {
+		case i < 0 || (s.channels[i].Private && !s.channels[i].Member):
+			reply(w, map[string]any{"ok": false, "error": "channel_not_found"})
+		case s.channels[i].Private:
+			reply(w, map[string]any{"ok": false, "error": "method_not_supported_for_channel_type"})
+		default:
+			s.channels[i].Member = true
+			reply(w, map[string]any{"ok": true, "channel": s.channels[i].json()})
+		}
+	}
+}
+
+// Channel is a channel of the Slack workspace.
+type Channel struct {
+	ID      string // set by AddChannel
+	Name    string // without "#"
+	Private bool
+	Member  bool // whether the app is a member
+}
+
+func (c Channel) json() map[string]any {
+	return map[string]any{"id": c.ID, "name": c.Name, "is_private": c.Private, "is_member": c.Member}
+}
+
+// AddChannel adds a channel that a human made and returns it with its id.
+func (s *Server) AddChannel(c Channel) Channel {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.add(c)
+}
+
+func (s *Server) add(c Channel) Channel {
+	c.ID = fmt.Sprintf("C%04d", len(s.channels)+1)
+	s.channels = append(s.channels, c)
+	return c
+}
+
+// Channels returns the channels of the Slack workspace in the order they were made.
+func (s *Server) Channels() []Channel {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.channels)
+}
+
+// SetPageSize sets how many channels one conversations.list page holds.
+func (s *Server) SetPageSize(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pageSize = n
+}
+
+func reply(w http.ResponseWriter, body map[string]any) {
+	w.Header().Set("Content-Type", "application/json")
+	// Safe to drop: the client sees a cut answer as a decode error.
+	_ = json.NewEncoder(w).Encode(body)
+}
