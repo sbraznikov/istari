@@ -39,6 +39,67 @@ esac
 echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
 `
 
+// assumingAgent records an assumption in each role, then does the least
+// work of its role.
+const assumingAgent = `#!/bin/sh
+[ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }
+istari=%[1]q
+log=%[2]q
+"$istari" assume "ASSUMED by $ISTARI_ROLE" >> "$log" 2>&1
+case "$ISTARI_ROLE" in
+planner)
+  "$istari" plan submit --file - >> "$log" 2>&1 <<'PLAN'
+summary: Write the feature file
+slices: [the feature file]
+seams: [{name: feature.txt, catches: its presence, misses: its content}]
+zone: [feature.txt (new)]
+PLAN
+  ;;
+reviewer)
+  "$istari" review submit --file - >> "$log" 2>&1 <<'REPORT'
+standards: 0 findings
+spec: 0 findings
+findings: []
+REPORT
+  ;;
+esac
+"$istari" complete "done" >> "$log" 2>&1
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+`
+
+// assumedBy fails t unless the ticket's comments have an assumption entry
+// of each role.
+func assumedBy(t *testing.T, gh *githubtest.Server, n int, log string, roles ...string) {
+	t.Helper()
+	var bodies []string
+	for _, c := range gh.Issue(n).Comments {
+		bodies = append(bodies, c.Body)
+	}
+	all := strings.Join(bodies, "\n")
+	for _, role := range roles {
+		want := "**Assumption** — agent:" + role + "-1"
+		if !strings.Contains(all, want) || !strings.Contains(all, "ASSUMED by "+role) {
+			out, _ := os.ReadFile(log)
+			t.Errorf("the ticket has no assumption of the %s (%q)\ncomments:\n%s\nagent log:\n%s", role, want, all, out)
+		}
+	}
+}
+
+func TestThePlannerAndTheImplementerRecordAssumptions(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log := pipelineDaemon(t, planImplementPipeline, func(log string) string { return fmt.Sprintf(assumingAgent, binary, log) })
+	d.releaseImplementer(t, fmt.Sprintf("gh:%s#%d", githubtest.Repo, n), log)
+	endedRuns(t, d, log, "implementer", 1)
+	assumedBy(t, gh, n, log, "planner", "implementer")
+}
+
+func TestTheReviewerRecordsAnAssumption(t *testing.T) {
+	t.Parallel()
+	r := newReviewed(t, assumingAgent)
+	endedReviews(t, r.d, r.log, 1)
+	assumedBy(t, r.gh, r.ref.Number, r.log, "reviewer")
+}
+
 // The TUI is in this process: its client must not reach the daemon of the
 // run that started the test (S7.8).
 func TestAnImplementersQuestionHoldsTheTicketAndItsAnswerReachesTheNextBrief(t *testing.T) {

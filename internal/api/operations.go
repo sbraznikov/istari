@@ -112,6 +112,10 @@ type (
 		Actor    string `json:"actor"`
 		Question string `json:"question"` // verbatim, as the agent wrote it
 	}
+	AssumeRequest struct {
+		Actor      string `json:"actor"`
+		Assumption string `json:"assumption"` // verbatim, as the agent wrote it
+	}
 	RefineSubmitRequest struct {
 		Actor  string `json:"actor"`
 		Result string `json:"result"` // the YAML the refiner wrote, as written: code parses it
@@ -577,6 +581,24 @@ func (s *Server) operations() map[string]operation {
 				return nil, err
 			}
 			return q, nil
+		}),
+		// assume is istari assume (spec 7.1): an agent's assumption in the
+		// ticket journal, as the repository's questions mode and
+		// max_assumptions allow.
+		"assume": write(okAgain, func(ctx context.Context, r AssumeRequest) (any, error) {
+			run, isAgent := runOf(ctx)
+			if !isAgent {
+				return nil, &core.Error{Code: runner.CodeTokenInvalid, Message: "istari assume is for an agent: it needs the run token in ISTARI_TOKEN"}
+			}
+			ref, err := tickets.ParseRef(run.Ticket)
+			if err != nil {
+				return nil, err
+			}
+			settings, err := s.engine.SettingsOf(ctx, ref.Repo)
+			if err != nil {
+				return nil, err
+			}
+			return s.questions.Assume(ctx, run, r.Assumption, runner.QuestionSettings{Mode: settings.Questions, MaxAssumptions: settings.MaxAssumptions})
 		}),
 		// refine.submit is the refiner's structured result (spec 4.5): code
 		// checks and applies it; what it rejects fails the run, unless a later

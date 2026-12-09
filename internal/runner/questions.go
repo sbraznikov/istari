@@ -37,6 +37,26 @@ func (q *Questions) Ask(ctx context.Context, run Run, text string) (journal.Entr
 	return q.ask(ctx, run, ref, entries, text)
 }
 
+// QuestionSettings are the repository's [limits] for agent questions (spec
+// 7.1, 7.7).
+type QuestionSettings struct {
+	Mode           string // decide or hold
+	MaxAssumptions int    // assumptions per ticket; the next one leads to a hold
+}
+
+// Assume writes the agent's assumption verbatim (spec 7.1).
+func (q *Questions) Assume(ctx context.Context, run Run, text string, s QuestionSettings) (journal.Entry, error) {
+	ref, err := tickets.ParseRef(run.Ticket)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	e := journal.Entry{Kind: journal.Assumption, Actor: run.Agent(), Text: text}
+	if err := q.journal.Append(ctx, ref, e); err != nil {
+		return journal.Entry{}, err
+	}
+	return e, nil
+}
+
 // ask writes the question with the next id of the run and holds the ticket.
 func (q *Questions) ask(ctx context.Context, run Run, ref tickets.Ref, entries []journal.Entry, text string) (journal.Entry, error) {
 	prefix := run.ID + "-q"

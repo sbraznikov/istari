@@ -87,3 +87,18 @@ func TestAnAskedQuestionIsJournaledAndHoldsTheTicketForInput(t *testing.T) {
 		t.Fatalf("hold = %q, want needs_input", h)
 	}
 }
+
+func TestInDecideModeAnAssumptionIsJournaledWithoutAHold(t *testing.T) {
+	t.Parallel()
+	f := newQuestions(t)
+	if _, err := f.questions.Assume(ctx, f.run, "LRU: the ticket names no eviction order.", runner.QuestionSettings{Mode: "decide", MaxAssumptions: 3}); err != nil {
+		t.Fatal(err)
+	}
+	entries := f.entries(t)
+	if len(entries) != 1 || entries[0].Kind != journal.Assumption || entries[0].Actor != "agent:implementer-1" || entries[0].Text != "LRU: the ticket names no eviction order." {
+		t.Fatalf("entries = %+v, want the agent's assumption verbatim", entries)
+	}
+	if h := f.hold(t); h != "" {
+		t.Fatalf("hold = %q, want none", h)
+	}
+}

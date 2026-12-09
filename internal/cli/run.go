@@ -314,7 +314,20 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 		rows := [][]string{{q.ID, q.Text}, {"", "the ticket is held needs_input: end your run now; the next run's brief has the answer"}}
 		return render(cmd.OutOrStdout(), opts, q, []string{"QUESTION", "TEXT"}, rows)
 	})
-	return []*cobra.Command{whoami, complete, checkpoint, refine, plan, review, pr, ask}
+	assume := writeCommand(opts, &cobra.Command{
+		Use: "assume \"<assumption>\"", Short: "For an agent: record a choice it made on its own; refused in the questions mode hold", Args: Args(cobra.ExactArgs(1)),
+	}, func(cmd *cobra.Command, args []string, key string) error {
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
+		var e journal.Entry
+		if err := opts.call(cmd, "assume", key, api.AssumeRequest{Actor: actor, Assumption: args[0]}, &e); err != nil {
+			return err
+		}
+		return render(cmd.OutOrStdout(), opts, e, []string{"KIND", "TEXT"}, [][]string{{string(e.Kind), e.Text}})
+	})
+	return []*cobra.Command{whoami, complete, checkpoint, refine, plan, review, pr, ask, assume}
 }
 
 func budgetText(w api.Whoami) string {
