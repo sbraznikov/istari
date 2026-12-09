@@ -462,7 +462,8 @@ func (w *Workspaces) Prune(ctx context.Context, all []core.Ticket) ([]Workspace,
 }
 
 // removeUnrecorded removes a worktree directory istari has no record of,
-// unless it holds unsaved work. Its clone is the one git names for it.
+// unless it holds unsaved work, and its checkouts of the other repositories
+// of its project. Its clone is the one git names for it.
 func (w *Workspaces) removeUnrecorded(ctx context.Context, o Workspace) (Workspace, error) {
 	reason, err := w.unsaved(ctx, o.Dir, "HEAD")
 	if err != nil || reason != "" {
@@ -474,6 +475,9 @@ func (w *Workspaces) removeUnrecorded(ctx context.Context, o Workspace) (Workspa
 		return o, err
 	}
 	if _, err := gitOut(ctx, clone, "worktree", "remove", o.Dir); err != nil {
+		return o, err
+	}
+	if err := w.removeSiblings(ctx, o); err != nil {
 		return o, err
 	}
 	o.State = WorkspaceRemoved

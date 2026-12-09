@@ -774,3 +774,37 @@ func TestRemovingTheWorktreeRemovesTheSiblingCheckoutsAndLeavesNoOrphan(t *testi
 		t.Fatalf("orphans after the removal = %+v, %v; want none", orphans, err)
 	}
 }
+
+func TestPruneOfAWorktreeWithoutARecordRemovesItsSiblingCheckouts(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	ws := f.withSibling(t)
+	tk := f.ticket(t, 10, "Use the api")
+	if _, err := ws.Ensure(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	if sib, err := ws.Siblings(ctx, tk.Ref); err != nil || len(sib) != 1 {
+		t.Fatalf("Siblings: %+v, %v", sib, err)
+	}
+	fresh, err := store.Open(filepath.Join(t.TempDir(), "istari.db")) // istari's database is new
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := fresh.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	lost := runner.NewWorkspaces(fresh, runner.WorkspaceOptions{DataDir: f.data})
+	pruned, err := lost.Prune(ctx, nil)
+	if err != nil || len(pruned) != 1 || pruned[0].State != runner.WorkspaceRemoved {
+		t.Fatalf("Prune = %+v, %v; want the worktree of #10 removed", pruned, err)
+	}
+	if repos := filepath.Join(f.data, "workspaces", "web", "web", "10.repos"); exists(repos) {
+		t.Fatalf("%s is left after the prune", repos)
+	}
+	list := gitIn(t, filepath.Join(f.data, "repos", "acme", "api.git"), "worktree", "list")
+	if strings.Contains(list, "10.repos") {
+		t.Fatalf("the clone of acme/api still lists the checkout:\n%s", list)
+	}
+}
