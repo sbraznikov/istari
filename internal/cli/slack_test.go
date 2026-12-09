@@ -84,10 +84,11 @@ func TestSlackSetupRejectsAnInvalidTokenWithSlacksErrorAndStoresNothing(t *testi
 		name  string
 		stdin func(s *slacktest.Server) string
 		want  string
+		next  string
 	}{
-		{"bot token", func(s *slacktest.Server) string { return s.AppToken + "\nxoxb-wrong\n" }, "invalid_auth"},
-		{"app token", func(s *slacktest.Server) string { return "xapp-wrong\n" + s.BotToken + "\n" }, "invalid_auth"},
-		{"bot token as app token", func(s *slacktest.Server) string { return s.BotToken + "\n" + s.BotToken + "\n" }, "not_allowed_token_type"},
+		{"bot token", func(s *slacktest.Server) string { return s.AppToken + "\nxoxb-wrong\n" }, "invalid_auth", "OAuth & Permissions"},
+		{"app token", func(s *slacktest.Server) string { return "xapp-wrong\n" + s.BotToken + "\n" }, "invalid_auth", "App-Level Tokens"},
+		{"bot token as app token", func(s *slacktest.Server) string { return s.BotToken + "\n" + s.BotToken + "\n" }, "not_allowed_token_type", "App-Level Tokens"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Not parallel: sets the process environment's PATH and SLACK_API_URL.
@@ -95,6 +96,9 @@ func TestSlackSetupRejectsAnInvalidTokenWithSlacksErrorAndStoresNothing(t *testi
 			_, _, store, err := slackSetup(t, s, slackConfig(t), tc.stdin(s))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("istari slack setup error = %v, want Slack's %s", err, tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.next) || !strings.Contains(err.Error(), "run istari slack setup again") {
+				t.Errorf("istari slack setup error = %v, want the next step: copy the token from %s and run istari slack setup again", err, tc.next)
 			}
 			if _, statErr := os.Stat(filepath.Join(store, "argv")); !errors.Is(statErr, fs.ErrNotExist) {
 				t.Errorf("the secret store was called: %v", statErr)

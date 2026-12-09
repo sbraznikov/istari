@@ -102,7 +102,7 @@ func Token(ctx context.Context, value, account string, k Keychain) (string, erro
 	}
 	secret, err := k.Get(ctx, account)
 	if errors.Is(err, ErrNoSecret) {
-		return "", fmt.Errorf("%w for %s; run istari slack setup", err, account)
+		return "", fmt.Errorf("slack: %s: run istari slack setup: %w", account, err)
 	}
 	return secret, err
 }
@@ -126,7 +126,7 @@ func run(ctx context.Context, stdin, name string, args ...string) ([]byte, error
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return stdout.Bytes(), fmt.Errorf("slack: %s %s: %w: %s", name, args[0], err, strings.TrimSpace(stderr.String()))
+		return stdout.Bytes(), fmt.Errorf("slack: %s %s: %s: %w", name, args[0], strings.TrimSpace(stderr.String()), err)
 	}
 	return stdout.Bytes(), nil
 }
