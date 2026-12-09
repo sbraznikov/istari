@@ -29,6 +29,8 @@ type Server struct {
 	tickets  int             // Socket Mode addresses given
 	unused   map[string]bool // Socket Mode tickets given and not used yet
 	down     bool            // Slack is unavailable
+	// refuseSocket makes the next Socket Mode handshake fail.
+	refuseSocket bool
 
 	sockets chan *Socket // Socket Mode connections that the test has not taken yet
 }

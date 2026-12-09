@@ -45,9 +45,18 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	ok := s.unused[ticket]
 	delete(s.unused, ticket)
+	refuse := s.refuseSocket
+	s.refuseSocket = false
 	s.mu.Unlock()
 	if !ok {
 		http.Error(w, "unknown or used ticket", http.StatusUnauthorized)
+		return
+	}
+	if refuse {
+		// End the TCP connection without an answer, as a lost network does.
+		if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			_ = conn.Close() // Safe to drop: the app sees the connection end either way.
+		}
 		return
 	}
 	conn, err := websocket.Accept(w, r, nil)
@@ -78,6 +87,14 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 			sock.acks <- ack.EnvelopeID
 		}
 	}
+}
+
+// RefuseNextSocket makes the next Socket Mode handshake fail: the fake ends
+// the TCP connection, although apps.connections.open gave the address.
+func (s *Server) RefuseNextSocket() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refuseSocket = true
 }
 
 // NextSocket waits for the next Socket Mode connection of the app.

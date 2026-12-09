@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sbraznikov/istari/internal/slack"
@@ -40,6 +41,8 @@ func TestQueuedMessagesWaitWhileSlackIsUnavailableAndGoOutOnceInOrder(t *testing
 	}
 	if err := o.Flush(ctx); err == nil {
 		t.Error("flush while Slack is unavailable gave no error")
+	} else if strings.Contains(err.Error(), s.BotToken) {
+		t.Errorf("flush error %q contains the bot token", err)
 	}
 	if got := s.Messages(); len(got) != 0 {
 		t.Fatalf("posted while Slack is unavailable = %+v, want none", got)

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -241,12 +243,88 @@ func waitFlush(ctx context.Context, t *testing.T, flushed <-chan error) {
 	}
 }
 
+// lockedLog collects the lines of a gateway's Logf.
+type lockedLog struct {
+	mu    sync.Mutex // serializes the gateway's writes and the test's reads
+	lines []string
+	added chan struct{} // gets a value for each line, when there is room
+}
+
+func newLockedLog() *lockedLog {
+	return &lockedLog{added: make(chan struct{}, 1)}
+}
+
+func (l *lockedLog) logf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+	select {
+	case l.added <- struct{}{}:
+	default:
+	}
+}
+
+func (l *lockedLog) text() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.lines, "\n")
+}
+
+func TestTheGatewayLogShowsNoTokenAndNoConnectionTicket(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	s.SetAvailable(false)
+	s.RefuseNextSocket()
+	logged := newLockedLog()
+	g := slack.NewGateway(slack.GatewayOptions{
+		Client:   slack.New(slack.Options{BaseURL: s.URL}),
+		AppToken: s.AppToken,
+		Handle:   func(context.Context, slack.Envelope) {},
+		Backoff:  time.Millisecond,
+		Logf:     logged.logf,
+	})
+	runGateway(t, g)
+	ctx := waitCtx(t)
+	select {
+	case <-logged.added: // a try while Slack is unavailable failed
+	case <-ctx.Done():
+		t.Fatal("the gateway logged no failed try")
+	}
+	s.SetAvailable(true)
+	// The first dial after the outage is refused; the next one opens.
+	first, err := s.NextSocket(ctx)
+	if err != nil {
+		t.Fatalf("wait for the connection after the refused dial: %v", err)
+	}
+	if err := first.Disconnect(ctx, "refresh_requested"); err != nil {
+		t.Fatalf("send disconnect: %v", err)
+	}
+	second, err := s.NextSocket(ctx)
+	if err != nil {
+		t.Fatalf("wait for the connection after the disconnect message: %v", err)
+	}
+	second.Drop()
+	if _, err := s.NextSocket(ctx); err != nil {
+		t.Fatalf("wait for the connection after the drop: %v", err)
+	}
+	text := logged.text()
+	if !strings.Contains(text, "slack") {
+		t.Fatalf("log = %q, want the failed tries", text)
+	}
+	for _, secret := range []string{s.AppToken, s.BotToken, "ticket="} {
+		if strings.Contains(text, secret) {
+			t.Errorf("log %q contains %q", text, secret)
+		}
+	}
+}
+
 func TestTheGatewayStopsWhenSlackRefusesTheAppToken(t *testing.T) {
 	t.Parallel()
 	s := slacktest.New(t)
+	const token = "xapp-revoked"
 	g := slack.NewGateway(slack.GatewayOptions{
 		Client:   slack.New(slack.Options{BaseURL: s.URL}),
-		AppToken: "xapp-revoked",
+		AppToken: token,
 		Handle:   func(context.Context, slack.Envelope) {},
 		Backoff:  time.Millisecond,
 	})
@@ -255,7 +333,10 @@ func TestTheGatewayStopsWhenSlackRefusesTheAppToken(t *testing.T) {
 	case err := <-done:
 		var se *slack.Error
 		if !errors.As(err, &se) || se.Code != "invalid_auth" {
-			t.Errorf("run error = %v, want Slack's invalid_auth", err)
+			t.Fatalf("run error = %v, want Slack's invalid_auth", err)
+		}
+		if strings.Contains(err.Error(), token) {
+			t.Errorf("run error %q contains the token", err)
 		}
 	case <-waitCtx(t).Done():
 		t.Fatal("run did not end after invalid_auth")

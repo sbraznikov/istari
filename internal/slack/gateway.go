@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -100,13 +102,13 @@ func refusedToken(code string) bool {
 // envelope acknowledged within three seconds, so the gateway sends the ack
 // before it calls the handler.
 func (g *Gateway) connect(ctx context.Context) (connected bool, err error) {
-	url, err := g.opts.Client.ConnectionsOpen(ctx, g.opts.AppToken)
+	address, err := g.opts.Client.ConnectionsOpen(ctx, g.opts.AppToken)
 	if err != nil {
 		return false, err
 	}
-	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPClient: g.opts.Client.http})
+	conn, _, err := websocket.Dial(ctx, address, &websocket.DialOptions{HTTPClient: g.opts.Client.http})
 	if err != nil {
-		return false, errors.New("slack: socket mode: dial failed")
+		return false, fmt.Errorf("slack: socket mode: dial: %s", withoutAddress(err, address))
 	}
 	defer conn.CloseNow() //nolint:errcheck // the connection is done; a close error changes nothing
 	if g.opts.OnConnect != nil {
@@ -122,6 +124,18 @@ func (g *Gateway) connect(ctx context.Context) (connected bool, err error) {
 		})
 	}
 	return true, g.read(ctx, conn)
+}
+
+// withoutAddress gives the text of err without the Socket Mode address: its
+// ticket opens a connection, so no log line holds it (spec section 11). The
+// HTTP client shows the address with https:// or http:// in place of wss://
+// or ws://, so the address in a *url.Error is replaced as well.
+func withoutAddress(err error, address string) string {
+	text := strings.ReplaceAll(err.Error(), address, "<socket mode address>")
+	if ue := (*url.Error)(nil); errors.As(err, &ue) && ue.URL != "" {
+		text = strings.ReplaceAll(text, ue.URL, "<socket mode address>")
+	}
+	return text
 }
 
 // read handles the messages of one connection until it ends.
