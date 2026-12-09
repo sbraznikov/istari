@@ -1,0 +1,58 @@
+package slack_test
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/sbraznikov/istari/internal/slack"
+	"github.com/sbraznikov/istari/internal/slack/slacktest"
+	"github.com/sbraznikov/istari/internal/store"
+)
+
+// openStore opens the SQLite store at path and closes it when the test ends.
+func openStore(t *testing.T, path string) *store.SQLite {
+	t.Helper()
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() }) // Safe to drop: the test is over, and a close error changes no result.
+	return st
+}
+
+func TestQueuedMessagesWaitWhileSlackIsUnavailableAndGoOutOnceInOrder(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	ops := s.AddChannel(slacktest.Channel{Name: "agents-ops", Member: true})
+	o := slack.NewOutbox(slack.OutboxOptions{
+		Store:    openStore(t, filepath.Join(t.TempDir(), "istari.db")),
+		Client:   slack.New(slack.Options{BaseURL: s.URL}),
+		BotToken: s.BotToken,
+	})
+	ctx := context.Background()
+	s.SetAvailable(false)
+	for _, text := range []string{"one", "two", "three"} {
+		if err := o.Enqueue(ctx, slack.Message{Channel: ops.ID, Text: text}); err != nil {
+			t.Fatalf("enqueue %s: %v", text, err)
+		}
+	}
+	if err := o.Flush(ctx); err == nil {
+		t.Error("flush while Slack is unavailable gave no error")
+	}
+	if got := s.Messages(); len(got) != 0 {
+		t.Fatalf("posted while Slack is unavailable = %+v, want none", got)
+	}
+	s.SetAvailable(true)
+	if err := o.Flush(ctx); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	if err := o.Flush(ctx); err != nil {
+		t.Fatalf("second flush: %v", err)
+	}
+	want := []slacktest.Message{{Channel: ops.ID, Text: "one"}, {Channel: ops.ID, Text: "two"}, {Channel: ops.ID, Text: "three"}}
+	if got := s.Messages(); !slices.Equal(got, want) {
+		t.Errorf("posted = %+v, want %+v", got, want)
+	}
+}

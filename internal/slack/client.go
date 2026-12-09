@@ -85,6 +85,12 @@ func (c *Client) ConnectionsOpen(ctx context.Context, appToken string) (string, 
 	return out.URL, nil
 }
 
+// PostMessage posts m with chat.postMessage.
+func (c *Client) PostMessage(ctx context.Context, token string, m Message) error {
+	var out struct{}
+	return c.call(ctx, token, "chat.postMessage", url.Values{"channel": {m.Channel}, "text": {m.Text}}, &out)
+}
+
 // EnsureChannel makes the bot a member of the public channel name: it creates
 // the channel, or joins it when the name is taken (spec section 6, "Who creates
 // this and when"). A leading "#" is dropped. created reports whether the

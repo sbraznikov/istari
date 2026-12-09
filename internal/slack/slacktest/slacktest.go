@@ -24,6 +24,7 @@ type Server struct {
 
 	mu       sync.Mutex // serializes the requests and the test's calls
 	channels []Channel
+	messages []Message
 	pageSize int             // channels per conversations.list page
 	tickets  int             // Socket Mode addresses given
 	unused   map[string]bool // Socket Mode tickets given and not used yet
@@ -81,6 +82,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		case s.AppToken:
 			reply(w, map[string]any{"ok": true, "url": s.connectionURL()})
 		case s.BotToken:
+			reply(w, map[string]any{"ok": false, "error": "not_allowed_token_type"})
+		default:
+			reply(w, map[string]any{"ok": false, "error": "invalid_auth"})
+		}
+	case "chat.postMessage":
+		switch token {
+		case s.BotToken:
+			s.postMessage(w, r)
+		case s.AppToken:
 			reply(w, map[string]any{"ok": false, "error": "not_allowed_token_type"})
 		default:
 			reply(w, map[string]any{"ok": false, "error": "invalid_auth"})
@@ -145,6 +155,35 @@ func (s *Server) conversations(w http.ResponseWriter, r *http.Request, method st
 			reply(w, map[string]any{"ok": true, "channel": s.channels[i].json()})
 		}
 	}
+}
+
+// Message is a message that the app posted.
+type Message struct {
+	Channel string // channel id
+	Text    string
+}
+
+// postMessage serves chat.postMessage: the app can post only to a channel it
+// is a member of.
+func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
+	m := Message{Channel: r.PostForm.Get("channel"), Text: r.PostForm.Get("text")}
+	i := slices.IndexFunc(s.channels, func(c Channel) bool { return c.ID == m.Channel })
+	switch {
+	case i < 0 || (s.channels[i].Private && !s.channels[i].Member):
+		reply(w, map[string]any{"ok": false, "error": "channel_not_found"})
+	case !s.channels[i].Member:
+		reply(w, map[string]any{"ok": false, "error": "not_in_channel"})
+	default:
+		s.messages = append(s.messages, m)
+		reply(w, map[string]any{"ok": true, "channel": m.Channel, "ts": fmt.Sprintf("1700000000.%06d", len(s.messages))})
+	}
+}
+
+// Messages returns the messages that the app posted, in the order Slack got them.
+func (s *Server) Messages() []Message {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.messages)
 }
 
 // Channel is a channel of the Slack workspace.
