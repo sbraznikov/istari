@@ -549,6 +549,7 @@ type WorkState struct {
 	PR             string
 	LastCheckpoint string
 	OpenQuestions  []string
+	Assumptions    []string // the agents' assumptions (istari assume), not the seams entry or a size change
 	Next           string
 }
 
@@ -596,6 +597,7 @@ func Summarize(entries []Entry) WorkState {
 			w.OpenQuestions = append(w.OpenQuestions, q.Text)
 		}
 	}
+	w.Assumptions = Assumptions(entries)
 	return w
 }
 
@@ -645,7 +647,7 @@ func (w WorkState) render() string {
 	}
 	return blockStart + "\n### Work state\n\n| | |\n|---|---|\n" +
 		line("Stage", stage) + line("Branch", w.Branch) + line("PR", w.PR) + line("Last checkpoint", w.LastCheckpoint) +
-		line("Open questions", questions) + line("Next step", w.Next) +
+		line("Open questions", questions) + line("Assumptions", strings.Join(w.Assumptions, "<br>")) + line("Next step", w.Next) +
 		"\n_Maintained by istari from the ticket journal._\n" + blockEnd + "\n"
 }
 
