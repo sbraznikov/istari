@@ -331,6 +331,21 @@ func TestGOpensThePullRequestInTheBrowser(t *testing.T) {
 	}
 }
 
+func TestOOpensTheTicketOfTheItemInTheTracker(t *testing.T) {
+	t.Parallel()
+	item := pausedHold
+	item.URL = "https://github.com/acme/service/issues/179"
+	var opened []string
+	open := func(url string) error {
+		opened = append(opened, url)
+		return nil
+	}
+	press(decisionsScreen(t, []tui.WaitingItem{item}, tui.Options{OpenURL: open}), "o")
+	if want := []string{item.URL}; !slices.Equal(opened, want) {
+		t.Errorf("opened = %v, want %v", opened, want)
+	}
+}
+
 func TestEscInTheTextOrInTheConfirmationChangesNothing(t *testing.T) {
 	t.Parallel()
 	cases := map[string][]string{

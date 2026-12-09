@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,8 +15,9 @@ import (
 // tabNames are the screens of spec section 10, keys 1-3.
 var tabNames = [...]string{"Agents", "Tickets", "Decisions"}
 
-// The indexes of the Tickets and the Decisions screens in tabNames.
+// The indexes of the screens in tabNames.
 const (
+	tabAgents    = 0
 	tabTickets   = 1
 	tabDecisions = 2
 )
@@ -28,6 +30,14 @@ var footers = [len(tabNames)][]hint{
 	{{"⏎", "ticket"}, {"l", "full log"}, {"s", "stop run"}, {"p", "pause ticket"}, {"/", "filter"}, {"P", "project"}},
 	{{"⏎", "open"}, {"r", "resume"}, {"p", "pause"}, {"t", "retry"}, {"x", "cancel"}, {"o", "tracker"}, {"g", "PR"}, {"/", "filter"}, {"s", "sort"}},
 	{{"a", "approve"}, {"r", "reject"}, {"g", "PR"}, {"u", "unhold"}, {"t", "retry"}, {"esc", "cancel"}, {"/", "filter"}},
+}
+
+// helpOnly are the keys of each screen that the help lists after the
+// footer keys: the footer of the mockup has no room for them.
+var helpOnly = [len(tabNames)][]hint{
+	{{"o", "tracker"}, {"g", "PR"}},
+	nil,
+	{{"o", "tracker"}},
 }
 
 // meterCells is the width of the budget meter.
@@ -167,10 +177,7 @@ func (m Model) footer() string {
 	for _, h := range footers[m.tab] {
 		hints = append(hints, m.hint(h))
 	}
-	left := strings.Join(hints, s.space(2))
-	if m.tab == tabDecisions {
-		left = m.decisionsFooter(left)
-	}
+	left := m.actionFooter(strings.Join(hints, s.space(2)))
 	right := m.hint(hint{"?", "help"})
 	return left + s.space(m.opts.Width-lipgloss.Width(left)-lipgloss.Width(right)) + right
 }
@@ -194,7 +201,7 @@ func (m Model) helpLines() []string {
 		out = append(out, key(h))
 	}
 	out = append(out, "", title(tabNames[m.tab]))
-	for _, h := range footers[m.tab] {
+	for _, h := range append(slices.Clone(footers[m.tab]), helpOnly[m.tab]...) {
 		out = append(out, key(h))
 	}
 	return append(out, m.legendLines()...)
