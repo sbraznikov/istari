@@ -97,6 +97,14 @@ func (s *Server) RefuseNextSocket() {
 	s.refuseSocket = true
 }
 
+// ConnectionsOpened gives the number of Socket Mode addresses that
+// apps.connections.open gave to the app.
+func (s *Server) ConnectionsOpened() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tickets
+}
+
 // NextSocket waits for the next Socket Mode connection of the app.
 func (s *Server) NextSocket(ctx context.Context) (*Socket, error) {
 	select {

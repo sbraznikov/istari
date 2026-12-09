@@ -87,13 +87,21 @@ func (g *Gateway) Run(ctx context.Context) error {
 			wait = g.opts.Backoff
 		}
 		g.opts.Logf("istari: slack gateway: %v; connecting again in %s", err, wait)
-		select {
-		case <-ctx.Done():
+		if wait = g.backoff(ctx, wait); wait == 0 {
 			return nil
-		case <-time.After(wait):
 		}
-		wait = min(2*wait, g.opts.MaxBackoff)
 	}
+}
+
+// backoff waits for wait or the end of ctx. It gives the next wait: double
+// wait, up to MaxBackoff; it gives 0 when ctx ended.
+func (g *Gateway) backoff(ctx context.Context, wait time.Duration) time.Duration {
+	select {
+	case <-ctx.Done():
+		return 0
+	case <-time.After(wait):
+	}
+	return min(2*wait, g.opts.MaxBackoff)
 }
 
 // refusedToken reports whether Slack's error code says that the app token is
@@ -133,9 +141,9 @@ func (g *Gateway) connect(ctx context.Context) (connected bool, err error) {
 }
 
 // afterConnect runs OnConnect until it returns nil or ctx ends. After an
-// error it logs the error and waits as Run does: the wait doubles after each
-// failed try, up to MaxBackoff. So a Web API that is still unavailable after
-// the connect does not keep the send queue waiting until the next connect.
+// error it logs the error and waits with backoff. So a Web API that is still
+// unavailable after the connect does not keep the send queue waiting until
+// the next connect.
 func (g *Gateway) afterConnect(ctx context.Context) {
 	wait := g.opts.Backoff
 	for {
@@ -144,12 +152,9 @@ func (g *Gateway) afterConnect(ctx context.Context) {
 			return
 		}
 		g.opts.Logf("istari: slack gateway: after the connect: %v; trying again in %s", err, wait)
-		select {
-		case <-ctx.Done():
+		if wait = g.backoff(ctx, wait); wait == 0 {
 			return
-		case <-time.After(wait):
 		}
-		wait = min(2*wait, g.opts.MaxBackoff)
 	}
 }
 

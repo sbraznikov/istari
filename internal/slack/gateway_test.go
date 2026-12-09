@@ -302,10 +302,10 @@ func TestTheGatewayTriesAFailedFlushAgainWhileTheConnectionStaysUp(t *testing.T)
 	if got := s.Messages(); !slices.Equal(got, want) {
 		t.Errorf("posted = %+v, want %+v", got, want)
 	}
-	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-	defer cancel()
-	if _, err := s.NextSocket(short); err == nil {
-		t.Error("the gateway connected again; want the new try on the same connection")
+	// The flush runs after a connect, so a connect between the tries would
+	// show before the successful flush.
+	if n := s.ConnectionsOpened(); n != 1 {
+		t.Errorf("apps.connections.open calls = %d, want 1: the new try runs on the same connection", n)
 	}
 }
 
