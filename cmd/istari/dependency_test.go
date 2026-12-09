@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sbraznikov/istari/internal/exectest"
 	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
 )
 
@@ -36,48 +35,18 @@ fi
 echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
 `
 
-// siblingDaemon is pipelineDaemon for a project web of acme/web and
-// acme/component, whose agent is dependencyFiler, filing as the role filer.
-// It returns once the plan task is completed and the implement task created.
+// siblingDaemon is projectDaemon with the sibling acme/component, whose agent
+// is dependencyFiler, filing as the role filer. It returns once the plan task
+// is completed and the implement task created.
 func siblingDaemon(t *testing.T, filer string) (d *daemon, gh *githubtest.Server, creator string, log string) {
 	t.Helper()
-	const pipeline = planImplementPipeline
-	server := gitServer(t)
-	component := filepath.Join(server, "acme", "component.git")
-	git(t, server, "init", "-q", "--bare", "-b", "main", component)
-	seed := filepath.Join(server, "seed")
-	if err := os.MkdirAll(filepath.Join(seed, ".istari"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(seed, ".istari", "pipeline.toml"), []byte(pipeline), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	git(t, seed, "add", ".")
-	git(t, seed, "commit", "-q", "-m", "pipeline")
-	git(t, seed, "push", "-q", "origin", "main")
-	git(t, seed, "push", "-q", component, "main")
-
-	gh = githubtest.New(t, githubtest.Siblings("acme/component"))
-	gh.SetFile("go.mod", "module x\n")
-	gh.SetFile(".istari/pipeline.toml", pipeline)
-	creator = fmt.Sprintf("gh:%s#%d", githubtest.Repo, gh.Seed("Use the component", strings.SplitN(conforming, "\n", 2)[1], "alex"))
 	dep := filepath.Join(t.TempDir(), "dep.md")
 	if err := os.WriteFile(dep, []byte(strings.Replace(conforming, "`acme/web`", "`acme/component`", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dataDir := newDataDir(t)
-	log = filepath.Join(t.TempDir(), "agent.log")
-	bin := t.TempDir()
-	exectest.Write(t, filepath.Join(bin, "claude"), fmt.Sprintf(dependencyFiler, binary, log, dep, filer))
-	config := filepath.Join(t.TempDir(), "config.toml")
-	cfg := fmt.Sprintf("[daemon]\ndata_dir = %q\n\n[[project]]\nname = \"web\"\n\n[[project.repos]]\nrepo = %q\nprimary = true\n\n[[project.repos]]\nrepo = \"acme/component\"\nlink = \"none\"\n", dataDir, githubtest.Repo)
-	if err := os.WriteFile(config, []byte(cfg), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	d = startSteppedDaemon(t, dataDir, config, "GITHUB_SERVER_URL=file://"+server,
-		"PATH="+bin+string(os.PathListSeparator)+fakeGH(t, gh.Token), "GITHUB_API_URL="+gh.URL)
-	d.step(t, "sync")     // the ticket, admitted
-	d.step(t, "pipeline") // the task of its first stage
+	d, gh, ticket, log := projectDaemon(t, planImplementPipeline, []string{"acme/component"},
+		func(log string) string { return fmt.Sprintf(dependencyFiler, binary, log, dep, filer) })
+	creator = fmt.Sprintf("gh:%s#%d", githubtest.Repo, ticket)
 	endedRuns(t, d, log, "planner", 1)
 	d.waitForEvents(t, creator, "task.completed", 1)
 	return d, gh, creator, log
