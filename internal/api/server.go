@@ -185,6 +185,11 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	if opts.Workspaces.DataDir != "" {
 		ws := opts.Workspaces
 		ws.Clock = opts.Clock
+		// A run reads the other repositories of its ticket's project (spec 7.2).
+		ws.Projects = map[string][]string{}
+		for _, r := range opts.Repos {
+			ws.Projects[r.Project] = append(ws.Projects[r.Project], r.Repo)
+		}
 		if opts.Retention != nil {
 			rule := opts.Retention.Workspaces
 			ws.Retention = runner.WorkspaceRetention{Keep: rule.Mode == config.RetentionKeep, After: rule.Age()}

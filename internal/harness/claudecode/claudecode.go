@@ -109,7 +109,18 @@ func permissionArgs(p harness.Permissions) []string {
 		// leading slash as relative to the settings file.
 		tools = append(tools, "Write(/"+path+")", "Edit(/"+path+")")
 	}
-	return append([]string{"--permission-mode", mode, "--allowedTools"}, tools...)
+	args := append([]string{"--permission-mode", mode, "--allowedTools"}, tools...)
+	if len(p.ReadDirs) == 0 {
+		return args
+	}
+	// A read-only directory is added, and a deny rule for each write to it
+	// ranks above an allow rule and above acceptEdits (spec 7.3).
+	var deny []string
+	for _, dir := range p.ReadDirs {
+		deny = append(deny, "Edit(/"+dir+"/**)", "Write(/"+dir+"/**)")
+	}
+	args = append(append(args, "--add-dir"), p.ReadDirs...)
+	return append(append(args, "--disallowedTools"), deny...)
 }
 
 // RefusalNote implements harness.RefusalNoter: how Claude Code in dontAsk

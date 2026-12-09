@@ -63,6 +63,11 @@ type WorkspaceOptions struct {
 	// Retention is retention.workspaces (spec section 12); the zero value
 	// is the default: remove the worktree at once at done and canceled.
 	Retention WorkspaceRetention
+	// Projects gives the repositories (owner/repo) of each project; a
+	// ticket's worktree has a read-only checkout of each other repository
+	// of its project (spec section 7.2). nil: no ticket gets such a
+	// checkout.
+	Projects map[string][]string
 }
 
 // WorkspaceRetention is how long a worktree stays after its ticket is done or
@@ -268,6 +273,9 @@ func (w *Workspaces) remove(ctx context.Context, ref string, now bool) (Workspac
 	if err := os.RemoveAll(redDir(ws)); err != nil {
 		return Workspace{}, err
 	}
+	if err := w.removeSiblings(ctx, ws); err != nil {
+		return Workspace{}, err
+	}
 	if _, err := gitOut(ctx, clone, "worktree", "prune"); err != nil {
 		return Workspace{}, err
 	}
@@ -454,7 +462,8 @@ func (w *Workspaces) Prune(ctx context.Context, all []core.Ticket) ([]Workspace,
 }
 
 // removeUnrecorded removes a worktree directory istari has no record of,
-// unless it holds unsaved work. Its clone is the one git names for it.
+// unless it holds unsaved work, and its checkouts of the other repositories
+// of its project. Its clone is the one git names for it.
 func (w *Workspaces) removeUnrecorded(ctx context.Context, o Workspace) (Workspace, error) {
 	reason, err := w.unsaved(ctx, o.Dir, "HEAD")
 	if err != nil || reason != "" {
@@ -466,6 +475,9 @@ func (w *Workspaces) removeUnrecorded(ctx context.Context, o Workspace) (Workspa
 		return o, err
 	}
 	if _, err := gitOut(ctx, clone, "worktree", "remove", o.Dir); err != nil {
+		return o, err
+	}
+	if err := w.removeSiblings(ctx, o); err != nil {
 		return o, err
 	}
 	o.State = WorkspaceRemoved
@@ -534,6 +546,101 @@ func (w *Workspaces) Scratch(ctx context.Context, ticket, dir string) (remove fu
 		}
 	}, nil
 }
+
+// Sibling is a checkout of the main branch of another repository of the
+// ticket's project, which the agent reads and does not write (spec section
+// 7.2).
+type Sibling struct {
+	Repo string // owner/repo
+	Dir  string
+}
+
+// Siblings returns a checkout of the main branch of each other repository of
+// the ticket's project, fetched just now, in <ticket>.repos/<owner>/<repo>
+// next to the ticket's worktree. A ticket without a worktree has none.
+func (w *Workspaces) Siblings(ctx context.Context, ticket string) ([]Sibling, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ws, err := w.get(ctx, ticket)
+	if err != nil || ws.State != WorkspaceActive {
+		return nil, err
+	}
+	var out []Sibling
+	for _, repo := range w.opts.Projects[ws.Project] {
+		if strings.EqualFold(repo, ws.Repo) {
+			continue
+		}
+		dir := filepath.Join(siblingsDir(ws), filepath.FromSlash(repo))
+		if err := w.siblingCheckout(ctx, repo, dir); err != nil {
+			return nil, fmt.Errorf("checkout of %s: %w", repo, err)
+		}
+		out = append(out, Sibling{Repo: repo, Dir: dir})
+	}
+	return out, nil
+}
+
+// siblingCheckout makes dir a detached checkout of the main branch of
+// repo, as istari's clone has it after a fetch, with no local changes and
+// no untracked or ignored files: it holds nothing to lose.
+func (w *Workspaces) siblingCheckout(ctx context.Context, repo, dir string) error {
+	clone, err := w.clone(ctx, repo)
+	if err != nil {
+		return err
+	}
+	main, err := mainBranch(ctx, clone)
+	if err != nil {
+		return err
+	}
+	if isWorktree(ctx, dir) {
+		if _, err := gitOut(ctx, dir, "checkout", "-q", "--detach", "--force", "origin/"+main); err != nil {
+			return err
+		}
+		_, err = gitOut(ctx, dir, "clean", "-q", "-fdx")
+		return err
+	}
+	// Whatever is left of a broken one holds nothing to lose; if it cannot
+	// be cleared, worktree add below fails and says why.
+	os.RemoveAll(dir)                       //nolint:errcheck // as said above: worktree add fails and says why
+	gitOut(ctx, clone, "worktree", "prune") //nolint:errcheck // as said above: worktree add fails and says why
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return err
+	}
+	_, err = gitOut(ctx, clone, "worktree", "add", "--detach", dir, "origin/"+main)
+	return err
+}
+
+// removeSiblings deletes the ticket's checkouts of the other repositories of
+// its project, and their records in istari's clones of these repositories.
+func (w *Workspaces) removeSiblings(ctx context.Context, ws Workspace) error {
+	root := siblingsDir(ws)
+	dirs, err := filepath.Glob(filepath.Join(root, "*", "*"))
+	if err != nil {
+		return err
+	}
+	if err := os.RemoveAll(root); err != nil {
+		return err
+	}
+	for _, dir := range dirs {
+		repo, err := filepath.Rel(root, dir)
+		if err != nil {
+			return err
+		}
+		clone := w.clonePath(filepath.ToSlash(repo))
+		if _, err := os.Stat(clone); err != nil {
+			continue // no clone, no record of the checkout
+		}
+		if _, err := gitOut(ctx, clone, "worktree", "prune"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// siblingsDir holds the ticket's checkouts of the other repositories of its
+// project, next to its worktree.
+func siblingsDir(ws Workspace) string { return ws.Dir + siblingsSuffix }
+
+const siblingsSuffix = ".repos"
 
 // redDir is the ticket's worktree for verify_red: one per ticket, at a fixed
 // path next to its own, so the test caches of the toolchain, keyed by the

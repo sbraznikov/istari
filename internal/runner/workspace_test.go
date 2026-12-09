@@ -665,3 +665,146 @@ func TestARemovalAndAMergeOfOneRepositoryAtOnceBothFetch(t *testing.T) {
 		}
 	}
 }
+
+// withSibling serves acme/api, a second repository of the project web, with
+// api.proto on its main branch, and returns workspaces that know both.
+func (f *wsFixture) withSibling(t *testing.T) *runner.Workspaces {
+	t.Helper()
+	remote := filepath.Join(f.root, "remotes", "acme", "api.git")
+	gitIn(t, f.root, "init", "-q", "--bare", "-b", "main", remote)
+	seed := filepath.Join(f.root, "seed-api")
+	gitIn(t, f.root, "clone", "-q", remote, seed)
+	write(t, filepath.Join(seed, "api.proto"), "service Api {}\n")
+	gitIn(t, seed, "add", ".")
+	gitIn(t, seed, "commit", "-q", "-m", "initial")
+	gitIn(t, seed, "push", "-q", "origin", "main")
+	return runner.NewWorkspaces(f.store, runner.WorkspaceOptions{
+		DataDir:  f.data,
+		Remote:   func(repo string) string { return "file://" + filepath.Join(f.root, "remotes", repo+".git") },
+		Projects: map[string][]string{"web": {"acme/web", "acme/api"}},
+	})
+}
+
+func TestSiblingsChecksOutTheMainBranchOfEachOtherRepositoryOfTheProject(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	ws := f.withSibling(t)
+	tk := f.ticket(t, 7, "Use the api")
+	w, err := ws.Ensure(ctx, tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ws.Siblings(ctx, tk.Ref)
+	if err != nil {
+		t.Fatalf("Siblings: %v", err)
+	}
+	want := filepath.Join(f.data, "workspaces", "web", "web", "7.repos", "acme", "api")
+	if len(got) != 1 || got[0].Repo != "acme/api" || got[0].Dir != want {
+		t.Fatalf("siblings = %+v, want acme/api at %s", got, want)
+	}
+	if body, err := os.ReadFile(filepath.Join(want, "api.proto")); err != nil || string(body) != "service Api {}\n" {
+		t.Fatalf("api.proto in the checkout = %q, %v; want main's file", body, err)
+	}
+	if strings.HasPrefix(want, w.Dir+string(filepath.Separator)) {
+		t.Fatalf("the checkout %s is inside the ticket's worktree %s", want, w.Dir)
+	}
+}
+
+func TestTheNextRunFindsTheSiblingCheckoutOnTheNewMainWithoutLocalChanges(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	ws := f.withSibling(t)
+	tk := f.ticket(t, 8, "Use the api")
+	if _, err := ws.Ensure(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	first, err := ws.Siblings(ctx, tk.Ref)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("Siblings: %+v, %v", first, err)
+	}
+	dir := first[0].Dir
+	write(t, filepath.Join(dir, "api.proto"), "changed by hand\n")
+	write(t, filepath.Join(dir, "notes.txt"), "left behind\n")
+	seed := filepath.Join(f.root, "seed-api")
+	write(t, filepath.Join(seed, "v2.proto"), "service V2 {}\n")
+	gitIn(t, seed, "add", ".")
+	gitIn(t, seed, "commit", "-q", "-m", "v2")
+	gitIn(t, seed, "push", "-q", "origin", "main")
+
+	if _, err := ws.Siblings(ctx, tk.Ref); err != nil {
+		t.Fatalf("Siblings again: %v", err)
+	}
+	if !exists(filepath.Join(dir, "v2.proto")) {
+		t.Fatal("the checkout lacks the new file of the sibling's main branch")
+	}
+	if body, err := os.ReadFile(filepath.Join(dir, "api.proto")); err != nil || string(body) != "service Api {}\n" {
+		t.Fatalf("api.proto = %q, %v; want main's file without the local change", body, err)
+	}
+	if exists(filepath.Join(dir, "notes.txt")) {
+		t.Fatal("an untracked file stays in the checkout")
+	}
+}
+
+func TestRemovingTheWorktreeRemovesTheSiblingCheckoutsAndLeavesNoOrphan(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	ws := f.withSibling(t)
+	tk := f.ticket(t, 9, "Use the api")
+	if _, err := ws.Ensure(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	sib, err := ws.Siblings(ctx, tk.Ref)
+	if err != nil || len(sib) != 1 {
+		t.Fatalf("Siblings: %+v, %v", sib, err)
+	}
+	if orphans, err := ws.Orphans(ctx, []core.Ticket{tk}); err != nil || len(orphans) != 0 {
+		t.Fatalf("orphans of a ticket in work = %+v, %v; want none", orphans, err)
+	}
+	if _, err := ws.Remove(ctx, tk); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if repos := filepath.Join(f.data, "workspaces", "web", "web", "9.repos"); exists(repos) {
+		t.Fatalf("%s is left after the removal", repos)
+	}
+	list := gitIn(t, filepath.Join(f.data, "repos", "acme", "api.git"), "worktree", "list")
+	if strings.Contains(list, "9.repos") {
+		t.Fatalf("the clone of acme/api still lists the checkout:\n%s", list)
+	}
+	if orphans, err := ws.Orphans(ctx, []core.Ticket{tk}); err != nil || len(orphans) != 0 {
+		t.Fatalf("orphans after the removal = %+v, %v; want none", orphans, err)
+	}
+}
+
+func TestPruneOfAWorktreeWithoutARecordRemovesItsSiblingCheckouts(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	ws := f.withSibling(t)
+	tk := f.ticket(t, 10, "Use the api")
+	if _, err := ws.Ensure(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	if sib, err := ws.Siblings(ctx, tk.Ref); err != nil || len(sib) != 1 {
+		t.Fatalf("Siblings: %+v, %v", sib, err)
+	}
+	fresh, err := store.Open(filepath.Join(t.TempDir(), "istari.db")) // istari's database is new
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := fresh.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	lost := runner.NewWorkspaces(fresh, runner.WorkspaceOptions{DataDir: f.data})
+	pruned, err := lost.Prune(ctx, nil)
+	if err != nil || len(pruned) != 1 || pruned[0].State != runner.WorkspaceRemoved {
+		t.Fatalf("Prune = %+v, %v; want the worktree of #10 removed", pruned, err)
+	}
+	if repos := filepath.Join(f.data, "workspaces", "web", "web", "10.repos"); exists(repos) {
+		t.Fatalf("%s is left after the prune", repos)
+	}
+	list := gitIn(t, filepath.Join(f.data, "repos", "acme", "api.git"), "worktree", "list")
+	if strings.Contains(list, "10.repos") {
+		t.Fatalf("the clone of acme/api still lists the checkout:\n%s", list)
+	}
+}
