@@ -1479,7 +1479,7 @@ func (s *Syncer) Needed(ctx context.Context, creator string, refs []Ref) error {
 	}
 	own, ok := s.repoOf(ref)
 	if !ok {
-		return fmt.Errorf("%s is not in a synced repository", creator)
+		return fmt.Errorf("tickets: needed: %s is not in a synced repository", creator)
 	}
 	var lines []string
 	needs := slices.Clone(tk.Needs)
