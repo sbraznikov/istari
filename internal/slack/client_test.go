@@ -37,3 +37,23 @@ func TestAnInvalidBotTokenGivesSlacksErrorWithoutTheToken(t *testing.T) {
 		t.Errorf("error %q contains the token", err)
 	}
 }
+
+func TestAValidAppTokenOpensASocketModeConnection(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	c := slack.New(slack.Options{BaseURL: s.URL})
+	if err := c.ConnectionsOpen(context.Background(), s.AppToken); err != nil {
+		t.Fatalf("apps.connections.open: %v", err)
+	}
+}
+
+func TestABotTokenGivenAsTheAppTokenGivesSlacksError(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	c := slack.New(slack.Options{BaseURL: s.URL})
+	err := c.ConnectionsOpen(context.Background(), s.BotToken)
+	var se *slack.Error
+	if !errors.As(err, &se) || se.Code != "not_allowed_token_type" {
+		t.Fatalf("apps.connections.open error = %v, want Slack's not_allowed_token_type", err)
+	}
+}

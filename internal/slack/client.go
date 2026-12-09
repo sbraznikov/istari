@@ -70,6 +70,14 @@ func (c *Client) AuthTest(ctx context.Context, token string) (Identity, error) {
 	return Identity{Team: out.Team, TeamID: out.TeamID, User: out.User, UserID: out.UserID}, nil
 }
 
+// ConnectionsOpen checks the app-level token with apps.connections.open: only
+// an app token with connections:write gets a Socket Mode address. The address
+// is not dialled here; the Socket Mode connection is the daemon's.
+func (c *Client) ConnectionsOpen(ctx context.Context, appToken string) error {
+	var out struct{}
+	return c.call(ctx, appToken, "apps.connections.open", nil, &out)
+}
+
 // call posts form to the Web API method and decodes the answer into out. An
 // answer with "ok": false is an *Error. No error text holds the token.
 func (c *Client) call(ctx context.Context, token, method string, form url.Values, out any) error {

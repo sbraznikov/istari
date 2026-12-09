@@ -60,6 +60,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(w, map[string]any{"ok": true, "url": "https://acme.slack.com/", "team": "Acme", "team_id": "T0001", "user": "istari", "user_id": "U0001", "bot_id": "B0001"})
+	case "apps.connections.open":
+		switch token {
+		case s.AppToken:
+			reply(w, map[string]any{"ok": true, "url": "wss://wss.slack.test/link/?ticket=1"})
+		case s.BotToken:
+			reply(w, map[string]any{"ok": false, "error": "not_allowed_token_type"})
+		default:
+			reply(w, map[string]any{"ok": false, "error": "invalid_auth"})
+		}
 	default:
 		reply(w, map[string]any{"ok": false, "error": "unknown_method"})
 	}
