@@ -4,7 +4,9 @@
   <img src="docs/assets/istari-logo.png" alt="istari — a branching staff topped with an amber star" width="427">
 </p>
 
-istari is a self-hosted system that runs the software development lifecycle for coding agents. It takes a ticket and carries it to a merged pull request through a fixed pipeline of stages that agents execute under human control.
+**The SDLC control plane for coding agents.**
+
+Self-hosted. Each ticket goes from the issue to the merged pull request: refine, plan, implement, review, merge. Code runs the process, agents do the work, humans make the decisions.
 
 ## Principles
 
@@ -19,8 +21,7 @@ istari follows these principles of agentic engineering. Where istari does not ap
 7. **The permissions of an agent are only the permissions that its task needs.** Technical controls give the minimum permissions: a task that reads gets no permission to write or delete.
 8. **Costs have a limit before the work starts, and the business result measures efficiency.** Each agent works in a hard daily budget. Its costs are compared with the value that the business gets.
 9. **Systems that move money need full engineering discipline.** ERP, billing and other financially significant systems get this discipline. Fast experiments are only for prototypes of peripheral functions.
-
-> **Status: early.** On `main`: M1–M3 (tickets from GitHub Issues, a task queue, a git worktree for each ticket, the refine, plan and implement stages); from M6, the review and merge stages, merge modes, budgets and change zones; from M5, the Agents and Tickets screens of the TUI. Not built: Slack (M4), the Decisions screen and operator actions of the TUI, cross-repository dependencies, metrics and M7. To try it, follow the [setup guide](docs/setup.md).
+> **Status: early.** On `main`: M1–M3 (tickets from GitHub Issues, a task queue, a git worktree for each ticket, the refine, plan and implement stages); from M6, the review and merge stages, merge modes, budgets and change zones; from M5, the Agents, Tickets and Decisions screens of the TUI, with themes and help. In work: Slack (M4), the other operator actions of the TUI, cross-repository dependencies and metrics. Not started: M7. To try it, follow the [setup guide](docs/setup.md)..
 
 ![The Agents screen of the istari TUI](docs/tui/agents.png)
 
