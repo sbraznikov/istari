@@ -25,12 +25,22 @@ type Server struct {
 	mu       sync.Mutex // serializes the requests and the test's calls
 	channels []Channel
 	pageSize int // channels per conversations.list page
+	tickets  int // Socket Mode addresses given
+	unused   map[string]bool
+
+	sockets chan *Socket // Socket Mode connections that the test has not taken yet
 }
 
 // New starts the fake and stops it when the test ends.
 func New(t testing.TB) *Server {
 	t.Helper()
-	s := &Server{BotToken: "xoxb-test-bot-token", AppToken: "xapp-test-app-token", pageSize: 100}
+	s := &Server{
+		BotToken: "xoxb-test-bot-token",
+		AppToken: "xapp-test-app-token",
+		pageSize: 100,
+		unused:   map[string]bool{},
+		sockets:  make(chan *Socket, 16),
+	}
 	srv := httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(srv.Close)
 	s.URL = srv.URL
@@ -38,6 +48,10 @@ func New(t testing.TB) *Server {
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == socketPath {
+		s.socket(w, r)
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	method := strings.TrimPrefix(r.URL.Path, "/")
@@ -60,7 +74,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case "apps.connections.open":
 		switch token {
 		case s.AppToken:
-			reply(w, map[string]any{"ok": true, "url": "wss://wss.slack.test/link/?ticket=1"})
+			reply(w, map[string]any{"ok": true, "url": s.connectionURL()})
 		case s.BotToken:
 			reply(w, map[string]any{"ok": false, "error": "not_allowed_token_type"})
 		default:

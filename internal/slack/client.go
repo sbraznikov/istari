@@ -72,12 +72,17 @@ func (c *Client) AuthTest(ctx context.Context, token string) (Identity, error) {
 	return Identity{Team: out.Team, TeamID: out.TeamID, User: out.User, UserID: out.UserID}, nil
 }
 
-// ConnectionsOpen checks the app-level token with apps.connections.open: only
-// an app token with connections:write gets a Socket Mode address. The address
-// is not dialled here; the Socket Mode connection is the daemon's.
-func (c *Client) ConnectionsOpen(ctx context.Context, appToken string) error {
-	var out struct{}
-	return c.call(ctx, appToken, "apps.connections.open", nil, &out)
+// ConnectionsOpen asks apps.connections.open for a Socket Mode address: only
+// an app token with connections:write gets one. The address is single-use and
+// holds a ticket that opens the connection, so it is a secret like the token.
+func (c *Client) ConnectionsOpen(ctx context.Context, appToken string) (string, error) {
+	var out struct {
+		URL string `json:"url"`
+	}
+	if err := c.call(ctx, appToken, "apps.connections.open", nil, &out); err != nil {
+		return "", err
+	}
+	return out.URL, nil
 }
 
 // EnsureChannel makes the bot a member of the public channel name: it creates
