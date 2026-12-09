@@ -40,7 +40,20 @@ type syncFixture struct {
 // whoever can write).
 func newSync(t *testing.T, trusted ...string) *syncFixture {
 	t.Helper()
-	gh := githubtest.New(t)
+	return newSyncOf(t, []tickets.SyncRepo{{Repo: githubtest.Repo, Project: "web", Trusted: trusted}})
+}
+
+// newSyncOf syncs repos; the fake serves those besides acme/web as its
+// siblings.
+func newSyncOf(t *testing.T, repos []tickets.SyncRepo) *syncFixture {
+	t.Helper()
+	var siblings []string
+	for _, r := range repos {
+		if r.Repo != githubtest.Repo {
+			siblings = append(siblings, r.Repo)
+		}
+	}
+	gh := githubtest.New(t, githubtest.Siblings(siblings...))
 	s, err := store.Open(filepath.Join(t.TempDir(), "istari.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +82,7 @@ func newSync(t *testing.T, trusted ...string) *syncFixture {
 	answer := func(ctx context.Context, ref tickets.Ref, c tickets.Comment) (bool, error) {
 		return j.AnswerComment(ctx, k, ref, c)
 	}
-	syncer := tickets.NewSyncer(adapter, k, s, []tickets.SyncRepo{{Repo: githubtest.Repo, Project: "web", Trusted: trusted}}, tickets.SyncOptions{Clock: clock, Standards: standard.ForTracker{Tracker: adapter, DefaultPriority: "P2"}, Needs: standard.Needs, Parent: standard.Parent, Note: note, Comment: comment, Answer: answer})
+	syncer := tickets.NewSyncer(adapter, k, s, repos, tickets.SyncOptions{Clock: clock, Standards: standard.ForTracker{Tracker: adapter, DefaultPriority: "P2"}, Needs: standard.Needs, Parent: standard.Parent, Note: note, Comment: comment, Answer: answer})
 	return &syncFixture{gh: gh, store: s, tickets: k, sync: syncer, adapter: adapter, journal: j}
 }
 

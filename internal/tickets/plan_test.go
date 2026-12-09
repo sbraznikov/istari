@@ -116,6 +116,39 @@ func TestATicketAnAgentCreatesForAnAdmittedTicketIsAdmittedAndSharesItsBudget(t 
 	}
 }
 
+func TestADependencyTicketInASiblingRepositoryBecomesANeedOfItsCreator(t *testing.T) {
+	t.Parallel()
+	f := newSyncOf(t, []tickets.SyncRepo{{Repo: githubtest.Repo, Project: "web"}, {Repo: "acme/component", Project: "web"}})
+	creator := f.gh.Seed("Use the component", conforming, "alex")
+	f.run(t)
+	dep := f.gh.SeedIn("acme/component", "Change the component", strings.Replace(conforming, "`acme/web`", "`acme/component`", 1), "carol")
+	ref := tickets.Ref{Provider: "gh", Repo: "acme/component", Number: dep}
+	if err := f.sync.Created(ctx, "agent:implementer-1", []tickets.Ref{ref}, ghRef(creator)); err != nil {
+		t.Fatalf("Created: %v", err)
+	}
+	if err := f.sync.Needed(ctx, ghRef(creator), []tickets.Ref{ref}); err != nil {
+		t.Fatalf("Needed: %v", err)
+	}
+	want := fmt.Sprintf("gh:acme/component#%d", dep)
+	if body := f.gh.Issue(creator).Body; !strings.Contains(body, "## Dependencies\n\n- Needs: "+want+"\n") {
+		t.Fatalf("the creator's body has no Needs line for %s in its Dependencies:\n%s", want, body)
+	}
+	if needs := f.ticket(t, creator).Needs; !slices.Equal(needs, []string{want}) {
+		t.Fatalf("the creator's needs = %v, want [%s]", needs, want)
+	}
+	f.run(t)
+	if needs := f.ticket(t, creator).Needs; !slices.Equal(needs, []string{want}) {
+		t.Fatalf("after the next sync the creator's needs = %v, want [%s]", needs, want)
+	}
+	tk, err := f.tickets.Get(ctx, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tk.State != "ready" || tk.BudgetOf != ghRef(creator) {
+		t.Fatalf("the dependency ticket = %s, budget of %q; want ready, sharing %s's budget", tk.State, tk.BudgetOf, ghRef(creator))
+	}
+}
+
 func TestTheChildrenOfASplitTicketGetItsPriorityUnlessTheirTableSaysOtherwise(t *testing.T) {
 	t.Parallel()
 	f := newSync(t)
