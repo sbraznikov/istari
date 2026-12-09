@@ -1477,13 +1477,25 @@ func (s *Syncer) Needed(ctx context.Context, creator string, refs []Ref) error {
 	if err != nil {
 		return err
 	}
+	own, ok := s.repoOf(ref)
+	if !ok {
+		return fmt.Errorf("%s is not in a synced repository", creator)
+	}
 	var lines []string
 	needs := slices.Clone(tk.Needs)
 	for _, r := range refs {
+		repo, ok := s.repoOf(r)
+		if !ok || repo.Project != own.Project || repo.Repo == own.Repo || slices.Contains(needs, r.String()) {
+			continue
+		}
 		lines = append(lines, "- Needs: "+r.String())
 		needs = append(needs, r.String())
 	}
-	if err := s.provider.SetBody(ctx, ref, withDependencies(t.Body, lines)); err != nil {
+	if len(lines) == 0 {
+		return nil
+	}
+	body := strings.Replace(t.Body, "\n- Needs: none\n", "\n", 1) // the ticket now needs one
+	if err := s.provider.SetBody(ctx, ref, withDependencies(body, lines)); err != nil {
 		return err
 	}
 	_, err = s.tickets.SetNeeds(ctx, "system", creator, needs)

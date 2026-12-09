@@ -149,6 +149,34 @@ func TestADependencyTicketInASiblingRepositoryBecomesANeedOfItsCreator(t *testin
 	}
 }
 
+func TestOnlyATicketInASiblingRepositoryOfTheCreatorsProjectBecomesANeedAndOnlyOnce(t *testing.T) {
+	t.Parallel()
+	f := newSyncOf(t, []tickets.SyncRepo{{Repo: githubtest.Repo, Project: "web"}, {Repo: "acme/component", Project: "web"}, {Repo: "acme/elsewhere", Project: "other"}})
+	creator := f.gh.Seed("Use the component", conforming, "alex")
+	f.run(t)
+	own := f.gh.Seed("Out-of-scope work", conforming, "carol")
+	other := f.gh.SeedIn("acme/elsewhere", "Another project's", conforming, "carol")
+	sibling := f.gh.SeedIn("acme/component", "Change the component", conforming, "carol")
+	refs := []tickets.Ref{
+		{Provider: "gh", Repo: githubtest.Repo, Number: own},
+		{Provider: "gh", Repo: "acme/elsewhere", Number: other},
+		{Provider: "gh", Repo: "acme/component", Number: sibling},
+	}
+	for range 2 {
+		if err := f.sync.Needed(ctx, ghRef(creator), refs); err != nil {
+			t.Fatalf("Needed: %v", err)
+		}
+	}
+	want := fmt.Sprintf("gh:acme/component#%d", sibling)
+	body := f.gh.Issue(creator).Body
+	if n := strings.Count(body, "- Needs:"); n != 1 || !strings.Contains(body, "- Needs: "+want+"\n") {
+		t.Fatalf("the creator's body has %d Needs lines, want one for %s:\n%s", n, want, body)
+	}
+	if needs := f.ticket(t, creator).Needs; !slices.Equal(needs, []string{want}) {
+		t.Fatalf("the creator's needs = %v, want [%s]", needs, want)
+	}
+}
+
 func TestTheChildrenOfASplitTicketGetItsPriorityUnlessTheirTableSaysOtherwise(t *testing.T) {
 	t.Parallel()
 	f := newSync(t)
