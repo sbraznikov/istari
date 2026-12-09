@@ -1,7 +1,9 @@
 package runner_test
 
 import (
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,6 +87,22 @@ func TestAnAskedQuestionIsJournaledAndHoldsTheTicketForInput(t *testing.T) {
 	}
 	if h := f.hold(t); h != "needs_input" {
 		t.Fatalf("hold = %q, want needs_input", h)
+	}
+}
+
+func TestInHoldModeAnAssumptionIsRefusedAndTheAgentIsToldToAsk(t *testing.T) {
+	t.Parallel()
+	f := newQuestions(t)
+	_, err := f.questions.Assume(ctx, f.run, "LRU.", runner.QuestionSettings{Mode: "hold", MaxAssumptions: 3})
+	var ce *core.Error
+	if !errors.As(err, &ce) || ce.Code != core.CodeInvalidState || !strings.Contains(ce.Message, "istari ask") {
+		t.Fatalf("Assume in hold mode = %v, want invalid_state naming istari ask", err)
+	}
+	if entries := f.entries(t); len(entries) != 0 {
+		t.Fatalf("entries = %+v, want none", entries)
+	}
+	if h := f.hold(t); h != "" {
+		t.Fatalf("hold = %q, want none", h)
 	}
 }
 

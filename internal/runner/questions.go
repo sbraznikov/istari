@@ -44,8 +44,12 @@ type QuestionSettings struct {
 	MaxAssumptions int    // assumptions per ticket; the next one leads to a hold
 }
 
-// Assume writes the agent's assumption verbatim (spec 7.1).
+// Assume writes the agent's assumption verbatim (spec 7.1). In the
+// questions mode hold an agent does not decide on its own: it asks.
 func (q *Questions) Assume(ctx context.Context, run Run, text string, s QuestionSettings) (journal.Entry, error) {
+	if s.Mode == "hold" {
+		return journal.Entry{}, &core.Error{Code: core.CodeInvalidState, Message: "the questions mode of this repository is hold: an agent does not record assumptions; ask a human with istari ask instead"}
+	}
 	ref, err := tickets.ParseRef(run.Ticket)
 	if err != nil {
 		return journal.Entry{}, err
