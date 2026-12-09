@@ -74,3 +74,42 @@ func TestTheGatewayAcknowledgesAnEnvelopeAndHandsItsPayloadToTheHandler(t *testi
 		t.Fatal("the handler got no envelope")
 	}
 }
+
+// pushAndAck pushes an envelope with id on sock and checks that the gateway
+// acknowledges it.
+func pushAndAck(ctx context.Context, t *testing.T, sock *slacktest.Socket, id string) {
+	t.Helper()
+	if err := sock.Push(ctx, slacktest.Envelope{ID: id, Type: "events_api", Payload: `{}`}); err != nil {
+		t.Fatalf("push envelope %s: %v", id, err)
+	}
+	ack, err := sock.Ack(ctx)
+	if err != nil {
+		t.Fatalf("wait for the ack of %s: %v", id, err)
+	}
+	if ack != id {
+		t.Errorf("ack envelope_id = %q, want %s", ack, id)
+	}
+}
+
+func TestTheGatewayReconnectsAfterADroppedConnection(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	g := slack.NewGateway(slack.GatewayOptions{
+		Client:   slack.New(slack.Options{BaseURL: s.URL}),
+		AppToken: s.AppToken,
+		Handle:   func(context.Context, slack.Envelope) {},
+		Backoff:  time.Millisecond,
+	})
+	runGateway(t, g)
+	ctx := waitCtx(t)
+	first, err := s.NextSocket(ctx)
+	if err != nil {
+		t.Fatalf("wait for the first connection: %v", err)
+	}
+	first.Drop()
+	second, err := s.NextSocket(ctx)
+	if err != nil {
+		t.Fatalf("wait for a new connection after the drop: %v", err)
+	}
+	pushAndAck(ctx, t, second, "env-after-drop")
+}

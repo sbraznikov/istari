@@ -3,7 +3,10 @@ package slack
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -21,6 +24,10 @@ type GatewayOptions struct {
 	Client   *Client
 	AppToken string                                // the app-level token for Socket Mode
 	Handle   func(ctx context.Context, e Envelope) // gets each envelope after its ack
+
+	Backoff    time.Duration                    // first wait before a new connection; 0: one second
+	MaxBackoff time.Duration                    // longest wait; 0: one minute
+	Logf       func(format string, args ...any) // nil: log.Printf
 }
 
 // Gateway keeps the Socket Mode connection of the Slack Gateway (spec sections
@@ -29,29 +36,64 @@ type Gateway struct {
 	opts GatewayOptions
 }
 
-// NewGateway returns a gateway; Run connects it.
+// NewGateway returns a gateway; Run connects it. It fills the defaults of opts.
 func NewGateway(opts GatewayOptions) *Gateway {
+	if opts.Backoff == 0 {
+		opts.Backoff = time.Second
+	}
+	if opts.MaxBackoff == 0 {
+		opts.MaxBackoff = time.Minute
+	}
+	opts.MaxBackoff = max(opts.MaxBackoff, opts.Backoff)
+	if opts.Logf == nil {
+		opts.Logf = log.Printf
+	}
 	return &Gateway{opts: opts}
 }
 
-// Run connects to Slack and hands each envelope to the handler until ctx ends.
+// Run connects to Slack and hands each envelope to the handler until ctx
+// ends. After a dropped connection it waits and connects again; the wait
+// doubles after each failed try, up to MaxBackoff, and starts again at
+// Backoff after a connection that worked.
 func (g *Gateway) Run(ctx context.Context) error {
-	url, err := g.opts.Client.ConnectionsOpen(ctx, g.opts.AppToken)
-	if err != nil {
-		return err
+	wait := g.opts.Backoff
+	for {
+		url, err := g.opts.Client.ConnectionsOpen(ctx, g.opts.AppToken)
+		if err != nil {
+			return err
+		}
+		connected, err := g.serve(ctx, url)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if connected {
+			wait = g.opts.Backoff
+		}
+		g.opts.Logf("istari: slack gateway: %v; connecting again in %s", err, wait)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, g.opts.MaxBackoff)
 	}
-	return g.serve(ctx, url)
 }
 
 // serve dials the Socket Mode address and reads envelopes until the
-// connection ends. Slack wants each envelope acknowledged within three
-// seconds, so the gateway sends the ack before it calls the handler.
-func (g *Gateway) serve(ctx context.Context, url string) error {
+// connection ends; connected reports whether the dial worked. Slack wants
+// each envelope acknowledged within three seconds, so the gateway sends the
+// ack before it calls the handler.
+func (g *Gateway) serve(ctx context.Context, url string) (connected bool, err error) {
 	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPClient: g.opts.Client.http})
 	if err != nil {
-		return fmt.Errorf("slack: socket mode: dial: %v", err)
+		return false, errors.New("slack: socket mode: dial failed")
 	}
 	defer conn.CloseNow() //nolint:errcheck // the connection is done; a close error changes nothing
+	return true, g.read(ctx, conn)
+}
+
+// read handles the messages of one connection until it ends.
+func (g *Gateway) read(ctx context.Context, conn *websocket.Conn) error {
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {

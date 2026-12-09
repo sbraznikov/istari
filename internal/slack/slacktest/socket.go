@@ -99,6 +99,11 @@ func (k *Socket) Push(ctx context.Context, e Envelope) error {
 	return k.conn.Write(ctx, websocket.MessageText, msg)
 }
 
+// Drop ends the connection without a close handshake, as a lost network does.
+func (k *Socket) Drop() {
+	_ = k.conn.CloseNow() // Safe to drop: the connection is gone either way.
+}
+
 // Ack waits for the next envelope id that the app acknowledges.
 func (k *Socket) Ack(ctx context.Context) (string, error) {
 	select {
