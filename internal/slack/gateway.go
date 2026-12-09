@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -24,6 +25,10 @@ type GatewayOptions struct {
 	Client   *Client
 	AppToken string                                // the app-level token for Socket Mode
 	Handle   func(ctx context.Context, e Envelope) // gets each envelope after its ack
+	// OnConnect runs after each connection that opened, beside the reading
+	// of envelopes: Slack is back, so Outbox.Flush can post the send queue.
+	// The gateway logs its error. nil: nothing runs.
+	OnConnect func(ctx context.Context) error
 
 	Backoff    time.Duration                    // first wait before a new connection; 0: one second
 	MaxBackoff time.Duration                    // longest wait; 0: one minute
@@ -104,6 +109,18 @@ func (g *Gateway) connect(ctx context.Context) (connected bool, err error) {
 		return false, errors.New("slack: socket mode: dial failed")
 	}
 	defer conn.CloseNow() //nolint:errcheck // the connection is done; a close error changes nothing
+	if g.opts.OnConnect != nil {
+		// The hook stops with the connection; connect waits for it.
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		hookCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		wg.Go(func() {
+			if err := g.opts.OnConnect(hookCtx); err != nil {
+				g.opts.Logf("istari: slack gateway: after the connect: %v", err)
+			}
+		})
+	}
 	return true, g.read(ctx, conn)
 }
 

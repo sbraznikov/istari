@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -177,6 +179,66 @@ func TestTheGatewayTriesAgainWhileSlackIsUnavailable(t *testing.T) {
 		t.Fatalf("wait for the connection after Slack is back: %v", err)
 	}
 	pushAndAck(ctx, t, sock, "env-after-outage")
+}
+
+func TestQueuedMessagesGoOutOnceInOrderAfterTheGatewayReconnects(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	ops := s.AddChannel(slacktest.Channel{Name: "agents-ops", Member: true})
+	client := slack.New(slack.Options{BaseURL: s.URL})
+	o := slack.NewOutbox(slack.OutboxOptions{
+		Store:    openStore(t, filepath.Join(t.TempDir(), "istari.db")),
+		Client:   client,
+		BotToken: s.BotToken,
+	})
+	flushed := make(chan error, 10)
+	g := slack.NewGateway(slack.GatewayOptions{
+		Client:   client,
+		AppToken: s.AppToken,
+		Handle:   func(context.Context, slack.Envelope) {},
+		Backoff:  time.Millisecond,
+		OnConnect: func(ctx context.Context) error {
+			err := o.Flush(ctx)
+			flushed <- err
+			return err
+		},
+	})
+	runGateway(t, g)
+	ctx := waitCtx(t)
+	first, err := s.NextSocket(ctx)
+	if err != nil {
+		t.Fatalf("wait for the first connection: %v", err)
+	}
+	waitFlush(ctx, t, flushed)
+	s.SetAvailable(false)
+	first.Drop()
+	for _, text := range []string{"one", "two", "three"} {
+		if err := o.Enqueue(ctx, slack.Message{Channel: ops.ID, Text: text}); err != nil {
+			t.Fatalf("enqueue %s: %v", text, err)
+		}
+	}
+	s.SetAvailable(true)
+	if _, err := s.NextSocket(ctx); err != nil {
+		t.Fatalf("wait for the connection after the drop: %v", err)
+	}
+	waitFlush(ctx, t, flushed)
+	want := []slacktest.Message{{Channel: ops.ID, Text: "one"}, {Channel: ops.ID, Text: "two"}, {Channel: ops.ID, Text: "three"}}
+	if got := s.Messages(); !slices.Equal(got, want) {
+		t.Errorf("posted = %+v, want %+v", got, want)
+	}
+}
+
+// waitFlush waits for a flush after a connect that worked.
+func waitFlush(ctx context.Context, t *testing.T, flushed <-chan error) {
+	t.Helper()
+	select {
+	case err := <-flushed:
+		if err != nil {
+			t.Fatalf("flush after the connect: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("the gateway did not flush the send queue after the connect")
+	}
 }
 
 func TestTheGatewayStopsWhenSlackRefusesTheAppToken(t *testing.T) {

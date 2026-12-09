@@ -56,3 +56,31 @@ func TestQueuedMessagesWaitWhileSlackIsUnavailableAndGoOutOnceInOrder(t *testing
 		t.Errorf("posted = %+v, want %+v", got, want)
 	}
 }
+
+func TestTheSendQueueSurvivesARestart(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	ops := s.AddChannel(slacktest.Channel{Name: "agents-ops", Member: true})
+	path := filepath.Join(t.TempDir(), "istari.db")
+	ctx := context.Background()
+	s.SetAvailable(false)
+	before := openStore(t, path)
+	o := slack.NewOutbox(slack.OutboxOptions{Store: before, Client: slack.New(slack.Options{BaseURL: s.URL}), BotToken: s.BotToken})
+	for _, text := range []string{"one", "two"} {
+		if err := o.Enqueue(ctx, slack.Message{Channel: ops.ID, Text: text}); err != nil {
+			t.Fatalf("enqueue %s: %v", text, err)
+		}
+	}
+	if err := before.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+	s.SetAvailable(true)
+	after := slack.NewOutbox(slack.OutboxOptions{Store: openStore(t, path), Client: slack.New(slack.Options{BaseURL: s.URL}), BotToken: s.BotToken})
+	if err := after.Flush(ctx); err != nil {
+		t.Fatalf("flush after the restart: %v", err)
+	}
+	want := []slacktest.Message{{Channel: ops.ID, Text: "one"}, {Channel: ops.ID, Text: "two"}}
+	if got := s.Messages(); !slices.Equal(got, want) {
+		t.Errorf("posted = %+v, want %+v", got, want)
+	}
+}
