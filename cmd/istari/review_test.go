@@ -307,6 +307,13 @@ func earlyReview(t *testing.T, report string) (d *daemon, gh *githubtest.Server,
 // later pass is the caller's.
 func pipelineDaemon(t *testing.T, pipeline string, agent func(log string) string) (d *daemon, gh *githubtest.Server, ticket int, log string) {
 	t.Helper()
+	return projectDaemon(t, pipeline, nil, agent)
+}
+
+// projectDaemon is pipelineDaemon for a project web of the repository of the
+// fake GitHub and the sibling repositories siblings, each with the link none.
+func projectDaemon(t *testing.T, pipeline string, siblings []string, agent func(log string) string) (d *daemon, gh *githubtest.Server, ticket int, log string) {
+	t.Helper()
 	server := gitServer(t)
 	seed := filepath.Join(server, "seed")
 	if err := os.MkdirAll(filepath.Join(seed, ".istari"), 0o755); err != nil {
@@ -318,8 +325,18 @@ func pipelineDaemon(t *testing.T, pipeline string, agent func(log string) string
 	git(t, seed, "add", ".")
 	git(t, seed, "commit", "-q", "-m", "pipeline")
 	git(t, seed, "push", "-q", "origin", "main")
+	repos := fmt.Sprintf("repo = %q\n", githubtest.Repo)
+	if len(siblings) > 0 {
+		repos = fmt.Sprintf("\n[[project.repos]]\nrepo = %q\nprimary = true\n", githubtest.Repo)
+	}
+	for _, sibling := range siblings {
+		bare := filepath.Join(server, filepath.FromSlash(sibling)+".git")
+		git(t, server, "init", "-q", "--bare", "-b", "main", bare)
+		git(t, seed, "push", "-q", bare, "main")
+		repos += fmt.Sprintf("\n[[project.repos]]\nrepo = %q\nlink = \"none\"\n", sibling)
+	}
 
-	gh = githubtest.New(t)
+	gh = githubtest.New(t, githubtest.Siblings(siblings...))
 	gh.SetFile("go.mod", "module x\n")
 	gh.SetFile(".istari/pipeline.toml", pipeline) // the stages are read from the repository's main branch
 	ticket = gh.Seed("Add rate limits", strings.SplitN(conforming, "\n", 2)[1], "alex")
@@ -328,7 +345,7 @@ func pipelineDaemon(t *testing.T, pipeline string, agent func(log string) string
 	bin := t.TempDir()
 	exectest.Write(t, filepath.Join(bin, "claude"), agent(log))
 	config := filepath.Join(t.TempDir(), "config.toml")
-	cfg := fmt.Sprintf("[daemon]\ndata_dir = %q\n\n[[project]]\nname = \"web\"\nrepo = %q\n", dataDir, githubtest.Repo)
+	cfg := fmt.Sprintf("[daemon]\ndata_dir = %q\n\n[[project]]\nname = \"web\"\n%s", dataDir, repos)
 	if err := os.WriteFile(config, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}

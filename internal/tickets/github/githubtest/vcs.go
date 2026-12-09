@@ -292,7 +292,7 @@ func (s *Server) createPull(w http.ResponseWriter, r *http.Request) {
 func (s *Server) pullJSON(i *Issue) map[string]any {
 	return map[string]any{
 		"number": i.Number, "node_id": pullNodeID(i.Number), "draft": i.Draft,
-		"state": i.State, "merged": i.Merged, "title": i.Title, "body": i.Body,
+		"state": i.State, "merged": i.Merged, "title": i.Title, "body": i.Body, "merge_commit_sha": mergeCommit(i),
 		"mergeable": i.Mergeable, "mergeable_state": mergeableState(i), // GitHub computes them lazily: null until then
 		"html_url": fmt.Sprintf("https://github.com/%s/pull/%d", Repo, i.Number),
 		"head":     map[string]any{"ref": i.Branch, "sha": i.HeadSHA, "repo": map[string]any{"full_name": Repo}},
@@ -306,6 +306,15 @@ func mergeableState(i *Issue) string {
 		return "unknown"
 	}
 	return i.MergeState
+}
+
+// mergeCommit is a pull request's merge_commit_sha: null while it is not
+// merged.
+func mergeCommit(i *Issue) any {
+	if i.MergeCommit == "" {
+		return nil
+	}
+	return i.MergeCommit
 }
 
 // pullNodeID is a pull request's GraphQL node id.
@@ -503,8 +512,8 @@ func (s *Server) mergePull(w http.ResponseWriter, r *http.Request) {
 	if !s.decode(w, r, &req) {
 		return
 	}
-	i.Merged, i.MergeMethod, i.State = true, req.Method, "closed"
-	s.write(w, http.StatusOK, map[string]any{"merged": true, "sha": "merge-" + i.HeadSHA})
+	i.Merged, i.MergeMethod, i.MergeCommit, i.State = true, req.Method, "merge-"+i.HeadSHA, "closed"
+	s.write(w, http.StatusOK, map[string]any{"merged": true, "sha": i.MergeCommit})
 }
 
 // SetBehind sets how many commits of the base branch a pull request's head
