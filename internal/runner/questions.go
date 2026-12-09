@@ -24,7 +24,7 @@ func NewQuestions(j *journal.Journal, k *core.Tickets) *Questions {
 }
 
 // Ask writes the agent's question verbatim with the id <run>-q<n> and holds
-// the ticket needs_input until a human answers it; the hold ends the run.
+// the ticket needs_input until a human answers it. The caller ends the run.
 func (q *Questions) Ask(ctx context.Context, run Run, text string) (journal.Entry, error) {
 	ref, err := tickets.ParseRef(run.Ticket)
 	if err != nil {
@@ -83,10 +83,11 @@ func (q *Questions) ask(ctx context.Context, run Run, ref tickets.Ref, entries [
 	if err := q.journal.Append(ctx, ref, e); err != nil {
 		return journal.Entry{}, err
 	}
+	// A ticket held already keeps its hold: the question waits with it.
 	_, err := q.tickets.SetHold(ctx, run.Agent(), run.Ticket, "needs_input")
 	var ce *core.Error
-	if err != nil && !(errors.As(err, &ce) && ce.Code == core.CodeTicketHeld) {
-		return journal.Entry{}, err
+	if errors.As(err, &ce) && ce.Code == core.CodeTicketHeld {
+		err = nil
 	}
-	return e, nil
+	return e, err
 }

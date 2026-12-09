@@ -131,11 +131,11 @@ func logLine(line json.RawMessage, asJSON bool) string {
 	}
 }
 
-// newAgentCommands returns the commands of an agent in a run (spec section
-// 7.4): istari whoami and istari complete. They need ISTARI_TOKEN.
 // heldNote tells an agent whose question holds the ticket to end its run.
 const heldNote = "the ticket is held needs_input: end your run now; the next run's brief has the answer"
 
+// newAgentCommands returns the commands of an agent in a run (spec section
+// 7.4): istari whoami and istari complete. They need ISTARI_TOKEN.
 func newAgentCommands(opts *Options) []*cobra.Command {
 	whoami := &cobra.Command{
 		Use: "whoami", Short: "For an agent: its role, ticket, task, permissions, lease and budget", Args: Args(cobra.NoArgs),
