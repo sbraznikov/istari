@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -83,6 +84,26 @@ func (k Keychain) Get(ctx context.Context, account string) (string, error) {
 		return "", err
 	}
 	return strings.TrimRight(string(out), "\r\n"), nil
+}
+
+// Token resolves a token value of [slack] (spec section 12): "env:NAME" reads
+// the environment variable NAME, an empty value reads the secret store under
+// account, any other value is the token itself.
+func Token(ctx context.Context, value, account string, k Keychain) (string, error) {
+	if name, ok := strings.CutPrefix(value, "env:"); ok {
+		if v := os.Getenv(name); v != "" {
+			return v, nil
+		}
+		return "", fmt.Errorf("slack: %s: the environment variable %s is empty; set it, or leave the token empty in [slack] to read the secret store", account, name)
+	}
+	if value != "" {
+		return value, nil
+	}
+	secret, err := k.Get(ctx, account)
+	if errors.Is(err, ErrNoSecret) {
+		return "", fmt.Errorf("%w for %s; run istari slack setup", err, account)
+	}
+	return secret, err
 }
 
 func (k Keychain) goos() string {
