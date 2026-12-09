@@ -709,3 +709,38 @@ func TestSiblingsChecksOutTheMainBranchOfEachOtherRepositoryOfTheProject(t *test
 		t.Fatalf("the checkout %s is inside the ticket's worktree %s", want, w.Dir)
 	}
 }
+
+func TestTheNextRunFindsTheSiblingCheckoutOnTheNewMainWithoutLocalChanges(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	ws := f.withSibling(t)
+	tk := f.ticket(t, 8, "Use the api")
+	if _, err := ws.Ensure(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	first, err := ws.Siblings(ctx, tk.Ref)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("Siblings: %+v, %v", first, err)
+	}
+	dir := first[0].Dir
+	write(t, filepath.Join(dir, "api.proto"), "changed by hand\n")
+	write(t, filepath.Join(dir, "notes.txt"), "left behind\n")
+	seed := filepath.Join(f.root, "seed-api")
+	write(t, filepath.Join(seed, "v2.proto"), "service V2 {}\n")
+	gitIn(t, seed, "add", ".")
+	gitIn(t, seed, "commit", "-q", "-m", "v2")
+	gitIn(t, seed, "push", "-q", "origin", "main")
+
+	if _, err := ws.Siblings(ctx, tk.Ref); err != nil {
+		t.Fatalf("Siblings again: %v", err)
+	}
+	if !exists(filepath.Join(dir, "v2.proto")) {
+		t.Fatal("the checkout lacks the new file of the sibling's main branch")
+	}
+	if body, err := os.ReadFile(filepath.Join(dir, "api.proto")); err != nil || string(body) != "service Api {}\n" {
+		t.Fatalf("api.proto = %q, %v; want main's file without the local change", body, err)
+	}
+	if exists(filepath.Join(dir, "notes.txt")) {
+		t.Fatal("an untracked file stays in the checkout")
+	}
+}

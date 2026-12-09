@@ -572,7 +572,8 @@ func (w *Workspaces) Siblings(ctx context.Context, ticket string) ([]Sibling, er
 }
 
 // siblingCheckout makes dir a detached checkout of the main branch of
-// repo, as istari's clone has it after a fetch.
+// repo, as istari's clone has it after a fetch, with no local changes and
+// no untracked or ignored files: it holds nothing to lose.
 func (w *Workspaces) siblingCheckout(ctx context.Context, repo, dir string) error {
 	clone, err := w.clone(ctx, repo)
 	if err != nil {
@@ -582,6 +583,17 @@ func (w *Workspaces) siblingCheckout(ctx context.Context, repo, dir string) erro
 	if err != nil {
 		return err
 	}
+	if isWorktree(ctx, dir) {
+		if _, err := gitOut(ctx, dir, "checkout", "-q", "--detach", "--force", "origin/"+main); err != nil {
+			return err
+		}
+		_, err = gitOut(ctx, dir, "clean", "-q", "-fdx")
+		return err
+	}
+	// Whatever is left of a broken one holds nothing to lose; if it cannot
+	// be cleared, worktree add below fails and says why.
+	os.RemoveAll(dir)                       //nolint:errcheck // as said above: worktree add fails and says why
+	gitOut(ctx, clone, "worktree", "prune") //nolint:errcheck // as said above: worktree add fails and says why
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
 	}
