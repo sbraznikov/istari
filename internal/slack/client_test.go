@@ -47,6 +47,69 @@ func TestAValidAppTokenOpensASocketModeConnection(t *testing.T) {
 	}
 }
 
+func TestEnsureChannelCreatesAChannelThatDoesNotExist(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	c := slack.New(slack.Options{BaseURL: s.URL})
+	id, created, err := c.EnsureChannel(context.Background(), s.BotToken, "#agents-ops")
+	if err != nil {
+		t.Fatalf("ensure channel: %v", err)
+	}
+	if !created {
+		t.Error("created = false, want true")
+	}
+	got := s.Channels()
+	if len(got) != 1 || got[0].Name != "agents-ops" || got[0].ID != id || !got[0].Member {
+		t.Errorf("channels = %+v, want one agents-ops with id %s and the app as member", got, id)
+	}
+}
+
+func TestEnsureChannelJoinsAPublicChannelThatExists(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	s.SetPageSize(1) // the channel is on the third page
+	s.AddChannel(slacktest.Channel{Name: "general"})
+	s.AddChannel(slacktest.Channel{Name: "random"})
+	want := s.AddChannel(slacktest.Channel{Name: "agents-ops"})
+	c := slack.New(slack.Options{BaseURL: s.URL})
+	id, created, err := c.EnsureChannel(context.Background(), s.BotToken, "#agents-ops")
+	if err != nil {
+		t.Fatalf("ensure channel: %v", err)
+	}
+	if created || id != want.ID {
+		t.Errorf("ensure channel = %s, created %v; want %s, joined", id, created, want.ID)
+	}
+	got := s.Channels()
+	if len(got) != 3 || !got[2].Member {
+		t.Errorf("channels = %+v, want the three channels and the app a member of agents-ops", got)
+	}
+}
+
+func TestEnsureChannelTellsToInviteTheAppToAPrivateChannel(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	s.AddChannel(slacktest.Channel{Name: "agents-ops", Private: true})
+	c := slack.New(slack.Options{BaseURL: s.URL})
+	_, _, err := c.EnsureChannel(context.Background(), s.BotToken, "agents-ops")
+	if err == nil || !strings.Contains(err.Error(), "invite the app") {
+		t.Fatalf("ensure channel error = %v, want one that says to invite the app", err)
+	}
+}
+
+func TestEnsureChannelUsesAPrivateChannelTheAppWasInvitedTo(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	want := s.AddChannel(slacktest.Channel{Name: "agents-ops", Private: true, Member: true})
+	c := slack.New(slack.Options{BaseURL: s.URL})
+	id, created, err := c.EnsureChannel(context.Background(), s.BotToken, "agents-ops")
+	if err != nil {
+		t.Fatalf("ensure channel: %v", err)
+	}
+	if created || id != want.ID {
+		t.Errorf("ensure channel = %s, created %v; want %s, not created", id, created, want.ID)
+	}
+}
+
 func TestABotTokenGivenAsTheAppTokenGivesSlacksError(t *testing.T) {
 	t.Parallel()
 	s := slacktest.New(t)

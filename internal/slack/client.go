@@ -3,9 +3,11 @@ package slack
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -76,6 +78,77 @@ func (c *Client) AuthTest(ctx context.Context, token string) (Identity, error) {
 func (c *Client) ConnectionsOpen(ctx context.Context, appToken string) error {
 	var out struct{}
 	return c.call(ctx, appToken, "apps.connections.open", nil, &out)
+}
+
+// EnsureChannel makes the bot a member of the public channel name: it creates
+// the channel, or joins it when the name is taken (spec section 6, "Who creates
+// this and when"). A leading "#" is dropped. created reports whether the
+// channel is new. A private channel the app is not a member of cannot be
+// joined: the error tells the person to invite the app.
+func (c *Client) EnsureChannel(ctx context.Context, token, name string) (id string, created bool, err error) {
+	name = strings.TrimPrefix(name, "#")
+	var made struct {
+		Channel struct {
+			ID string `json:"id"`
+		} `json:"channel"`
+	}
+	err = c.call(ctx, token, "conversations.create", url.Values{"name": {name}, "is_private": {"false"}}, &made)
+	var se *Error
+	if err == nil {
+		return made.Channel.ID, true, nil
+	}
+	if !errors.As(err, &se) || se.Code != "name_taken" {
+		return "", false, err
+	}
+	ch, found, err := c.findChannel(ctx, token, name)
+	if err != nil {
+		return "", false, err
+	}
+	if !found {
+		return "", false, fmt.Errorf("slack: channel #%s exists, but the app cannot see it: it is private; invite the app to #%s in Slack and run istari slack setup again", name, name)
+	}
+	if ch.IsMember {
+		return ch.ID, false, nil
+	}
+	var joined struct{}
+	if err := c.call(ctx, token, "conversations.join", url.Values{"channel": {ch.ID}}, &joined); err != nil {
+		return "", false, err
+	}
+	return ch.ID, false, nil
+}
+
+type listedChannel struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	IsMember bool   `json:"is_member"`
+}
+
+// findChannel looks for the channel name among the channels the bot can see,
+// page by page.
+func (c *Client) findChannel(ctx context.Context, token, name string) (listedChannel, bool, error) {
+	cursor := ""
+	for {
+		var page struct {
+			Channels []listedChannel `json:"channels"`
+			Meta     struct {
+				NextCursor string `json:"next_cursor"`
+			} `json:"response_metadata"`
+		}
+		form := url.Values{"types": {"public_channel,private_channel"}, "exclude_archived": {"true"}, "limit": {"200"}}
+		if cursor != "" {
+			form.Set("cursor", cursor)
+		}
+		if err := c.call(ctx, token, "conversations.list", form, &page); err != nil {
+			return listedChannel{}, false, err
+		}
+		if i := slices.IndexFunc(page.Channels, func(ch listedChannel) bool { return ch.Name == name }); i >= 0 {
+			return page.Channels[i], true, nil
+		}
+		if page.Meta.NextCursor == "" {
+			return listedChannel{}, false, nil
+		}
+		cursor = page.Meta.NextCursor
+	}
 }
 
 // call posts form to the Web API method and decodes the answer into out. An
