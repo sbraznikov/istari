@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -591,6 +592,14 @@ func (s *Server) operations() map[string]operation {
 				return nil, err
 			}
 			e, err := s.questions.Assume(ctx, run, r.Assumption, runner.QuestionSettings{Mode: settings.Questions, MaxAssumptions: settings.MaxAssumptions})
+			if err == nil && e.Kind == journal.Assumption && s.prs != nil {
+				// The assumption is in the journal already: a failed update of
+				// the description is logged, and the next istari pr open
+				// writes the section again.
+				if perr := s.prs.UpdateAssumptions(ctx, run.Ticket); perr != nil {
+					log.Printf("istari: assumptions of the pull request of %s: %v", run.Ticket, perr)
+				}
+			}
 			return s.yieldOnQuestion(ctx, run, e, err)
 		}),
 		// refine.submit is the refiner's structured result (spec 4.5): code

@@ -109,6 +109,55 @@ func (c *Client) UpdatePullRequest(ctx context.Context, p NewPullRequest, n int)
 	return c.do(ctx, p.Repo, http.MethodPatch, fmt.Sprintf("/repos/%s/pulls/%d", p.Repo, n), map[string]string{"title": p.Title, "body": linked(p, ref)}, nil)
 }
 
+// SetSection sets the section "## <title>" of a pull request's body to
+// text and keeps the rest of the body. A body without the section gets it
+// before the link to the ticket.
+func (c *Client) SetSection(ctx context.Context, repo string, n int, title, text string) error {
+	var pr struct {
+		Body string `json:"body"`
+	}
+	path := fmt.Sprintf("/repos/%s/pulls/%d", repo, n)
+	if err := c.do(ctx, repo, http.MethodGet, path, nil, &pr); err != nil {
+		return err
+	}
+	return c.do(ctx, repo, http.MethodPatch, path, map[string]string{"body": withSection(pr.Body, title, text)}, nil)
+}
+
+// withSection is body with the section "## <title>" set to text: in its
+// place, or else before the ticket link that linked writes.
+func withSection(body, title, text string) string {
+	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+	isLink := func(l string) bool { return strings.HasPrefix(l, "Closes #") || strings.HasPrefix(l, "Ticket: ") }
+	start, end := -1, len(lines)
+	for i, l := range lines {
+		heading, ok := strings.CutPrefix(strings.TrimSpace(l), "#")
+		switch {
+		case start < 0 && ok && strings.EqualFold(strings.TrimSpace(strings.TrimLeft(heading, "#")), title):
+			start = i
+		case start >= 0 && (ok || isLink(l)):
+			end = i
+		}
+		if start >= 0 && end < len(lines) {
+			break
+		}
+	}
+	if start < 0 {
+		// No section yet: it goes before the ticket link at the body's end.
+		start = len(lines)
+		for start > 0 && (isLink(lines[start-1]) || strings.TrimSpace(lines[start-1]) == "") {
+			start--
+		}
+		end = start
+	}
+	before := strings.TrimRight(strings.Join(lines[:start], "\n"), "\n")
+	after := strings.TrimLeft(strings.Join(lines[end:], "\n"), "\n")
+	out := strings.TrimLeft(before+"\n\n## "+title+"\n\n"+strings.TrimSpace(text), "\n")
+	if after != "" {
+		out += "\n\n" + after
+	}
+	return out
+}
+
 // linked is a pull request's body with its ticket link.
 func linked(p NewPullRequest, ref tickets.Ref) string {
 	body := strings.TrimSpace(p.Body)

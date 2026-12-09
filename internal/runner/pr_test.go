@@ -279,6 +279,68 @@ func TestPrOpenAppendsTheJournalsAssumptionsToTheDescription(t *testing.T) {
 	}
 }
 
+func TestAnAssumptionAfterPrOpenGoesIntoTheDescription(t *testing.T) {
+	t.Parallel()
+	f, gh, prs := prFixture(t, "[checks]\ntypecheck = \"true\"\ntest = \"true\"\nfull = \"true\"\n")
+	ref, _ := tickets.ParseRef(f.tk.Ref)
+	j := journal.New(nil, f.store, nil)
+	if err := j.Append(ctx, ref, journal.Entry{Kind: journal.Assumption, Actor: "agent:implementer-1", Text: "The old API stays."}); err != nil {
+		t.Fatal(err)
+	}
+	pr, err := prs.Open(ctx, f.run, "Add the cache", description)
+	if err != nil {
+		t.Fatalf("pr open: %v", err)
+	}
+	if err := j.Append(ctx, ref, journal.Entry{Kind: journal.Assumption, Actor: "agent:reviewer-1", Text: "LRU is enough here."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := prs.UpdateAssumptions(ctx, f.tk.Ref); err != nil {
+		t.Fatalf("update assumptions: %v", err)
+	}
+	body := gh.Issue(pr.Number).Body
+	want := fmt.Sprintf("%s\n## Assumptions\n\n- The old API stays.\n- LRU is enough here.\n\nCloses #%d\n\nTicket: %s", description, ref.Number, f.tk.Ref)
+	if body != want {
+		t.Fatalf("body = %q, want the description, both assumptions once and the ticket link:\n%q", body, want)
+	}
+}
+
+func TestTheFirstAssumptionAfterPrOpenAddsTheSectionBeforeTheTicketLink(t *testing.T) {
+	t.Parallel()
+	f, gh, prs := prFixture(t, "[checks]\ntypecheck = \"true\"\ntest = \"true\"\nfull = \"true\"\n")
+	pr, err := prs.Open(ctx, f.run, "Add the cache", description)
+	if err != nil {
+		t.Fatalf("pr open: %v", err)
+	}
+	ref, _ := tickets.ParseRef(f.tk.Ref)
+	j := journal.New(nil, f.store, nil)
+	if err := j.Append(ctx, ref, journal.Entry{Kind: journal.Assumption, Actor: "agent:reviewer-1", Text: "LRU is enough here."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := prs.UpdateAssumptions(ctx, f.tk.Ref); err != nil {
+		t.Fatalf("update assumptions: %v", err)
+	}
+	body := gh.Issue(pr.Number).Body
+	want := fmt.Sprintf("%s\n## Assumptions\n\n- LRU is enough here.\n\nCloses #%d\n\nTicket: %s", description, ref.Number, f.tk.Ref)
+	if body != want {
+		t.Fatalf("body = %q, want:\n%q", body, want)
+	}
+}
+
+func TestAnAssumptionWithoutAPullRequestChangesNoDescription(t *testing.T) {
+	t.Parallel()
+	f, gh, prs := prFixture(t, "[checks]\ntypecheck = \"true\"\ntest = \"true\"\nfull = \"true\"\n")
+	ref, _ := tickets.ParseRef(f.tk.Ref)
+	if err := journal.New(nil, f.store, nil).Append(ctx, ref, journal.Entry{Kind: journal.Assumption, Actor: "agent:planner-1", Text: "LRU is enough here."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := prs.UpdateAssumptions(ctx, f.tk.Ref); err != nil {
+		t.Fatalf("update assumptions without a pull request: %v", err)
+	}
+	if gh.IssueCount() != 0 {
+		t.Fatal("a pull request was opened")
+	}
+}
+
 func TestPrOpenWithoutAssumptionsSendsTheDescriptionAsWritten(t *testing.T) {
 	t.Parallel()
 	f, gh, prs := prFixture(t, "[checks]\ntypecheck = \"true\"\ntest = \"true\"\nfull = \"true\"\n")

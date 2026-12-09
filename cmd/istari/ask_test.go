@@ -10,6 +10,17 @@ import (
 	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
 )
 
+// agentLog reads the log of the fake agents; a log that cannot be read
+// stops the test with the cause.
+func agentLog(t *testing.T, path string) []byte {
+	t.Helper()
+	out, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("agent log: %v", err)
+	}
+	return out
+}
+
 // askingImplementer plans in one slice; the implementer logs its brief and,
 // on a brief without the answer, asks a question and ends its run, as
 // istari ask tells it to.
@@ -79,7 +90,7 @@ func assumedBy(t *testing.T, gh *githubtest.Server, n int, log string, roles ...
 	for _, role := range roles {
 		want := "**Assumption** — agent:" + role + "-1"
 		if !strings.Contains(all, want) || !strings.Contains(all, "ASSUMED by "+role) {
-			out, _ := os.ReadFile(log)
+			out := agentLog(t, log)
 			t.Errorf("the ticket has no assumption of the %s (%q)\ncomments:\n%s\nagent log:\n%s", role, want, all, out)
 		}
 	}
@@ -98,6 +109,11 @@ func TestTheReviewerRecordsAnAssumption(t *testing.T) {
 	r := newReviewed(t, assumingAgent)
 	endedReviews(t, r.d, r.log, 1)
 	assumedBy(t, r.gh, r.ref.Number, r.log, "reviewer")
+	// The pull request was opened before the review: its description gets
+	// the assumption too (spec 7.1).
+	if body := r.gh.Issue(r.pr).Body; !strings.Contains(body, "## Assumptions\n\n- ASSUMED by reviewer") {
+		t.Fatalf("the pull request description has no Assumptions section with the reviewer's assumption:\n%s", body)
+	}
 }
 
 // The TUI is in this process: its client must not reach the daemon of the
@@ -111,7 +127,7 @@ func TestAnImplementersQuestionHoldsTheTicketAndItsAnswerReachesTheNextBrief(t *
 	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
 	d.releaseImplementer(t, ref, log)
 	asked := endedRuns(t, d, log, "implementer", 1)[0]
-	out, _ := os.ReadFile(log)
+	out := agentLog(t, log)
 	if !strings.HasPrefix(asked.Reason, "yielded: ") || !strings.Contains(string(out), "end your run") {
 		t.Fatalf("the asking run ended %q, want it yielded and the agent told to end its run\nagent log:\n%s", asked.Reason, out)
 	}
@@ -134,7 +150,7 @@ func TestAnImplementersQuestionHoldsTheTicketAndItsAnswerReachesTheNextBrief(t *
 	d.step(t, "pipeline")
 	endedRuns(t, d, log, "implementer", 2)
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-		out, _ = os.ReadFile(log)
+		out = agentLog(t, log)
 		if strings.Count(string(out), "BRIEF START") >= 2 || time.Now().After(deadline) {
 			break
 		}

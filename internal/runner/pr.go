@@ -254,6 +254,34 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 	return pr, record(fmt.Sprintf("pull request #%d %s", pr.Number, done))
 }
 
+// UpdateAssumptions sets the Assumptions section of the ticket's open pull
+// request to the journal's assumptions (spec 7.1: an assumption is in the
+// ticket and in the PR). It covers an assumption recorded after istari pr
+// open. A ticket without an open pull request is left as it is: istari pr
+// open writes the section.
+func (p *PullRequests) UpdateAssumptions(ctx context.Context, ticket string) error {
+	pr, err := p.watch.PullRequestOf(ctx, ticket)
+	if errors.Is(err, store.ErrNotFound) || err == nil && pr.Done {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ref, err := tickets.ParseRef(ticket)
+	if err != nil {
+		return err
+	}
+	entries, err := p.cp.journal.Stored(ctx, ref)
+	if err != nil {
+		return err
+	}
+	assumptions := journal.Assumptions(entries)
+	if len(assumptions) == 0 {
+		return nil
+	}
+	return p.client.SetSection(ctx, pr.Repo, pr.Number, "Assumptions", "- "+strings.Join(assumptions, "\n- "))
+}
+
 // ask raises a question for a human in the ticket's journal and holds the
 // ticket needs_input until it is answered (spec 4.1).
 func (p *PullRequests) ask(ctx context.Context, run Run, ref tickets.Ref, question string) error {
