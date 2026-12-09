@@ -300,7 +300,21 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 	prOpen.Flags().StringVar(&prTitle, "title", "", "the pull request's title")
 	prOpen.Flags().StringVar(&prBody, "body-file", "", "the description: Summary, Evidence, Merge Danger; - reads standard input")
 	pr.AddCommand(prOpen)
-	return []*cobra.Command{whoami, complete, checkpoint, refine, plan, review, pr}
+	ask := writeCommand(opts, &cobra.Command{
+		Use: "ask \"<question>\"", Short: "For an agent: ask a human; the ticket is held needs_input and the run ends until the answer", Args: Args(cobra.ExactArgs(1)),
+	}, func(cmd *cobra.Command, args []string, key string) error {
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
+		var q journal.Entry
+		if err := opts.call(cmd, "ask", key, api.AskRequest{Actor: actor, Question: args[0]}, &q); err != nil {
+			return err
+		}
+		rows := [][]string{{q.ID, q.Text}, {"", "the ticket is held needs_input: end your run now; the next run's brief has the answer"}}
+		return render(cmd.OutOrStdout(), opts, q, []string{"QUESTION", "TEXT"}, rows)
+	})
+	return []*cobra.Command{whoami, complete, checkpoint, refine, plan, review, pr, ask}
 }
 
 func budgetText(w api.Whoami) string {

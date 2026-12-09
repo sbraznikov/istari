@@ -108,6 +108,10 @@ type (
 		Finding int    `json:"finding"` // the finding's number in the latest review, from 1
 		Text    string `json:"text"`    // why it is not a flaw in this place
 	}
+	AskRequest struct {
+		Actor    string `json:"actor"`
+		Question string `json:"question"` // verbatim, as the agent wrote it
+	}
 	RefineSubmitRequest struct {
 		Actor  string `json:"actor"`
 		Result string `json:"result"` // the YAML the refiner wrote, as written: code parses it
@@ -556,6 +560,24 @@ func (s *Server) operations() map[string]operation {
 		// review.reply is istari review reply (spec 7.6): the implementer's
 		// answer to a finding of the latest review, in the ticket journal.
 		"review.reply": write(okAgain, func(ctx context.Context, r ReviewReplyRequest) (any, error) { return s.replyToFinding(ctx, r) }),
+		// ask is istari ask (spec 4.6): an agent's question in the ticket
+		// journal and the hold needs_input, which ends the run.
+		"ask": write(okAgain, func(ctx context.Context, r AskRequest) (any, error) {
+			run, isAgent := runOf(ctx)
+			if !isAgent {
+				return nil, &core.Error{Code: runner.CodeTokenInvalid, Message: "istari ask is for an agent: it needs the run token in ISTARI_TOKEN"}
+			}
+			q, err := s.questions.Ask(ctx, run, r.Question)
+			if err != nil {
+				return nil, err
+			}
+			// Not the agent's failure: its task waits for the answer without
+			// spending an attempt, as on any hold.
+			if _, err := s.runs.Yield(ctx, run.ID, "asked "+q.ID+": the ticket is held needs_input"); err != nil {
+				return nil, err
+			}
+			return q, nil
+		}),
 		// refine.submit is the refiner's structured result (spec 4.5): code
 		// checks and applies it; what it rejects fails the run, unless a later
 		// result of the run is accepted.
