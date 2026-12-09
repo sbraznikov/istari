@@ -29,6 +29,8 @@ type Server struct {
 	tickets  int             // Socket Mode addresses given
 	unused   map[string]bool // Socket Mode tickets given and not used yet
 	down     bool            // Slack is unavailable
+	// failPosts is the number of the next chat.postMessage calls that get HTTP 503.
+	failPosts int
 	// refuseSocket makes the next Socket Mode handshake fail.
 	refuseSocket bool
 
@@ -82,6 +84,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case "apps.connections.open":
 		s.withToken(w, token, s.AppToken, func() { reply(w, map[string]any{"ok": true, "url": s.connectionURL()}) })
 	case "chat.postMessage":
+		if s.failPosts > 0 {
+			s.failPosts--
+			http.Error(w, "Slack is unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		s.withToken(w, token, s.BotToken, func() { s.postMessage(w, r) })
 	case "conversations.create", "conversations.list", "conversations.join":
 		s.withToken(w, token, s.BotToken, func() { s.conversations(w, r, method) })
@@ -93,10 +100,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 // withToken runs serve when token is want, the token the method needs. The
 // other known token is not_allowed_token_type; every other token is invalid_auth.
 func (s *Server) withToken(w http.ResponseWriter, token, want string, serve func()) {
-	switch {
-	case token == want:
+	switch token {
+	case want:
 		serve()
-	case token == s.BotToken || token == s.AppToken:
+	case s.BotToken, s.AppToken:
 		reply(w, map[string]any{"ok": false, "error": "not_allowed_token_type"})
 	default:
 		reply(w, map[string]any{"ok": false, "error": "invalid_auth"})
@@ -218,6 +225,14 @@ func (s *Server) SetAvailable(available bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.down = !available
+}
+
+// FailNextPosts makes the next n chat.postMessage calls get HTTP 503, while
+// the other methods and Socket Mode stay available.
+func (s *Server) FailNextPosts(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failPosts = n
 }
 
 func (s *Server) isAvailable() bool {

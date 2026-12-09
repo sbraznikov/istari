@@ -13,7 +13,7 @@ import (
 
 // The events of the send queue and the record kind of a queued message.
 const (
-	eventMessageQueued = "slack.message_queued"
+	eventMessageQueued  = "slack.message_queued"
 	eventMessageSent    = "slack.message_sent"
 	eventMessageRefused = "slack.message_refused"
 	kindMessage         = "slack_message"

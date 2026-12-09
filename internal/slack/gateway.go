@@ -36,7 +36,9 @@ type GatewayOptions struct {
 	Handle func(ctx context.Context, e Envelope)
 	// OnConnect runs after each connection that opened, beside the reading
 	// of envelopes: Slack is back, so Outbox.Flush can post the send queue.
-	// The gateway logs its error. nil: nothing runs.
+	// After an error the gateway logs it and runs OnConnect again, with the
+	// backoff of Run, until it returns nil or the connection ends. nil:
+	// nothing runs.
 	OnConnect func(ctx context.Context) error
 
 	Backoff    time.Duration                    // first wait before a new connection; 0: one second
@@ -125,13 +127,30 @@ func (g *Gateway) connect(ctx context.Context) (connected bool, err error) {
 		defer wg.Wait()
 		hookCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		wg.Go(func() {
-			if err := g.opts.OnConnect(hookCtx); err != nil {
-				g.opts.Logf("istari: slack gateway: after the connect: %v", err)
-			}
-		})
+		wg.Go(func() { g.afterConnect(hookCtx) })
 	}
 	return true, g.read(ctx, conn)
+}
+
+// afterConnect runs OnConnect until it returns nil or ctx ends. After an
+// error it logs the error and waits as Run does: the wait doubles after each
+// failed try, up to MaxBackoff. So a Web API that is still unavailable after
+// the connect does not keep the send queue waiting until the next connect.
+func (g *Gateway) afterConnect(ctx context.Context) {
+	wait := g.opts.Backoff
+	for {
+		err := g.opts.OnConnect(ctx)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		g.opts.Logf("istari: slack gateway: after the connect: %v; trying again in %s", err, wait)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, g.opts.MaxBackoff)
+	}
 }
 
 // withoutAddress gives the text of err without the Socket Mode address: its
