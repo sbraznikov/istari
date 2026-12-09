@@ -572,15 +572,7 @@ func (s *Server) operations() map[string]operation {
 				return nil, &core.Error{Code: runner.CodeTokenInvalid, Message: "istari ask is for an agent: it needs the run token in ISTARI_TOKEN"}
 			}
 			q, err := s.questions.Ask(ctx, run, r.Question)
-			if err != nil {
-				return nil, err
-			}
-			// Not the agent's failure: its task waits for the answer without
-			// spending an attempt, as on any hold.
-			if _, err := s.runs.Yield(ctx, run.ID, "asked "+q.ID+": the ticket is held needs_input"); err != nil {
-				return nil, err
-			}
-			return q, nil
+			return s.yieldOnQuestion(ctx, run, q, err)
 		}),
 		// assume is istari assume (spec 7.1): an agent's assumption in the
 		// ticket journal, as the repository's questions mode and
@@ -598,7 +590,8 @@ func (s *Server) operations() map[string]operation {
 			if err != nil {
 				return nil, err
 			}
-			return s.questions.Assume(ctx, run, r.Assumption, runner.QuestionSettings{Mode: settings.Questions, MaxAssumptions: settings.MaxAssumptions})
+			e, err := s.questions.Assume(ctx, run, r.Assumption, runner.QuestionSettings{Mode: settings.Questions, MaxAssumptions: settings.MaxAssumptions})
+			return s.yieldOnQuestion(ctx, run, e, err)
 		}),
 		// refine.submit is the refiner's structured result (spec 4.5): code
 		// checks and applies it; what it rejects fails the run, unless a later

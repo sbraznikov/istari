@@ -54,6 +54,15 @@ func (q *Questions) Assume(ctx context.Context, run Run, text string, s Question
 	if err != nil {
 		return journal.Entry{}, err
 	}
+	entries, err := q.journal.Stored(ctx, ref)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	if len(journal.Assumptions(entries)) >= s.MaxAssumptions {
+		// Beyond the limit a human decides, whatever the mode (spec 7.1).
+		question := fmt.Sprintf("The ticket has the limit of assumptions (max_assumptions = %d): a human decides. Is this assumption correct? %s", s.MaxAssumptions, text)
+		return q.ask(ctx, run, ref, entries, question)
+	}
 	e := journal.Entry{Kind: journal.Assumption, Actor: run.Agent(), Text: text}
 	if err := q.journal.Append(ctx, ref, e); err != nil {
 		return journal.Entry{}, err

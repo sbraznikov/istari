@@ -106,6 +106,42 @@ func TestInHoldModeAnAssumptionIsRefusedAndTheAgentIsToldToAsk(t *testing.T) {
 	}
 }
 
+func TestTheAssumptionBeyondMaxAssumptionsBecomesAQuestionAndHoldsTheTicket(t *testing.T) {
+	t.Parallel()
+	f := newQuestions(t)
+	for _, e := range []journal.Entry{
+		{Kind: journal.Seams, Actor: "agent:planner-1", Text: "Seams agreed by the planner, without a human: Cache.Get"},
+		{Kind: journal.Size, Actor: "agent:planner-1", Text: "Size S → M: 7 files"},
+	} {
+		if err := f.journal.Append(ctx, f.ref, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := runner.QuestionSettings{Mode: "decide", MaxAssumptions: 3}
+	for _, text := range []string{"one", "two", "three"} {
+		e, err := f.questions.Assume(ctx, f.run, text, s)
+		if err != nil || e.Kind != journal.Assumption {
+			t.Fatalf("Assume(%s) = %+v, %v; want an assumption below the limit", text, e, err)
+		}
+	}
+	if h := f.hold(t); h != "" {
+		t.Fatalf("hold after three assumptions = %q, want none", h)
+	}
+	e, err := f.questions.Assume(ctx, f.run, "FOURTH: keep the old API.", s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Kind != journal.Question || e.ID != "r_q-q1" || !strings.Contains(e.Text, "max_assumptions = 3") || !strings.Contains(e.Text, "FOURTH: keep the old API.") {
+		t.Fatalf("the fourth Assume = %+v, want a question naming the limit and the assumption", e)
+	}
+	if h := f.hold(t); h != "needs_input" {
+		t.Fatalf("hold = %q, want needs_input", h)
+	}
+	if n := len(journal.Assumptions(f.entries(t))); n != 3 {
+		t.Fatalf("assumptions = %d, want 3", n)
+	}
+}
+
 func TestInDecideModeAnAssumptionIsJournaledWithoutAHold(t *testing.T) {
 	t.Parallel()
 	f := newQuestions(t)

@@ -528,6 +528,19 @@ func IsSizeChange(e Entry) bool {
 	return strings.HasPrefix(e.Actor, "agent:refiner-") || strings.HasPrefix(e.Actor, "agent:planner-")
 }
 
+// Assumptions returns the texts of the agents' assumptions in entries, in
+// order (spec 4.6, 7.7). The planner's seams entry and a size change, also
+// in an old journal's form, are not assumptions.
+func Assumptions(entries []Entry) []string {
+	var out []string
+	for i, e := range entries {
+		if e.Kind == Assumption && !IsSeams(entries, i) && !IsSizeChange(e) {
+			out = append(out, e.Text)
+		}
+	}
+	return out
+}
+
 // WorkState is the "Work state" summary (spec section 4.6).
 type WorkState struct {
 	Stage          string

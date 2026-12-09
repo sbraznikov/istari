@@ -133,6 +133,9 @@ func logLine(line json.RawMessage, asJSON bool) string {
 
 // newAgentCommands returns the commands of an agent in a run (spec section
 // 7.4): istari whoami and istari complete. They need ISTARI_TOKEN.
+// heldNote tells an agent whose question holds the ticket to end its run.
+const heldNote = "the ticket is held needs_input: end your run now; the next run's brief has the answer"
+
 func newAgentCommands(opts *Options) []*cobra.Command {
 	whoami := &cobra.Command{
 		Use: "whoami", Short: "For an agent: its role, ticket, task, permissions, lease and budget", Args: Args(cobra.NoArgs),
@@ -311,7 +314,7 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 		if err := opts.call(cmd, "ask", key, api.AskRequest{Actor: actor, Question: args[0]}, &q); err != nil {
 			return err
 		}
-		rows := [][]string{{q.ID, q.Text}, {"", "the ticket is held needs_input: end your run now; the next run's brief has the answer"}}
+		rows := [][]string{{q.ID, q.Text}, {"", heldNote}}
 		return render(cmd.OutOrStdout(), opts, q, []string{"QUESTION", "TEXT"}, rows)
 	})
 	assume := writeCommand(opts, &cobra.Command{
@@ -325,7 +328,11 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 		if err := opts.call(cmd, "assume", key, api.AssumeRequest{Actor: actor, Assumption: args[0]}, &e); err != nil {
 			return err
 		}
-		return render(cmd.OutOrStdout(), opts, e, []string{"KIND", "TEXT"}, [][]string{{string(e.Kind), e.Text}})
+		rows := [][]string{{string(e.Kind), e.Text}}
+		if e.Kind == journal.Question {
+			rows = append(rows, []string{"", heldNote})
+		}
+		return render(cmd.OutOrStdout(), opts, e, []string{"KIND", "TEXT"}, rows)
 	})
 	return []*cobra.Command{whoami, complete, checkpoint, refine, plan, review, pr, ask, assume}
 }
