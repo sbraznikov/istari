@@ -287,6 +287,35 @@ func TestCommitsOfAPullRequestGitHubDoesNotKnowAreAnError(t *testing.T) {
 	}
 }
 
+func TestMergeCommitIsThePullRequestsMergeCommitOnceItIsMerged(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	open := func(head string) int {
+		t.Helper()
+		pr, err := c.OpenPullRequest(ctx, vcs.NewPullRequest{Repo: githubtest.Repo, Ticket: "gh:" + githubtest.Repo + "#3", Head: head, Base: "main", Title: "X"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pr.Number
+	}
+	byIstari, byHuman := open("istari/3/x"), open("istari/3/y")
+	gh.SetHeadSHA(byIstari, "h1")
+	gh.SetHeadSHA(byHuman, "h2")
+	if got, err := c.MergeCommit(ctx, githubtest.Repo, byIstari); err != nil || got != "" {
+		t.Fatalf("MergeCommit of an open pull request = %q, %v; want none", got, err)
+	}
+	if err := c.Merge(ctx, githubtest.Repo, byIstari, "squash"); err != nil {
+		t.Fatal(err)
+	}
+	gh.HumanMerge(byHuman, "kim")
+	for pr, want := range map[int]string{byIstari: "merge-h1", byHuman: "merge-h2"} {
+		if got, err := c.MergeCommit(ctx, githubtest.Repo, pr); err != nil || got != want {
+			t.Errorf("MergeCommit of #%d = %q, %v; want %q", pr, got, err, want)
+		}
+	}
+}
+
 func TestWithoutCodeOwnersNoReviewApproves(t *testing.T) {
 	t.Parallel()
 	gh := githubtest.New(t)

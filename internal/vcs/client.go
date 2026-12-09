@@ -354,6 +354,22 @@ func (c *Client) Merge(ctx context.Context, repo string, n int, method string) e
 	return err
 }
 
+// MergeCommit is the merge commit of a merged pull request, "" while it is
+// not merged: before the merge GitHub's merge_commit_sha is a test merge.
+func (c *Client) MergeCommit(ctx context.Context, repo string, n int) (string, error) {
+	var pr struct {
+		Merged bool   `json:"merged"`
+		Commit string `json:"merge_commit_sha"`
+	}
+	if err := c.do(ctx, repo, http.MethodGet, fmt.Sprintf("/repos/%s/pulls/%d", repo, n), nil, &pr); err != nil {
+		return "", err
+	}
+	if !pr.Merged {
+		return "", nil
+	}
+	return pr.Commit, nil
+}
+
 // UpdateBranch merges the base branch into the pull request's branch when
 // the branch is behind it (spec 4.9, merge queue). head is the pull request's
 // head GitHub compared with the base; updated tells whether GitHub was asked

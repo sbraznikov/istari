@@ -113,6 +113,10 @@ type RunnerOptions struct {
 	// SelfReview tells whether a repository's implementer reviews its own
 	// work (pipeline self_review); nil: it does.
 	SelfReview func(ctx context.Context, repo string) bool
+	// MergeCommit gives the merge commit of a done ticket's pull request
+	// for the brief of a ticket that needs it (spec 4.4); "" when it has
+	// none. nil: the commit is unknown.
+	MergeCommit func(ctx context.Context, ticket string) (string, error)
 	// Checkpoints, when set, saves the work of a run stopped on its timeout,
 	// its budget or by a human (spec section 7.2, step 6).
 	Checkpoints *Checkpoints
@@ -229,6 +233,11 @@ func (r *Runner) mergeConflicted(ctx context.Context, task core.Task, files []st
 
 // SetSelfReview sets how the runner learns a repository's self_review.
 func (r *Runner) SetSelfReview(f func(ctx context.Context, repo string) bool) { r.opts.SelfReview = f }
+
+// SetMergeCommit sets how the runner learns the merge commit of a done need.
+func (r *Runner) SetMergeCommit(f func(ctx context.Context, ticket string) (string, error)) {
+	r.opts.MergeCommit = f
+}
 
 // Runs returns the record of runs.
 func (r *Runner) Runs() *Runs { return r.runs }
@@ -1153,6 +1162,7 @@ func (r *Runner) brief(ctx context.Context, task core.Task, tk core.Ticket, dir 
 	if in.Journal, err = journal.New(nil, r.store, nil).Stored(ctx, ref); err != nil {
 		log.Printf("istari: brief of %s: the journal: %v", tk.Ref, err)
 	}
+	in.Needs = r.doneNeeds(ctx, tk)
 	if task.Role == "reviewer" && r.ws != nil {
 		var zone []string
 		for _, e := range in.Journal {
@@ -1171,6 +1181,31 @@ func (r *Runner) brief(ctx context.Context, task core.Task, tk core.Ticket, dir 
 		}
 	}
 	return Brief(in)
+}
+
+// doneNeeds are the ticket's needs that are done, each with the merge
+// commit of its pull request (spec 4.4). A commit that cannot be read is
+// logged and left unknown.
+func (r *Runner) doneNeeds(ctx context.Context, tk core.Ticket) []Need {
+	var out []Need
+	for _, ref := range tk.Needs {
+		need, err := r.tickets.Get(ctx, ref)
+		if err != nil {
+			log.Printf("istari: brief of %s: need %s: %v", tk.Ref, ref, err)
+			continue
+		}
+		if need.State != core.TicketDone {
+			continue
+		}
+		n := Need{Ref: ref, Title: need.Title}
+		if r.opts.MergeCommit != nil {
+			if n.Commit, err = r.opts.MergeCommit(ctx, ref); err != nil {
+				log.Printf("istari: brief of %s: the merge commit of %s: %v", tk.Ref, ref, err)
+			}
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
 // reviewedHead is the head the latest review saw: the commit of the last

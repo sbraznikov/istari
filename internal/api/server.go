@@ -309,6 +309,9 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 			s, err := srv.engine.SettingsOf(ctx, repo)
 			return err != nil || s.SelfReview
 		})
+		if srv.watch != nil && srv.vcs != nil {
+			srv.runner.SetMergeCommit(srv.mergeCommit)
+		}
 	}
 	if srv.saves != nil && srv.vcs != nil {
 		srv.prs = runner.NewPullRequests(srv.saves, srv.vcs, srv.watch, srv.tickets)
@@ -507,6 +510,20 @@ func (s *Server) mergedCommits(ctx context.Context, ref string) ([]vcs.Commit, e
 		return nil, err
 	}
 	return s.vcs.Commits(ctx, pr.Repo, pr.Number)
+}
+
+// mergeCommit reads the merge commit of the ticket's tracked pull request
+// for the brief of a ticket that needs it (spec 4.4); "" when istari tracks
+// no pull request of the ticket.
+func (s *Server) mergeCommit(ctx context.Context, ref string) (string, error) {
+	pr, err := s.watch.PullRequestOf(ctx, ref)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return s.vcs.MergeCommit(ctx, pr.Repo, pr.Number)
 }
 
 // updateBranch brings the ticket's pull request up to date with the main
