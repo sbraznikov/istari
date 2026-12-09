@@ -1,6 +1,8 @@
 package slacktest
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,4 +86,18 @@ func FakeSecretStore(t testing.TB) string {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return store
+}
+
+// Secret returns the secret that the fake store in store keeps for account;
+// "" when it keeps none.
+func Secret(t testing.TB, store, account string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(store, "secret."+account))
+	if errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
