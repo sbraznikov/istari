@@ -24,8 +24,8 @@ type Server struct {
 
 	mu       sync.Mutex // serializes the requests and the test's calls
 	channels []Channel
-	pageSize int // channels per conversations.list page
-	tickets  int // Socket Mode addresses given
+	pageSize int             // channels per conversations.list page
+	tickets  int             // Socket Mode addresses given
 	unused   map[string]bool // Socket Mode tickets given and not used yet
 	down     bool            // Slack is unavailable
 
