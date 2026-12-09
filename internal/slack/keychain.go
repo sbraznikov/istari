@@ -42,7 +42,8 @@ func (k Keychain) Set(ctx context.Context, account, secret string) error {
 		}
 		cmd := fmt.Sprintf("add-generic-password -U -s %q -a %q -l %q -w \"%s\"\n", Service, account, Service+" "+account, secret)
 		if _, err := run(ctx, cmd, "security", "-i"); err != nil {
-			return err
+			// Not the tool's stderr: it can echo the command line, which holds the token.
+			return fmt.Errorf("slack: store %s: security -i failed; check that the login keychain is unlocked", account)
 		}
 		// security -i can exit 0 when a command in it fails: read the secret back.
 		got, err := k.Get(ctx, account)
@@ -118,7 +119,7 @@ func (k Keychain) unsupported() error {
 }
 
 // run starts the tool with stdin and returns its stdout. The error holds the
-// tool's stderr, never its stdin.
+// tool's stderr, but not stdin.
 func run(ctx context.Context, stdin, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdin = strings.NewReader(stdin)
