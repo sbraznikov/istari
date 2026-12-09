@@ -54,17 +54,18 @@ func NewGateway(opts GatewayOptions) *Gateway {
 // Run connects to Slack and hands each envelope to the handler until ctx
 // ends. After a dropped connection it waits and connects again; the wait
 // doubles after each failed try, up to MaxBackoff, and starts again at
-// Backoff after a connection that worked.
+// Backoff after a connection that worked. A disconnect message of Slack and
+// an unavailable Slack also cause a new try. Run ends with an *Error only when
+// Slack refuses the app token, and with nil when ctx ends.
 func (g *Gateway) Run(ctx context.Context) error {
 	wait := g.opts.Backoff
 	for {
-		url, err := g.opts.Client.ConnectionsOpen(ctx, g.opts.AppToken)
-		if err != nil {
-			return err
-		}
-		connected, err := g.serve(ctx, url)
+		connected, err := g.connect(ctx)
 		if ctx.Err() != nil {
 			return nil
+		}
+		if se := (*Error)(nil); errors.As(err, &se) && refusedToken(se.Code) {
+			return err // no try helps until a human gives a new token
 		}
 		if connected {
 			wait = g.opts.Backoff
@@ -79,11 +80,25 @@ func (g *Gateway) Run(ctx context.Context) error {
 	}
 }
 
-// serve dials the Socket Mode address and reads envelopes until the
-// connection ends; connected reports whether the dial worked. Slack wants
-// each envelope acknowledged within three seconds, so the gateway sends the
-// ack before it calls the handler.
-func (g *Gateway) serve(ctx context.Context, url string) (connected bool, err error) {
+// refusedToken reports whether Slack's error code says that the app token is
+// not valid, so a new try cannot work.
+func refusedToken(code string) bool {
+	switch code {
+	case "invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired", "not_allowed_token_type", "missing_scope":
+		return true
+	}
+	return false
+}
+
+// connect opens one Socket Mode connection and reads envelopes until it
+// ends; connected reports whether the connection opened. Slack wants each
+// envelope acknowledged within three seconds, so the gateway sends the ack
+// before it calls the handler.
+func (g *Gateway) connect(ctx context.Context) (connected bool, err error) {
+	url, err := g.opts.Client.ConnectionsOpen(ctx, g.opts.AppToken)
+	if err != nil {
+		return false, err
+	}
 	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPClient: g.opts.Client.http})
 	if err != nil {
 		return false, errors.New("slack: socket mode: dial failed")
@@ -103,9 +118,14 @@ func (g *Gateway) read(ctx context.Context, conn *websocket.Conn) error {
 			Type       string          `json:"type"`
 			EnvelopeID string          `json:"envelope_id"`
 			Payload    json.RawMessage `json:"payload"`
+			Reason     string          `json:"reason"`
 		}
 		if err := json.Unmarshal(data, &msg); err != nil {
 			return fmt.Errorf("slack: socket mode: decode message: %v", err)
+		}
+		if msg.Type == "disconnect" {
+			// Slack ends this connection soon; the gateway opens a new one.
+			return fmt.Errorf("slack: socket mode: Slack sent disconnect: %s", msg.Reason)
 		}
 		if msg.EnvelopeID == "" {
 			continue // hello

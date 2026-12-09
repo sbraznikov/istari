@@ -26,7 +26,8 @@ type Server struct {
 	channels []Channel
 	pageSize int // channels per conversations.list page
 	tickets  int // Socket Mode addresses given
-	unused   map[string]bool
+	unused   map[string]bool // Socket Mode tickets given and not used yet
+	down     bool            // Slack is unavailable
 
 	sockets chan *Socket // Socket Mode connections that the test has not taken yet
 }
@@ -48,6 +49,10 @@ func New(t testing.TB) *Server {
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	if !s.isAvailable() {
+		http.Error(w, "Slack is unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	if r.URL.Path == socketPath {
 		s.socket(w, r)
 		return
@@ -172,6 +177,20 @@ func (s *Server) Channels() []Channel {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.channels)
+}
+
+// SetAvailable makes Slack available or unavailable: while it is unavailable,
+// every request gets HTTP 503 and no Socket Mode connection opens.
+func (s *Server) SetAvailable(available bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.down = !available
+}
+
+func (s *Server) isAvailable() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.down
 }
 
 // SetPageSize sets how many channels one conversations.list page holds.

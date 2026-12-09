@@ -104,6 +104,17 @@ func (k *Socket) Drop() {
 	_ = k.conn.CloseNow() // Safe to drop: the connection is gone either way.
 }
 
+// Disconnect sends a disconnect message, as Slack does before it ends a
+// connection, for example with the reason refresh_requested. The connection
+// stays open.
+func (k *Socket) Disconnect(ctx context.Context, reason string) error {
+	msg, err := json.Marshal(map[string]any{"type": "disconnect", "reason": reason})
+	if err != nil {
+		return fmt.Errorf("slacktest: disconnect: %v", err)
+	}
+	return k.conn.Write(ctx, websocket.MessageText, msg)
+}
+
 // Ack waits for the next envelope id that the app acknowledges.
 func (k *Socket) Ack(ctx context.Context) (string, error) {
 	select {

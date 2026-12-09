@@ -3,6 +3,8 @@ package slack_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -16,10 +18,14 @@ func runGateway(t *testing.T, g *slack.Gateway) <-chan error {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- g.Run(ctx) }()
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		done <- g.Run(ctx)
+	}()
 	t.Cleanup(func() {
 		cancel()
-		<-done
+		<-stopped
 	})
 	return done
 }
@@ -112,4 +118,84 @@ func TestTheGatewayReconnectsAfterADroppedConnection(t *testing.T) {
 		t.Fatalf("wait for a new connection after the drop: %v", err)
 	}
 	pushAndAck(ctx, t, second, "env-after-drop")
+}
+
+func TestTheGatewayReconnectsWhenSlackSendsADisconnectMessage(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	g := slack.NewGateway(slack.GatewayOptions{
+		Client:   slack.New(slack.Options{BaseURL: s.URL}),
+		AppToken: s.AppToken,
+		Handle:   func(context.Context, slack.Envelope) {},
+		Backoff:  time.Millisecond,
+	})
+	runGateway(t, g)
+	ctx := waitCtx(t)
+	first, err := s.NextSocket(ctx)
+	if err != nil {
+		t.Fatalf("wait for the first connection: %v", err)
+	}
+	if err := first.Disconnect(ctx, "refresh_requested"); err != nil {
+		t.Fatalf("send disconnect: %v", err)
+	}
+	second, err := s.NextSocket(ctx)
+	if err != nil {
+		t.Fatalf("wait for a new connection after the disconnect message: %v", err)
+	}
+	pushAndAck(ctx, t, second, "env-after-refresh")
+}
+
+func TestTheGatewayTriesAgainWhileSlackIsUnavailable(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	s.SetAvailable(false)
+	logged := make(chan string, 100)
+	g := slack.NewGateway(slack.GatewayOptions{
+		Client:   slack.New(slack.Options{BaseURL: s.URL}),
+		AppToken: s.AppToken,
+		Handle:   func(context.Context, slack.Envelope) {},
+		Backoff:  time.Millisecond,
+		Logf: func(format string, args ...any) {
+			select {
+			case logged <- fmt.Sprintf(format, args...):
+			default:
+			}
+		},
+	})
+	done := runGateway(t, g)
+	ctx := waitCtx(t)
+	select {
+	case <-logged: // the first try failed
+	case err := <-done:
+		t.Fatalf("run ended while Slack was unavailable: %v", err)
+	case <-ctx.Done():
+		t.Fatal("the gateway logged no failed try")
+	}
+	s.SetAvailable(true)
+	sock, err := s.NextSocket(ctx)
+	if err != nil {
+		t.Fatalf("wait for the connection after Slack is back: %v", err)
+	}
+	pushAndAck(ctx, t, sock, "env-after-outage")
+}
+
+func TestTheGatewayStopsWhenSlackRefusesTheAppToken(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	g := slack.NewGateway(slack.GatewayOptions{
+		Client:   slack.New(slack.Options{BaseURL: s.URL}),
+		AppToken: "xapp-revoked",
+		Handle:   func(context.Context, slack.Envelope) {},
+		Backoff:  time.Millisecond,
+	})
+	done := runGateway(t, g)
+	select {
+	case err := <-done:
+		var se *slack.Error
+		if !errors.As(err, &se) || se.Code != "invalid_auth" {
+			t.Errorf("run error = %v, want Slack's invalid_auth", err)
+		}
+	case <-waitCtx(t).Done():
+		t.Fatal("run did not end after invalid_auth")
+	}
 }
