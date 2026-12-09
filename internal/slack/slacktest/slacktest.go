@@ -80,34 +80,26 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(w, map[string]any{"ok": true, "url": "https://acme.slack.com/", "team": "Acme", "team_id": "T0001", "user": "istari", "user_id": "U0001", "bot_id": "B0001"})
 	case "apps.connections.open":
-		switch token {
-		case s.AppToken:
-			reply(w, map[string]any{"ok": true, "url": s.connectionURL()})
-		case s.BotToken:
-			reply(w, map[string]any{"ok": false, "error": "not_allowed_token_type"})
-		default:
-			reply(w, map[string]any{"ok": false, "error": "invalid_auth"})
-		}
+		s.withToken(w, token, s.AppToken, func() { reply(w, map[string]any{"ok": true, "url": s.connectionURL()}) })
 	case "chat.postMessage":
-		switch token {
-		case s.BotToken:
-			s.postMessage(w, r)
-		case s.AppToken:
-			reply(w, map[string]any{"ok": false, "error": "not_allowed_token_type"})
-		default:
-			reply(w, map[string]any{"ok": false, "error": "invalid_auth"})
-		}
+		s.withToken(w, token, s.BotToken, func() { s.postMessage(w, r) })
 	case "conversations.create", "conversations.list", "conversations.join":
-		switch token {
-		case s.BotToken:
-			s.conversations(w, r, method)
-		case s.AppToken:
-			reply(w, map[string]any{"ok": false, "error": "not_allowed_token_type"})
-		default:
-			reply(w, map[string]any{"ok": false, "error": "invalid_auth"})
-		}
+		s.withToken(w, token, s.BotToken, func() { s.conversations(w, r, method) })
 	default:
 		reply(w, map[string]any{"ok": false, "error": "unknown_method"})
+	}
+}
+
+// withToken runs serve when token is want, the token the method needs. The
+// other known token is not_allowed_token_type; every other token is invalid_auth.
+func (s *Server) withToken(w http.ResponseWriter, token, want string, serve func()) {
+	switch {
+	case token == want:
+		serve()
+	case token == s.BotToken || token == s.AppToken:
+		reply(w, map[string]any{"ok": false, "error": "not_allowed_token_type"})
+	default:
+		reply(w, map[string]any{"ok": false, "error": "invalid_auth"})
 	}
 }
 

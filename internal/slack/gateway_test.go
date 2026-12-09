@@ -22,14 +22,11 @@ func runGateway(t *testing.T, g *slack.Gateway) <-chan error {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		done <- g.Run(ctx)
-	}()
+	var wg sync.WaitGroup
+	wg.Go(func() { done <- g.Run(ctx) })
 	t.Cleanup(func() {
 		cancel()
-		<-stopped
+		wg.Wait()
 	})
 	return done
 }
