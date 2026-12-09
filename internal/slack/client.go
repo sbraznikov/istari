@@ -56,6 +56,7 @@ type Identity struct {
 	TeamID string
 	User   string
 	UserID string
+	Scopes []string // the scopes Slack granted to the token, from X-OAuth-Scopes
 }
 
 // AuthTest checks token with auth.test (spec section 6, step 4).
@@ -66,10 +67,17 @@ func (c *Client) AuthTest(ctx context.Context, token string) (Identity, error) {
 		User   string `json:"user"`
 		UserID string `json:"user_id"`
 	}
-	if err := c.call(ctx, token, "auth.test", nil, &out); err != nil {
+	header, err := c.do(ctx, token, "auth.test", nil, &out)
+	if err != nil {
 		return Identity{}, err
 	}
-	return Identity{Team: out.Team, TeamID: out.TeamID, User: out.User, UserID: out.UserID}, nil
+	var scopes []string
+	for s := range strings.SplitSeq(header.Get("X-OAuth-Scopes"), ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			scopes = append(scopes, s)
+		}
+	}
+	return Identity{Team: out.Team, TeamID: out.TeamID, User: out.User, UserID: out.UserID, Scopes: scopes}, nil
 }
 
 // ConnectionsOpen checks the app-level token with apps.connections.open: only
@@ -153,36 +161,42 @@ func (c *Client) findChannel(ctx context.Context, token, name string) (listedCha
 // call posts form to the Web API method and decodes the answer into out. An
 // answer with "ok": false is an *Error. No error text holds the token.
 func (c *Client) call(ctx context.Context, token, method string, form url.Values, out any) error {
+	_, err := c.do(ctx, token, method, form, out)
+	return err
+}
+
+// do is call that also returns the HTTP header of Slack's answer.
+func (c *Client) do(ctx context.Context, token, method string, form url.Values, out any) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/"+method, strings.NewReader(form.Encode()))
 	if err != nil {
-		return fmt.Errorf("slack: %s: %v", method, err)
+		return nil, fmt.Errorf("slack: %s: %v", method, err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	res, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("slack: %s: %v", method, err)
+		return nil, fmt.Errorf("slack: %s: %v", method, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("slack: %s: HTTP %d", method, res.StatusCode)
+		return nil, fmt.Errorf("slack: %s: HTTP %d", method, res.StatusCode)
 	}
 	var raw json.RawMessage
 	if err := json.NewDecoder(res.Body).Decode(&raw); err != nil {
-		return fmt.Errorf("slack: %s: decode answer: %v", method, err)
+		return nil, fmt.Errorf("slack: %s: decode answer: %v", method, err)
 	}
 	var status struct {
 		OK    bool   `json:"ok"`
 		Error string `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &status); err != nil {
-		return fmt.Errorf("slack: %s: decode answer: %v", method, err)
+		return nil, fmt.Errorf("slack: %s: decode answer: %v", method, err)
 	}
 	if !status.OK {
-		return &Error{Method: method, Code: status.Error}
+		return nil, &Error{Method: method, Code: status.Error}
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("slack: %s: decode answer: %v", method, err)
+		return nil, fmt.Errorf("slack: %s: decode answer: %v", method, err)
 	}
-	return nil
+	return res.Header, nil
 }

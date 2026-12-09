@@ -3,6 +3,7 @@ package slack_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,6 +21,20 @@ func TestAValidBotTokenGivesTheTeamAndTheBotUser(t *testing.T) {
 	}
 	if id.Team != "Acme" || id.User != "istari" {
 		t.Errorf("auth.test = %+v, want team Acme, user istari", id)
+	}
+}
+
+func TestAuthTestOfTheBotTokenGivesTheScopesSlackGranted(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	s.SetScopes("chat:write", "commands")
+	c := slack.New(slack.Options{BaseURL: s.URL})
+	id, err := c.AuthTest(context.Background(), s.BotToken)
+	if err != nil {
+		t.Fatalf("auth.test: %v", err)
+	}
+	if want := []string{"chat:write", "commands"}; !slices.Equal(id.Scopes, want) {
+		t.Errorf("scopes = %q, want %q", id.Scopes, want)
 	}
 }
 
