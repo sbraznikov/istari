@@ -87,3 +87,59 @@ func TestTheSendQueueSurvivesARestart(t *testing.T) {
 		t.Errorf("posted = %+v, want %+v", got, want)
 	}
 }
+
+func TestAMessageThatSlackRefusesDoesNotHoldTheMessagesBehindIt(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	ops := s.AddChannel(slacktest.Channel{Name: "agents-ops", Member: true})
+	outside := s.AddChannel(slacktest.Channel{Name: "general", Member: false})
+	o := slack.NewOutbox(slack.OutboxOptions{
+		Store:    openStore(t, filepath.Join(t.TempDir(), "istari.db")),
+		Client:   slack.New(slack.Options{BaseURL: s.URL}),
+		BotToken: s.BotToken,
+		Logf:     t.Logf,
+	})
+	ctx := context.Background()
+	for _, m := range []slack.Message{{Channel: "C9999", Text: "gone"}, {Channel: outside.ID, Text: "outside"}, {Channel: ops.ID, Text: "two"}} {
+		if err := o.Enqueue(ctx, m); err != nil {
+			t.Fatalf("enqueue %s: %v", m.Text, err)
+		}
+	}
+	if err := o.Flush(ctx); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	if err := o.Enqueue(ctx, slack.Message{Channel: ops.ID, Text: "three"}); err != nil {
+		t.Fatalf("enqueue three: %v", err)
+	}
+	if err := o.Flush(ctx); err != nil {
+		t.Fatalf("second flush: %v", err)
+	}
+	want := []slacktest.Message{{Channel: ops.ID, Text: "two"}, {Channel: ops.ID, Text: "three"}}
+	if got := s.Messages(); !slices.Equal(got, want) {
+		t.Errorf("posted = %+v, want %+v", got, want)
+	}
+}
+
+func TestARefusedBotTokenKeepsTheMessagesInTheQueue(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	ops := s.AddChannel(slacktest.Channel{Name: "agents-ops", Member: true})
+	st := openStore(t, filepath.Join(t.TempDir(), "istari.db"))
+	client := slack.New(slack.Options{BaseURL: s.URL})
+	ctx := context.Background()
+	revoked := slack.NewOutbox(slack.OutboxOptions{Store: st, Client: client, BotToken: "xoxb-revoked", Logf: t.Logf})
+	if err := revoked.Enqueue(ctx, slack.Message{Channel: ops.ID, Text: "one"}); err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	if err := revoked.Flush(ctx); err == nil {
+		t.Error("flush with a refused bot token gave no error")
+	}
+	renewed := slack.NewOutbox(slack.OutboxOptions{Store: st, Client: client, BotToken: s.BotToken, Logf: t.Logf})
+	if err := renewed.Flush(ctx); err != nil {
+		t.Fatalf("flush with a new bot token: %v", err)
+	}
+	want := []slacktest.Message{{Channel: ops.ID, Text: "one"}}
+	if got := s.Messages(); !slices.Equal(got, want) {
+		t.Errorf("posted = %+v, want %+v", got, want)
+	}
+}
