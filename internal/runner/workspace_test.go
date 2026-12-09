@@ -665,3 +665,47 @@ func TestARemovalAndAMergeOfOneRepositoryAtOnceBothFetch(t *testing.T) {
 		}
 	}
 }
+
+// withSibling serves acme/api, a second repository of the project web, with
+// api.proto on its main branch, and returns workspaces that know both.
+func (f *wsFixture) withSibling(t *testing.T) *runner.Workspaces {
+	t.Helper()
+	remote := filepath.Join(f.root, "remotes", "acme", "api.git")
+	gitIn(t, f.root, "init", "-q", "--bare", "-b", "main", remote)
+	seed := filepath.Join(f.root, "seed-api")
+	gitIn(t, f.root, "clone", "-q", remote, seed)
+	write(t, filepath.Join(seed, "api.proto"), "service Api {}\n")
+	gitIn(t, seed, "add", ".")
+	gitIn(t, seed, "commit", "-q", "-m", "initial")
+	gitIn(t, seed, "push", "-q", "origin", "main")
+	return runner.NewWorkspaces(f.store, runner.WorkspaceOptions{
+		DataDir:  f.data,
+		Remote:   func(repo string) string { return "file://" + filepath.Join(f.root, "remotes", repo+".git") },
+		Projects: map[string][]string{"web": {"acme/web", "acme/api"}},
+	})
+}
+
+func TestSiblingsChecksOutTheMainBranchOfEachOtherRepositoryOfTheProject(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	ws := f.withSibling(t)
+	tk := f.ticket(t, 7, "Use the api")
+	w, err := ws.Ensure(ctx, tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ws.Siblings(ctx, tk.Ref)
+	if err != nil {
+		t.Fatalf("Siblings: %v", err)
+	}
+	want := filepath.Join(f.data, "workspaces", "web", "web", "7.repos", "acme", "api")
+	if len(got) != 1 || got[0].Repo != "acme/api" || got[0].Dir != want {
+		t.Fatalf("siblings = %+v, want acme/api at %s", got, want)
+	}
+	if body, err := os.ReadFile(filepath.Join(want, "api.proto")); err != nil || string(body) != "service Api {}\n" {
+		t.Fatalf("api.proto in the checkout = %q, %v; want main's file", body, err)
+	}
+	if strings.HasPrefix(want, w.Dir+string(filepath.Separator)) {
+		t.Fatalf("the checkout %s is inside the ticket's worktree %s", want, w.Dir)
+	}
+}
