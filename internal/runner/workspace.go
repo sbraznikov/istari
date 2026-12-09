@@ -65,7 +65,8 @@ type WorkspaceOptions struct {
 	Retention WorkspaceRetention
 	// Projects gives the repositories (owner/repo) of each project; a
 	// ticket's worktree has a read-only checkout of each other repository
-	// of its project (spec section 7.2).
+	// of its project (spec section 7.2). nil: no ticket gets such a
+	// checkout.
 	Projects map[string][]string
 }
 

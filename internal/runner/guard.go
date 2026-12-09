@@ -29,9 +29,6 @@ func GitGuard(command, worktree, cwd string) error {
 // and does not write, ISTARI_READONLY: no role writes a path in them.
 func FileGuard(path, result string, readonly []string) error {
 	for _, dir := range readonly {
-		if dir == "" {
-			continue
-		}
 		if within(path, dir) || within(real(path), real(dir)) {
 			return fmt.Errorf("%s is in %s, a read-only checkout of another repository of the project: you may read it, not write to it", path, dir)
 		}
