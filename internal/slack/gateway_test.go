@@ -85,6 +85,34 @@ func TestTheGatewayAcknowledgesAnEnvelopeAndHandsItsPayloadToTheHandler(t *testi
 	}
 }
 
+func TestTheGatewayAcknowledgesAnEnvelopeLargerThanTheWebSocketDefaultLimit(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	g := slack.NewGateway(slack.GatewayOptions{
+		Client:   slack.New(slack.Options{BaseURL: s.URL}),
+		AppToken: s.AppToken,
+		Handle:   func(context.Context, slack.Envelope) {},
+	})
+	runGateway(t, g)
+	ctx := waitCtx(t)
+	sock, err := s.NextSocket(ctx)
+	if err != nil {
+		t.Fatalf("wait for the Socket Mode connection: %v", err)
+	}
+	// 100 KiB of text: a long message with blocks can be this large.
+	text := strings.Repeat("x", 100<<10)
+	if err := sock.Push(ctx, slacktest.Envelope{ID: "env-large", Type: "events_api", Payload: `{"event":{"text":"` + text + `"}}`}); err != nil {
+		t.Fatalf("push envelope: %v", err)
+	}
+	ack, err := sock.Ack(ctx)
+	if err != nil {
+		t.Fatalf("wait for the ack: %v", err)
+	}
+	if ack != "env-large" {
+		t.Errorf("ack envelope_id = %q, want env-large", ack)
+	}
+}
+
 // pushAndAck pushes an envelope with id on sock and checks that the gateway
 // acknowledges it.
 func pushAndAck(ctx context.Context, t *testing.T, sock *slacktest.Socket, id string) {

@@ -1,6 +1,6 @@
 // Package slacktest is an in-memory Slack Web API for the methods the slack
-// client uses, for tests. It knows one bot token and one app token; every other
-// token is invalid_auth.
+// client uses, for tests, with Socket Mode over a WebSocket without TLS. It
+// knows one bot token and one app token; every other token is invalid_auth.
 package slacktest
 
 import (

@@ -14,6 +14,10 @@ import (
 	"github.com/coder/websocket"
 )
 
+// maxEnvelope is the largest Socket Mode message the gateway reads. Slack
+// sets no documented limit; this one keeps a broken message from using all memory.
+const maxEnvelope = 16 << 20
+
 // Envelope is a Socket Mode message from Slack: an event, a button press or a
 // slash command. Payload is the JSON that Slack sent in the envelope.
 type Envelope struct {
@@ -25,8 +29,11 @@ type Envelope struct {
 // GatewayOptions configure a Gateway.
 type GatewayOptions struct {
 	Client   *Client
-	AppToken string                                // the app-level token for Socket Mode
-	Handle   func(ctx context.Context, e Envelope) // gets each envelope after its ack
+	AppToken string // the app-level token for Socket Mode
+	// Handle gets each envelope after its ack; it must not be nil. The
+	// gateway reads the next envelope only after Handle returns, so Handle
+	// returns quickly: Slack sends an envelope again if its ack is late.
+	Handle func(ctx context.Context, e Envelope)
 	// OnConnect runs after each connection that opened, beside the reading
 	// of envelopes: Slack is back, so Outbox.Flush can post the send queue.
 	// The gateway logs its error. nil: nothing runs.
@@ -98,9 +105,7 @@ func refusedToken(code string) bool {
 }
 
 // connect opens one Socket Mode connection and reads envelopes until it
-// ends; connected reports whether the connection opened. Slack wants each
-// envelope acknowledged within three seconds, so the gateway sends the ack
-// before it calls the handler.
+// ends; connected reports whether the connection opened.
 func (g *Gateway) connect(ctx context.Context) (connected bool, err error) {
 	address, err := g.opts.Client.ConnectionsOpen(ctx, g.opts.AppToken)
 	if err != nil {
@@ -111,6 +116,9 @@ func (g *Gateway) connect(ctx context.Context) (connected bool, err error) {
 		return false, fmt.Errorf("slack: socket mode: dial: %s", withoutAddress(err, address))
 	}
 	defer conn.CloseNow() //nolint:errcheck // the connection is done; a close error changes nothing
+	// The library reads at most 32 KiB by default. A larger envelope would end
+	// the connection, and Slack would send it again after each reconnect.
+	conn.SetReadLimit(maxEnvelope)
 	if g.opts.OnConnect != nil {
 		// The hook stops with the connection; connect waits for it.
 		var wg sync.WaitGroup
@@ -138,7 +146,9 @@ func withoutAddress(err error, address string) string {
 	return text
 }
 
-// read handles the messages of one connection until it ends.
+// read handles the messages of one connection until it ends. Slack wants
+// each envelope acknowledged within three seconds, so read sends the ack
+// before it calls the handler.
 func (g *Gateway) read(ctx context.Context, conn *websocket.Conn) error {
 	for {
 		_, data, err := conn.Read(ctx)
