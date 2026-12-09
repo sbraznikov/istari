@@ -1,0 +1,89 @@
+package runner_test
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/runner"
+	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
+)
+
+type questionsFixture struct {
+	questions *runner.Questions
+	journal   *journal.Journal
+	tickets   *core.Tickets
+	run       runner.Run
+	ref       tickets.Ref
+}
+
+func newQuestions(t *testing.T) *questionsFixture {
+	t.Helper()
+	s, err := store.Open(filepath.Join(t.TempDir(), "istari.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	clock := func() time.Time { return time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC) }
+	k := core.NewTickets(s, core.TicketOptions{Clock: clock})
+	tk, err := k.CreateWith(ctx, "human:alex", core.NewTicket{Ref: "gh:acme/web#48", Project: "web", Title: "Add a cache"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, _ := tickets.ParseRef(tk.Ref)
+	j := journal.New(nil, s, nil)
+	return &questionsFixture{questions: runner.NewQuestions(j, k), journal: j, tickets: k, ref: ref,
+		run: runner.Run{ID: "r_q", Ticket: tk.Ref, Role: "implementer", Profile: "implementer-1"}}
+}
+
+func (f *questionsFixture) entries(t *testing.T) []journal.Entry {
+	t.Helper()
+	entries, err := f.journal.Stored(ctx, f.ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
+}
+
+func (f *questionsFixture) hold(t *testing.T) string {
+	t.Helper()
+	tk, err := f.tickets.Get(ctx, f.run.Ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tk.Hold
+}
+
+func TestAnAskedQuestionIsJournaledAndHoldsTheTicketForInput(t *testing.T) {
+	t.Parallel()
+	f := newQuestions(t)
+	if _, err := f.questions.Ask(ctx, f.run, "Which cache: LRU or LFU?"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.questions.Ask(ctx, f.run, "  Keep the old API?\n"); err != nil {
+		t.Fatal(err)
+	}
+	entries := f.entries(t)
+	if len(entries) != 2 {
+		t.Fatalf("entries = %+v, want two questions", entries)
+	}
+	want := []journal.Entry{
+		{Kind: journal.Question, ID: "r_q-q1", Actor: "agent:implementer-1", Text: "Which cache: LRU or LFU?"},
+		{Kind: journal.Question, ID: "r_q-q2", Actor: "agent:implementer-1", Text: "  Keep the old API?\n"},
+	}
+	for i, w := range want {
+		if e := entries[i]; e.Kind != w.Kind || e.ID != w.ID || e.Actor != w.Actor || e.Text != w.Text {
+			t.Errorf("entry %d = %+v, want %+v", i, e, w)
+		}
+	}
+	if h := f.hold(t); h != "needs_input" {
+		t.Fatalf("hold = %q, want needs_input", h)
+	}
+}

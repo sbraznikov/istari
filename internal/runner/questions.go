@@ -1,0 +1,59 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
+)
+
+// Questions writes an agent's questions and assumptions to the ticket
+// journal (spec 4.6, 7.1): istari ask and istari assume.
+type Questions struct {
+	journal *journal.Journal
+	tickets *core.Tickets
+}
+
+// NewQuestions returns the writer of the agents' questions and assumptions.
+func NewQuestions(j *journal.Journal, k *core.Tickets) *Questions {
+	return &Questions{journal: j, tickets: k}
+}
+
+// Ask writes the agent's question verbatim with the id <run>-q<n> and holds
+// the ticket needs_input until a human answers it; the hold ends the run.
+func (q *Questions) Ask(ctx context.Context, run Run, text string) (journal.Entry, error) {
+	ref, err := tickets.ParseRef(run.Ticket)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	entries, err := q.journal.Stored(ctx, ref)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	return q.ask(ctx, run, ref, entries, text)
+}
+
+// ask writes the question with the next id of the run and holds the ticket.
+func (q *Questions) ask(ctx context.Context, run Run, ref tickets.Ref, entries []journal.Entry, text string) (journal.Entry, error) {
+	prefix := run.ID + "-q"
+	n := 1
+	for _, e := range entries {
+		if e.Kind == journal.Question && strings.HasPrefix(e.ID, prefix) {
+			n++
+		}
+	}
+	e := journal.Entry{Kind: journal.Question, Actor: run.Agent(), ID: fmt.Sprintf("%s%d", prefix, n), Text: text}
+	if err := q.journal.Append(ctx, ref, e); err != nil {
+		return journal.Entry{}, err
+	}
+	_, err := q.tickets.SetHold(ctx, run.Agent(), run.Ticket, "needs_input")
+	var ce *core.Error
+	if err != nil && !(errors.As(err, &ce) && ce.Code == core.CodeTicketHeld) {
+		return journal.Entry{}, err
+	}
+	return e, nil
+}
