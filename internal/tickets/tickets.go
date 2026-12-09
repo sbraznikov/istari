@@ -125,6 +125,12 @@ type Access interface {
 	Self(ctx context.Context) (string, error)
 }
 
+// Bodies writes a ticket's text to the tracker.
+type Bodies interface {
+	// SetBody replaces the ticket's text with body.
+	SetBody(ctx context.Context, ref Ref, body string) error
+}
+
 // Sizes writes a ticket's size to the tracker (spec 4.7).
 type Sizes interface {
 	// SetSize replaces the ticket's size label with size:<size>.

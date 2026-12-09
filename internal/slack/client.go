@@ -1,0 +1,188 @@
+package slack
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+)
+
+// DefaultBaseURL is the address of the Slack Web API.
+const DefaultBaseURL = "https://slack.com/api"
+
+// Options configure a Client.
+type Options struct {
+	BaseURL    string       // "": DefaultBaseURL
+	HTTPClient *http.Client // nil: http.DefaultClient
+}
+
+// Client is a small Slack Web API client: the methods istari slack setup
+// needs (spec section 6). Each call takes the token it acts with, because
+// setup checks two tokens.
+type Client struct {
+	base string
+	http *http.Client
+}
+
+// New returns a client; it fills the defaults of opts.
+func New(opts Options) *Client {
+	if opts.BaseURL == "" {
+		opts.BaseURL = DefaultBaseURL
+	}
+	if opts.HTTPClient == nil {
+		opts.HTTPClient = http.DefaultClient
+	}
+	return &Client{base: strings.TrimSuffix(opts.BaseURL, "/"), http: opts.HTTPClient}
+}
+
+// Error is an answer of Slack with "ok": false. Code is Slack's error code,
+// for example invalid_auth. It never holds the token.
+type Error struct {
+	Method string
+	Code   string
+}
+
+func (e *Error) Error() string {
+	return fmt.Sprintf("slack: %s: %s", e.Method, e.Code)
+}
+
+// Identity is what auth.test says about a token.
+type Identity struct {
+	Team   string
+	TeamID string
+	User   string
+	UserID string
+}
+
+// AuthTest checks token with auth.test (spec section 6, step 4).
+func (c *Client) AuthTest(ctx context.Context, token string) (Identity, error) {
+	var out struct {
+		Team   string `json:"team"`
+		TeamID string `json:"team_id"`
+		User   string `json:"user"`
+		UserID string `json:"user_id"`
+	}
+	if err := c.call(ctx, token, "auth.test", nil, &out); err != nil {
+		return Identity{}, err
+	}
+	return Identity{Team: out.Team, TeamID: out.TeamID, User: out.User, UserID: out.UserID}, nil
+}
+
+// ConnectionsOpen checks the app-level token with apps.connections.open: only
+// an app token with connections:write gets a Socket Mode address. The address
+// is not dialled here; the Socket Mode connection is the daemon's.
+func (c *Client) ConnectionsOpen(ctx context.Context, appToken string) error {
+	var out struct{}
+	return c.call(ctx, appToken, "apps.connections.open", nil, &out)
+}
+
+// EnsureChannel makes the bot a member of the public channel name: it creates
+// the channel, or joins it when the name is taken (spec section 6, "Who creates
+// this and when"). A leading "#" is dropped. created reports whether the
+// channel is new. A private channel the app is not a member of cannot be
+// joined: the error tells the person to invite the app.
+func (c *Client) EnsureChannel(ctx context.Context, token, name string) (id string, created bool, err error) {
+	name = strings.TrimPrefix(name, "#")
+	var made struct {
+		Channel struct {
+			ID string `json:"id"`
+		} `json:"channel"`
+	}
+	err = c.call(ctx, token, "conversations.create", url.Values{"name": {name}, "is_private": {"false"}}, &made)
+	if err == nil {
+		return made.Channel.ID, true, nil
+	}
+	if se := (*Error)(nil); !errors.As(err, &se) || se.Code != "name_taken" {
+		return "", false, err
+	}
+	ch, found, err := c.findChannel(ctx, token, name)
+	if err != nil {
+		return "", false, err
+	}
+	if !found {
+		return "", false, fmt.Errorf("slack: channel #%s exists, but the app cannot see it: it is private; invite the app to #%s in Slack and run istari slack setup again", name, name)
+	}
+	if ch.IsMember {
+		return ch.ID, false, nil
+	}
+	var joined struct{}
+	if err := c.call(ctx, token, "conversations.join", url.Values{"channel": {ch.ID}}, &joined); err != nil {
+		return "", false, err
+	}
+	return ch.ID, false, nil
+}
+
+type listedChannel struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	IsMember bool   `json:"is_member"`
+}
+
+// findChannel looks for the channel name among the channels the bot can see,
+// page by page.
+func (c *Client) findChannel(ctx context.Context, token, name string) (listedChannel, bool, error) {
+	cursor := ""
+	for {
+		var page struct {
+			Channels []listedChannel `json:"channels"`
+			Meta     struct {
+				NextCursor string `json:"next_cursor"`
+			} `json:"response_metadata"`
+		}
+		form := url.Values{"types": {"public_channel,private_channel"}, "exclude_archived": {"true"}, "limit": {"200"}}
+		if cursor != "" {
+			form.Set("cursor", cursor)
+		}
+		if err := c.call(ctx, token, "conversations.list", form, &page); err != nil {
+			return listedChannel{}, false, err
+		}
+		if i := slices.IndexFunc(page.Channels, func(ch listedChannel) bool { return ch.Name == name }); i >= 0 {
+			return page.Channels[i], true, nil
+		}
+		if page.Meta.NextCursor == "" {
+			return listedChannel{}, false, nil
+		}
+		cursor = page.Meta.NextCursor
+	}
+}
+
+// call posts form to the Web API method and decodes the answer into out. An
+// answer with "ok": false is an *Error. No error text holds the token.
+func (c *Client) call(ctx context.Context, token, method string, form url.Values, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/"+method, strings.NewReader(form.Encode()))
+	if err != nil {
+		return fmt.Errorf("slack: %s: %v", method, err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	res, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("slack: %s: %v", method, err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("slack: %s: HTTP %d", method, res.StatusCode)
+	}
+	var raw json.RawMessage
+	if err := json.NewDecoder(res.Body).Decode(&raw); err != nil {
+		return fmt.Errorf("slack: %s: decode answer: %v", method, err)
+	}
+	var status struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &status); err != nil {
+		return fmt.Errorf("slack: %s: decode answer: %v", method, err)
+	}
+	if !status.OK {
+		return &Error{Method: method, Code: status.Error}
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("slack: %s: decode answer: %v", method, err)
+	}
+	return nil
+}
