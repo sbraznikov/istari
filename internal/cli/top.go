@@ -122,7 +122,31 @@ func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (
 			return statuses, nil
 		},
 		OpenURL: func(url string) error { return openURL(ctx, url) },
+		RunLog:  func(run string) ([]string, error) { return runLog(ctx, c, run) },
 	}), nil
+}
+
+// runLog is the full log of the run, a line per transcript line as istari
+// run logs prints it.
+func runLog(ctx context.Context, c *client, run string) ([]string, error) {
+	var out []string
+	var after runner.TranscriptPos
+	for {
+		var page api.RunLogs
+		if err := c.call(ctx, "run.logs", "", api.RunLogsRequest{ID: run, After: after}, &page); err != nil {
+			return nil, err
+		}
+		if !page.Removed.IsZero() {
+			return nil, fmt.Errorf("run log: the retention pass removed the transcript of %s on %s", run, page.Removed.Format(time.DateOnly))
+		}
+		for _, line := range page.Lines {
+			out = append(out, logLine(line, false))
+		}
+		if len(page.Lines) == 0 {
+			return out, nil
+		}
+		after = page.Next
+	}
 }
 
 // openURL opens url in the browser of the system: open on macOS,
@@ -277,10 +301,14 @@ func (f *agentsFeed) poll(ctx context.Context) (tui.AgentsData, error) {
 func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]api.TicketView, spent map[string]float64) *tui.SlotRun {
 	tk := ticketOf[r.Ticket]
 	sr := &tui.SlotRun{
-		Ticket: shortRef(r.Ticket), Stage: stageOf(task), Started: r.Started,
+		ID: r.ID, Ticket: shortRef(r.Ticket), Ref: r.Ticket, Hold: tk.Hold, URL: tk.URL,
+		Stage: stageOf(task), Started: r.Started,
 		Lease: core.DefaultLease, LeaseUntil: task.LeaseUntil, Activity: f.acts[r.ID],
 	}
 	cps := f.checkpoints[r.Ticket]
+	for _, cp := range cps {
+		sr.PR = cmp.Or(cp.Checkpoint.PR, sr.PR)
+	}
 	switch r.Role {
 	case "implementer":
 		sr.Detail = fmt.Sprintf("slice %d", len(cps)+1)
@@ -584,7 +612,7 @@ func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
 		return tui.TicketRow{}, err
 	}
 	return tui.TicketRow{
-		Ref: tk.Ref, Title: tk.Title, Priority: tk.Priority, Size: tk.Size, State: string(tk.State), Hold: tk.Hold,
+		Ref: tk.Ref, Title: tk.Title, URL: tk.URL, Priority: tk.Priority, Size: tk.Size, State: string(tk.State), Hold: tk.Hold,
 		Round: tr.round[tk.Ref], Rounds: tr.cfg.Defaults.MaxReviewRounds + tk.GrantedRounds, Refining: tr.refining[tk.Ref],
 		Age: tr.now.Sub(inStateSince(tk, j.Entries)), Spent: tr.spent[tk.Ref], Budget: tr.cfg.Defaults.BudgetUSD[tk.Size],
 		Needs: tk.Needs, Children: tk.Children, Journal: j.Entries, WorkState: j.WorkState,

@@ -396,12 +396,19 @@ func waitingDaemon(t *testing.T) store.Store {
 // with keys pressed, as the operator human:alex.
 func decisionsTop(t *testing.T, keys ...string) tui.Model {
 	t.Helper()
+	return topOn(t, "3", keys...)
+}
+
+// topOn is istari top of the daemon at ISTARI_SOCKET on the tab key tab,
+// with keys pressed, as the operator human:alex.
+func topOn(t *testing.T, tab string, keys ...string) tui.Model {
+	t.Helper()
 	t.Setenv("NO_COLOR", "1")
 	m, err := cli.TopModel(context.Background(), &cli.Options{Config: themeInstall(t, billingConfig, nil), Actor: "human:alex"}, "", io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgs := []tea.Msg{tea.WindowSizeMsg{Width: 160, Height: 36}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("3")}}
+	msgs := []tea.Msg{tea.WindowSizeMsg{Width: 160, Height: 36}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(tab)}}
 	for _, k := range keys {
 		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
 		if k == "enter" {
@@ -494,6 +501,55 @@ func TestADecisionIsTheAPICallOfItsCLICommandByTheOperator(t *testing.T) {
 			}
 		})
 	}
+}
+
+// footerLine is the last line of the frame of m, without colors.
+func footerLine(m tui.Model) string {
+	lines := strings.Split(sgrRe.ReplaceAllString(m.View(), ""), "\n")
+	return lines[len(lines)-1]
+}
+
+func TestATicketActionIsTheAPICallOfItsCLICommandByTheOperator(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	const ref = "gh:acme/service#181"
+	// The filter selects the row of service#181 (Fix typo, no hold).
+	selectIt := []string{"/", "Fix typo", "enter"}
+	cases := []struct {
+		name string
+		keys []string
+		want []string
+	}{
+		{"a pause", []string{"p", "y"}, []string{"ticket.hold_set by human:alex"}},
+		{"a pause, then an unpause", []string{"p", "y", "p", "y"}, []string{"ticket.hold_set by human:alex", "ticket.hold_cleared by human:alex"}},
+		{"a cancel", []string{"x", "y"}, []string{"ticket.transitioned by human:alex"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := waitingDaemon(t)
+			before := len(eventsOf(t, s, ref))
+			m := topOn(t, "2", slices.Concat(selectIt, c.keys)...)
+			if got := eventsOf(t, s, ref)[before:]; !slices.Equal(got, c.want) {
+				t.Errorf("the events of %s = %v, want %v (footer %q)", ref, got, c.want, footerLine(m))
+			}
+		})
+	}
+}
+
+func TestAStopOfARunIsRunStopAndItsRefusalShowsInTheFooter(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	serveRun(t)
+	// The daemon of the test has no runner: run.stop refuses.
+	m := topOn(t, "1", "s", "y")
+	if got, want := footerLine(m), "✗ invalid_state: the runner is off"; !strings.HasPrefix(got, want) {
+		t.Errorf("footer = %q, want it to start with %q", got, want)
+	}
+}
+
+func TestLShowsTheFullLogOfTheSelectedRun(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	serveRun(t)
+	frame := sgrRe.ReplaceAllString(topOn(t, "1", "l").View(), "")
+	inOrder(t, frame, `╭─ Log r_1 `, `│ Reading the report format\. +│`, `│ ▸ Read +│`, `│ Writing the format test\. +│`)
 }
 
 func TestARefusedDecisionShowsTheReasonOfTheAPIAndChangesNothing(t *testing.T) {
