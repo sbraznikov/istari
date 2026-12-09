@@ -25,8 +25,17 @@ func GitGuard(command, worktree, cwd string) error {
 // directory, where the remote, the credentials and the hooks are configured.
 // result is the run's result file, ISTARI_RESULT, or empty: a run that has
 // one writes that file and no other (spec section 7.3), whatever a settings
-// file in the repository allows.
-func FileGuard(path, result string) error {
+// file in the repository allows. readonly are the directories the run reads
+// and does not write, ISTARI_READONLY: no role writes a path in them.
+func FileGuard(path, result string, readonly []string) error {
+	for _, dir := range readonly {
+		if dir == "" {
+			continue
+		}
+		if within(path, dir) || within(real(path), real(dir)) {
+			return fmt.Errorf("%s is in %s, a read-only checkout of another repository of the project: you may read it, not write to it", path, dir)
+		}
+	}
 	if result != "" {
 		if filepath.Clean(path) == filepath.Clean(result) || real(path) == real(result) {
 			return nil
@@ -39,6 +48,12 @@ func FileGuard(path, result string) error {
 		}
 	}
 	return nil
+}
+
+// within tells whether path is dir or a path under it.
+func within(path, dir string) bool {
+	path, dir = filepath.Clean(path), filepath.Clean(dir)
+	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
 }
 
 // real is path with its symlinks resolved, when it exists.
