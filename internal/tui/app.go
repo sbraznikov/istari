@@ -154,6 +154,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.opts.Width, m.opts.Height = msg.Width, msg.Height
 	case tea.KeyMsg:
+		// The refusal of the last action shows until the next key.
+		m.refusal = ""
+		if m.prompt != nil && !m.help {
+			// While a prompt is open, every key goes to it.
+			return m.promptKey(msg), nil
+		}
+		if m.tab == tabAgents && !m.help {
+			if next, ok := m.agentsKey(msg); ok {
+				return next, nil
+			}
+		}
 		if m.tab == tabTickets && !m.help {
 			if next, ok := m.ticketsKey(msg); ok {
 				return next, nil

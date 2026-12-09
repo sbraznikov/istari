@@ -301,3 +301,46 @@ func TestTheLeaseBarDecreasesAndIsFullAgainAfterARenewal(t *testing.T) {
 		t.Errorf("after the renewal the bar = %q, want %q", got, want)
 	}
 }
+
+// busyRun is oneBusyOneFree with the run id and the ticket of its run.
+func busyRun() tui.AgentsData {
+	data := oneBusyOneFree()
+	data.Slots[0].Run.ID = "r_5e1"
+	data.Slots[0].Run.Ref = "gh:acme/service#211"
+	return data
+}
+
+func actionsModel(t *testing.T, data tui.AgentsData, o tui.Options) tui.Model {
+	t.Helper()
+	o.Profile, o.Height, o.Agents, o.Clock = tui.ProfileNoColor, 40, data, clock
+	return newModel(t, o)
+}
+
+func TestSStopsTheSelectedRunAfterY(t *testing.T) {
+	t.Parallel()
+	d := &decided{}
+	m := press(actionsModel(t, busyRun(), tui.Options{Decide: d.decide}), "s")
+	if got, want := footerOf(m), "stop the run r_5e1 of service#211?"; !strings.HasPrefix(got, want) {
+		t.Fatalf("footer after s = %q, want it to start with %q", got, want)
+	}
+	if len(d.got) != 0 {
+		t.Fatalf("decisions before y = %+v, want none", d.got)
+	}
+	press(m, "y")
+	want := tui.Decision{Action: tui.DecisionStop, Item: tui.WaitingItem{Ticket: "gh:acme/service#211"}, Run: "r_5e1"}
+	if len(d.got) != 1 || d.got[0] != want {
+		t.Errorf("decisions after y = %+v, want %+v", d.got, want)
+	}
+}
+
+func TestEscAfterSStopsNothing(t *testing.T) {
+	t.Parallel()
+	d := &decided{}
+	m := press(actionsModel(t, busyRun(), tui.Options{Decide: d.decide}), "s", "esc", "y")
+	if len(d.got) != 0 {
+		t.Errorf("decisions = %+v, want none", d.got)
+	}
+	if got, want := footerOf(m), " ⏎  ticket"; !strings.HasPrefix(got, want) {
+		t.Errorf("footer = %q, want the key hints %q", got, want)
+	}
+}

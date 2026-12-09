@@ -14,8 +14,9 @@ import (
 // tabNames are the screens of spec section 10, keys 1-3.
 var tabNames = [...]string{"Agents", "Tickets", "Decisions"}
 
-// The indexes of the Tickets and the Decisions screens in tabNames.
+// The indexes of the screens in tabNames.
 const (
+	tabAgents    = 0
 	tabTickets   = 1
 	tabDecisions = 2
 )
@@ -167,10 +168,7 @@ func (m Model) footer() string {
 	for _, h := range footers[m.tab] {
 		hints = append(hints, m.hint(h))
 	}
-	left := strings.Join(hints, s.space(2))
-	if m.tab == tabDecisions {
-		left = m.decisionsFooter(left)
-	}
+	left := m.actionFooter(strings.Join(hints, s.space(2)))
 	right := m.hint(hint{"?", "help"})
 	return left + s.space(m.opts.Width-lipgloss.Width(left)-lipgloss.Width(right)) + right
 }

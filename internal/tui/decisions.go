@@ -213,12 +213,17 @@ const (
 	DecisionRetry
 	// DecisionResume lifts a paused hold (istari ticket resume).
 	DecisionResume
+	// DecisionStop stops the run Run (istari run stop).
+	DecisionStop
 )
 
-// Decision is an action of the operator on a waiting item.
+// Decision is an action of the operator on a waiting item. An action of
+// the Agents or the Tickets screen has an item with only its ticket.
 type Decision struct {
 	Action DecisionAction
 	Item   WaitingItem
+	// Run is the id of the run to stop; "": the action is not a stop.
+	Run string
 	// Text is the answer or the reason of a rejection; "": none.
 	Text string
 }
@@ -235,12 +240,8 @@ type prompt struct {
 }
 
 // decisionsKey handles a key of the Decisions screen; ok reports whether
-// the key was one. While a prompt is open, every key goes to it.
+// the key was one.
 func (m Model) decisionsKey(msg tea.KeyMsg) (_ Model, ok bool) {
-	m.refusal = ""
-	if m.prompt != nil {
-		return m.promptKey(msg), true
-	}
 	if m.fullPreview {
 		if msg.Type != tea.KeyEsc {
 			return m, false
@@ -380,10 +381,10 @@ func (m Model) decide(d Decision) Model {
 	return m
 }
 
-// decisionsFooter is the left part of the footer of the Decisions screen:
-// the open prompt, else the refusal of the last decision before the key
-// hints, else the key hints.
-func (m Model) decisionsFooter(hints string) string {
+// actionFooter is the left part of the footer of a screen: the open
+// prompt, else the refusal of the last action before the key hints, else
+// the key hints.
+func (m Model) actionFooter(hints string) string {
 	s := m.st
 	text := s.fg(RoleText)
 	// room is the width up to "? help".

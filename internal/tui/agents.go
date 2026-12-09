@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 // AgentsData is the content of the Agents screen (spec section 10.1).
@@ -56,7 +58,11 @@ type Slot struct {
 
 // SlotRun is a run in a slot.
 type SlotRun struct {
-	Ticket string
+	// ID is the id of the run; s stops it.
+	ID string
+	// Ticket is the ticket as the screen shows it, service#211; Ref is its
+	// reference, gh:acme/service#211.
+	Ticket, Ref string
 	Stage  string
 	// Detail is the progress in the stage: "slice 3", "round 2 of 3".
 	Detail  string
@@ -142,6 +148,25 @@ func (m Model) agentsBody(height int) []string {
 		out[i] += r + m.st.space(2)
 	}
 	return out
+}
+
+// agentsKey handles a key of the Agents screen; ok reports whether the key
+// was one (spec section 10.4).
+func (m Model) agentsKey(msg tea.KeyMsg) (_ Model, ok bool) {
+	r := m.selected()
+	if r == nil {
+		return m, false
+	}
+	switch msg.String() {
+	case "s":
+		m.prompt = &prompt{
+			d:        Decision{Action: DecisionStop, Item: WaitingItem{Ticket: r.Ref}, Run: r.ID},
+			question: "stop the run " + r.ID + " of " + r.Ticket,
+		}
+	default:
+		return m, false
+	}
+	return m, true
 }
 
 // narrowWidth is the width under which the right panels are hidden (spec
