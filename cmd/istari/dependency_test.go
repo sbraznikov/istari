@@ -120,14 +120,16 @@ func TestADependencyTicketAnImplementerFilesHoldsItsCreatorUntilItIsDone(t *test
 
 	gh.HumanClose(dependencyTicket, "alex", "completed")
 	d.mustCLI(t, nil, "sync")
-	if d.mustCLI(t, &tk, "ticket", "show", depRef); tk.State != "done" {
-		t.Fatalf("the dependency ticket a human closed as completed is %s, want done", tk.State)
+	var dep shownTicket
+	if d.mustCLI(t, &dep, "ticket", "show", depRef); dep.State != "done" {
+		t.Fatalf("the dependency ticket a human closed as completed is %s, want done", dep.State)
 	}
 	d.step(t, "pipeline")
-	d.mustCLI(t, &tk, "ticket", "show", creator)
+	var after shownTicket // a fresh value: ticket show leaves out an empty hold
+	d.mustCLI(t, &after, "ticket", "show", creator)
 	// The fake's later runs of the implement task failed: the engine can now
 	// hold the creator for its attempts, but not for the done need.
-	if tk.Hold == "waiting_dependency" {
+	if after.Hold == "waiting_dependency" {
 		t.Fatalf("after %s is done the creator is still held waiting_dependency", depRef)
 	}
 }
