@@ -34,6 +34,16 @@ func TestADescriptionNeedsItsSectionsAndADoor(t *testing.T) {
 	}
 }
 
+// ticketRef is the parsed ref of the fixture's ticket.
+func ticketRef(t *testing.T, f *cpFixture) tickets.Ref {
+	t.Helper()
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ref
+}
+
 func prFixture(t *testing.T, pipelineToml string) (*cpFixture, *githubtest.Server, *runner.PullRequests) {
 	t.Helper()
 	f := newCheckpointsWith(t, pipelineToml)
@@ -254,7 +264,7 @@ func TestPrOpenPushesAndOpensADraftLinkedToTheTicket(t *testing.T) {
 func TestPrOpenAppendsTheJournalsAssumptionsToTheDescription(t *testing.T) {
 	t.Parallel()
 	f, gh, prs := prFixture(t, "[checks]\ntypecheck = \"true\"\ntest = \"true\"\nfull = \"true\"\n")
-	ref, _ := tickets.ParseRef(f.tk.Ref)
+	ref := ticketRef(t, f)
 	j := journal.New(nil, f.store, nil)
 	for _, e := range []journal.Entry{
 		{Kind: journal.Seams, Actor: "agent:planner-1", Text: "Seams agreed by the planner, without a human: Cache.Get"},
@@ -282,7 +292,7 @@ func TestPrOpenAppendsTheJournalsAssumptionsToTheDescription(t *testing.T) {
 func TestAnAssumptionAfterPrOpenGoesIntoTheDescription(t *testing.T) {
 	t.Parallel()
 	f, gh, prs := prFixture(t, "[checks]\ntypecheck = \"true\"\ntest = \"true\"\nfull = \"true\"\n")
-	ref, _ := tickets.ParseRef(f.tk.Ref)
+	ref := ticketRef(t, f)
 	j := journal.New(nil, f.store, nil)
 	if err := j.Append(ctx, ref, journal.Entry{Kind: journal.Assumption, Actor: "agent:implementer-1", Text: "The old API stays."}); err != nil {
 		t.Fatal(err)
@@ -311,7 +321,7 @@ func TestTheFirstAssumptionAfterPrOpenAddsTheSectionBeforeTheTicketLink(t *testi
 	if err != nil {
 		t.Fatalf("pr open: %v", err)
 	}
-	ref, _ := tickets.ParseRef(f.tk.Ref)
+	ref := ticketRef(t, f)
 	j := journal.New(nil, f.store, nil)
 	if err := j.Append(ctx, ref, journal.Entry{Kind: journal.Assumption, Actor: "agent:reviewer-1", Text: "LRU is enough here."}); err != nil {
 		t.Fatal(err)
@@ -329,7 +339,7 @@ func TestTheFirstAssumptionAfterPrOpenAddsTheSectionBeforeTheTicketLink(t *testi
 func TestAnAssumptionWithoutAPullRequestChangesNoDescription(t *testing.T) {
 	t.Parallel()
 	f, gh, prs := prFixture(t, "[checks]\ntypecheck = \"true\"\ntest = \"true\"\nfull = \"true\"\n")
-	ref, _ := tickets.ParseRef(f.tk.Ref)
+	ref := ticketRef(t, f)
 	if err := journal.New(nil, f.store, nil).Append(ctx, ref, journal.Entry{Kind: journal.Assumption, Actor: "agent:planner-1", Text: "LRU is enough here."}); err != nil {
 		t.Fatal(err)
 	}

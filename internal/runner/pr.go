@@ -86,20 +86,22 @@ func anyCheckpoint(*journal.CheckpointEntry) bool { return true }
 // characters, so that entries compare by the same string.
 func shortCommit(sha string) string { return sha[:min(12, len(sha))] }
 
+// assumptionsSection is the title and the text of the Assumptions section
+// of a pull request description (spec 7.1): the journal's assumptions as a
+// list. istari pr open and istari assume both write the section with it.
+func assumptionsSection(assumptions []string) (title, text string) {
+	return "Assumptions", "- " + strings.Join(assumptions, "\n- ")
+}
+
 // withAssumptions is the description with the agents' assumptions of the
-// journal in an Assumptions section at its end (spec 7.1); without
-// assumptions it is the description as written.
+// journal in an Assumptions section (spec 7.1); without assumptions it is
+// the description as written.
 func withAssumptions(body string, assumptions []string) string {
 	if len(assumptions) == 0 {
 		return body
 	}
-	var b strings.Builder
-	b.WriteString(strings.TrimRight(body, "\n"))
-	b.WriteString("\n\n## Assumptions\n\n")
-	for _, a := range assumptions {
-		b.WriteString("- " + a + "\n")
-	}
-	return b.String()
+	title, text := assumptionsSection(assumptions)
+	return vcs.WithSection(body, title, text)
 }
 
 // PullRequests opens the pull requests of tickets (spec section 7.7: opening
@@ -279,7 +281,8 @@ func (p *PullRequests) UpdateAssumptions(ctx context.Context, ticket string) err
 	if len(assumptions) == 0 {
 		return nil
 	}
-	return p.client.SetSection(ctx, pr.Repo, pr.Number, "Assumptions", "- "+strings.Join(assumptions, "\n- "))
+	title, text := assumptionsSection(assumptions)
+	return p.client.SetSection(ctx, pr.Repo, pr.Number, title, text)
 }
 
 // ask raises a question for a human in the ticket's journal and holds the

@@ -120,12 +120,13 @@ func (c *Client) SetSection(ctx context.Context, repo string, n int, title, text
 	if err := c.do(ctx, repo, http.MethodGet, path, nil, &pr); err != nil {
 		return err
 	}
-	return c.do(ctx, repo, http.MethodPatch, path, map[string]string{"body": withSection(pr.Body, title, text)}, nil)
+	return c.do(ctx, repo, http.MethodPatch, path, map[string]string{"body": WithSection(pr.Body, title, text)}, nil)
 }
 
-// withSection is body with the section "## <title>" set to text: in its
-// place, or else before the ticket link that linked writes.
-func withSection(body, title, text string) string {
+// WithSection is body with the section "## <title>" set to text: in its
+// place, or else before the ticket link that linked writes, or else at the
+// end of a body without the link.
+func WithSection(body, title, text string) string {
 	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
 	isLink := func(l string) bool { return strings.HasPrefix(l, "Closes #") || strings.HasPrefix(l, "Ticket: ") }
 	start, end := -1, len(lines)
