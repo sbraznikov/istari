@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/sbraznikov/istari/internal/slack"
 )
 
 // Server is the fake.
@@ -31,7 +33,7 @@ type Server struct {
 // New starts the fake and stops it when the test ends.
 func New(t testing.TB) *Server {
 	t.Helper()
-	s := &Server{BotToken: "xoxb-test-bot-token", AppToken: "xapp-test-app-token", pageSize: 100}
+	s := &Server{BotToken: "xoxb-test-bot-token", AppToken: "xapp-test-app-token", pageSize: 100, scopes: slack.BotScopes()}
 	srv := httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(srv.Close)
 	s.URL = srv.URL
@@ -172,7 +174,8 @@ func (s *Server) SetPageSize(n int) {
 	s.pageSize = n
 }
 
-// SetScopes sets the scopes Slack granted to the bot token.
+// SetScopes sets the scopes Slack granted to the bot token; by default they
+// are the bot scopes of the manifest.
 func (s *Server) SetScopes(scopes ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
