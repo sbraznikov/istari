@@ -18,14 +18,19 @@ import (
 var ctx = context.Background()
 
 // body builds a ticket body in this repository's format; parts override or
-// drop ("-") sections and set the Needs line and the metadata row.
+// drop ("-") sections and set the Needs line, the Soft needs line ("soft",
+// left out when empty) and the metadata row.
 func body(parts map[string]string) string {
+	deps := "- Needs: " + or(parts["needs"], "none")
+	if parts["soft"] != "" {
+		deps += "\n- Soft needs: " + parts["soft"]
+	}
 	sections := []struct{ name, text string }{
 		{"Context", "Rate limits protect the API."},
 		{"What needs to be done", "- Add a limiter in `internal/store/store.go`.\n- Add `internal/limits/limits.go` (new)."},
 		{"Acceptance criteria", "- [ ] A burst over the limit is refused."},
 		{"Out of scope", "- Per-user limits."},
-		{"Dependencies", "- Needs: " + or(parts["needs"], "none")},
+		{"Dependencies", deps},
 	}
 	var b strings.Builder
 	for _, s := range sections {
@@ -267,6 +272,49 @@ func TestCrossRepositoryShorthandsAreResolved(t *testing.T) {
 	if strings.Join(res.Needs, " ") != strings.Join(want, " ") {
 		t.Fatalf("needs = %v, want %v", res.Needs, want)
 	}
+}
+
+func TestASoftNeedIsReadFromItsOwnLineAndAHardNeedWins(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	for range 3 {
+		f.gh.Seed("dep", body(nil), "alex")
+	}
+	text := body(map[string]string{"needs": "#1, #2", "soft": "#2, #3"})
+	res := f.check(t, standard.Draft{Body: text})
+	if !res.OK() {
+		t.Fatalf("deviations = %q, want none", rules(res))
+	}
+	if got := strings.Join(res.Needs, " "); got != "gh:acme/web#1 gh:acme/web#2" {
+		t.Fatalf("needs = %v, want the hard needs #1 and #2", res.Needs)
+	}
+	if got := strings.Join(res.SoftNeeds, " "); got != "gh:acme/web#3" {
+		t.Fatalf("soft needs = %v, want only #3: #2 is on both lines, so it is hard (spec 4.4)", res.SoftNeeds)
+	}
+	if got := strings.Join(standard.SoftNeeds(text, "acme/web"), " "); got != "gh:acme/web#3" {
+		t.Fatalf("SoftNeeds = %v, want gh:acme/web#3", got)
+	}
+}
+
+func TestASoftNeedMustExistNotBeCanceledAndCloseNoCycle(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	canceled := f.gh.Seed("dropped", body(nil), "alex")
+	f.gh.HumanClose(canceled, "alex", "not_planned")
+	res := f.check(t, standard.Draft{Body: body(map[string]string{"soft": fmt.Sprintf("#%d, #404", canceled)})})
+	assertDeviation(t, res, "dependency", "#404")
+	assertDeviation(t, res, "dependency", fmt.Sprintf("#%d is canceled", canceled))
+
+	// #2 soft-needs #3, #3 needs #2; the checked ticket is #2.
+	f.gh.Seed("a", body(map[string]string{"soft": "#3"}), "alex")
+	f.gh.Seed("b", body(map[string]string{"needs": "#2"}), "alex")
+	ref := tickets.Ref{Provider: "gh", Repo: githubtest.Repo, Number: 2}
+	res = f.check(t, standard.Draft{Ref: &ref, Body: body(map[string]string{"soft": "#3"})})
+	assertDeviation(t, res, "cycle", "gh:acme/web#2 → gh:acme/web#3 → gh:acme/web#2")
+	// The cycle search follows the soft line of a neighbour too.
+	ref = tickets.Ref{Provider: "gh", Repo: githubtest.Repo, Number: 3}
+	res = f.check(t, standard.Draft{Ref: &ref, Body: body(map[string]string{"needs": "#2"})})
+	assertDeviation(t, res, "cycle", "gh:acme/web#3 → gh:acme/web#2 → gh:acme/web#3")
 }
 
 func TestAShorthandWithoutAKnownRepositoryIsReported(t *testing.T) {

@@ -94,6 +94,24 @@ func Needs(body, repo string) []string {
 	return out
 }
 
+// softWord names the line of a ticket's soft needs ("- Soft needs: …", spec
+// 4.4).
+const softWord = "Soft needs"
+
+// SoftNeeds returns the tickets a ticket's text names on its "- Soft needs:"
+// line, resolved against repo. A ticket also on the Needs line is a hard need
+// and is left out (spec 4.4).
+func SoftNeeds(body, repo string) []string {
+	hard := Needs(body, repo)
+	var out []string
+	for _, r := range needsRefs(parse(body).prose, softWord, repo) {
+		if r.full != "" && !slices.ContainsFunc(hard, func(h string) bool { return strings.EqualFold(h, r.full) }) {
+			out = append(out, r.full)
+		}
+	}
+	return out
+}
+
 // Parent returns the ticket a ticket's text names as its parent ("- Parent:
 // #n", written when a plan splits a ticket), resolved against repo; "" if
 // none.
@@ -130,6 +148,9 @@ type Result struct {
 	Priority   string      `json:"priority,omitempty"`
 	Repository string      `json:"repository,omitempty"`
 	Needs      []string    `json:"needs,omitempty"`
+	// SoftNeeds are the tickets on the "- Soft needs:" line that are not on
+	// the Needs line too (spec 4.4).
+	SoftNeeds []string `json:"soft_needs,omitempty"`
 	// TablePriority is the priority the ticket's table states, "" when it
 	// states none or one the standard does not allow.
 	TablePriority string `json:"table_priority,omitempty"`
@@ -259,24 +280,35 @@ func (c Checker) checkDependencies(ctx context.Context, d Draft, b body, repo st
 	if c.Standard.Dependencies == "" {
 		return nil
 	}
+	key := func(r tickets.Ref) string { return strings.ToLower(r.String()) }
 	var needs []tickets.Ref
-	for _, r := range needsRefs(b.prose, c.Standard.Dependencies, repo) {
-		if r.full == "" {
-			fail("dependency", "%s cannot be resolved: the ticket's repository is unknown", r.written)
-			continue
+	hard := map[string]bool{}
+	read := func(word string, into *[]string) {
+		for _, r := range needsRefs(b.prose, word, repo) {
+			if r.full == "" {
+				fail("dependency", "%s cannot be resolved: the ticket's repository is unknown", r.written)
+				continue
+			}
+			ref, err := tickets.ParseRef(r.full)
+			if err != nil {
+				fail("dependency", "%s is not a ticket reference", r.written)
+				continue
+			}
+			if hard[key(ref)] {
+				continue // on both lines: a hard need (spec 4.4)
+			}
+			needs = append(needs, ref)
+			*into = append(*into, ref.String())
 		}
-		ref, err := tickets.ParseRef(r.full)
-		if err != nil {
-			fail("dependency", "%s is not a ticket reference", r.written)
-			continue
-		}
-		needs = append(needs, ref)
-		res.Needs = append(res.Needs, ref.String())
 	}
+	read(c.Standard.Dependencies, &res.Needs)
+	for _, n := range needs {
+		hard[key(n)] = true
+	}
+	read(softWord, &res.SoftNeeds)
 	if c.Tracker == nil {
 		return nil
 	}
-	key := func(r tickets.Ref) string { return strings.ToLower(r.String()) }
 	self := "this ticket"
 	if d.Ref != nil {
 		self = key(*d.Ref)
@@ -354,7 +386,9 @@ func (c Checker) checkDependencies(ctx context.Context, d Draft, b body, repo st
 			if !found {
 				continue
 			}
-			if err := visit(k, refsOf(needsRefs(parse(t.Body).prose, c.Standard.Dependencies, e.Repo))); err != nil {
+			prose := parse(t.Body).prose
+			edges := append(needsRefs(prose, c.Standard.Dependencies, e.Repo), needsRefs(prose, softWord, e.Repo)...)
+			if err := visit(k, refsOf(edges)); err != nil {
 				return err
 			}
 		}
