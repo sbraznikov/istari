@@ -44,9 +44,12 @@ func (s *Server) createPlan(ctx context.Context, r TicketPlanRequest) (map[strin
 	if err != nil {
 		return nil, &core.Error{Code: core.CodeInvalidTicket, Message: err.Error()}
 	}
-	var budgetOf string
+	var budgetOf, creator string
 	if run, isAgent := runOf(ctx); isAgent {
 		budgetOf = run.Ticket
+		if run.Role == "implementer" {
+			creator = run.Ticket
+		}
 	}
 	out := map[string]string{}
 	var list []tickets.Ref
@@ -62,6 +65,13 @@ func (s *Server) createPlan(ctx context.Context, r TicketPlanRequest) (map[strin
 	}
 	if err := s.syncer.Created(withoutKey(ctx), r.Actor, list, budgetOf); err != nil {
 		log.Printf("istari: plan %v: mirroring: %v; the next sync repairs it", out, err)
+	}
+	if creator != "" {
+		// A ticket an implementer files in a sibling repository is a need
+		// of its own ticket (spec 4.4).
+		if err := s.syncer.Needed(withoutKey(ctx), creator, list); err != nil {
+			return nil, fmt.Errorf("api: the tickets %v exist, but they are not needs of %s: %v; ask a human with istari ask to add their Needs lines to %s", out, creator, err, creator)
+		}
 	}
 	return out, nil
 }

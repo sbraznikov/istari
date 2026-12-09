@@ -35,6 +35,7 @@ type SyncProvider interface {
 	History
 	Access
 	Sizes
+	Bodies
 }
 
 // SyncRepo is one repository of a project whose tickets are synced.
@@ -1455,6 +1456,50 @@ func (s *Syncer) created(ctx context.Context, actor string, ref Ref, parent core
 		return err
 	}
 	return s.admit(ctx, &syncing{repo: repo, t: t, tk: tk, base: base, version: version, report: &report}, "system", admittedAs{rule: ruleAgent, parent: parent.Ref}, conf)
+}
+
+// Needed makes refs, tickets an agent filed while it worked on creator, needs
+// of creator: each gets a "- Needs:" line in the Dependencies section of the
+// creator's text, which the sync reads, and istari records them at once
+// (spec 4.4, a dependency discovered during the work).
+func (s *Syncer) Needed(ctx context.Context, creator string, refs []Ref) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ref, err := ParseRef(creator)
+	if err != nil {
+		return err
+	}
+	t, err := s.provider.Get(ctx, ref)
+	if err != nil {
+		return err
+	}
+	tk, err := s.tickets.Get(ctx, creator)
+	if err != nil {
+		return err
+	}
+	own, ok := s.repoOf(ref)
+	if !ok {
+		return fmt.Errorf("tickets: needed: %s is not in a synced repository", creator)
+	}
+	var lines []string
+	needs := slices.Clone(tk.Needs)
+	for _, r := range refs {
+		repo, ok := s.repoOf(r)
+		if !ok || repo.Project != own.Project || repo.Repo == own.Repo || slices.Contains(needs, r.String()) {
+			continue
+		}
+		lines = append(lines, "- Needs: "+r.String())
+		needs = append(needs, r.String())
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	body := strings.Replace(t.Body, "\n- Needs: none\n", "\n", 1) // the ticket now needs one
+	if err := s.provider.SetBody(ctx, ref, withDependencies(body, lines)); err != nil {
+		return err
+	}
+	_, err = s.tickets.SetNeeds(ctx, "system", creator, needs)
+	return err
 }
 
 // filed reports whether an agent filed the ticket while working on another

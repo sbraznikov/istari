@@ -76,6 +76,7 @@ type Server struct {
 	updates    []int                 // the pull requests whose branch was updated through the API
 	protection map[string]Protection // branch → its classic protection
 	rulesets   []Ruleset
+	siblings   []string // the repositories served besides Repo
 }
 
 // Label is a repository label.
@@ -86,6 +87,7 @@ type Label struct {
 // Issue is an issue as the fake holds it.
 type Issue struct {
 	ID          int64
+	Repo        string // "": Repo
 	Number      int
 	Title       string
 	Body        string
@@ -139,6 +141,22 @@ type Comment struct {
 // Option configures New.
 type Option func(*Server)
 
+// Siblings makes the fake also serve the issues, labels and permissions of
+// more repositories, as the other repositories of one project. The issue
+// numbers are unique over all the repositories.
+func Siblings(repos ...string) Option {
+	return func(s *Server) { s.siblings = append(s.siblings, repos...) }
+}
+
+// repoOf returns the repository of a request path /repos/owner/name/….
+func repoOf(r *http.Request) string {
+	parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/repos/"), "/", 3)
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[0] + "/" + parts[1]
+}
+
 // Prefix serves the API under a path prefix, as GitHub Enterprise does (/api/v3).
 func Prefix(p string) Option { return func(s *Server) { s.prefix = p } }
 
@@ -154,19 +172,22 @@ func New(t testing.TB, opts ...Option) *Server {
 		o(s)
 	}
 	mux := http.NewServeMux()
+	for _, served := range append([]string{Repo}, s.siblings...) {
+		issues := "/repos/" + served
+		mux.HandleFunc("GET "+issues+"/issues/{n}", s.getIssue)
+		mux.HandleFunc("PATCH "+issues+"/issues/{n}", s.patchIssue)
+		mux.HandleFunc("GET "+issues+"/issues", s.listIssues)
+		mux.HandleFunc("POST "+issues+"/issues", s.createIssue)
+		mux.HandleFunc("PUT "+issues+"/issues/{n}/labels", s.setLabels)
+		mux.HandleFunc("GET "+issues+"/issues/{n}/events", s.listEvents)
+		mux.HandleFunc("GET "+issues+"/issues/{n}/comments", s.listComments)
+		mux.HandleFunc("POST "+issues+"/issues/{n}/comments", s.comment)
+		mux.HandleFunc("GET "+issues+"/labels/{name}", s.getLabel)
+		mux.HandleFunc("POST "+issues+"/labels", s.createLabel)
+		mux.HandleFunc("GET "+issues+"/collaborators/{user}/permission", s.permission)
+	}
 	const repo = "/repos/" + Repo
-	mux.HandleFunc("GET "+repo+"/issues/{n}", s.getIssue)
-	mux.HandleFunc("PATCH "+repo+"/issues/{n}", s.patchIssue)
-	mux.HandleFunc("GET "+repo+"/issues", s.listIssues)
-	mux.HandleFunc("POST "+repo+"/issues", s.createIssue)
-	mux.HandleFunc("PUT "+repo+"/issues/{n}/labels", s.setLabels)
-	mux.HandleFunc("GET "+repo+"/issues/{n}/events", s.listEvents)
-	mux.HandleFunc("GET "+repo+"/issues/{n}/comments", s.listComments)
-	mux.HandleFunc("POST "+repo+"/issues/{n}/comments", s.comment)
 	mux.HandleFunc("POST "+repo+"/issues/{n}/sub_issues", s.addSubIssue)
-	mux.HandleFunc("GET "+repo+"/labels/{name}", s.getLabel)
-	mux.HandleFunc("POST "+repo+"/labels", s.createLabel)
-	mux.HandleFunc("GET "+repo+"/collaborators/{user}/permission", s.permission)
 	mux.HandleFunc("GET /user", func(w http.ResponseWriter, _ *http.Request) {
 		s.write(w, http.StatusOK, map[string]string{"login": s.TokenUser})
 	})
@@ -303,7 +324,7 @@ func (s *Server) issueJSON(i *Issue) map[string]any {
 	}
 	m := map[string]any{"id": i.ID, "number": i.Number, "title": i.Title, "body": i.Body, "state": i.State,
 		"state_reason": i.StateReason, "labels": labels, "user": map[string]string{"login": i.Author},
-		"html_url": fmt.Sprintf("https://github.com/%s/issues/%d", Repo, i.Number), "updated_at": i.Updated.Format(time.RFC3339),
+		"html_url": fmt.Sprintf("https://github.com/%s/issues/%d", i.repo(), i.Number), "updated_at": i.Updated.Format(time.RFC3339),
 		"comments": len(i.Comments)}
 	if i.PullRequest {
 		m["pull_request"] = map[string]string{"url": "x"}
@@ -328,7 +349,7 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request) *Issue {
 		return nil
 	}
 	i, ok := s.issues[n]
-	if !ok {
+	if !ok || i.repo() != repoOf(r) {
 		s.write(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 		return nil
 	}
@@ -421,6 +442,9 @@ func (s *Server) listIssues(w http.ResponseWriter, r *http.Request) {
 	var all []map[string]any
 	for n := 1; n <= len(s.issues); n++ {
 		i := s.issues[n]
+		if i.repo() != repoOf(r) {
+			continue
+		}
 		if q.Get("state") != "all" && i.State != "open" {
 			continue
 		}
@@ -479,6 +503,9 @@ func (s *Server) createIssue(w http.ResponseWriter, r *http.Request) {
 		req.Labels = nil
 	}
 	i := s.add(req.Title, req.Body, s.TokenUser)
+	if repo := repoOf(r); repo != Repo {
+		i.Repo = repo
+	}
 	s.relabel(i, s.TokenUser, req.Labels)
 	s.write(w, http.StatusCreated, s.issueJSON(i))
 }
@@ -656,6 +683,25 @@ func (s *Server) Seed(title, body, author string, labels ...string) int {
 	i := s.add(title, body, author)
 	s.relabel(i, author, labels)
 	return i.Number
+}
+
+// SeedIn adds an issue to repo, Repo or one of its Siblings, as Seed does.
+func (s *Server) SeedIn(repo, title, body, author string, labels ...string) int {
+	n := s.Seed(title, body, author, labels...)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if repo != Repo {
+		s.issues[n].Repo = repo
+	}
+	return n
+}
+
+// repo returns the repository the issue is in.
+func (i *Issue) repo() string {
+	if i.Repo == "" {
+		return Repo
+	}
+	return i.Repo
 }
 
 func (s *Server) ensure(labels []string) {
