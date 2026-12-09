@@ -164,7 +164,10 @@ func TestTheDependentStartsOnlyAfterItsHardNeedIsDoneAndItsBriefNamesTheMergeCom
 		t.Fatalf("after the merge of its need the dependent ticket is %s, want planning\n%s", st, w.d.stderr)
 	}
 	endedRuns(t, w.d, w.log, "planner", 1)
-	out, _ := os.ReadFile(w.log)
+	out, err := os.ReadFile(w.log)
+	if err != nil {
+		t.Fatal(err)
+	}
 	briefs := strings.Split(string(out), "BRIEF START")
 	brief := briefs[len(briefs)-1]
 	if !strings.Contains(brief, "## Done needs") || !strings.Contains(brief, "- "+w.ref.String()+" Add rate limits: merge commit merge-h1") {

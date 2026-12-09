@@ -292,6 +292,7 @@ func TestMergeCommitIsThePullRequestsMergeCommitOnceItIsMerged(t *testing.T) {
 	gh := githubtest.New(t)
 	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
 	open := func(head string) int {
+		t.Helper()
 		pr, err := c.OpenPullRequest(ctx, vcs.NewPullRequest{Repo: githubtest.Repo, Ticket: "gh:" + githubtest.Repo + "#3", Head: head, Base: "main", Title: "X"})
 		if err != nil {
 			t.Fatal(err)
