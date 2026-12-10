@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 
 	"github.com/sbraznikov/istari/internal/store"
@@ -69,22 +70,42 @@ type queued struct {
 
 // Enqueue puts m at the end of the send queue. Flush posts it.
 func (o *Outbox) Enqueue(ctx context.Context, m Message) error {
+	return o.enqueue(ctx, []Message{m})
+}
+
+// enqueue puts msgs at the end of the send queue in one store append, which
+// also writes the changes more. A conflict in more is returned: only a
+// conflict on the id of a message is tried again.
+func (o *Outbox) enqueue(ctx context.Context, msgs []Message, more ...store.Change) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	data, err := json.Marshal(queued{Message: m})
-	if err != nil {
-		return fmt.Errorf("slack: enqueue: %v", err)
+	data := make([][]byte, len(msgs))
+	for i, m := range msgs {
+		var err error
+		if data[i], err = json.Marshal(queued{Message: m}); err != nil {
+			return fmt.Errorf("slack: enqueue: %v", err)
+		}
 	}
+	last := -1
 	for {
 		all, err := o.opts.Store.List(ctx, kindMessage)
 		if err != nil {
 			return fmt.Errorf("slack: enqueue: %w", err)
 		}
+		if len(all) == last {
+			return fmt.Errorf("slack: enqueue: %w", store.ErrConflict) // not the ids: a change of more
+		}
+		last = len(all)
 		// Records are never removed, so the count gives the next id;
 		// List orders by id, so the zero padding keeps the send order.
-		id := fmt.Sprintf("%020d", len(all)+1)
-		_, err = o.opts.Store.Append(ctx, store.Event{Type: eventMessageQueued, Payload: idPayload(id, "")},
-			store.Change{Kind: kindMessage, ID: id, Data: data})
+		ids := make([]string, len(msgs))
+		changes := make([]store.Change, 0, len(msgs)+len(more))
+		for i := range msgs {
+			ids[i] = fmt.Sprintf("%020d", len(all)+1+i)
+			changes = append(changes, store.Change{Kind: kindMessage, ID: ids[i], Data: data[i]})
+		}
+		_, err = o.opts.Store.Append(ctx, store.Event{Type: eventMessageQueued, Payload: idPayload(strings.Join(ids, ","), "")},
+			append(changes, more...)...)
 		if errors.Is(err, store.ErrConflict) {
 			continue // another process took the id
 		}

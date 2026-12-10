@@ -1,0 +1,178 @@
+package slack
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+
+	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/store"
+)
+
+// The records of Threads: its cursor in the log and the last card text of each ticket.
+const (
+	kindThreadsCursor = "slack_threads_cursor"
+	kindCard          = "slack_card"
+	threadsCursorID   = "threads"
+)
+
+// Channels are the channel ids of one project. Decisions "": decision-type
+// messages go to Work (spec section 6).
+type Channels struct {
+	Work      string
+	Decisions string
+}
+
+// ThreadsOptions configure Threads.
+type ThreadsOptions struct {
+	Store  store.Store
+	Outbox *Outbox
+	// Projects are the channels of each project by its name. A ticket of a
+	// project without a work channel gets no thread.
+	Projects map[string]Channels
+	Logf     func(format string, args ...any) // nil: log.Printf
+}
+
+// Threads is the subscriber of the log that keeps one thread per ticket in
+// the work channel (spec section 6): the ticket card as its root, edited in
+// place, and a reply for each stage change, plan and review result. It
+// publishes nothing of the run transcript and no checkpoint. Its cursor is
+// stored with the messages it queues, so after a restart it continues from
+// there and queues no message twice (spec section 8).
+type Threads struct {
+	opts   ThreadsOptions
+	cursor store.Cursor
+	loaded bool  // the cursor was read from the store
+	saved  int64 // the version of the cursor record
+}
+
+// NewThreads returns Threads on the log of opts.Store.
+func NewThreads(opts ThreadsOptions) *Threads {
+	if opts.Logf == nil {
+		opts.Logf = log.Printf
+	}
+	return &Threads{opts: opts}
+}
+
+// readBatch is how many events one read of Step takes.
+const readBatch = 500
+
+// Step reads the events after its cursor and queues their messages in the
+// Outbox. Flush of the Outbox posts them.
+func (t *Threads) Step(ctx context.Context) error {
+	if err := t.load(ctx); err != nil {
+		return err
+	}
+	for {
+		events, err := t.opts.Store.Read(ctx, t.cursor, store.Filter{}, readBatch)
+		if err != nil {
+			return fmt.Errorf("slack: threads: %w", err)
+		}
+		for _, e := range events {
+			if err := t.handle(ctx, e); err != nil {
+				return err
+			}
+			t.cursor = e.Cursor
+		}
+		if len(events) < readBatch {
+			return nil
+		}
+	}
+}
+
+// load reads the stored cursor once.
+func (t *Threads) load(ctx context.Context) error {
+	if t.loaded {
+		return nil
+	}
+	rec, err := t.opts.Store.Get(ctx, kindThreadsCursor, threadsCursorID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+	case err != nil:
+		return fmt.Errorf("slack: threads: cursor: %w", err)
+	default:
+		var c struct {
+			Cursor store.Cursor `json:"cursor"`
+		}
+		if err := json.Unmarshal(rec.Data, &c); err != nil {
+			return fmt.Errorf("slack: threads: cursor: %v", err)
+		}
+		t.cursor, t.saved = c.Cursor, rec.Version
+	}
+	t.loaded = true
+	return nil
+}
+
+// cardEvents are the events that can change what a ticket card shows.
+var cardEvents = map[string]bool{
+	core.EventTicketTransitioned: true,
+	core.EventTicketHoldSet:      true,
+	core.EventTicketHoldCleared:  true,
+	core.EventTicketSized:        true,
+	core.EventTicketPrioritized:  true,
+	core.EventTicketChildrenSet:  true,
+	"vcs.tracked":                true,
+	"vcs.checks":                 true,
+	"vcs.closed":                 true,
+	"run.exited":                 true,
+}
+
+// handle queues the messages of event e, with the cursor after e, in one append.
+func (t *Threads) handle(ctx context.Context, e store.Event) error {
+	if e.Ticket == "" || !cardEvents[e.Type] {
+		return nil
+	}
+	c, err := readCard(ctx, t.opts.Store, e.Ticket)
+	if ce := (*core.Error)(nil); errors.As(err, &ce) && ce.Code == core.CodeNotFound {
+		return nil // not a ticket of istari
+	}
+	if err != nil {
+		return fmt.Errorf("slack: threads: %s: %w", e.Ticket, err)
+	}
+	ch, ok := t.opts.Projects[c.ticket.Project]
+	if !ok || ch.Work == "" {
+		return nil
+	}
+	var msgs []Message
+	var changes []store.Change
+	text := c.text()
+	shown, version, err := t.shownCard(ctx, e.Ticket)
+	if err != nil {
+		return err
+	}
+	if text != shown {
+		msgs = append(msgs, Message{Channel: ch.Work, Thread: e.Ticket, Root: true, Text: text})
+		data, _ := json.Marshal(map[string]string{"text": text}) // Safe to drop: a string always marshals.
+		changes = append(changes, store.Change{Kind: kindCard, ID: e.Ticket, Data: data, IfVersion: version})
+	}
+	if len(msgs) == 0 {
+		return nil
+	}
+	data, _ := json.Marshal(map[string]store.Cursor{"cursor": e.Cursor}) // Safe to drop: a string always marshals.
+	changes = append(changes, store.Change{Kind: kindThreadsCursor, ID: threadsCursorID, Data: data, IfVersion: t.saved})
+	if err := t.opts.Outbox.enqueue(ctx, msgs, changes...); err != nil {
+		return fmt.Errorf("slack: threads: %s: %w", e.Ticket, err)
+	}
+	t.saved++
+	return nil
+}
+
+// shownCard returns the last card text queued for ticket and the version of its record.
+func (t *Threads) shownCard(ctx context.Context, ticket string) (string, int64, error) {
+	rec, err := t.opts.Store.Get(ctx, kindCard, ticket)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", 0, nil
+	}
+	if err != nil {
+		return "", 0, fmt.Errorf("slack: threads: card of %s: %w", ticket, err)
+	}
+	var c struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(rec.Data, &c); err != nil {
+		return "", 0, fmt.Errorf("slack: threads: card of %s: %v", ticket, err)
+	}
+	return c.Text, rec.Version, nil
+}
