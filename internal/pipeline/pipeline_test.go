@@ -331,3 +331,13 @@ func TestALimitsMaxSizeThatIsNoSizeIsRefusedWithTheSizes(t *testing.T) {
 		}
 	}
 }
+
+func TestANegativeLimitsNumberIsRefusedWithItsKey(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"max_assumptions", "max_attempts", "max_review_rounds"} {
+		err := parseAndValidate("[limits]\n" + key + " = -1\n")
+		if err == nil || !strings.Contains(err.Error(), "limits."+key+" = -1") {
+			t.Errorf("%s = -1: %v, want an error that names limits.%s = -1", key, err, key)
+		}
+	}
+}

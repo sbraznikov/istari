@@ -374,6 +374,18 @@ func (p Pipeline) validateLimits() error {
 			return fmt.Errorf("%s: limits.%s = %s is not one of %s", Path, k.key, k.value, strings.Join(k.allowed, ", "))
 		}
 	}
+	for _, k := range []struct {
+		key   string
+		value int
+	}{
+		{"max_attempts", p.Limits.MaxAttempts},
+		{"max_review_rounds", p.Limits.MaxReviewRounds},
+		{"max_assumptions", p.Limits.MaxAssumptions},
+	} {
+		if k.value < 0 {
+			return fmt.Errorf("%s: limits.%s = %d is negative: give 0 for the default or a positive number", Path, k.key, k.value)
+		}
+	}
 	return nil
 }
 
