@@ -302,3 +302,57 @@ func TestACheckTableWithAnUnknownKeyOrMomentIsRefusedWithItsLine(t *testing.T) {
 		}
 	}
 }
+
+// parseAndValidate is what loading a pipeline file does: Parse, then Validate.
+func parseAndValidate(file string) error {
+	p, err := pipeline.Parse([]byte(file))
+	if err != nil {
+		return err
+	}
+	return p.Validate()
+}
+
+func TestALimitsValueThatIsNoQuestionsModeIsRefusedWithTheModes(t *testing.T) {
+	t.Parallel()
+	err := parseAndValidate("[limits]\nquestions = \"Hold\"\n")
+	for _, says := range []string{"limits.questions", "Hold", "decide, hold"} {
+		if err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("questions = \"Hold\": %v, want an error that says %q", err, says)
+		}
+	}
+}
+
+func TestALimitsMaxSizeThatIsNoSizeIsRefusedWithTheSizes(t *testing.T) {
+	t.Parallel()
+	err := parseAndValidate("[limits]\nmax_size = \"XXL\"\n")
+	for _, says := range []string{"limits.max_size", "XXL", "XS, S, M, L, XL"} {
+		if err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("max_size = \"XXL\": %v, want an error that says %q", err, says)
+		}
+	}
+}
+
+func TestANegativeLimitsNumberIsRefusedWithItsKey(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"max_assumptions", "max_attempts", "max_review_rounds"} {
+		err := parseAndValidate("[limits]\n" + key + " = -1\n")
+		if err == nil || !strings.Contains(err.Error(), "limits."+key+" = -1") {
+			t.Errorf("%s = -1: %v, want an error that names limits.%s = -1", key, err, key)
+		}
+	}
+}
+
+// Zero and an unset key mean the default. The pipeline of this repository
+// and the template: TestTheInitPipelineAndThisRepositorysLoadAndTheirReviewWaitsForVerify.
+func TestLimitsValuesInTheirRangeAndUnsetKeysAreValid(t *testing.T) {
+	t.Parallel()
+	for _, file := range []string{
+		"[limits]\nquestions = \"hold\"\nmax_size = \"M\"\nmax_assumptions = 0\nmax_attempts = 0\nmax_review_rounds = 0\n",
+		"[limits]\nquestions = \"decide\"\nmax_size = \"XL\"\nmax_assumptions = 5\n",
+		"[limits]\nself_review = false\n",
+	} {
+		if err := parseAndValidate(file); err != nil {
+			t.Errorf("%q: %v, want it valid", file, err)
+		}
+	}
+}
