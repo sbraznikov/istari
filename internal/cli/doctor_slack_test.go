@@ -83,3 +83,36 @@ func TestDoctorChecksTheSlackTokensScopesAndOpsChannel(t *testing.T) {
 		t.Errorf("bot token detail = %q, want the workspace Acme and the bot user istari", d)
 	}
 }
+
+func TestDoctorNamesAnInvalidBotTokenWithSlacksErrorAndSkipsTheRowsThatNeedIt(t *testing.T) {
+	// Not parallel: sets the process environment's SLACK_API_URL.
+	s := slacktest.New(t)
+	s.AddChannel(slacktest.Channel{Name: "agents-ops", Member: true})
+	const token = "xoxb-not-valid"
+	code, rows := slackDoctor(t, s, slackTokens(s, token, s.AppToken))
+	if code == cli.ExitOK {
+		t.Errorf("exit code = %d, want a failure", code)
+	}
+	bot := row(t, rows, "slack bot token")
+	if bot.OK || !strings.Contains(bot.Detail, "invalid_auth") || strings.Contains(bot.Detail, token) {
+		t.Errorf("bot token row = %+v, want FAIL with invalid_auth and without the token", bot)
+	}
+	if len(rows) != 2 || !row(t, rows, "slack app token").OK {
+		t.Errorf("slack rows = %+v, want the bot token row and an ok app token row only", rows)
+	}
+}
+
+func TestDoctorNamesAnInvalidAppTokenWithSlacksError(t *testing.T) {
+	// Not parallel: sets the process environment's SLACK_API_URL.
+	s := slacktest.New(t)
+	s.AddChannel(slacktest.Channel{Name: "agents-ops", Member: true})
+	const token = "xapp-not-valid"
+	code, rows := slackDoctor(t, s, slackTokens(s, s.BotToken, token))
+	if code == cli.ExitOK {
+		t.Errorf("exit code = %d, want a failure", code)
+	}
+	app := row(t, rows, "slack app token")
+	if app.OK || !strings.Contains(app.Detail, "invalid_auth") || strings.Contains(app.Detail, token) {
+		t.Errorf("app token row = %+v, want FAIL with invalid_auth and without the token", app)
+	}
+}

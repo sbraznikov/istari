@@ -38,6 +38,10 @@ func slackChecks(ctx context.Context, cfg *config.Config) []doctorCheck {
 	if err != nil {
 		app.OK, app.Detail = false, err.Error()
 	}
+	// The scope and channel rows need the bot token.
+	if !bot.OK {
+		return []doctorCheck{bot, app}
+	}
 	checks := []doctorCheck{bot, app, {Name: "slack scopes", OK: true}}
 
 	ch := doctorCheck{Name: "slack channel " + cfg.Slack.OpsChannel, OK: true}
