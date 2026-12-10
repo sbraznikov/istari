@@ -302,7 +302,7 @@ verify_red = true
 
 For other languages init proposes npm or pytest commands, or leaves them commented out; fill them in.
 
-The file also lists the stages. Its `plan` stage carries `gate = false`, which overrides `[defaults] plan_gate`: to have a human approve each plan in this repository, set `gate = true` there. In `[limits]`, `max_attempts`, `max_review_rounds`, `max_size` and `self_review` take effect. `questions` and `max_assumptions` are read but not used yet.
+The file also lists the stages. Its `plan` stage carries `gate = false`, which overrides `[defaults] plan_gate`: to have a human approve each plan in this repository, set `gate = true` there. In `[limits]`, `max_attempts`, `max_review_rounds`, `max_size`, `self_review`, `questions` and `max_assumptions` take effect. With `questions = "hold"`, istari refuses `istari assume`: the agent asks with `istari ask`. Beyond `max_assumptions`, the next assumption becomes a question and holds the ticket `needs_input`.
 
 ## 8. The harness and `istari doctor`
 

@@ -442,7 +442,7 @@ If the agent is not taking part in the discussion (only humans are talking in th
 
 Directly, without confirmation, the agent records only assumptions (`istari assume`): they are marked as its own and are visible during review.
 
-**Summary.** In the ticket body istari maintains a "Work state" block: stage, branch, PR, last checkpoint, open questions, next step. Code assembles the block from the fields of journal entries, without retelling by the model, and updates it on every entry. From it a human understands in a minute where the ticket is; an agent starts from it.
+**Summary.** In the ticket body istari maintains a "Work state" block: stage, branch, PR, last checkpoint, open questions, assumptions, next step. The assumptions row lists the agents' assumptions (`istari assume`); the seams entry and a size change are not assumptions and are not in it. Code assembles the block from the fields of journal entries, without retelling by the model, and updates it on every entry. From it a human understands in a minute where the ticket is; an agent starts from it.
 
 **Rules.**
 

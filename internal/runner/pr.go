@@ -86,6 +86,24 @@ func anyCheckpoint(*journal.CheckpointEntry) bool { return true }
 // characters, so that entries compare by the same string.
 func shortCommit(sha string) string { return sha[:min(12, len(sha))] }
 
+// assumptionsSection is the title and the text of the Assumptions section
+// of a pull request description (spec 7.1): the journal's assumptions as a
+// list. istari pr open and istari assume both write the section with it.
+func assumptionsSection(assumptions []string) (title, text string) {
+	return "Assumptions", "- " + strings.Join(assumptions, "\n- ")
+}
+
+// withAssumptions is the description with the agents' assumptions of the
+// journal in an Assumptions section (spec 7.1); without assumptions it is
+// the description as written.
+func withAssumptions(body string, assumptions []string) string {
+	if len(assumptions) == 0 {
+		return body
+	}
+	title, text := assumptionsSection(assumptions)
+	return vcs.WithSection(body, title, text)
+}
+
 // PullRequests opens the pull requests of tickets (spec section 7.7: opening
 // is gated by the full check suite run by code).
 type PullRequests struct {
@@ -213,7 +231,7 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 		return vcs.Opened{}, err
 	}
 	// One pull request per ticket: a later round updates it (spec 4.3).
-	np := vcs.NewPullRequest{Repo: ref.Repo, Ticket: run.Ticket, Head: ws.Branch, Base: base, Title: title, Body: body, Draft: true}
+	np := vcs.NewPullRequest{Repo: ref.Repo, Ticket: run.Ticket, Head: ws.Branch, Base: base, Title: title, Body: withAssumptions(body, journal.Assumptions(entries)), Draft: true}
 	done := "opened"
 	var pr vcs.Opened
 	if t, err := p.watch.PullRequestOf(ctx, run.Ticket); err == nil && !t.Done {
@@ -236,6 +254,35 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 	}
 	entry.PR = pr.URL
 	return pr, record(fmt.Sprintf("pull request #%d %s", pr.Number, done))
+}
+
+// UpdateAssumptions sets the Assumptions section of the ticket's open pull
+// request to the journal's assumptions (spec 7.1: an assumption is in the
+// ticket and in the PR). It covers an assumption recorded after istari pr
+// open. A ticket without an open pull request is left as it is: istari pr
+// open writes the section.
+func (p *PullRequests) UpdateAssumptions(ctx context.Context, ticket string) error {
+	pr, err := p.watch.PullRequestOf(ctx, ticket)
+	if errors.Is(err, store.ErrNotFound) || err == nil && pr.Done {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ref, err := tickets.ParseRef(ticket)
+	if err != nil {
+		return err
+	}
+	entries, err := p.cp.journal.Stored(ctx, ref)
+	if err != nil {
+		return err
+	}
+	assumptions := journal.Assumptions(entries)
+	if len(assumptions) == 0 {
+		return nil
+	}
+	title, text := assumptionsSection(assumptions)
+	return p.client.SetSection(ctx, pr.Repo, pr.Number, title, text)
 }
 
 // ask raises a question for a human in the ticket's journal and holds the

@@ -8,6 +8,7 @@ import (
 
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/runner"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/vcs"
 )
 
@@ -16,7 +17,7 @@ const CodeTokenForbidden = "token_forbidden"
 
 // agentOps are the operations a run token may perform. The agent commands of
 // spec section 7.4 join them with their tickets.
-var agentOps = []string{"whoami", "run.complete", "vcs.push", "checkpoint", "ticket.plan", "refine.submit", "plan.submit", "review.submit", "review.reply", "pr.open", "run.show", "run.logs", "ticket.show", "task.show"}
+var agentOps = []string{"whoami", "run.complete", "vcs.push", "checkpoint", "ticket.plan", "refine.submit", "plan.submit", "review.submit", "review.reply", "ask", "assume", "pr.open", "run.show", "run.logs", "ticket.show", "task.show"}
 
 type runKey struct{}
 
@@ -70,6 +71,21 @@ func (s *Server) asAgent(ctx context.Context, op string, raw json.RawMessage, to
 		raw, _ = json.Marshal(fields)
 	}
 	return run, raw, nil
+}
+
+// yieldOnQuestion ends the run when istari ask or istari assume wrote a
+// question: the ticket is held needs_input. It is not the agent's failure:
+// its task waits for the answer without spending an attempt.
+func (s *Server) yieldOnQuestion(ctx context.Context, run runner.Run, e journal.Entry, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	if e.Kind == journal.Question {
+		if _, err := s.runs.Yield(ctx, run.ID, "asked "+e.ID+": the ticket is held needs_input"); err != nil {
+			return nil, err
+		}
+	}
+	return e, nil
 }
 
 // push pushes the worktree of an agent's run to its ticket branch, with a
