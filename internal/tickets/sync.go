@@ -86,6 +86,9 @@ type SyncOptions struct {
 	// Needs reads the tickets a ticket's text depends on (spec 4.9); nil
 	// leaves the needs alone.
 	Needs func(body, repo string) []string
+	// SoftNeeds reads the soft needs of a ticket's text (spec 4.4), none of
+	// them also in Needs; nil: every need is hard.
+	SoftNeeds func(body, repo string) []string
 	// Parent reads the ticket a ticket's text names as its parent; istari
 	// recover gives split parents their children with it. nil: none.
 	Parent func(body, repo string) string
@@ -657,7 +660,13 @@ func (s *Syncer) reconcile(ctx context.Context, repo SyncRepo, t Ticket, report 
 		return err
 	}
 	if s.opts.Needs != nil {
-		tk, err := s.tickets.SetNeeds(ctx, "system", x.tk.Ref, s.opts.Needs(x.t.Body, x.repo.Repo))
+		needs := s.opts.Needs(x.t.Body, x.repo.Repo)
+		var soft []string
+		if s.opts.SoftNeeds != nil {
+			soft = s.opts.SoftNeeds(x.t.Body, x.repo.Repo)
+			needs = append(needs, soft...)
+		}
+		tk, err := s.tickets.SetNeeds(ctx, "system", x.tk.Ref, needs, soft)
 		if err != nil {
 			return err
 		}
@@ -1498,7 +1507,7 @@ func (s *Syncer) Needed(ctx context.Context, creator string, refs []Ref) error {
 	if err := s.provider.SetBody(ctx, ref, withDependencies(body, lines)); err != nil {
 		return err
 	}
-	_, err = s.tickets.SetNeeds(ctx, "system", creator, needs)
+	_, err = s.tickets.SetNeeds(ctx, "system", creator, needs, tk.Soft)
 	return err
 }
 

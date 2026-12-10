@@ -56,6 +56,7 @@ type Identity struct {
 	TeamID string
 	User   string
 	UserID string
+	Scopes []string // the scopes Slack granted to the token, from X-OAuth-Scopes
 }
 
 // AuthTest checks token with auth.test (spec section 6, step 4).
@@ -66,18 +67,36 @@ func (c *Client) AuthTest(ctx context.Context, token string) (Identity, error) {
 		User   string `json:"user"`
 		UserID string `json:"user_id"`
 	}
-	if err := c.call(ctx, token, "auth.test", nil, &out); err != nil {
+	header, err := c.do(ctx, token, "auth.test", nil, &out)
+	if err != nil {
 		return Identity{}, err
 	}
-	return Identity{Team: out.Team, TeamID: out.TeamID, User: out.User, UserID: out.UserID}, nil
+	var scopes []string
+	for s := range strings.SplitSeq(header.Get("X-OAuth-Scopes"), ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			scopes = append(scopes, s)
+		}
+	}
+	return Identity{Team: out.Team, TeamID: out.TeamID, User: out.User, UserID: out.UserID, Scopes: scopes}, nil
 }
 
-// ConnectionsOpen checks the app-level token with apps.connections.open: only
-// an app token with connections:write gets a Socket Mode address. The address
-// is not dialled here; the Socket Mode connection is the daemon's.
-func (c *Client) ConnectionsOpen(ctx context.Context, appToken string) error {
+// ConnectionsOpen asks apps.connections.open for a Socket Mode address: only
+// an app token with connections:write gets one. The address is single-use and
+// holds a ticket that opens the connection, so it is a secret like the token.
+func (c *Client) ConnectionsOpen(ctx context.Context, appToken string) (string, error) {
+	var out struct {
+		URL string `json:"url"`
+	}
+	if err := c.call(ctx, appToken, "apps.connections.open", nil, &out); err != nil {
+		return "", err
+	}
+	return out.URL, nil
+}
+
+// PostMessage posts m with chat.postMessage.
+func (c *Client) PostMessage(ctx context.Context, token string, m Message) error {
 	var out struct{}
-	return c.call(ctx, appToken, "apps.connections.open", nil, &out)
+	return c.call(ctx, token, "chat.postMessage", url.Values{"channel": {m.Channel}, "text": {m.Text}}, &out)
 }
 
 // EnsureChannel makes the bot a member of the public channel name: it creates
@@ -99,7 +118,7 @@ func (c *Client) EnsureChannel(ctx context.Context, token, name string) (id stri
 	if se := (*Error)(nil); !errors.As(err, &se) || se.Code != "name_taken" {
 		return "", false, err
 	}
-	ch, found, err := c.findChannel(ctx, token, name)
+	ch, found, err := c.Channel(ctx, token, name)
 	if err != nil {
 		return "", false, err
 	}
@@ -116,19 +135,22 @@ func (c *Client) EnsureChannel(ctx context.Context, token, name string) (id stri
 	return ch.ID, false, nil
 }
 
-type listedChannel struct {
+// Channel is a channel the bot can see, from conversations.list.
+type Channel struct {
 	ID       string `json:"id"`
-	Name     string `json:"name"`
+	Name     string `json:"name"` // without "#"
 	IsMember bool   `json:"is_member"`
 }
 
-// findChannel looks for the channel name among the channels the bot can see,
-// page by page.
-func (c *Client) findChannel(ctx context.Context, token, name string) (listedChannel, bool, error) {
+// Channel looks for the channel name among the channels the bot can see,
+// page by page; a leading "#" is dropped. found is false when the bot cannot
+// see the channel: it does not exist, or it is private and the app is not in it.
+func (c *Client) Channel(ctx context.Context, token, name string) (ch Channel, found bool, err error) {
+	name = strings.TrimPrefix(name, "#")
 	cursor := ""
 	for {
 		var page struct {
-			Channels []listedChannel `json:"channels"`
+			Channels []Channel `json:"channels"`
 			Meta     struct {
 				NextCursor string `json:"next_cursor"`
 			} `json:"response_metadata"`
@@ -138,13 +160,13 @@ func (c *Client) findChannel(ctx context.Context, token, name string) (listedCha
 			form.Set("cursor", cursor)
 		}
 		if err := c.call(ctx, token, "conversations.list", form, &page); err != nil {
-			return listedChannel{}, false, err
+			return Channel{}, false, err
 		}
-		if i := slices.IndexFunc(page.Channels, func(ch listedChannel) bool { return ch.Name == name }); i >= 0 {
+		if i := slices.IndexFunc(page.Channels, func(ch Channel) bool { return ch.Name == name }); i >= 0 {
 			return page.Channels[i], true, nil
 		}
 		if page.Meta.NextCursor == "" {
-			return listedChannel{}, false, nil
+			return Channel{}, false, nil
 		}
 		cursor = page.Meta.NextCursor
 	}
@@ -153,36 +175,42 @@ func (c *Client) findChannel(ctx context.Context, token, name string) (listedCha
 // call posts form to the Web API method and decodes the answer into out. An
 // answer with "ok": false is an *Error. No error text holds the token.
 func (c *Client) call(ctx context.Context, token, method string, form url.Values, out any) error {
+	_, err := c.do(ctx, token, method, form, out)
+	return err
+}
+
+// do is call that also returns the HTTP header of Slack's answer.
+func (c *Client) do(ctx context.Context, token, method string, form url.Values, out any) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/"+method, strings.NewReader(form.Encode()))
 	if err != nil {
-		return fmt.Errorf("slack: %s: %v", method, err)
+		return nil, fmt.Errorf("slack: %s: %v", method, err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	res, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("slack: %s: %v", method, err)
+		return nil, fmt.Errorf("slack: %s: %v", method, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("slack: %s: HTTP %d", method, res.StatusCode)
+		return nil, fmt.Errorf("slack: %s: HTTP %d", method, res.StatusCode)
 	}
 	var raw json.RawMessage
 	if err := json.NewDecoder(res.Body).Decode(&raw); err != nil {
-		return fmt.Errorf("slack: %s: decode answer: %v", method, err)
+		return nil, fmt.Errorf("slack: %s: decode answer: %v", method, err)
 	}
 	var status struct {
 		OK    bool   `json:"ok"`
 		Error string `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &status); err != nil {
-		return fmt.Errorf("slack: %s: decode answer: %v", method, err)
+		return nil, fmt.Errorf("slack: %s: decode answer: %v", method, err)
 	}
 	if !status.OK {
-		return &Error{Method: method, Code: status.Error}
+		return nil, &Error{Method: method, Code: status.Error}
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("slack: %s: decode answer: %v", method, err)
+		return nil, fmt.Errorf("slack: %s: decode answer: %v", method, err)
 	}
-	return nil
+	return res.Header, nil
 }
