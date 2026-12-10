@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/sbraznikov/istari/internal/slack"
 )
 
 // Server is the fake.
@@ -26,6 +28,7 @@ type Server struct {
 	channels []Channel
 	messages []Message
 	pageSize int             // channels per conversations.list page
+	scopes   []string        // the bot scopes Slack granted, in X-OAuth-Scopes
 	tickets  int             // Socket Mode addresses given
 	unused   map[string]bool // Socket Mode tickets given and not used yet
 	down     bool            // Slack is unavailable
@@ -44,6 +47,7 @@ func New(t testing.TB) *Server {
 		BotToken: "xoxb-test-bot-token",
 		AppToken: "xapp-test-app-token",
 		pageSize: 100,
+		scopes:   slack.BotScopes(),
 		unused:   map[string]bool{},
 		sockets:  make(chan *Socket, 16),
 	}
@@ -74,6 +78,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	// Slack names the scopes of a bot token on each Web API answer to it.
+	if token == s.BotToken {
+		w.Header().Set("X-OAuth-Scopes", strings.Join(s.scopes, ","))
+	}
 	switch method {
 	case "auth.test":
 		if token != s.BotToken && token != s.AppToken {
@@ -246,6 +254,14 @@ func (s *Server) SetPageSize(n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pageSize = n
+}
+
+// SetScopes sets the scopes Slack granted to the bot token; by default they
+// are the bot scopes of the manifest.
+func (s *Server) SetScopes(scopes ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.scopes = scopes
 }
 
 func reply(w http.ResponseWriter, body map[string]any) {

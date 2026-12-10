@@ -1,5 +1,7 @@
 package slack
 
+import "gopkg.in/yaml.v3"
+
 // manifest is the Slack app manifest that istari slack setup prints (spec
 // section 6, "Who creates this and when", step 1). The person pastes it on
 // Slack's "create an app from a manifest" page.
@@ -63,4 +65,22 @@ settings:
 // Manifest returns the Slack app manifest as YAML (spec section 6, step 1).
 func Manifest() string {
 	return manifest
+}
+
+// BotScopes returns the bot scopes of the manifest: the scopes istari doctor
+// requires of the bot token (spec section 6). It reads them from the manifest,
+// so that there is one list.
+func BotScopes() []string {
+	var m struct {
+		OAuthConfig struct {
+			Scopes struct {
+				Bot []string `yaml:"bot"`
+			} `yaml:"scopes"`
+		} `yaml:"oauth_config"`
+	}
+	if err := yaml.Unmarshal([]byte(manifest), &m); err != nil {
+		// The manifest is a constant; its test parses it.
+		panic("slack: parse the manifest: " + err.Error())
+	}
+	return m.OAuthConfig.Scopes.Bot
 }
