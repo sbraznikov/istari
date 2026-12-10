@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sbraznikov/istari/internal/core"
@@ -17,6 +18,7 @@ import (
 // section 6, "What goes where"): stage, size, priority, PR, CI and cost.
 type card struct {
 	ticket core.Ticket
+	parent string      // the ticket a split made this one of; "": none
 	pr     vcs.Tracked // Number 0: no pull request yet
 	cost   float64     // USD, of the ticket's runs
 }
@@ -25,8 +27,18 @@ type card struct {
 func readCard(ctx context.Context, st store.Store, ref string) (card, error) {
 	var c card
 	var err error
-	if c.ticket, err = core.NewTickets(st, core.TicketOptions{}).Get(ctx, ref); err != nil {
+	machine := core.NewTickets(st, core.TicketOptions{})
+	if c.ticket, err = machine.Get(ctx, ref); err != nil {
 		return card{}, err
+	}
+	all, err := machine.List(ctx)
+	if err != nil {
+		return card{}, err
+	}
+	for _, t := range all {
+		if slices.Contains(t.Children, ref) {
+			c.parent = t.Ref
+		}
 	}
 	c.pr, err = vcs.NewWatcher(nil, st, vcs.WatcherOptions{}).PullRequestOf(ctx, ref)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -65,7 +77,26 @@ func (c card) text() string {
 		ci = cmp.Or(c.pr.Checks, "—")
 	}
 	fmt.Fprintf(&b, "PR: %s · CI: %s · Cost: $%.2f", pr, ci, c.cost)
+	if c.parent != "" {
+		fmt.Fprintf(&b, "\nParent: %s", ThreadLink(c.parent))
+	}
+	if len(t.Children) > 0 {
+		var links []string
+		for _, child := range t.Children {
+			links = append(links, ThreadLink(child))
+		}
+		fmt.Fprintf(&b, "\nChildren: %s", strings.Join(links, ", "))
+	}
 	return b.String()
+}
+
+// links are the threads the card links to: its parent and its children.
+func (c card) links() []string {
+	var links []string
+	if c.parent != "" {
+		links = append(links, c.parent)
+	}
+	return append(links, c.ticket.Children...)
 }
 
 // link is a Slack mrkdwn link; without url it is the text alone.

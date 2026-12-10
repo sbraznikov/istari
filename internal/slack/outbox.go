@@ -36,6 +36,16 @@ type Message struct {
 	// Root makes the message the root of Thread: the first one is posted, and
 	// each later one replaces its text in place.
 	Root bool `json:"root,omitempty"`
+	// Links are the threads whose ThreadLink is in Text. The Outbox puts in
+	// the link to each root when it sends the message, or the thread key
+	// alone while the root is not posted.
+	Links []string `json:"links,omitempty"`
+}
+
+// ThreadLink is the place in a message text where the Outbox puts the link
+// to the root of the thread key; the message names key in Links.
+func ThreadLink(key string) string {
+	return "{thread " + key + "}"
 }
 
 // OutboxOptions configure an Outbox.
@@ -188,6 +198,9 @@ func (o *Outbox) send(ctx context.Context, r store.Record, q queued, root thread
 	m := q.Message
 	var ts string
 	var err error
+	if m.Text, err = o.links(ctx, m); err != nil {
+		return err
+	}
 	switch {
 	case q.Thread != "" && root.Refused != "":
 		err = &Error{Method: "chat.postMessage", Code: "root_refused"}
@@ -229,6 +242,35 @@ func (o *Outbox) send(ctx context.Context, r store.Record, q queued, root thread
 		return fmt.Errorf("slack: flush: message %s: %w", r.ID, err)
 	}
 	return nil
+}
+
+// links returns the text of m with the link to the root of each thread of
+// m.Links, from chat.getPermalink. A thread whose root is not posted is its
+// key alone.
+func (o *Outbox) links(ctx context.Context, m Message) (string, error) {
+	text := m.Text
+	for _, key := range m.Links {
+		shown := key
+		rec, err := o.opts.Store.Get(ctx, kindThread, key)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return "", fmt.Errorf("slack: flush: thread %s: %w", key, err)
+		}
+		var root thread
+		if err == nil {
+			if err := json.Unmarshal(rec.Data, &root); err != nil {
+				return "", fmt.Errorf("slack: flush: thread %s: %v", key, err)
+			}
+		}
+		if root.TS != "" {
+			url, err := o.opts.Client.Permalink(ctx, o.opts.BotToken, root.Channel, root.TS)
+			if _, refused := refusedMessage(err); err != nil && !refused {
+				return "", err
+			}
+			shown = link(url, key) // a refused link is the key alone
+		}
+		text = strings.ReplaceAll(text, ThreadLink(key), shown)
+	}
+	return text, nil
 }
 
 // refusedMessage reports whether Slack refused the message itself, for

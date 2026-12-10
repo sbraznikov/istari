@@ -200,3 +200,35 @@ func TestThePlanAndTheReviewAreRepliesUnderTheRoleNameAndTheTranscriptIsNot(t *t
 		t.Errorf("Slack got %d messages, want the card and %d replies: %+v", n, len(want), f.slack.Messages())
 	}
 }
+
+// permalink is the link the fake Slack gives to the message m.
+func permalink(m slacktest.Message) string {
+	return "https://acme.slack.com/archives/" + m.Channel + "/p" + strings.ReplaceAll(m.TS, ".", "")
+}
+
+func TestParentAndChildTicketsHaveTheirOwnThreadsWithLinksToEachOther(t *testing.T) {
+	t.Parallel()
+	f := newThreadsFixture(t)
+	f.create("gh:acme/web#1", "Checkout")
+	f.create("gh:acme/web#2", "Checkout: cart")
+	f.create("gh:acme/web#3", "Checkout: payment")
+	f.publish()
+	if _, err := f.tickets.SetChildren(f.ctx, "agent:planner-1", "gh:acme/web#1", []string{"gh:acme/web#2", "gh:acme/web#3"}); err != nil {
+		t.Fatal(err)
+	}
+	f.publish()
+
+	roots := f.roots()
+	if len(roots) != 3 {
+		t.Fatalf("roots = %+v, want one per ticket", roots)
+	}
+	parent, cart, payment := roots[0], roots[1], roots[2]
+	for _, child := range []slacktest.Message{cart, payment} {
+		if !strings.Contains(parent.Text, "<"+permalink(child)+"|") {
+			t.Errorf("parent card %q has no link to the child thread %s", parent.Text, permalink(child))
+		}
+		if !strings.Contains(child.Text, "Parent: <"+permalink(parent)+"|gh:acme/web#1>") {
+			t.Errorf("child card %q has no link to the parent thread %s", child.Text, permalink(parent))
+		}
+	}
+}

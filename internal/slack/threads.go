@@ -126,28 +126,34 @@ func (t *Threads) handle(ctx context.Context, e store.Event) error {
 	if e.Ticket == "" || !cardEvents[e.Type] && !replyEvents[e.Type] {
 		return nil
 	}
-	c, err := readCard(ctx, t.opts.Store, e.Ticket)
-	if ce := (*core.Error)(nil); errors.As(err, &ce) && ce.Code == core.CodeNotFound {
-		return nil // not a ticket of istari
-	}
-	if err != nil {
-		return fmt.Errorf("slack: threads: %s: %w", e.Ticket, err)
-	}
-	ch, ok := t.opts.Projects[c.ticket.Project]
-	if !ok || ch.Work == "" {
-		return nil
-	}
 	var msgs []Message
 	var changes []store.Change
-	text := c.text()
-	shown, version, err := t.shownCard(ctx, e.Ticket)
-	if err != nil {
-		return err
+	// The children first: the parent card links to their roots.
+	affected := []string{e.Ticket}
+	if e.Type == core.EventTicketChildrenSet {
+		var p struct {
+			Children []string `json:"children"`
+		}
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return fmt.Errorf("slack: threads: %s: %v", e.Ticket, err)
+		}
+		affected = append(p.Children, e.Ticket)
 	}
-	if text != shown {
-		msgs = append(msgs, Message{Channel: ch.Work, Thread: e.Ticket, Root: true, Text: text})
-		data, _ := json.Marshal(map[string]string{"text": text}) // Safe to drop: a string always marshals.
-		changes = append(changes, store.Change{Kind: kindCard, ID: e.Ticket, Data: data, IfVersion: version})
+	var ch Channels
+	for _, ref := range affected {
+		m, change, channels, err := t.card(ctx, ref)
+		if err != nil {
+			return err
+		}
+		if ref == e.Ticket {
+			ch = channels
+		}
+		if m != nil {
+			msgs, changes = append(msgs, *m), append(changes, change)
+		}
+	}
+	if ch.Work == "" {
+		return nil // not a ticket of istari, or its project has no work channel
 	}
 	if reply, ok, err := replyOf(e); err != nil {
 		return fmt.Errorf("slack: threads: %s: %w", e.Ticket, err)
@@ -165,6 +171,32 @@ func (t *Threads) handle(ctx context.Context, e store.Event) error {
 	}
 	t.saved++
 	return nil
+}
+
+// card returns the card of ticket ref as a root message, with the change of
+// its card record, when the card text is not the one shown; m is nil when it
+// is. ch are the channels of the ticket's project; ch.Work is "" for a ticket
+// that istari does not know or whose project has no work channel.
+func (t *Threads) card(ctx context.Context, ref string) (m *Message, change store.Change, ch Channels, err error) {
+	c, err := readCard(ctx, t.opts.Store, ref)
+	if ce := (*core.Error)(nil); errors.As(err, &ce) && ce.Code == core.CodeNotFound {
+		return nil, store.Change{}, Channels{}, nil
+	}
+	if err != nil {
+		return nil, store.Change{}, Channels{}, fmt.Errorf("slack: threads: %s: %w", ref, err)
+	}
+	ch = t.opts.Projects[c.ticket.Project]
+	if ch.Work == "" {
+		return nil, store.Change{}, Channels{}, nil
+	}
+	text := c.text()
+	shown, version, err := t.shownCard(ctx, ref)
+	if err != nil || text == shown {
+		return nil, store.Change{}, ch, err
+	}
+	data, _ := json.Marshal(map[string]string{"text": text}) // Safe to drop: a string always marshals.
+	return &Message{Channel: ch.Work, Thread: ref, Root: true, Text: text, Links: c.links()},
+		store.Change{Kind: kindCard, ID: ref, Data: data, IfVersion: version}, ch, nil
 }
 
 // replyEvents are the events of the structured results that agents hand each
