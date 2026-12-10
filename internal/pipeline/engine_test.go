@@ -602,6 +602,48 @@ func TestAnInReviewTicketThatGainsAnOpenNeedIsNotHeldAndNotedOnce(t *testing.T) 
 	}
 }
 
+func TestATicketWhoseOpenNeedIsSoftStartsWithoutAHold(t *testing.T) {
+	t.Parallel()
+	f := newEngine(t, config.Defaults{}, nil)
+	need := "gh:acme/web#2"
+	if _, err := f.tickets.Create(ctx, "human:alex", need, "web"); err != nil {
+		t.Fatal(err)
+	}
+	f.readyTicket(t, ref)
+	if _, err := f.tickets.SetNeeds(ctx, "system", ref, []string{need}, []string{need}); err != nil {
+		t.Fatal(err)
+	}
+	f.reconcile(t)
+	if st, hold := f.state(t, ref), f.hold(t, ref); st != core.TicketPlanning || hold != "" {
+		t.Fatalf("a ticket with an open soft need = %s, hold %q; want planning, no hold (spec 4.4)", st, hold)
+	}
+}
+
+func TestAnInReviewTicketWithAnOpenSoftNeedGetsNoLateNeedsNote(t *testing.T) {
+	t.Parallel()
+	f := newEngine(t, config.Defaults{}, nil)
+	j := journal.New(nil, f.store, nil)
+	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{Journal: j})
+	need := f.gainsAnOpenNeed(t, core.TicketInReview)
+	if _, err := f.tickets.SetNeeds(ctx, "agent:refiner-1", ref, []string{need}, []string{need}); err != nil {
+		t.Fatal(err)
+	}
+	f.reconcile(t)
+	r, err := tickets.ParseRef(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := j.Stored(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Text, "after its pull request was opened") {
+			t.Fatalf("journal = %+v; want no note on open needs: the open need is soft", entries)
+		}
+	}
+}
+
 func TestANewTicketBelowTheStandardGetsOneRefineTask(t *testing.T) {
 	t.Parallel()
 	s := func(ctx context.Context, tk core.Ticket) (bool, error) { return tk.Ref == ref, nil }

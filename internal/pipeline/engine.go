@@ -398,7 +398,7 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		// for them says so with the hold waiting_dependency, which goes when
 		// they are done; a need that never will be (canceled) leaves the hold
 		// for a human to change the needs.
-		waiting := e.needOpen(ctx, tk)
+		waiting := e.hardNeedOpen(ctx, tk)
 		switch {
 		case waiting && tk.Hold == "":
 			_, err := e.tickets.SetHold(ctx, e.opts.Actor, tk.Ref, waitingDependency)
@@ -414,7 +414,7 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 			tk.Hold = ""
 		}
 	}
-	if (tk.State == core.TicketInReview || tk.State == core.TicketAwaitingApproval) && e.needOpen(ctx, tk) {
+	if (tk.State == core.TicketInReview || tk.State == core.TicketAwaitingApproval) && e.hardNeedOpen(ctx, tk) {
 		// Its pull request is open: istari does not stop it, a human decides.
 		if err := e.noteOnce(ctx, tk.Ref, lateNeeds); err != nil {
 			return err
@@ -599,13 +599,16 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 
 const waitingDependency = "waiting_dependency"
 
-// lateNeeds is the journal note on a ticket that got open needs after its
-// pull request was opened.
-const lateNeeds = "this ticket got open needs after its pull request was opened; it is not held waiting_dependency (spec 4.1): a human decides whether it waits"
+// lateNeeds is the journal note on a ticket that got open hard needs after
+// its pull request was opened.
+const lateNeeds = "this ticket got open hard needs after its pull request was opened; it is not held waiting_dependency (spec 4.1): a human decides whether it waits"
 
-// needOpen tells whether one of the ticket's needs is not done.
-func (e *Engine) needOpen(ctx context.Context, tk core.Ticket) bool {
-	return slices.ContainsFunc(tk.Needs, func(n string) bool { return e.state(ctx, n) != core.TicketDone })
+// hardNeedOpen tells whether one of the ticket's hard needs is not done. A
+// soft need does not count: only the merge waits for it (spec 4.4).
+func (e *Engine) hardNeedOpen(ctx context.Context, tk core.Ticket) bool {
+	return slices.ContainsFunc(tk.Needs, func(n string) bool {
+		return !slices.Contains(tk.Soft, n) && e.state(ctx, n) != core.TicketDone
+	})
 }
 
 // PRConflict is the PR watch's reading of a ticket's pull request that
