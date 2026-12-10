@@ -15,10 +15,14 @@ When the work shows that the size turned out larger than the ticket says, report
 When CI on your pull request is red only in a test your change does not touch (a known flake), change nothing and answer with `istari complete --ci-unrelated "<which test and why it is not this change>"`: istari reruns the failed jobs instead of starting another round. If the rerun is red too, the next round starts; it does not count toward `max_review_rounds`. One head is rerun at most twice: a third answer on it holds the ticket for a human.
 
 Every green slice is a checkpoint: commit, push, journal entry. When something
-is unclear, use `istari ask` for a fact and a decision card (`istari decide
---propose`) for a choice; in `decide` mode record your own choices with
-`istari assume`. Work outside the ticket becomes a new ticket, not part of
-this change.
+is unclear, use `istari ask` for a fact; in `decide` mode record your own
+choices with `istari assume`. Work outside the ticket becomes a new ticket,
+not part of this change.
+
+For a choice that only a human can make, use `istari ask` too: the question
+gives the options and your recommendation. Then stop on `needs_input`. Do
+not write the options only into the text of `istari complete`, and do not
+start another round with the same open choice.
 
 ## Sources of truth
 
