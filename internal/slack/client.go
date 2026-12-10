@@ -204,6 +204,61 @@ func (c *Client) Channel(ctx context.Context, token, name string) (ch Channel, f
 	}
 }
 
+// SetPurpose sets the description of the channel id with conversations.setPurpose.
+func (c *Client) SetPurpose(ctx context.Context, token, id, purpose string) error {
+	var out struct{}
+	return c.call(ctx, token, "conversations.setPurpose", url.Values{"channel": {id}, "purpose": {purpose}}, &out)
+}
+
+// Invite invites the user userID to the channel id with conversations.invite.
+// A user who is in the channel already is not an error.
+func (c *Client) Invite(ctx context.Context, token, id, userID string) error {
+	var out struct{}
+	err := c.call(ctx, token, "conversations.invite", url.Values{"channel": {id}, "users": {userID}}, &out)
+	if se := (*Error)(nil); errors.As(err, &se) && se.Code == "already_in_channel" {
+		return nil
+	}
+	return err
+}
+
+// UserID looks for the user handle among the users of the Slack workspace,
+// page by page with users.list; a leading "@" is dropped. The handle matches
+// the user name or the display name. found is false when no user has it.
+func (c *Client) UserID(ctx context.Context, token, handle string) (id string, found bool, err error) {
+	handle = strings.TrimPrefix(handle, "@")
+	cursor := ""
+	for {
+		var page struct {
+			Members []struct {
+				ID      string `json:"id"`
+				Name    string `json:"name"`
+				Profile struct {
+					DisplayName string `json:"display_name"`
+				} `json:"profile"`
+			} `json:"members"`
+			Meta struct {
+				NextCursor string `json:"next_cursor"`
+			} `json:"response_metadata"`
+		}
+		form := url.Values{"limit": {"200"}}
+		if cursor != "" {
+			form.Set("cursor", cursor)
+		}
+		if err := c.call(ctx, token, "users.list", form, &page); err != nil {
+			return "", false, err
+		}
+		for _, m := range page.Members {
+			if m.Name == handle || m.Profile.DisplayName == handle {
+				return m.ID, true, nil
+			}
+		}
+		if page.Meta.NextCursor == "" {
+			return "", false, nil
+		}
+		cursor = page.Meta.NextCursor
+	}
+}
+
 // call posts form to the Web API method and decodes the answer into out. An
 // answer with "ok": false is an *Error. No error text holds the token.
 func (c *Client) call(ctx context.Context, token, method string, form url.Values, out any) error {
