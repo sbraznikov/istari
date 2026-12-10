@@ -93,10 +93,42 @@ func (c *Client) ConnectionsOpen(ctx context.Context, appToken string) (string, 
 	return out.URL, nil
 }
 
-// PostMessage posts m with chat.postMessage.
-func (c *Client) PostMessage(ctx context.Context, token string, m Message) error {
+// PostMessage posts m with chat.postMessage and returns the ts Slack gave it.
+// A set m.ThreadTS makes it a reply in that thread; a set m.Username posts it
+// under that name (chat:write.customize, spec section 6). m.TS is not used.
+func (c *Client) PostMessage(ctx context.Context, token string, m Message) (string, error) {
+	form := url.Values{"channel": {m.Channel}, "text": {m.Text}}
+	if m.ThreadTS != "" {
+		form.Set("thread_ts", m.ThreadTS)
+	}
+	if m.Username != "" {
+		form.Set("username", m.Username)
+	}
+	var out struct {
+		TS string `json:"ts"`
+	}
+	if err := c.call(ctx, token, "chat.postMessage", form, &out); err != nil {
+		return "", err
+	}
+	return out.TS, nil
+}
+
+// UpdateMessage replaces the text of the message m.TS in m.Channel with
+// chat.update: istari edits a ticket card in place (spec section 6).
+func (c *Client) UpdateMessage(ctx context.Context, token string, m Message) error {
 	var out struct{}
-	return c.call(ctx, token, "chat.postMessage", url.Values{"channel": {m.Channel}, "text": {m.Text}}, &out)
+	return c.call(ctx, token, "chat.update", url.Values{"channel": {m.Channel}, "ts": {m.TS}, "text": {m.Text}}, &out)
+}
+
+// Permalink returns the link to the message ts in channel, from chat.getPermalink.
+func (c *Client) Permalink(ctx context.Context, token, channel, ts string) (string, error) {
+	var out struct {
+		Permalink string `json:"permalink"`
+	}
+	if err := c.call(ctx, token, "chat.getPermalink", url.Values{"channel": {channel}, "message_ts": {ts}}, &out); err != nil {
+		return "", err
+	}
+	return out.Permalink, nil
 }
 
 // EnsureChannel makes the bot a member of the public channel name: it creates

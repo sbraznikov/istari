@@ -98,6 +98,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.withToken(w, token, s.BotToken, func() { s.postMessage(w, r) })
+	case "chat.update":
+		s.withToken(w, token, s.BotToken, func() { s.updateMessage(w, r) })
+	case "chat.getPermalink":
+		s.withToken(w, token, s.BotToken, func() { s.permalink(w, r) })
 	case "conversations.create", "conversations.list", "conversations.join":
 		s.withToken(w, token, s.BotToken, func() { s.conversations(w, r, method) })
 	default:
@@ -166,26 +170,66 @@ func (s *Server) conversations(w http.ResponseWriter, r *http.Request, method st
 	}
 }
 
-// Message is a message that the app posted.
+// Message is a message that the app posted, with its text after the last edit.
 type Message struct {
-	Channel string // channel id
-	Text    string
+	Channel  string // channel id
+	TS       string // the ts Slack gave the message
+	ThreadTS string // the root of its thread; "": a top-level message
+	Username string // the author name the app gave; "": the app's name
+	Text     string
+	Edits    int // the chat.update calls on the message
 }
 
 // postMessage serves chat.postMessage: the app can post only to a channel it
-// is a member of.
+// is a member of, and a reply only under a message of that channel.
 func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
-	m := Message{Channel: r.PostForm.Get("channel"), Text: r.PostForm.Get("text")}
+	m := Message{
+		Channel:  r.PostForm.Get("channel"),
+		ThreadTS: r.PostForm.Get("thread_ts"),
+		Username: r.PostForm.Get("username"),
+		Text:     r.PostForm.Get("text"),
+	}
 	i := slices.IndexFunc(s.channels, func(c Channel) bool { return c.ID == m.Channel })
 	switch {
 	case i < 0 || (s.channels[i].Private && !s.channels[i].Member):
 		reply(w, map[string]any{"ok": false, "error": "channel_not_found"})
 	case !s.channels[i].Member:
 		reply(w, map[string]any{"ok": false, "error": "not_in_channel"})
+	case m.ThreadTS != "" && s.message(m.Channel, m.ThreadTS) < 0:
+		reply(w, map[string]any{"ok": false, "error": "thread_not_found"})
 	default:
+		m.TS = fmt.Sprintf("1700000000.%06d", len(s.messages)+1)
 		s.messages = append(s.messages, m)
-		reply(w, map[string]any{"ok": true, "channel": m.Channel, "ts": fmt.Sprintf("1700000000.%06d", len(s.messages))})
+		reply(w, map[string]any{"ok": true, "channel": m.Channel, "ts": m.TS})
 	}
+}
+
+// updateMessage serves chat.update: it replaces the text of a message the app posted.
+func (s *Server) updateMessage(w http.ResponseWriter, r *http.Request) {
+	channel, ts := r.PostForm.Get("channel"), r.PostForm.Get("ts")
+	i := s.message(channel, ts)
+	if i < 0 {
+		reply(w, map[string]any{"ok": false, "error": "message_not_found"})
+		return
+	}
+	s.messages[i].Text = r.PostForm.Get("text")
+	s.messages[i].Edits++
+	reply(w, map[string]any{"ok": true, "channel": channel, "ts": ts})
+}
+
+// permalink serves chat.getPermalink for a message the app posted.
+func (s *Server) permalink(w http.ResponseWriter, r *http.Request) {
+	channel, ts := r.PostForm.Get("channel"), r.PostForm.Get("message_ts")
+	if s.message(channel, ts) < 0 {
+		reply(w, map[string]any{"ok": false, "error": "message_not_found"})
+		return
+	}
+	reply(w, map[string]any{"ok": true, "channel": channel, "permalink": "https://acme.slack.com/archives/" + channel + "/p" + strings.ReplaceAll(ts, ".", "")})
+}
+
+// message returns the index of the message ts in channel, or -1.
+func (s *Server) message(channel, ts string) int {
+	return slices.IndexFunc(s.messages, func(m Message) bool { return m.Channel == channel && m.TS == ts })
 }
 
 // Messages returns the messages that the app posted, in the order Slack got them.

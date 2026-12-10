@@ -54,7 +54,11 @@ func TestQueuedMessagesWaitWhileSlackIsUnavailableAndGoOutOnceInOrder(t *testing
 	if err := o.Flush(ctx); err != nil {
 		t.Fatalf("second flush: %v", err)
 	}
-	want := []slacktest.Message{{Channel: ops.ID, Text: "one"}, {Channel: ops.ID, Text: "two"}, {Channel: ops.ID, Text: "three"}}
+	want := []slacktest.Message{
+		{Channel: ops.ID, TS: "1700000000.000001", Text: "one"},
+		{Channel: ops.ID, TS: "1700000000.000002", Text: "two"},
+		{Channel: ops.ID, TS: "1700000000.000003", Text: "three"},
+	}
 	if got := s.Messages(); !slices.Equal(got, want) {
 		t.Errorf("posted = %+v, want %+v", got, want)
 	}
@@ -82,7 +86,7 @@ func TestTheSendQueueSurvivesARestart(t *testing.T) {
 	if err := after.Flush(ctx); err != nil {
 		t.Fatalf("flush after the restart: %v", err)
 	}
-	want := []slacktest.Message{{Channel: ops.ID, Text: "one"}, {Channel: ops.ID, Text: "two"}}
+	want := []slacktest.Message{{Channel: ops.ID, TS: "1700000000.000001", Text: "one"}, {Channel: ops.ID, TS: "1700000000.000002", Text: "two"}}
 	if got := s.Messages(); !slices.Equal(got, want) {
 		t.Errorf("posted = %+v, want %+v", got, want)
 	}
@@ -114,7 +118,7 @@ func TestAMessageThatSlackRefusesDoesNotHoldTheMessagesBehindIt(t *testing.T) {
 	if err := o.Flush(ctx); err != nil {
 		t.Fatalf("second flush: %v", err)
 	}
-	want := []slacktest.Message{{Channel: ops.ID, Text: "two"}, {Channel: ops.ID, Text: "three"}}
+	want := []slacktest.Message{{Channel: ops.ID, TS: "1700000000.000001", Text: "two"}, {Channel: ops.ID, TS: "1700000000.000002", Text: "three"}}
 	if got := s.Messages(); !slices.Equal(got, want) {
 		t.Errorf("posted = %+v, want %+v", got, want)
 	}
@@ -138,7 +142,7 @@ func TestARefusedBotTokenKeepsTheMessagesInTheQueue(t *testing.T) {
 	if err := renewed.Flush(ctx); err != nil {
 		t.Fatalf("flush with a new bot token: %v", err)
 	}
-	want := []slacktest.Message{{Channel: ops.ID, Text: "one"}}
+	want := []slacktest.Message{{Channel: ops.ID, TS: "1700000000.000001", Text: "one"}}
 	if got := s.Messages(); !slices.Equal(got, want) {
 		t.Errorf("posted = %+v, want %+v", got, want)
 	}

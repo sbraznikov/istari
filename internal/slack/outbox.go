@@ -19,10 +19,14 @@ const (
 	kindMessage         = "slack_message"
 )
 
-// Message is a message that istari posts with chat.postMessage.
+// Message is a message that istari posts with chat.postMessage or edits with
+// chat.update.
 type Message struct {
-	Channel string `json:"channel"` // channel id
-	Text    string `json:"text"`
+	Channel  string `json:"channel"`             // channel id
+	TS       string `json:"ts,omitempty"`        // the message to edit; "": a new message
+	ThreadTS string `json:"thread_ts,omitempty"` // the root of the thread; "": a top-level message
+	Username string `json:"username,omitempty"`  // the author name; "": the app's name
+	Text     string `json:"text"`
 }
 
 // OutboxOptions configure an Outbox.
@@ -103,7 +107,7 @@ func (o *Outbox) Flush(ctx context.Context) error {
 			continue
 		}
 		event := store.Event{Type: eventMessageSent, Payload: idPayload(r.ID, "")}
-		if err := o.opts.Client.PostMessage(ctx, o.opts.BotToken, q.Message); err != nil {
+		if _, err := o.opts.Client.PostMessage(ctx, o.opts.BotToken, q.Message); err != nil {
 			code, refused := refusedMessage(err)
 			if !refused {
 				return err
