@@ -123,6 +123,10 @@ type Ticket struct {
 	// Needs are the tickets this one waits for (spec section 4.9), as its
 	// text names them.
 	Needs []string `json:"needs,omitempty"`
+	// Soft are the needs that are soft (spec section 4.4): the ticket
+	// starts while they are open, and only its merge waits for them. Each is
+	// also in Needs; the other needs are hard.
+	Soft []string `json:"soft,omitempty"`
 	// BudgetOf is the ticket this one was created from by an agent at work
 	// on it, and whose admission it inherits. It shares that ticket's budget
 	// unless it is one of that ticket's Children (spec section 4.5).
@@ -563,27 +567,42 @@ func (m *Tickets) SetSize(ctx context.Context, actor, ref, size string) (Ticket,
 	return ticket, nil
 }
 
-// SetNeeds records the tickets this one waits for. The same needs record
-// nothing.
-func (m *Tickets) SetNeeds(ctx context.Context, actor, ref string, needs []string) (Ticket, error) {
-	needs = slices.Clone(needs)
-	slices.Sort(needs)
-	needs = slices.Compact(needs)
+// sortedSet returns refs sorted and without repeats.
+func sortedSet(refs []string) []string {
+	refs = slices.Clone(refs)
+	slices.Sort(refs)
+	return slices.Compact(refs)
+}
+
+// SetNeeds records the tickets this one waits for and which of them are
+// soft (spec section 4.4); soft is a subset of needs. The same needs and
+// kinds record nothing.
+func (m *Tickets) SetNeeds(ctx context.Context, actor, ref string, needs, soft []string) (Ticket, error) {
+	needs, soft = sortedSet(needs), sortedSet(soft)
+	for _, s := range soft {
+		if !slices.Contains(needs, s) {
+			return Ticket{}, errorf(CodeInvalidNeeds, "the soft need %s of ticket %s is not one of its needs", s, ref)
+		}
+	}
 	var ticket Ticket
 	err := retry(func() error {
 		var err error
 		if ticket, err = m.Get(ctx, ref); err != nil {
 			return err
 		}
-		if slices.Equal(ticket.Needs, needs) {
+		if slices.Equal(ticket.Needs, needs) && slices.Equal(ticket.Soft, soft) {
 			return nil
 		}
 		if slices.Contains(needs, ref) {
 			return errorf(CodeInvalidTicket, "ticket %s cannot need itself", ref)
 		}
-		ticket.Needs = needs
+		ticket.Needs, ticket.Soft = needs, soft
 		ticket.Updated = m.opts.Clock()
-		return m.commit(ctx, actor, EventTicketNeedsSet, ticket, map[string]any{"needs": needs, "actor": actor})
+		payload := map[string]any{"needs": needs, "actor": actor}
+		if len(soft) > 0 {
+			payload["soft"] = soft
+		}
+		return m.commit(ctx, actor, EventTicketNeedsSet, ticket, payload)
 	})
 	if err != nil {
 		return Ticket{}, err
@@ -687,6 +706,7 @@ func ReplayTicket(events []store.Event) (Ticket, error) {
 			Priority string      `json:"priority"`
 			Size     string      `json:"size"`
 			Needs    []string    `json:"needs"`
+			Soft     []string    `json:"soft"`
 			Children []string    `json:"children"`
 			BudgetOf string      `json:"budget_of"`
 		}
@@ -729,7 +749,7 @@ func ReplayTicket(events []store.Event) (Ticket, error) {
 		case EventTicketSized:
 			ticket.Size = p.Size
 		case EventTicketNeedsSet:
-			ticket.Needs = p.Needs
+			ticket.Needs, ticket.Soft = p.Needs, p.Soft // an old event has no soft: all hard
 		case EventTicketChildrenSet:
 			ticket.Children = p.Children
 		case EventTicketBudgetOwned:

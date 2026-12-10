@@ -419,7 +419,7 @@ func TestATicketStartsOnlyWhenTheTicketsItNeedsAreDone(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.readyTicket(t, ref)
-	if _, err := f.tickets.SetNeeds(ctx, "system", ref, []string{other}); err != nil {
+	if _, err := f.tickets.SetNeeds(ctx, "system", ref, []string{other}, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.reconcile(t)
@@ -448,7 +448,7 @@ func TestATicketWhoseNeedsAreDoneStarts(t *testing.T) {
 		}
 	}
 	f.readyTicket(t, ref)
-	if _, err := f.tickets.SetNeeds(ctx, "system", ref, []string{done}); err != nil {
+	if _, err := f.tickets.SetNeeds(ctx, "system", ref, []string{done}, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.reconcile(t)
@@ -465,7 +465,7 @@ func TestATicketWaitingForAnUnfinishedNeedIsHeldAndFreedWhenItIsDone(t *testing.
 		t.Fatal(err)
 	}
 	f.readyTicket(t, ref)
-	if _, err := f.tickets.SetNeeds(ctx, "system", ref, []string{need}); err != nil {
+	if _, err := f.tickets.SetNeeds(ctx, "system", ref, []string{need}, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.reconcile(t)
@@ -506,7 +506,7 @@ func (f *engineFixture) gainsAnOpenNeed(t *testing.T, state core.TicketState) st
 	if st := f.state(t, ref); st != state {
 		t.Fatalf("the ticket is %s before it gains a need, want %s", st, state)
 	}
-	if _, err := f.tickets.SetNeeds(ctx, "agent:refiner-1", ref, []string{need}); err != nil { // the refiner's rewrite
+	if _, err := f.tickets.SetNeeds(ctx, "agent:refiner-1", ref, []string{need}, nil); err != nil { // the refiner's rewrite
 		t.Fatal(err)
 	}
 	return need

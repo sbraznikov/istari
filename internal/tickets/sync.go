@@ -657,7 +657,7 @@ func (s *Syncer) reconcile(ctx context.Context, repo SyncRepo, t Ticket, report 
 		return err
 	}
 	if s.opts.Needs != nil {
-		tk, err := s.tickets.SetNeeds(ctx, "system", x.tk.Ref, s.opts.Needs(x.t.Body, x.repo.Repo))
+		tk, err := s.tickets.SetNeeds(ctx, "system", x.tk.Ref, s.opts.Needs(x.t.Body, x.repo.Repo), nil)
 		if err != nil {
 			return err
 		}
@@ -1498,7 +1498,7 @@ func (s *Syncer) Needed(ctx context.Context, creator string, refs []Ref) error {
 	if err := s.provider.SetBody(ctx, ref, withDependencies(body, lines)); err != nil {
 		return err
 	}
-	_, err = s.tickets.SetNeeds(ctx, "system", creator, needs)
+	_, err = s.tickets.SetNeeds(ctx, "system", creator, needs, tk.Soft)
 	return err
 }
 

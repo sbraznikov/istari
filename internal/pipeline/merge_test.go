@@ -697,7 +697,7 @@ func TestTheMergeQueueOrdersATicketByThePriorityItInheritsFromATicketThatNeedsIt
 	if _, err := f.tickets.SetPriority(ctx, "human:kim", waiter, "P0"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.tickets.SetNeeds(ctx, "system", waiter, []string{ref}); err != nil {
+	if _, err := f.tickets.SetNeeds(ctx, "system", waiter, []string{ref}, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.gh.approvedBy = "kim"
