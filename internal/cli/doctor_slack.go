@@ -30,7 +30,7 @@ func slackChecks(ctx context.Context, cfg *config.Config) []doctorCheck {
 		id, err = client.AuthTest(ctx, botToken)
 	}
 	if err != nil {
-		bot.OK, bot.Detail = false, err.Error()
+		bot.OK, bot.Detail = false, err.Error()+"; copy the Bot User OAuth Token from OAuth & Permissions and run istari slack setup"
 	} else {
 		bot.Detail = fmt.Sprintf("Slack workspace %s, bot user %s", id.Team, id.User)
 	}
@@ -42,7 +42,7 @@ func slackChecks(ctx context.Context, cfg *config.Config) []doctorCheck {
 		_, err = client.ConnectionsOpen(ctx, appToken)
 	}
 	if err != nil {
-		app.OK, app.Detail = false, err.Error()
+		app.OK, app.Detail = false, err.Error()+"; copy an app-level token with connections:write from Basic Information, App-Level Tokens and run istari slack setup"
 	}
 	// The scope and channel rows need the bot token.
 	if !bot.OK {
