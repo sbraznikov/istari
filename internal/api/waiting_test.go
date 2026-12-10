@@ -54,7 +54,7 @@ func heldOnNeed(t *testing.T, needExists bool) store.Store {
 			t.Fatal(err)
 		}
 	}
-	if _, err := k.SetNeeds(ctx, "system", dependent, []string{need}); err != nil {
+	if _, err := k.SetNeeds(ctx, "system", dependent, []string{need}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := k.SetHold(ctx, "system", dependent, "waiting_dependency"); err != nil {

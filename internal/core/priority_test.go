@@ -179,7 +179,7 @@ func TestATicketNeededByAMoreUrgentTicketRunsAtItsPriority(t *testing.T) {
 	if _, err := tickets.SetPriority(ctx, "human:alex", "gh:acme/web#3", "P0"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tickets.SetNeeds(ctx, "system", "gh:acme/web#3", []string{"gh:acme/web#2"}); err != nil {
+	if _, err := tickets.SetNeeds(ctx, "system", "gh:acme/web#3", []string{"gh:acme/web#2"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.claimOrder(t, 2); got[0] != "t_2" {
@@ -199,7 +199,7 @@ func TestPriorityInheritanceThroughACycleDoesNotDependOnOrder(t *testing.T) {
 		f.ticketAt(t, tickets, 2, "P3")
 		f.ticketAt(t, tickets, 3, "P0")
 		for _, n := range [][2]string{{"1", "2"}, {"2", "3"}, {"3", "1"}} { // 1 needs 2 needs 3 needs 1
-			if _, err := tickets.SetNeeds(ctx, "system", "gh:acme/web#"+n[0], []string{"gh:acme/web#" + n[1]}); err != nil {
+			if _, err := tickets.SetNeeds(ctx, "system", "gh:acme/web#"+n[0], []string{"gh:acme/web#" + n[1]}, nil); err != nil {
 				t.Fatal(err)
 			}
 		}

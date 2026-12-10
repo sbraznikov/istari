@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -440,7 +441,9 @@ func TestTheHistoryOfATicketCanBeRebuiltFromTheLog(t *testing.T) {
 		func() (core.Ticket, error) { return tickets.Fire(ctx, "system", ref, "start") },
 		func() (core.Ticket, error) { return tickets.SetPriority(ctx, "human:alex", ref, "P0") },
 		func() (core.Ticket, error) { return tickets.SetSize(ctx, "agent:planner-1", ref, "M") },
-		func() (core.Ticket, error) { return tickets.SetNeeds(ctx, "system", ref, []string{"gh:acme/web#999"}) },
+		func() (core.Ticket, error) {
+			return tickets.SetNeeds(ctx, "system", ref, []string{"gh:acme/web#999"}, nil)
+		},
 		func() (core.Ticket, error) { return tickets.SetHold(ctx, "system", ref, "waiting_zone") },
 		func() (core.Ticket, error) { return tickets.ClearHold(ctx, "system", ref, "") },
 		func() (core.Ticket, error) { return tickets.Fire(ctx, "system", ref, "plan_accepted") },
@@ -606,6 +609,58 @@ func TestAHeldTicketThatIsMergedCancelsItsOpenTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.assertEnded(t)
+}
+
+func TestTheKindOfEachNeedIsStoredAndReplays(t *testing.T) {
+	t.Parallel()
+	tickets, s := newTickets(t, nil)
+	if _, err := tickets.Create(ctx, "human:alex", ref, "web"); err != nil {
+		t.Fatal(err)
+	}
+	const hard, soft = "gh:acme/web#1", "gh:acme/web#2"
+	set, err := tickets.SetNeeds(ctx, "system", ref, []string{soft, hard}, []string{soft})
+	if err != nil {
+		t.Fatalf("SetNeeds: %v", err)
+	}
+	if strings.Join(set.Needs, ",") != hard+","+soft || strings.Join(set.Soft, ",") != soft {
+		t.Fatalf("needs %v, soft %v; want needs [%s %s], soft [%s]", set.Needs, set.Soft, hard, soft, soft)
+	}
+	events, _ := s.Read(ctx, "", store.Filter{Ticket: ref}, 0)
+	last := events[len(events)-1]
+	var p struct{ Needs, Soft []string }
+	if err := json.Unmarshal(last.Payload, &p); err != nil || last.Type != core.EventTicketNeedsSet || strings.Join(p.Soft, ",") != soft {
+		t.Fatalf("last event = %s %s, want ticket.needs_set with soft [%s]", last.Type, last.Payload, soft)
+	}
+	if replayed, err := core.ReplayTicket(events); err != nil || strings.Join(replayed.Soft, ",") != soft {
+		t.Fatalf("replayed soft %v (%v), want [%s]", replayed.Soft, err, soft)
+	}
+	if got, _ := tickets.Get(ctx, ref); strings.Join(got.Soft, ",") != soft {
+		t.Fatalf("projection soft %v, want [%s]", got.Soft, soft)
+	}
+
+	// The same needs and the same kinds record nothing.
+	if _, err := tickets.SetNeeds(ctx, "system", ref, []string{hard, soft}, []string{soft}); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := s.Read(ctx, "", store.Filter{Ticket: ref}, 0); len(again) != len(events) {
+		t.Fatalf("the same needs appended %d events, want none", len(again)-len(events))
+	}
+
+	// An event written before the kind was stored has no soft field: every
+	// need in it is hard.
+	old := slices.Clone(events)
+	old[len(old)-1].Payload = json.RawMessage(`{"needs":["gh:acme/web#1","gh:acme/web#2"],"actor":"system"}`)
+	if replayed, err := core.ReplayTicket(old); err != nil || len(replayed.Soft) != 0 || len(replayed.Needs) != 2 {
+		t.Fatalf("replayed an old event as needs %v, soft %v (%v); want two hard needs", replayed.Needs, replayed.Soft, err)
+	}
+
+	// Only a change of the kind is a change too.
+	if got, err := tickets.SetNeeds(ctx, "system", ref, []string{hard, soft}, nil); err != nil || len(got.Soft) != 0 {
+		t.Fatalf("SetNeeds with no soft need = soft %v (%v), want none", got.Soft, err)
+	}
+
+	_, err = tickets.SetNeeds(ctx, "system", ref, []string{hard}, []string{soft})
+	assertCode(t, err, core.CodeInvalidNeeds)
 }
 
 func TestGivingATicketItsOwnBudgetIsAnEventWithTheActorAndReplays(t *testing.T) {

@@ -166,7 +166,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		answer := func(ctx context.Context, ref tickets.Ref, c tickets.Comment) (bool, error) {
 			return j.AnswerComment(ctx, srv.tickets, ref, c)
 		}
-		syncOpts := tickets.SyncOptions{Clock: opts.Clock, Standards: opts.Standards, Needs: standard.Needs, Parent: standard.Parent, Note: note, Comment: comment, Answer: answer, Merged: srv.merged}
+		syncOpts := tickets.SyncOptions{Clock: opts.Clock, Standards: opts.Standards, Needs: standard.Needs, SoftNeeds: standard.SoftNeeds, Parent: standard.Parent, Note: note, Comment: comment, Answer: answer, Merged: srv.merged}
 		// The engine is made below; a sync starts only after NewServer.
 		syncOpts.NotifyMerged = func(ctx context.Context, ref string) error { return srv.engine.NotifyMerged(ctx, ref) }
 		if opts.GitHub != nil {

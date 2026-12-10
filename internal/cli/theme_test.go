@@ -212,22 +212,27 @@ func TestTopShowsTheProjectWithItsCountersInTheHeader(t *testing.T) {
 
 func TestTheDecisionsNumberCountsOnlyTheItemsThatWaitForAHuman(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
-	serveDaemonSeeded(t, api.ServerOptions{}, func(ctx context.Context, k *core.Tickets) {
-		tickets := []struct {
-			ref   string
-			state core.TicketState
-			hold  string
-		}{
-			{"gh:acme/service#1", core.TicketReady, "waiting_dependency"},
-			{"gh:acme/service#2", core.TicketInProgress, "needs_input"},
-			{"gh:acme/service#3", core.TicketAwaitingApproval, ""},
+	ctx := context.Background()
+	s := serveStore(t, api.ServerOptions{})
+	k := core.NewTickets(s, core.TicketOptions{})
+	tickets := []struct {
+		ref   string
+		state core.TicketState
+		hold  string
+	}{
+		{"gh:acme/service#1", core.TicketReady, "waiting_dependency"},
+		{"gh:acme/service#2", core.TicketInProgress, "needs_input"},
+		{"gh:acme/service#3", core.TicketAwaitingApproval, ""},
+	}
+	for _, tk := range tickets {
+		if _, err := k.Recover(ctx, "system", core.NewTicket{Ref: tk.ref, Project: "billing"}, tk.state, tk.hold); err != nil {
+			t.Fatal(err)
 		}
-		for _, tk := range tickets {
-			if _, err := k.Recover(ctx, "system", core.NewTicket{Ref: tk.ref, Project: "billing"}, tk.state, tk.hold); err != nil {
-				t.Fatal(err)
-			}
-		}
-	})
+	}
+	if _, err := core.NewTasks(s, core.TaskOptions{}).Create(ctx, "system",
+		core.NewTask{ID: "s_0303030303_r1_approve", Ticket: "gh:acme/service#3", Project: "billing", Role: "github_review"}); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("NO_COLOR", "1")
 	cfg := themeInstall(t, billingConfig, nil)
 	header := strings.Split(sgrRe.ReplaceAllString(top(t, "--config", cfg), ""), "\n")[0]

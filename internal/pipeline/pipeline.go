@@ -13,6 +13,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/sbraznikov/istari/internal/config"
+	"github.com/sbraznikov/istari/internal/core"
 )
 
 // Path is where a repository keeps its pipeline.
@@ -219,10 +220,15 @@ func (p Pipeline) Warnings() []string {
 }
 
 // Validate checks the stages: a name each, once; a known role or kind;
-// needs that name stages; no cycle. It checks the [merge] keys the merge
-// stage reads too: a mistyped irreversible_paths would let auto mode merge
-// what it protects (spec 4.8).
+// needs that name stages; no cycle. It checks the [limits] values too: a
+// mistyped questions such as "Hold" would act as decide and let agents
+// record assumptions (spec 7.1, 7.7).
+// And it checks the [merge] keys the merge stage reads: a mistyped
+// irreversible_paths would let auto mode merge what it protects (spec 4.8).
 func (p Pipeline) Validate() error {
+	if err := p.validateLimits(); err != nil {
+		return err
+	}
 	if err := p.validateMerge(); err != nil {
 		return err
 	}
@@ -355,6 +361,38 @@ func (p Pipeline) mergeSettings(global config.Merge) MergeSettings {
 	m.IrreversiblePaths, _ = stringList(p.Merge["irreversible_paths"])
 	return m
 }
+
+// validateLimits checks the [limits] values Settings reads. An unset value
+// is valid: it means the default.
+func (p Pipeline) validateLimits() error {
+	for _, k := range []struct {
+		key, value string
+		allowed    []string
+	}{
+		{"questions", p.Limits.Questions, questionsModes()},
+		{"max_size", p.Limits.MaxSize, core.Sizes()},
+	} {
+		if k.value != "" && !slices.Contains(k.allowed, k.value) {
+			return fmt.Errorf("%s: limits.%s = %s is not one of %s", Path, k.key, k.value, strings.Join(k.allowed, ", "))
+		}
+	}
+	for _, k := range []struct {
+		key   string
+		value int
+	}{
+		{"max_attempts", p.Limits.MaxAttempts},
+		{"max_review_rounds", p.Limits.MaxReviewRounds},
+		{"max_assumptions", p.Limits.MaxAssumptions},
+	} {
+		if k.value < 0 {
+			return fmt.Errorf("%s: limits.%s = %d is negative: give 0 for the default or a positive number", Path, k.key, k.value)
+		}
+	}
+	return nil
+}
+
+// questionsModes are the values of [limits] questions (spec 7.1).
+func questionsModes() []string { return []string{"decide", "hold"} }
 
 // validateMerge checks the [merge] keys mergeSettings reads.
 func (p Pipeline) validateMerge() error {
