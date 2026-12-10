@@ -17,6 +17,7 @@ const (
 	eventMessageSent    = "slack.message_sent"
 	eventMessageRefused = "slack.message_refused"
 	kindMessage         = "slack_message"
+	kindThread          = "slack_thread"
 )
 
 // Message is a message that istari posts with chat.postMessage or edits with
@@ -27,6 +28,13 @@ type Message struct {
 	ThreadTS string `json:"thread_ts,omitempty"` // the root of the thread; "": a top-level message
 	Username string `json:"username,omitempty"`  // the author name; "": the app's name
 	Text     string `json:"text"`
+	// Thread is the key of a thread, for example a ticket id, for a message
+	// of the Outbox. A reply in it waits until its root is posted; the Outbox
+	// then sets ThreadTS.
+	Thread string `json:"thread,omitempty"`
+	// Root makes the message the root of Thread: the first one is posted, and
+	// each later one replaces its text in place.
+	Root bool `json:"root,omitempty"`
 }
 
 // OutboxOptions configure an Outbox.
@@ -87,45 +95,117 @@ func (o *Outbox) Enqueue(ctx context.Context, m Message) error {
 	}
 }
 
+// thread is the record of a thread: where its root is. Refused holds Slack's
+// error code when Slack refused the root: the replies cannot be posted then.
+type thread struct {
+	Channel string `json:"channel"`
+	TS      string `json:"ts,omitempty"`
+	Refused string `json:"refused,omitempty"`
+}
+
 // Flush posts the waiting messages in order. When Slack is unavailable, Flush
 // stops and returns the error: the message stays at the head of the queue and
 // the later messages wait behind it. A message that Slack refuses leaves the
-// queue with a slack.message_refused event and a log line.
+// queue with a slack.message_refused event and a log line. A reply waits for
+// the root of its thread, and the later replies of that thread wait behind it.
 func (o *Outbox) Flush(ctx context.Context) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	for {
+		sent, waiting, err := o.pass(ctx)
+		if err != nil || !waiting || sent == 0 {
+			return err
+		}
+	}
+}
+
+// pass sends each message whose thread root is posted, in order. It returns
+// how many it sent and whether a message still waits for its root.
+func (o *Outbox) pass(ctx context.Context) (sent int, waiting bool, err error) {
 	all, err := o.opts.Store.List(ctx, kindMessage)
 	if err != nil {
-		return fmt.Errorf("slack: flush: %w", err)
+		return 0, false, fmt.Errorf("slack: flush: %w", err)
 	}
+	blocked := map[string]bool{} // threads with a reply that waits for its root
 	for _, r := range all {
 		var q queued
 		if err := json.Unmarshal(r.Data, &q); err != nil {
-			return fmt.Errorf("slack: flush: message %s: %v", r.ID, err)
+			return sent, waiting, fmt.Errorf("slack: flush: message %s: %v", r.ID, err)
 		}
 		if q.Sent {
 			continue
 		}
-		event := store.Event{Type: eventMessageSent, Payload: idPayload(r.ID, "")}
-		if _, err := o.opts.Client.PostMessage(ctx, o.opts.BotToken, q.Message); err != nil {
-			code, refused := refusedMessage(err)
-			if !refused {
-				return err
+		var root thread
+		rootVersion := int64(0)
+		if q.Thread != "" {
+			rec, err := o.opts.Store.Get(ctx, kindThread, q.Thread)
+			switch {
+			case err == nil:
+				if err := json.Unmarshal(rec.Data, &root); err != nil {
+					return sent, waiting, fmt.Errorf("slack: flush: thread %s: %v", q.Thread, err)
+				}
+				rootVersion = rec.Version
+			case !errors.Is(err, store.ErrNotFound):
+				return sent, waiting, fmt.Errorf("slack: flush: thread %s: %w", q.Thread, err)
 			}
-			// No new try posts this message, so the later messages do not wait for it.
-			q.Refused = code
-			event = store.Event{Type: eventMessageRefused, Payload: idPayload(r.ID, code)}
-			o.opts.Logf("istari: slack: message %s to %s is not sent: Slack refused it: %s", r.ID, q.Channel, code)
+			if !q.Root && (rootVersion == 0 || blocked[q.Thread]) {
+				blocked[q.Thread], waiting = true, true
+				continue
+			}
 		}
-		q.Sent = true
-		data, err := json.Marshal(q)
+		if err := o.send(ctx, r, q, root, rootVersion); err != nil {
+			return sent, waiting, err
+		}
+		sent++
+	}
+	return sent, waiting, nil
+}
+
+// send posts or edits the message of record r and marks it sent. root is the
+// record of its thread at rootVersion; version 0: the thread has no root yet.
+func (o *Outbox) send(ctx context.Context, r store.Record, q queued, root thread, rootVersion int64) error {
+	m := q.Message
+	var ts string
+	var err error
+	switch {
+	case q.Thread != "" && root.Refused != "":
+		err = &Error{Method: "chat.postMessage", Code: "root_refused"}
+	case q.Root && rootVersion != 0:
+		m.Channel, m.TS = root.Channel, root.TS
+		err = o.opts.Client.UpdateMessage(ctx, o.opts.BotToken, m)
+	default:
+		if q.Thread != "" && !q.Root {
+			m.ThreadTS = root.TS
+		}
+		ts, err = o.opts.Client.PostMessage(ctx, o.opts.BotToken, m)
+	}
+	event := store.Event{Type: eventMessageSent, Payload: idPayload(r.ID, "")}
+	if err != nil {
+		code, refused := refusedMessage(err)
+		if !refused {
+			return err
+		}
+		// No new try posts this message, so the later messages do not wait for it.
+		q.Refused = code
+		event = store.Event{Type: eventMessageRefused, Payload: idPayload(r.ID, code)}
+		o.opts.Logf("istari: slack: message %s to %s is not sent: Slack refused it: %s", r.ID, q.Channel, code)
+	}
+	q.Sent = true
+	data, err := json.Marshal(q)
+	if err != nil {
+		return fmt.Errorf("slack: flush: message %s: %v", r.ID, err)
+	}
+	changes := []store.Change{{Kind: kindMessage, ID: r.ID, Data: data, IfVersion: r.Version}}
+	if q.Root && rootVersion == 0 {
+		// The first root of the thread: its ts, or Slack's refusal, is kept for the replies and the edits.
+		rec, err := json.Marshal(thread{Channel: q.Channel, TS: ts, Refused: q.Refused})
 		if err != nil {
-			return fmt.Errorf("slack: flush: message %s: %v", r.ID, err)
+			return fmt.Errorf("slack: flush: thread %s: %v", q.Thread, err)
 		}
-		if _, err := o.opts.Store.Append(ctx, event,
-			store.Change{Kind: kindMessage, ID: r.ID, Data: data, IfVersion: r.Version}); err != nil {
-			return fmt.Errorf("slack: flush: message %s: %w", r.ID, err)
-		}
+		changes = append(changes, store.Change{Kind: kindThread, ID: q.Thread, Data: rec})
+	}
+	if _, err := o.opts.Store.Append(ctx, event, changes...); err != nil {
+		return fmt.Errorf("slack: flush: message %s: %w", r.ID, err)
 	}
 	return nil
 }

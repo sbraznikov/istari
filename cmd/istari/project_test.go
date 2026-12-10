@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -295,5 +296,59 @@ func TestInitCreatesTheProjectChannelsSetsTheirPurposeInvitesTheOwnerAndPostsHel
 	msgs := s.Messages()
 	if len(msgs) != 1 || msgs[0].Channel != work.ID || msgs[0].ThreadTS != "" || msgs[0].Text == "" {
 		t.Fatalf("messages after init: %+v, want one help message in #web-agents", msgs)
+	}
+}
+
+func TestInitJoinsAnExistingChannelAndChangesNothingInIt(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	s.AddUser(slacktest.User{Name: "alex"})
+	s.AddChannel(slacktest.Channel{Name: "web-agents", Purpose: "made by a human"})
+	repo := gitRepo(t, "git@github.com:acme/web.git", nil)
+	config := slackProjectConfig(t, s, `{ work = "#web-agents", owner = "@alex" }`)
+
+	stdout, stderr, code := istariEnv(t, repo, config, []string{"SLACK_API_URL=" + s.URL}, "init")
+	if code != 0 {
+		t.Fatalf("init: exit %d %s", code, stderr)
+	}
+	want := slacktest.Channel{ID: "C0001", Name: "web-agents", Member: true, Purpose: "made by a human"}
+	if got := channelNamed(t, s, "web-agents"); !reflect.DeepEqual(got, want) {
+		t.Errorf("#web-agents after init: %+v, want %+v: joined and not changed", got, want)
+	}
+	if len(s.Channels()) != 1 || len(s.Messages()) != 0 {
+		t.Errorf("init made channels %+v and messages %+v, want none", s.Channels(), s.Messages())
+	}
+	if !strings.Contains(stdout, "joined Slack channel #web-agents") {
+		t.Errorf("init output does not say it joined #web-agents:\n%s", stdout)
+	}
+}
+
+func TestInitWithoutProjectChannelsSendsNoSlackRequest(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	repo := gitRepo(t, "git@github.com:acme/web.git", nil)
+	config := slackProjectConfig(t, s, `{ owner = "@alex" }`)
+
+	if _, stderr, code := istariEnv(t, repo, config, []string{"SLACK_API_URL=" + s.URL}, "init"); code != 0 {
+		t.Fatalf("init: exit %d %s", code, stderr)
+	}
+	if n := s.Requests(); n != 0 {
+		t.Fatalf("init without project channels sent %d Slack requests, want 0", n)
+	}
+}
+
+func TestInitNamesTheChannelAndTheNextStepWhenSlackRefusesAndKeepsTheProject(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	s.AddChannel(slacktest.Channel{Name: "web-agents", Private: true})
+	repo := gitRepo(t, "git@github.com:acme/web.git", nil)
+	config := slackProjectConfig(t, s, `{ work = "#web-agents" }`)
+
+	_, stderr, code := istariEnv(t, repo, config, []string{"SLACK_API_URL=" + s.URL}, "init")
+	if code != 1 || !strings.Contains(stderr, "#web-agents") || !strings.Contains(stderr, "invite the app") || !strings.Contains(stderr, "run istari init again") {
+		t.Fatalf("init with a private channel the app is not in: exit %d %q, want 1 naming #web-agents and the next step", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".istari", "pipeline.toml")); err != nil {
+		t.Errorf("init did not keep the project files: %v", err)
 	}
 }
