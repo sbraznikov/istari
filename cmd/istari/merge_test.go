@@ -236,6 +236,47 @@ func TestWithDoneWhenReleasedTheNeedIsDoneAfterItsReleaseAndTheBriefNamesTheVers
 	}
 }
 
+// A human finishes a ticket that waits for a release: after the merge closed
+// its issue, they reopen it and close it as completed (spec 4.1, T16).
+func TestAHumansCloseAfterAReopenFinishesATicketThatWaitsForARelease(t *testing.T) {
+	t.Parallel()
+	project := fmt.Sprintf("[[project]]\nname = \"web\"\n\n  [[project.repos]]\n  repo = %q\n  done_when = \"released\"\n", githubtest.Repo)
+	w := newApprovalWaitIn(t, plannerBriefLogger, project, "", nil)
+	need := func(when, state, hold string) {
+		t.Helper()
+		var tk struct{ State, Hold string }
+		w.d.mustCLI(t, &tk, "ticket", "show", w.ref.String())
+		if tk.State != state || tk.Hold != hold {
+			t.Fatalf("%s the ticket is %s, hold %q; want %s, hold %q\n%s", when, tk.State, tk.Hold, state, hold, w.d.stderr)
+		}
+	}
+	w.gh.SetPermission("kim", "write")
+	w.gh.AddReview(w.pr, "kim", "APPROVED")
+	w.d.step(t, "watch")
+	w.d.step(t, "pipeline") // istari merges the ticket at head h1
+	w.d.mustCLI(t, nil, "sync")
+	w.gh.HumanClose(w.ref.Number, "kim", "completed") // as "Closes #N" of the merged pull request does
+	w.d.mustCLI(t, nil, "sync")
+	need("after the close of the merge", "awaiting_approval", "waiting_release")
+	w.gh.HumanReopen(w.ref.Number, "kim")
+	w.d.mustCLI(t, nil, "sync")
+	need("after the reopen", "awaiting_approval", "waiting_release")
+	w.gh.HumanClose(w.ref.Number, "kim", "completed")
+	w.d.mustCLI(t, nil, "sync")
+	need("after the human's close", "done", "")
+	var events []struct {
+		Actor   string
+		Payload struct{ Trigger string }
+	}
+	w.d.mustCLI(t, &events, "tail", "--ticket", w.ref.String(), "--type", "ticket.transitioned")
+	if last := events[len(events)-1]; last.Actor != "human:kim" || last.Payload.Trigger != "complete" {
+		t.Fatalf("the last transition is %+v, want complete by human:kim (T16)", last)
+	}
+	if i := w.gh.Issue(w.ref.Number); i.State != "closed" || !slices.Contains(i.Labels, "istari:done") {
+		t.Fatalf("the issue is %s with the labels %v; want closed with istari:done", i.State, i.Labels)
+	}
+}
+
 func TestAnApprovedPullRequestBehindMainIsUpdatedAndMergesAfterTheFreshCIRun(t *testing.T) {
 	t.Parallel()
 	w := newApprovalWait(t)

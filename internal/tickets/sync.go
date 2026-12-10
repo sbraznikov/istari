@@ -572,6 +572,9 @@ type baseRecord struct {
 	// CloseRead is set once the close reason of a canceled ticket's issue
 	// was read for the repair to done (repairCompleted).
 	CloseRead bool `json:"close_read,omitempty"`
+	// ReleaseClose is what the sync saw of the issue of a ticket with the
+	// hold waiting_release: "closed" by the merge, then "reopened".
+	ReleaseClose string `json:"release_close,omitempty"`
 }
 
 // base returns the ticket's base record; version 0 means istari has never
@@ -685,10 +688,10 @@ func (s *Syncer) reconcile(ctx context.Context, repo SyncRepo, t Ticket, report 
 func (s *Syncer) reconcileState(ctx context.Context, x *syncing) error {
 	local := localSide(x.tk)
 	tracker := side{State: x.t.State.State, Hold: x.t.State.Hold, Closed: x.t.Closed}
-	if local.Hold == core.HoldWaitingRelease && !local.Closed && tracker.Closed && closedState(x.t.ClosedAs) == core.TicketDone {
-		// The merge of its pull request closed the issue as completed
-		// ("Closes #N"): no request, the ticket waits for a release.
-		tracker.Closed = false
+	if local.Hold == core.HoldWaitingRelease && !local.Closed {
+		if err := s.releaseClose(ctx, x, &tracker); err != nil {
+			return err
+		}
 	}
 	if len(x.t.StateLabels) > 1 {
 		// A label added next to the old one: the request is the one that
@@ -733,6 +736,37 @@ func (s *Syncer) reconcileState(ctx context.Context, x *syncing) error {
 	default:
 		return s.request(ctx, x, tracker)
 	}
+}
+
+// The closes of the issue of a ticket that waits for a release, as the base
+// remembers them (spec 4.1, T16).
+const (
+	releaseClosed   = "closed"   // the sync saw the close of the merge
+	releaseReopened = "reopened" // then it saw the issue open again
+)
+
+// releaseClose tells the close of the merge from a human's close for a
+// ticket with the hold waiting_release (spec 4.1, T16). The merge of its pull
+// request closes the issue as completed ("Closes #N"), so the sync ignores
+// that close. A close as completed after the sync saw the issue reopened is a
+// human's close: it stays in tracker, and request fires T16.
+func (s *Syncer) releaseClose(ctx context.Context, x *syncing, tracker *side) error {
+	if !tracker.Closed {
+		if x.base.ReleaseClose != releaseClosed {
+			return nil
+		}
+		x.base.ReleaseClose = releaseReopened
+		return s.record(ctx, x, EventSyncObserved, "system", x.tk, map[string]any{"issue": releaseReopened})
+	}
+	if closedState(x.t.ClosedAs) != core.TicketDone || x.base.ReleaseClose == releaseReopened {
+		return nil
+	}
+	tracker.Closed = false
+	if x.base.ReleaseClose == releaseClosed {
+		return nil
+	}
+	x.base.ReleaseClose = releaseClosed
+	return s.record(ctx, x, EventSyncObserved, "system", x.tk, map[string]any{"issue": releaseClosed})
 }
 
 // labelValues returns the values of the ticket's labels prefix+value whose
@@ -900,7 +934,9 @@ func (s *Syncer) request(ctx context.Context, x *syncing, tracker side) error {
 	default:
 		target, kind, label, c.what = local, "labeled", "istari:hold:"+tracker.Hold, "the hold label"
 	}
-	if kind == "closed" {
+	if kind == "closed" && x.tk.Hold != core.HoldWaitingRelease {
+		// A ticket that waits for a release has a merged pull request
+		// already: releaseClose let only a human's close through.
 		merged, err := s.merged(ctx, x.tk.Ref, true)
 		if err != nil {
 			return err
