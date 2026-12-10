@@ -1,6 +1,6 @@
 // Package slacktest is an in-memory Slack Web API for the methods the slack
-// client uses, for tests. It knows one bot token and one app token; every other
-// token is invalid_auth.
+// client uses, for tests, with Socket Mode over a WebSocket without TLS. It
+// knows one bot token and one app token; every other token is invalid_auth.
 package slacktest
 
 import (
@@ -24,13 +24,29 @@ type Server struct {
 
 	mu       sync.Mutex // serializes the requests and the test's calls
 	channels []Channel
-	pageSize int // channels per conversations.list page
+	messages []Message
+	pageSize int             // channels per conversations.list page
+	tickets  int             // Socket Mode addresses given
+	unused   map[string]bool // Socket Mode tickets given and not used yet
+	down     bool            // Slack is unavailable
+	// failPosts is the number of the next chat.postMessage calls that get HTTP 503.
+	failPosts int
+	// refuseSocket makes the next Socket Mode handshake fail.
+	refuseSocket bool
+
+	sockets chan *Socket // Socket Mode connections that the test has not taken yet
 }
 
 // New starts the fake and stops it when the test ends.
 func New(t testing.TB) *Server {
 	t.Helper()
-	s := &Server{BotToken: "xoxb-test-bot-token", AppToken: "xapp-test-app-token", pageSize: 100}
+	s := &Server{
+		BotToken: "xoxb-test-bot-token",
+		AppToken: "xapp-test-app-token",
+		pageSize: 100,
+		unused:   map[string]bool{},
+		sockets:  make(chan *Socket, 16),
+	}
 	srv := httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(srv.Close)
 	s.URL = srv.URL
@@ -38,6 +54,14 @@ func New(t testing.TB) *Server {
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	if !s.isAvailable() {
+		http.Error(w, "Slack is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if r.URL.Path == socketPath {
+		s.socket(w, r)
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	method := strings.TrimPrefix(r.URL.Path, "/")
@@ -58,25 +82,31 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(w, map[string]any{"ok": true, "url": "https://acme.slack.com/", "team": "Acme", "team_id": "T0001", "user": "istari", "user_id": "U0001", "bot_id": "B0001"})
 	case "apps.connections.open":
-		switch token {
-		case s.AppToken:
-			reply(w, map[string]any{"ok": true, "url": "wss://wss.slack.test/link/?ticket=1"})
-		case s.BotToken:
-			reply(w, map[string]any{"ok": false, "error": "not_allowed_token_type"})
-		default:
-			reply(w, map[string]any{"ok": false, "error": "invalid_auth"})
+		s.withToken(w, token, s.AppToken, func() { reply(w, map[string]any{"ok": true, "url": s.connectionURL()}) })
+	case "chat.postMessage":
+		if s.failPosts > 0 {
+			s.failPosts--
+			http.Error(w, "Slack is unavailable", http.StatusServiceUnavailable)
+			return
 		}
+		s.withToken(w, token, s.BotToken, func() { s.postMessage(w, r) })
 	case "conversations.create", "conversations.list", "conversations.join":
-		switch token {
-		case s.BotToken:
-			s.conversations(w, r, method)
-		case s.AppToken:
-			reply(w, map[string]any{"ok": false, "error": "not_allowed_token_type"})
-		default:
-			reply(w, map[string]any{"ok": false, "error": "invalid_auth"})
-		}
+		s.withToken(w, token, s.BotToken, func() { s.conversations(w, r, method) })
 	default:
 		reply(w, map[string]any{"ok": false, "error": "unknown_method"})
+	}
+}
+
+// withToken runs serve when token is want, the token the method needs. The
+// other known token is not_allowed_token_type; every other token is invalid_auth.
+func (s *Server) withToken(w http.ResponseWriter, token, want string, serve func()) {
+	switch token {
+	case want:
+		serve()
+	case s.BotToken, s.AppToken:
+		reply(w, map[string]any{"ok": false, "error": "not_allowed_token_type"})
+	default:
+		reply(w, map[string]any{"ok": false, "error": "invalid_auth"})
 	}
 }
 
@@ -128,6 +158,35 @@ func (s *Server) conversations(w http.ResponseWriter, r *http.Request, method st
 	}
 }
 
+// Message is a message that the app posted.
+type Message struct {
+	Channel string // channel id
+	Text    string
+}
+
+// postMessage serves chat.postMessage: the app can post only to a channel it
+// is a member of.
+func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
+	m := Message{Channel: r.PostForm.Get("channel"), Text: r.PostForm.Get("text")}
+	i := slices.IndexFunc(s.channels, func(c Channel) bool { return c.ID == m.Channel })
+	switch {
+	case i < 0 || (s.channels[i].Private && !s.channels[i].Member):
+		reply(w, map[string]any{"ok": false, "error": "channel_not_found"})
+	case !s.channels[i].Member:
+		reply(w, map[string]any{"ok": false, "error": "not_in_channel"})
+	default:
+		s.messages = append(s.messages, m)
+		reply(w, map[string]any{"ok": true, "channel": m.Channel, "ts": fmt.Sprintf("1700000000.%06d", len(s.messages))})
+	}
+}
+
+// Messages returns the messages that the app posted, in the order Slack got them.
+func (s *Server) Messages() []Message {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.messages)
+}
+
 // Channel is a channel of the Slack workspace.
 type Channel struct {
 	ID      string // set by AddChannel
@@ -158,6 +217,28 @@ func (s *Server) Channels() []Channel {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.channels)
+}
+
+// SetAvailable makes Slack available or unavailable: while it is unavailable,
+// every request gets HTTP 503 and no Socket Mode connection opens.
+func (s *Server) SetAvailable(available bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.down = !available
+}
+
+// FailNextPosts makes the next n chat.postMessage calls get HTTP 503, while
+// the other methods and Socket Mode stay available.
+func (s *Server) FailNextPosts(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failPosts = n
+}
+
+func (s *Server) isAvailable() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.down
 }
 
 // SetPageSize sets how many channels one conversations.list page holds.
