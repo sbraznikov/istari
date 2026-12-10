@@ -45,12 +45,47 @@ func slackChecks(ctx context.Context, cfg *config.Config) []doctorCheck {
 		return []doctorCheck{bot, app}
 	}
 	checks := []doctorCheck{bot, app, scopesCheck(id.Scopes)}
-
-	ch := doctorCheck{Name: "slack channel " + cfg.Slack.OpsChannel, OK: true}
-	if _, _, err := client.Channel(ctx, botToken, cfg.Slack.OpsChannel); err != nil {
-		ch.OK, ch.Detail = false, err.Error()
+	for _, name := range slackChannels(cfg) {
+		checks = append(checks, channelCheck(ctx, client, botToken, name))
 	}
-	return append(checks, ch)
+	return checks
+}
+
+// slackChannels are the channels of the config: the ops channel, then the
+// work and decisions channels of each project, each once.
+func slackChannels(cfg *config.Config) []string {
+	var names []string
+	add := func(name string) {
+		if name != "" && !slices.ContainsFunc(names, func(n string) bool {
+			return strings.TrimPrefix(n, "#") == strings.TrimPrefix(name, "#")
+		}) {
+			names = append(names, name)
+		}
+	}
+	add(cfg.Slack.OpsChannel)
+	for _, p := range cfg.Projects {
+		add(p.Slack.Work)
+		add(p.Slack.Decisions)
+	}
+	return names
+}
+
+// channelCheck is the row of the app's membership in the channel name. Doctor
+// does not create or join a channel: the person invites the app.
+func channelCheck(ctx context.Context, client *slack.Client, token, name string) doctorCheck {
+	c := doctorCheck{Name: "slack channel " + name}
+	ch, found, err := client.Channel(ctx, token, name)
+	switch {
+	case err != nil:
+		c.Detail = err.Error()
+	case !found:
+		c.Detail = fmt.Sprintf("the app cannot see %s: it does not exist, or it is private; create it or invite the app to %s", name, name)
+	case !ch.IsMember:
+		c.Detail = fmt.Sprintf("the app is not a member; invite the app to %s", name)
+	default:
+		c.OK = true
+	}
+	return c
 }
 
 // scopesCheck compares the scopes Slack granted to the bot token with the bot

@@ -121,6 +121,28 @@ func TestDoctorNamesEachMissingScope(t *testing.T) {
 	}
 }
 
+func TestDoctorNamesEachChannelTheAppIsNotAMemberOf(t *testing.T) {
+	// Not parallel: sets the process environment's SLACK_API_URL.
+	s := slacktest.New(t)
+	s.AddChannel(slacktest.Channel{Name: "agents-ops", Member: true})
+	s.AddChannel(slacktest.Channel{Name: "web-agents"})
+	s.AddChannel(slacktest.Channel{Name: "web-decisions", Private: true})
+	project := "\n[[project]]\nname = \"web\"\n\n[project.slack]\nwork = \"#web-agents\"\ndecisions = \"#web-decisions\"\n"
+	code, rows := slackDoctor(t, s, slackTokens(s, s.BotToken, s.AppToken)+project)
+	if code == cli.ExitOK {
+		t.Errorf("exit code = %d, want a failure", code)
+	}
+	if ops := row(t, rows, "slack channel #agents-ops"); !ops.OK {
+		t.Errorf("ops channel row = %+v, want ok", ops)
+	}
+	for _, name := range []string{"#web-agents", "#web-decisions"} {
+		r := row(t, rows, "slack channel "+name)
+		if r.OK || !strings.Contains(r.Detail, "invite the app to "+name) {
+			t.Errorf("row = %+v, want FAIL that says to invite the app to %s", r, name)
+		}
+	}
+}
+
 func TestDoctorNamesAnInvalidAppTokenWithSlacksError(t *testing.T) {
 	// Not parallel: sets the process environment's SLACK_API_URL.
 	s := slacktest.New(t)
