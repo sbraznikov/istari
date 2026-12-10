@@ -83,6 +83,14 @@ func newDoctorCommand(opts *Options) *cobra.Command {
 				}
 				checks = append(checks, v)
 			}
+			if cfgErr == nil {
+				for _, c := range slackChecks(cmd.Context(), cfg) {
+					if !c.OK && !c.Warn {
+						failed++
+					}
+					checks = append(checks, c)
+				}
+			}
 			for _, h := range harness.All() {
 				c := check{Name: "harness " + h.Name(), OK: true}
 				// A harness that cannot run the git guard gets no runs (spec 7.3).
