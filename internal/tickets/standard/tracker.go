@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/sbraznikov/istari/internal/config"
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/tickets"
 )
@@ -21,6 +22,9 @@ type ForTracker struct {
 		tickets.Files
 	}
 	DefaultPriority string
+	// Projects are the configured projects, for the link of a soft need
+	// (Checker.Projects).
+	Projects []config.Project
 }
 
 var _ tickets.Standards = ForTracker{}
@@ -38,7 +42,7 @@ func (f ForTracker) Check(ctx context.Context, repo string, t tickets.Ticket) (t
 		return tickets.Conformance{}, err
 	}
 	ref := t.Ref
-	res, err := Checker{Standard: std, Tracker: f.Tracker, Repo: repo, DefaultPriority: f.DefaultPriority}.Check(ctx, Draft{Ref: &ref, Title: t.Title, Body: t.Body, Labels: t.Labels})
+	res, err := Checker{Standard: std, Tracker: f.Tracker, Repo: repo, DefaultPriority: f.DefaultPriority, Projects: f.Projects}.Check(ctx, Draft{Ref: &ref, Title: t.Title, Body: t.Body, Labels: t.Labels})
 	if err != nil {
 		return tickets.Conformance{}, err
 	}

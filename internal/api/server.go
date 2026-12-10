@@ -58,6 +58,7 @@ type Server struct {
 	plans     *runner.Plans
 	reviews   *runner.Reviews
 	prs       *runner.PullRequests
+	questions *runner.Questions
 	tracker   tickets.SyncProvider
 	github    *ratelimit.Transport // nil: no counts, no hold
 	priority  string               // the default ticket priority; "" means core.DefaultPriority
@@ -165,7 +166,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		answer := func(ctx context.Context, ref tickets.Ref, c tickets.Comment) (bool, error) {
 			return j.AnswerComment(ctx, srv.tickets, ref, c)
 		}
-		syncOpts := tickets.SyncOptions{Clock: opts.Clock, Standards: opts.Standards, Needs: standard.Needs, Parent: standard.Parent, Note: note, Comment: comment, Answer: answer, Merged: srv.merged}
+		syncOpts := tickets.SyncOptions{Clock: opts.Clock, Standards: opts.Standards, Needs: standard.Needs, SoftNeeds: standard.SoftNeeds, Parent: standard.Parent, Note: note, Comment: comment, Answer: answer, Merged: srv.merged}
 		// The engine is made below; a sync starts only after NewServer.
 		syncOpts.NotifyMerged = func(ctx context.Context, ref string) error { return srv.engine.NotifyMerged(ctx, ref) }
 		if opts.GitHub != nil {
@@ -185,6 +186,11 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	if opts.Workspaces.DataDir != "" {
 		ws := opts.Workspaces
 		ws.Clock = opts.Clock
+		// A run reads the other repositories of its ticket's project (spec 7.2).
+		ws.Projects = map[string][]string{}
+		for _, r := range opts.Repos {
+			ws.Projects[r.Project] = append(ws.Projects[r.Project], r.Repo)
+		}
 		if opts.Retention != nil {
 			rule := opts.Retention.Workspaces
 			ws.Retention = runner.WorkspaceRetention{Keep: rule.Mode == config.RetentionKeep, After: rule.Age()}
@@ -316,6 +322,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	if srv.saves != nil && srv.vcs != nil {
 		srv.prs = runner.NewPullRequests(srv.saves, srv.vcs, srv.watch, srv.tickets)
 	}
+	srv.questions = runner.NewQuestions(j, srv.tickets)
 	if srv.spaces != nil {
 		var jt journal.Tracker
 		if t, ok := opts.Tracker.(journal.Tracker); ok {

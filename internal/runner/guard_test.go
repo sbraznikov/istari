@@ -113,9 +113,33 @@ func TestGitInTheOwnWorktreeIsFreeAndWhatReachesBeyondItIsDenied(t *testing.T) {
 		"/data/repos/acme/web.git/worktrees/7/config.worktree": true,
 		"/home/me/web/.git/config":                             true,
 	} {
-		if err := runner.FileGuard(path, ""); (err != nil) != denied {
+		if err := runner.FileGuard(path, "", nil); (err != nil) != denied {
 			t.Errorf("writing %s: %v, denied want %v", path, err, denied)
 		}
+	}
+}
+
+func TestFileGuardRefusesEveryWriteIntoAReadOnlyDirectory(t *testing.T) {
+	t.Parallel()
+	wt := "/data/workspaces/web/web/7"
+	sibling := "/data/workspaces/web/web/7.repos/acme/api"
+	result := "/data/runs/r_1/result.yaml"
+	for _, run := range []struct{ name, result string }{{"the implementer", ""}, {"a run with a result file", result}} {
+		for _, path := range []string{sibling + "/api.proto", sibling + "/new/file.go", sibling} {
+			err := runner.FileGuard(path, run.result, []string{sibling})
+			if err == nil || !strings.Contains(err.Error(), "read-only") {
+				t.Errorf("%s writing %s: %v, want a denial that says read-only", run.name, path, err)
+			}
+		}
+	}
+	if err := runner.FileGuard(wt+"/src/limits.go", "", []string{sibling}); err != nil {
+		t.Errorf("the implementer writing its worktree: %v, want it allowed", err)
+	}
+	if err := runner.FileGuard(sibling+"x/a.go", "", []string{sibling}); err != nil {
+		t.Errorf("writing next to the read-only directory: %v, want it allowed", err)
+	}
+	if err := runner.FileGuard(result, result, []string{sibling}); err != nil {
+		t.Errorf("writing the result file: %v, want it allowed", err)
 	}
 }
 

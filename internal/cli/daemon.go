@@ -71,7 +71,7 @@ func newDaemonCommand(opts *Options) *cobra.Command {
 					log.Printf("istari: ticket sync is off: %v", err)
 				} else {
 					daemonOpts.Tracker = tracker
-					daemonOpts.Standards = standard.ForTracker{Tracker: tracker, DefaultPriority: cfg.Defaults.Priority}
+					daemonOpts.Standards = standard.ForTracker{Tracker: tracker, DefaultPriority: cfg.Defaults.Priority, Projects: cfg.Projects}
 				}
 			}
 			if len(daemonOpts.Repos) > 0 {

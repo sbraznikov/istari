@@ -18,7 +18,9 @@ const autoRefusedAt = "auto-merge refused at "
 
 // waiting gives st the items of its project that wait for a human (spec
 // section 10.3): the open questions of the journals, the pull requests in
-// awaiting_approval and the holds that a human lifts. A needs_input hold
+// awaiting_approval with an open approve task and the holds that a human
+// lifts. A pull request whose approval is done waits for the merge, not for
+// a human. A needs_input hold
 // with an open question shows as its questions: the last answer lifts it.
 func (tr topRows) waiting(st *tui.Status, tickets []api.TicketView) error {
 	var questions, prs, holds []tui.WaitingItem
@@ -37,7 +39,7 @@ func (tr topRows) waiting(st *tui.Status, tickets []api.TicketView) error {
 				Spec: strings.HasPrefix(q.Text, journal.SpecApproval), Text: q.Text, Age: tr.now.Sub(q.At),
 			})
 		}
-		if tk.State == core.TicketAwaitingApproval {
+		if tk.State == core.TicketAwaitingApproval && tr.approve[tk.Ref] != "" {
 			prs = append(prs, tui.WaitingItem{
 				Kind: tui.WaitingPullRequest, Ticket: tk.Ref, Title: tk.Title, Gate: tr.approve[tk.Ref],
 				PR: j.WorkState.PR, Refusal: autoMergeRefusal(tk, j.Entries), Age: tr.now.Sub(inStateSince(tk.Ticket, j.Entries)),
@@ -48,6 +50,14 @@ func (tr topRows) waiting(st *tui.Status, tickets []api.TicketView) error {
 		}
 	}
 	st.Waiting = append(append(questions, prs...), holds...)
+	// o opens the ticket and g the pull request on each item (spec 10.4).
+	for i := range st.Waiting {
+		it := &st.Waiting[i]
+		it.URL = tr.byRef[it.Ticket].URL
+		if it.PR == "" {
+			it.PR = tr.journals[it.Ticket].WorkState.PR
+		}
+	}
 	return nil
 }
 
@@ -89,6 +99,12 @@ func (dc decider) decide(ctx context.Context, d tui.Decision) error {
 		return err
 	case d.Action == tui.DecisionResume:
 		return dc.c.call(ctx, "ticket.resume", "", api.TicketResumeRequest{Actor: actor, Ref: it.Ticket}, &ticket)
+	case d.Action == tui.DecisionStop:
+		return dc.c.call(ctx, "run.stop", "", api.RunActRequest{Actor: actor, ID: d.Run}, &api.OK{})
+	case d.Action == tui.DecisionPause:
+		return dc.c.call(ctx, "ticket.hold", "", api.TicketHoldRequest{Actor: actor, Ref: it.Ticket, Reason: "paused"}, &ticket)
+	case d.Action == tui.DecisionCancel:
+		return dc.c.call(ctx, "ticket.fire", "", api.TicketFireRequest{Actor: actor, Ref: it.Ticket, Trigger: "cancel"}, &ticket)
 	}
 	return fmt.Errorf("decide: unknown action %d", d.Action)
 }

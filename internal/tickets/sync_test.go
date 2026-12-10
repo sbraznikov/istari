@@ -82,7 +82,7 @@ func newSyncOf(t *testing.T, repos []tickets.SyncRepo) *syncFixture {
 	answer := func(ctx context.Context, ref tickets.Ref, c tickets.Comment) (bool, error) {
 		return j.AnswerComment(ctx, k, ref, c)
 	}
-	syncer := tickets.NewSyncer(adapter, k, s, repos, tickets.SyncOptions{Clock: clock, Standards: standard.ForTracker{Tracker: adapter, DefaultPriority: "P2"}, Needs: standard.Needs, Parent: standard.Parent, Note: note, Comment: comment, Answer: answer})
+	syncer := tickets.NewSyncer(adapter, k, s, repos, tickets.SyncOptions{Clock: clock, Standards: standard.ForTracker{Tracker: adapter, DefaultPriority: "P2"}, Needs: standard.Needs, SoftNeeds: standard.SoftNeeds, Parent: standard.Parent, Note: note, Comment: comment, Answer: answer})
 	return &syncFixture{gh: gh, store: s, tickets: k, sync: syncer, adapter: adapter, journal: j}
 }
 
@@ -822,6 +822,19 @@ func TestRecoverTakesBackTheClosedTicketsARecoveredOneNeeds(t *testing.T) {
 	}
 	if tk := f.ticket(t, done); tk.State != core.TicketDone {
 		t.Fatalf("the closed need is %s, want done", tk.State)
+	}
+}
+
+func TestTheSoftNeedsLineReachesTheStoredTicket(t *testing.T) {
+	t.Parallel()
+	f := newSync(t)
+	hard := f.gh.Seed("Hard", conforming, "alex")
+	soft := f.gh.Seed("Soft", conforming, "alex")
+	n := f.gh.Seed("Needs both", strings.Replace(conforming, "- Needs: none", fmt.Sprintf("- Needs: #%d\n- Soft needs: #%d", hard, soft), 1), "alex")
+	f.run(t)
+	tk := f.ticket(t, n)
+	if !slices.Equal(tk.Needs, []string{ghRef(hard), ghRef(soft)}) || !slices.Equal(tk.Soft, []string{ghRef(soft)}) {
+		t.Fatalf("needs %v, soft %v; want needs [%s %s], soft [%s]", tk.Needs, tk.Soft, ghRef(hard), ghRef(soft), ghRef(soft))
 	}
 }
 

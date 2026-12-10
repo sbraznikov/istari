@@ -34,8 +34,9 @@ const (
 // request or a hold (spec section 10.3).
 type WaitingItem struct {
 	Kind WaitingKind
-	// Ticket is the ref of the item's ticket, Title its title.
-	Ticket, Title string
+	// Ticket is the ref of the item's ticket, Title its title and URL the
+	// ticket in the tracker ("": not known).
+	Ticket, Title, URL string
 	// Question is the id of a question; Spec reports whether it asks for
 	// the spec approval. Text is the text of the question.
 	Question string
@@ -213,12 +214,31 @@ const (
 	DecisionRetry
 	// DecisionResume lifts a paused hold (istari ticket resume).
 	DecisionResume
+	// DecisionStop stops the run Run (istari run stop).
+	DecisionStop
+	// DecisionPause puts a ticket on the paused hold (istari ticket pause).
+	DecisionPause
+	// DecisionCancel cancels a ticket (istari ticket cancel).
+	DecisionCancel
 )
 
-// Decision is an action of the operator on a waiting item.
+// pausePrompt is the prompt of p on the ticket of it with the hold hold:
+// a paused ticket is unpaused (istari ticket resume), another one paused.
+func pausePrompt(it WaitingItem, hold string) *prompt {
+	ref := ticketRef(it.Ticket)
+	if hold == holdPaused {
+		return &prompt{d: Decision{Action: DecisionResume, Item: it}, question: "unpause " + ref}
+	}
+	return &prompt{d: Decision{Action: DecisionPause, Item: it}, question: "pause " + ref}
+}
+
+// Decision is an action of the operator on a waiting item. An action of
+// the Agents or the Tickets screen has an item with only its ticket.
 type Decision struct {
 	Action DecisionAction
 	Item   WaitingItem
+	// Run is the id of the run to stop; "": the action is not a stop.
+	Run string
 	// Text is the answer or the reason of a rejection; "": none.
 	Text string
 }
@@ -235,12 +255,8 @@ type prompt struct {
 }
 
 // decisionsKey handles a key of the Decisions screen; ok reports whether
-// the key was one. While a prompt is open, every key goes to it.
+// the key was one.
 func (m Model) decisionsKey(msg tea.KeyMsg) (_ Model, ok bool) {
-	m.refusal = ""
-	if m.prompt != nil {
-		return m.promptKey(msg), true
-	}
 	if m.fullPreview {
 		if msg.Type != tea.KeyEsc {
 			return m, false
@@ -262,8 +278,19 @@ func (m Model) decisionsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 			return m, false
 		}
 		it := items[sel]
-		if it.Kind == WaitingPullRequest && msg.String() == "g" {
-			return m.openPR(it), true
+		switch msg.String() {
+		case "o":
+			return m.open(it.URL), true
+		case "g":
+			return m.open(it.PR), true
+		case "a", "r":
+			// The approve task closed after the last refresh: the pull
+			// request waits for the merge, and an empty gate id would go to
+			// the API (spec section 10.3).
+			if it.Kind == WaitingPullRequest && it.Gate == "" {
+				m.refusal = prApproved
+				return m, true
+			}
 		}
 		p := actionPrompt(it, msg.String())
 		if p == nil {
@@ -274,6 +301,10 @@ func (m Model) decisionsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 	return m, true
 }
 
+// prApproved is the footer line of a and r on a pull request item without
+// a gate.
+const prApproved = "the pull request is approved already; it waits for the merge"
+
 // prName is "PR #<number>" for the pull request URL of it, or "the pull
 // request" without one.
 func prName(it WaitingItem) string {
@@ -283,13 +314,14 @@ func prName(it WaitingItem) string {
 	return "PR #" + path.Base(it.PR)
 }
 
-// openPR opens the pull request of it with Options.OpenURL; the footer
-// shows why it failed.
-func (m Model) openPR(it WaitingItem) Model {
-	if m.opts.OpenURL == nil || it.PR == "" {
+// open opens url with Options.OpenURL (spec section 10.4: o the ticket in
+// the tracker, g the pull request); "" opens nothing. The footer shows why
+// it failed.
+func (m Model) open(url string) Model {
+	if m.opts.OpenURL == nil || url == "" {
 		return m
 	}
-	if err := m.opts.OpenURL(it.PR); err != nil {
+	if err := m.opts.OpenURL(url); err != nil {
 		m.refusal = err.Error()
 	}
 	return m
@@ -380,10 +412,10 @@ func (m Model) decide(d Decision) Model {
 	return m
 }
 
-// decisionsFooter is the left part of the footer of the Decisions screen:
-// the open prompt, else the refusal of the last decision before the key
-// hints, else the key hints.
-func (m Model) decisionsFooter(hints string) string {
+// actionFooter is the left part of the footer of a screen: the open
+// prompt, else the refusal of the last action before the key hints, else
+// the key hints.
+func (m Model) actionFooter(hints string) string {
 	s := m.st
 	text := s.fg(RoleText)
 	// room is the width up to "? help".
