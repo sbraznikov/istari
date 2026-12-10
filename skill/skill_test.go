@@ -126,11 +126,29 @@ func TestTheBuiltInInstructionsCarryTheRulesOfTheSpec(t *testing.T) {
 // words of its command path, up to the first flag or argument.
 var namedCommand = regexp.MustCompile("`istari((?: [a-z][a-z-]*)+)")
 
+// repositoryInstruction is the instruction an agent of this repository reads
+// for a role: the file in its .istari/roles, else the built-in one.
+func repositoryInstruction(t *testing.T, role string) string {
+	t.Helper()
+	read := func(path string) ([]byte, error) { return os.ReadFile(filepath.Join("..", path)) }
+	text, err := skill.Instruction(role, read)
+	if err != nil {
+		t.Fatalf("%s: %v", role, err)
+	}
+	return strings.Join(strings.Fields(text), " ")
+}
+
 func TestNoInstructionNamesACommandTheBinaryDoesNotHave(t *testing.T) {
 	t.Parallel()
 	texts := map[string]string{"the agent skill": skill.Skill()}
+	repoSkill, err := os.ReadFile(filepath.Join("..", ".istari", "skill.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts["the agent skill of this repository"] = string(repoSkill)
 	for role := range roleRules {
 		texts[role] = instruction(t, role)
+		texts[role+" of this repository"] = repositoryInstruction(t, role)
 	}
 	root := cli.NewRoot(&cli.Options{})
 	for name, text := range texts {
