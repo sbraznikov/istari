@@ -311,6 +311,9 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		eo.Approval, eo.Changes, eo.Merge = srv.mergeHooks()
 		eo.MergedCommits = srv.mergedCommits
 		eo.UpdateBranch = srv.updateBranch
+		if srv.vcs != nil {
+			eo.MergeCommit, eo.Release = srv.mergeCommit, srv.vcs.Release
+		}
 	}
 	srv.engine = pipeline.NewEngine(srv.tasks, srv.tickets, eo)
 	if srv.runner != nil {
