@@ -283,6 +283,14 @@ func (m Model) decisionsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 			return m.open(it.URL), true
 		case "g":
 			return m.open(it.PR), true
+		case "a", "r":
+			// The approve task closed after the last refresh: the pull
+			// request waits for the merge, and an empty gate id would go to
+			// the API (spec section 10.3).
+			if it.Kind == WaitingPullRequest && it.Gate == "" {
+				m.refusal = prApproved
+				return m, true
+			}
 		}
 		p := actionPrompt(it, msg.String())
 		if p == nil {
@@ -292,6 +300,10 @@ func (m Model) decisionsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 	}
 	return m, true
 }
+
+// prApproved is the footer line of a and r on a pull request item without
+// a gate.
+const prApproved = "the pull request is approved already; it waits for the merge"
 
 // prName is "PR #<number>" for the pull request URL of it, or "the pull
 // request" without one.
