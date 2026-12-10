@@ -223,6 +223,9 @@ func (p Pipeline) Warnings() []string {
 // stage reads too: a mistyped irreversible_paths would let auto mode merge
 // what it protects (spec 4.8).
 func (p Pipeline) Validate() error {
+	if err := p.validateLimits(); err != nil {
+		return err
+	}
 	if err := p.validateMerge(); err != nil {
 		return err
 	}
@@ -355,6 +358,18 @@ func (p Pipeline) mergeSettings(global config.Merge) MergeSettings {
 	m.IrreversiblePaths, _ = stringList(p.Merge["irreversible_paths"])
 	return m
 }
+
+// validateLimits checks the [limits] values Settings reads. An unset value
+// is valid: it means the default.
+func (p Pipeline) validateLimits() error {
+	if q := p.Limits.Questions; q != "" && !slices.Contains(questionsModes, q) {
+		return fmt.Errorf("%s: limits.questions = %s is not one of %s", Path, q, strings.Join(questionsModes, ", "))
+	}
+	return nil
+}
+
+// questionsModes are the values of [limits] questions (spec 7.1).
+var questionsModes = []string{"decide", "hold"}
 
 // validateMerge checks the [merge] keys mergeSettings reads.
 func (p Pipeline) validateMerge() error {

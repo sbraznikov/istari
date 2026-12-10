@@ -302,3 +302,22 @@ func TestACheckTableWithAnUnknownKeyOrMomentIsRefusedWithItsLine(t *testing.T) {
 		}
 	}
 }
+
+// parseAndValidate is what loading a pipeline file does: Parse, then Validate.
+func parseAndValidate(file string) error {
+	p, err := pipeline.Parse([]byte(file))
+	if err != nil {
+		return err
+	}
+	return p.Validate()
+}
+
+func TestALimitsValueThatIsNoQuestionsModeIsRefusedWithTheModes(t *testing.T) {
+	t.Parallel()
+	err := parseAndValidate("[limits]\nquestions = \"Hold\"\n")
+	for _, says := range []string{"limits.questions", "Hold", "decide, hold"} {
+		if err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("questions = \"Hold\": %v, want an error that says %q", err, says)
+		}
+	}
+}
