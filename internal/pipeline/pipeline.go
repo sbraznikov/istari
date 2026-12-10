@@ -13,6 +13,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/sbraznikov/istari/internal/config"
+	"github.com/sbraznikov/istari/internal/core"
 )
 
 // Path is where a repository keeps its pipeline.
@@ -362,8 +363,16 @@ func (p Pipeline) mergeSettings(global config.Merge) MergeSettings {
 // validateLimits checks the [limits] values Settings reads. An unset value
 // is valid: it means the default.
 func (p Pipeline) validateLimits() error {
-	if q := p.Limits.Questions; q != "" && !slices.Contains(questionsModes, q) {
-		return fmt.Errorf("%s: limits.questions = %s is not one of %s", Path, q, strings.Join(questionsModes, ", "))
+	for _, k := range []struct {
+		key, value string
+		allowed    []string
+	}{
+		{"questions", p.Limits.Questions, questionsModes},
+		{"max_size", p.Limits.MaxSize, core.Sizes()},
+	} {
+		if k.value != "" && !slices.Contains(k.allowed, k.value) {
+			return fmt.Errorf("%s: limits.%s = %s is not one of %s", Path, k.key, k.value, strings.Join(k.allowed, ", "))
+		}
 	}
 	return nil
 }

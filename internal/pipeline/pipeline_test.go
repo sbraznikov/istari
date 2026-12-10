@@ -321,3 +321,13 @@ func TestALimitsValueThatIsNoQuestionsModeIsRefusedWithTheModes(t *testing.T) {
 		}
 	}
 }
+
+func TestALimitsMaxSizeThatIsNoSizeIsRefusedWithTheSizes(t *testing.T) {
+	t.Parallel()
+	err := parseAndValidate("[limits]\nmax_size = \"XXL\"\n")
+	for _, says := range []string{"limits.max_size", "XXL", "XS, S, M, L, XL"} {
+		if err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("max_size = \"XXL\": %v, want an error that says %q", err, says)
+		}
+	}
+}
