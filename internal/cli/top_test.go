@@ -455,6 +455,43 @@ func TestTopOnTheDecisionsTabShowsTheItemsThatWaitForAHuman(t *testing.T) {
 	)
 }
 
+func TestDecisionsLeavesOutAPullRequestWhoseApproveTaskIsDone(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	ctx := context.Background()
+	s := serveStore(t, api.ServerOptions{})
+	k := core.NewTickets(s, core.TicketOptions{})
+	tasks := core.NewTasks(s, core.TaskOptions{})
+	for ref, title := range map[string]string{"gh:acme/service#48": "Merge queued", "gh:acme/service#190": "Retry webhook delivery"} {
+		if _, err := k.Recover(ctx, "system", core.NewTicket{Ref: ref, Project: "billing", Title: title}, core.TicketAwaitingApproval, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, nt := range []core.NewTask{
+		{ID: "s_4848484848_r1_approve", Ticket: "gh:acme/service#48", Project: "billing", Role: "github_review"},
+		{ID: "s_0123456789_r1_approve", Ticket: "gh:acme/service#190", Project: "billing", Role: "github_review"},
+	} {
+		if _, err := tasks.Create(ctx, "system", nt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lease, err := tasks.Claim(ctx, "human:alex", "s_4848484848_r1_approve")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tasks.Complete(ctx, lease); err != nil {
+		t.Fatal(err)
+	}
+
+	frame := sgrRe.ReplaceAllString(decisionsTop(t).View(), "")
+	if header := strings.Split(frame, "\n")[0]; !strings.Contains(header, " 3 Decisions 1 ") {
+		t.Errorf("header = %q, want the Decisions tab with the number 1", header)
+	}
+	inOrder(t, frame, `◆ PULL REQUESTS +1 │`, `│ service#190 `)
+	if strings.Contains(frame, "service#48 ") {
+		t.Errorf("the frame lists service#48, whose approve task is done:\n%s", frame)
+	}
+}
+
 // eventsOf are the events of the ticket ref in s as "type by actor".
 func eventsOf(t *testing.T, s store.Store, ref string) []string {
 	t.Helper()
