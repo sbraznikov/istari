@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -123,7 +124,7 @@ var cardEvents = map[string]bool{
 
 // handle queues the messages of event e, with the cursor after e, in one append.
 func (t *Threads) handle(ctx context.Context, e store.Event) error {
-	if e.Ticket == "" || !cardEvents[e.Type] && !replyEvents[e.Type] {
+	if e.Ticket == "" || !cardEvents[e.Type] && !replyEvents[e.Type] && e.Type != eventQuestion {
 		return nil
 	}
 	var msgs []Message
@@ -161,6 +162,11 @@ func (t *Threads) handle(ctx context.Context, e store.Event) error {
 		reply.Channel, reply.Thread = ch.Work, e.Ticket
 		msgs = append(msgs, reply)
 	}
+	decision, err := decisionOf(e, ch)
+	if err != nil {
+		return fmt.Errorf("slack: threads: %s: %w", e.Ticket, err)
+	}
+	msgs = append(msgs, decision...)
 	if len(msgs) == 0 {
 		return nil
 	}
@@ -249,6 +255,30 @@ func replyOf(e store.Event) (m Message, ok bool, err error) {
 		return Message{}, false, nil
 	}
 	return Message{Username: author(e.Actor), Text: text}, true, nil
+}
+
+// eventQuestion is the event of a factual question of an agent.
+const eventQuestion = journal.EventPrefix + string(journal.Question)
+
+// decisionOf returns the messages of a decision-type event (spec section 6,
+// "What goes where"): a factual question is a separate message in the
+// decisions channel, or in the work channel when the project has no decisions
+// channel, and a reply in the ticket thread links to it. Other events give none.
+func decisionOf(e store.Event, ch Channels) ([]Message, error) {
+	if e.Type != eventQuestion {
+		return nil, nil
+	}
+	var entry journal.Entry
+	if err := json.Unmarshal(e.Payload, &entry); err != nil {
+		return nil, err
+	}
+	// The question is the root of a thread of its own: the answer goes there.
+	key := "question " + e.Ticket + " " + entry.ID
+	return []Message{
+		{Channel: cmp.Or(ch.Decisions, ch.Work), Thread: key, Root: true, Username: author(e.Actor),
+			Text: "Question on " + ThreadLink(e.Ticket) + ": " + entry.Text, Links: []string{e.Ticket}},
+		{Channel: ch.Work, Thread: e.Ticket, Text: "Question: " + ThreadLink(key), Links: []string{key}},
+	}, nil
 }
 
 // author is the name a message of actor shows: the profile of an agent, or

@@ -230,6 +230,51 @@ func TestAFinishedTicketsCardShowsTheOutcomeAndTheMergedPullRequest(t *testing.T
 	}
 }
 
+func TestAQuestionIsATopLevelMessageInTheDecisionsChannelWithALinkInTheTicketThread(t *testing.T) {
+	t.Parallel()
+	f := newThreadsFixture(t)
+	decisions := f.slack.AddChannel(slacktest.Channel{Name: "web-decisions", Member: true})
+	f.threads = slack.NewThreads(slack.ThreadsOptions{Store: f.store, Outbox: f.outbox, Logf: t.Logf,
+		Projects: map[string]slack.Channels{"web": {Work: f.work.ID, Decisions: decisions.ID}}})
+	f.create("gh:acme/web#1", "Login page")
+	f.journal("gh:acme/web#1", journal.Entry{Kind: journal.Question, Actor: "agent:implementer-2", ID: "r1-q1", Text: "Which login provider?"})
+	f.publish()
+
+	var asked []slacktest.Message
+	for _, m := range f.slack.Messages() {
+		if m.Channel == decisions.ID {
+			asked = append(asked, m)
+		}
+	}
+	if len(asked) != 1 || asked[0].ThreadTS != "" || asked[0].Username != "implementer-2" || !strings.Contains(asked[0].Text, "Which login provider?") {
+		t.Fatalf("decisions channel = %+v, want one top-level question by implementer-2", asked)
+	}
+	roots := f.roots()
+	if len(roots) != 1 {
+		t.Fatalf("work channel roots = %+v, want only the card", roots)
+	}
+	replies := f.replies(roots[0])
+	if len(replies) != 1 || !strings.Contains(replies[0].Text, permalink(asked[0])) {
+		t.Errorf("ticket thread = %+v, want one reply with the link %s", replies, permalink(asked[0]))
+	}
+}
+
+func TestWithOnlyAWorkChannelAQuestionIsATopLevelMessageThere(t *testing.T) {
+	t.Parallel()
+	f := newThreadsFixture(t)
+	f.create("gh:acme/web#1", "Login page")
+	f.journal("gh:acme/web#1", journal.Entry{Kind: journal.Question, Actor: "agent:implementer-2", ID: "r1-q1", Text: "Which login provider?"})
+	f.publish()
+
+	roots := f.roots()
+	if len(roots) != 2 || roots[1].Username != "implementer-2" || !strings.Contains(roots[1].Text, "Which login provider?") {
+		t.Fatalf("work channel roots = %+v, want the card and the question, top-level", roots)
+	}
+	if replies := f.replies(roots[0]); len(replies) != 1 || !strings.Contains(replies[0].Text, permalink(roots[1])) {
+		t.Errorf("ticket thread = %+v, want one reply with the link %s", replies, permalink(roots[1]))
+	}
+}
+
 // permalink is the link the fake Slack gives to the message m.
 func permalink(m slacktest.Message) string {
 	return "https://acme.slack.com/archives/" + m.Channel + "/p" + strings.ReplaceAll(m.TS, ".", "")
