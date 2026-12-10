@@ -546,10 +546,8 @@ type side struct {
 
 func finished(s core.TicketState) bool { return s == core.TicketDone || s == core.TicketCanceled }
 
-// localSide is istari's side of a ticket. A ticket that waits for a release
-// has its issue closed: the merge of its pull request closed it.
 func localSide(tk core.Ticket) side {
-	return side{State: tk.State, Hold: tk.Hold, Closed: finished(tk.State) || tk.Hold == core.HoldWaitingRelease}
+	return side{State: tk.State, Hold: tk.Hold, Closed: finished(tk.State)}
 }
 
 const baseKind = "synced"
@@ -687,6 +685,11 @@ func (s *Syncer) reconcile(ctx context.Context, repo SyncRepo, t Ticket, report 
 func (s *Syncer) reconcileState(ctx context.Context, x *syncing) error {
 	local := localSide(x.tk)
 	tracker := side{State: x.t.State.State, Hold: x.t.State.Hold, Closed: x.t.Closed}
+	if local.Hold == core.HoldWaitingRelease && !local.Closed && tracker.Closed && closedState(x.t.ClosedAs) == core.TicketDone {
+		// The merge of its pull request closed the issue as completed
+		// ("Closes #N"): no request, the ticket waits for a release.
+		tracker.Closed = false
+	}
 	if len(x.t.StateLabels) > 1 {
 		// A label added next to the old one: the request is the one that
 		// differs from istari's state.
@@ -1029,7 +1032,7 @@ func (s *Syncer) fireMerged(ctx context.Context, ref string) (core.Ticket, error
 // reports whether it repaired; the tracker then gets done on the reconcile
 // that follows.
 func (s *Syncer) repairCompleted(ctx context.Context, ref Ref, tk core.Ticket, base baseRecord, version int64) (bool, error) {
-	if tk.State != core.TicketCanceled || base.CloseRead {
+	if tk.State != core.TicketCanceled || base.CloseRead || tk.Hold == core.HoldWaitingRelease {
 		return false, nil
 	}
 	t, err := s.provider.Get(ctx, ref)

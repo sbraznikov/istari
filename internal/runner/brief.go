@@ -55,6 +55,9 @@ type BriefInput struct {
 type Need struct {
 	Ref, Title string
 	Commit     string // the merge commit of its pull request; "" when unknown
+	// Version is the version of the release that contains the merge commit,
+	// in a repository with done_when = released (spec 4.4); "" otherwise.
+	Version string
 }
 
 // Brief assembles the first message of a run from a template, by code alone
@@ -272,8 +275,9 @@ func siblingsSection(siblings []Sibling) string {
 	return b.String() + "\n"
 }
 
-// doneNeeds lists each done need with its merge commit, the result the
-// ticket builds on (spec section 4.4). Without needs it is empty.
+// doneNeeds lists each done need with its merge commit and, for a released
+// need, its release version: the result the ticket builds on (spec section
+// 4.4). Without needs it is empty.
 func doneNeeds(needs []Need) string {
 	if len(needs) == 0 {
 		return ""
@@ -283,6 +287,9 @@ func doneNeeds(needs []Need) string {
 		commit := "merge commit unknown"
 		if n.Commit != "" {
 			commit = "merge commit " + n.Commit
+		}
+		if n.Version != "" {
+			commit += ", version " + n.Version
 		}
 		lines[i] = "- " + n.Ref + " " + n.Title + ": " + commit
 	}

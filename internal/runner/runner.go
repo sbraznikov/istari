@@ -1201,7 +1201,8 @@ func (r *Runner) brief(ctx context.Context, task core.Task, tk core.Ticket, dir 
 }
 
 // doneNeeds are the ticket's needs that are done, each with the merge
-// commit of its pull request (spec 4.4). A commit that cannot be read is
+// commit of its pull request and, for a need done by a release, the version
+// its journal names (spec 4.4). A commit or journal that cannot be read is
 // logged and left unknown.
 func (r *Runner) doneNeeds(ctx context.Context, tk core.Ticket) []Need {
 	var out []Need
@@ -1220,9 +1221,32 @@ func (r *Runner) doneNeeds(ctx context.Context, tk core.Ticket) []Need {
 				log.Printf("istari: brief of %s: the merge commit of %s: %v", tk.Ref, ref, err)
 			}
 		}
+		if n.Version, err = r.releaseVersion(ctx, ref); err != nil {
+			log.Printf("istari: brief of %s: the release version of %s: %v", tk.Ref, ref, err)
+		}
 		out = append(out, n)
 	}
 	return out
+}
+
+// releaseVersion is the version of the release that finished the ticket ref,
+// as its journal names it; "" for a ticket no release finished.
+func (r *Runner) releaseVersion(ctx context.Context, ref string) (string, error) {
+	parsed, err := tickets.ParseRef(ref)
+	if err != nil {
+		return "", err
+	}
+	entries, err := journal.New(nil, r.store, nil).Stored(ctx, parsed)
+	if err != nil {
+		return "", err
+	}
+	version := ""
+	for _, e := range entries {
+		if v, ok := pipeline.ReleasedVersion(e.Text); ok && e.Kind == journal.Note {
+			version = v
+		}
+	}
+	return version, nil
 }
 
 // reviewedHead is the head the latest review saw: the commit of the last
