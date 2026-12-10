@@ -88,3 +88,23 @@ func TestARunWithAResultFileMayWriteThatFileAndNoOther(t *testing.T) {
 		}
 	}
 }
+
+func TestTheGitGuardHookDeniesAWriteIntoASiblingCheckout(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	wt, sibling := root+"/7", root+"/7.repos/acme/api"
+	for path, want := range map[string]int{wt + "/src/a.go": 0, sibling + "/api.proto": 2} {
+		cmd := exec.Command(binary, "hook", "git-guard", "--harness", "claude-code")
+		cmd.Env = append(os.Environ(), "ISTARI_WORKTREE="+wt, "ISTARI_READONLY="+sibling)
+		cmd.Stdin = strings.NewReader(`{"tool_name":"Write","cwd":"` + wt + `","tool_input":{"file_path":"` + path + `","content":"x"}}`)
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		code := 0
+		if err := cmd.Run(); err != nil {
+			code = err.(*exec.ExitError).ExitCode()
+		}
+		if code != want || want == 2 && !strings.Contains(stderr.String(), "read-only") {
+			t.Errorf("writing %s: exit %d %q, want %d", path, code, stderr.String(), want)
+		}
+	}
+}

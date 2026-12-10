@@ -58,7 +58,7 @@ func newHookCommand() *cobra.Command {
 				if !filepath.IsAbs(path) {
 					path = filepath.Join(call.Cwd, path)
 				}
-				err = runner.FileGuard(path, os.Getenv("ISTARI_RESULT"))
+				err = runner.FileGuard(path, os.Getenv("ISTARI_RESULT"), filepath.SplitList(os.Getenv("ISTARI_READONLY")))
 			}
 			if err != nil {
 				return denied{err}

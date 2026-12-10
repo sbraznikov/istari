@@ -65,7 +65,8 @@ func slackSetup(cmd *cobra.Command, opts *Options) error {
 	if err != nil {
 		return fmt.Errorf("slack setup: Slack refused the bot token; copy the Bot User OAuth Token from OAuth & Permissions again and run istari slack setup again: %w", err)
 	}
-	if err := client.ConnectionsOpen(ctx, appToken); err != nil {
+	// The address is not dialled: setup only checks the token.
+	if _, err := client.ConnectionsOpen(ctx, appToken); err != nil {
 		return fmt.Errorf("slack setup: Slack refused the app token; copy an app-level token with connections:write from Basic Information, App-Level Tokens again and run istari slack setup again: %w", err)
 	}
 	fmt.Fprintf(out, "tokens: valid for the Slack workspace %s, bot user %s\n", id.Team, id.User)

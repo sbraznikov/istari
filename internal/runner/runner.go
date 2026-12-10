@@ -751,6 +751,7 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 	}
 	run.BudgetUSD = budget
 	var conflicts []string
+	var siblings []Sibling // read-only checkouts of the project's other repositories
 	if slot.Role == "refiner" {
 		// The refiner works before the ticket has a worktree and reads the
 		// main branch (spec section 7.2).
@@ -768,6 +769,12 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 			return nil
 		}
 		run.Dir = ws.Dir
+		// A run in the ticket's worktree reads the other repositories of the
+		// project on their main branch, and does not write them (spec 7.2).
+		if siblings, err = r.ws.Siblings(bg, task.Ticket); err != nil {
+			fail("workspace: " + err.Error())
+			return nil
+		}
 		// The implementer's run pulls the main branch in; conflicts are its
 		// first step (spec section 4.6). Other roles judge the branch as
 		// the pull request has it.
@@ -805,6 +812,14 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 	if slices.Contains(resultRoles, slot.Role) {
 		env["ISTARI_RESULT"] = filepath.Join(r.opts.DataDir, "runs", run.ID, "result.yaml")
 	}
+	// The guard hook refuses a file write in a read-only directory (spec 7.3).
+	readDirs := make([]string, len(siblings))
+	for i, s := range siblings {
+		readDirs[i] = s.Dir
+	}
+	if len(readDirs) > 0 {
+		env["ISTARI_READONLY"] = strings.Join(readDirs, string(os.PathListSeparator))
+	}
 	who := slot.Profile + " (istari)"
 	for k, v := range map[string]string{
 		"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", "GH_CONFIG_DIR": ghDir,
@@ -831,6 +846,7 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 	if result, ok := env["ISTARI_RESULT"]; ok {
 		spec.Permissions.Files = append(spec.Permissions.Files, result)
 	}
+	spec.Permissions.ReadDirs = append(spec.Permissions.ReadDirs, readDirs...)
 	if slot.Role == "implementer" {
 		// The implementer may run the repository's checks itself (spec 7.3):
 		// one test while it writes it, not only a whole checkpoint.
@@ -848,7 +864,7 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 	if n, ok := h.(harness.RefusalNoter); ok {
 		note = n.RefusalNote()
 	}
-	spec.Brief = r.brief(bg, task, tk, run.Dir, conflicts, spec.Permissions.Commands, note)
+	spec.Brief = r.brief(bg, task, tk, run.Dir, conflicts, siblings, spec.Permissions.Commands, note)
 	// The run starts with a whole lease, or not at all.
 	renewed, err := started()
 	if err != nil {
@@ -1134,8 +1150,8 @@ func (r *Runner) end(ctx context.Context, run Run, res harness.Result, usage har
 }
 
 // brief assembles the run's brief from the ticket and its journal.
-func (r *Runner) brief(ctx context.Context, task core.Task, tk core.Ticket, dir string, conflicts []string, cmds []harness.Command, note string) string {
-	in := BriefInput{Role: task.Role, Task: task.ID, Ref: tk.Ref, Title: tk.Title, SelfReview: true, Conflicts: conflicts, Commands: cmds, RefusalNote: note}
+func (r *Runner) brief(ctx context.Context, task core.Task, tk core.Ticket, dir string, conflicts []string, siblings []Sibling, cmds []harness.Command, note string) string {
+	in := BriefInput{Role: task.Role, Task: task.ID, Ref: tk.Ref, Title: tk.Title, SelfReview: true, Conflicts: conflicts, Siblings: siblings, Commands: cmds, RefusalNote: note}
 	ref, err := tickets.ParseRef(tk.Ref)
 	if err != nil {
 		return Brief(in)
