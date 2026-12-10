@@ -310,7 +310,7 @@ func (c Checker) checkLinks(repo string, res *Result, fail func(string, string, 
 	for _, ref := range others {
 		to, ok := find(ref.Repo)
 		if !ok {
-			fail("dependency", "the soft need %s needs a link, but %s is not a repository of the project of %s", ref, ref.Repo, repo)
+			fail("dependency", "the soft need %s needs a link, but %s is not a repository of the project of %s: make the need hard", ref, ref.Repo, repo)
 			continue
 		}
 		var linked config.ProjectRepo
@@ -320,7 +320,7 @@ func (c Checker) checkLinks(repo string, res *Result, fail func(string, string, 
 		case to.Primary:
 			linked = from
 		default:
-			fail("dependency", "the soft need %s needs a link, but neither %s nor %s is the primary repository", ref, repo, ref.Repo)
+			fail("dependency", "the soft need %s needs a link, but neither %s nor %s is the primary repository: make the need hard", ref, repo, ref.Repo)
 			continue
 		}
 		switch linked.Link {

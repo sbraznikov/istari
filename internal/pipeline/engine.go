@@ -600,8 +600,9 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 const waitingDependency = "waiting_dependency"
 
 // lateNeeds is the journal note on a ticket that got open hard needs after
-// its pull request was opened.
-const lateNeeds = "this ticket got open hard needs after its pull request was opened; it is not held waiting_dependency (spec 4.1): a human decides whether it waits"
+// its pull request was opened. Its text stays as older journals have it, so
+// that noteOnce finds it there.
+const lateNeeds = "this ticket got open needs after its pull request was opened; it is not held waiting_dependency (spec 4.1): a human decides whether it waits"
 
 // hardNeedOpen tells whether one of the ticket's hard needs is not done. A
 // soft need does not count: only the merge waits for it (spec 4.4).

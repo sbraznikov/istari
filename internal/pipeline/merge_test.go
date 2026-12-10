@@ -644,6 +644,38 @@ func TestAnOpenSoftNeedKeepsTheMergeWaitingInEveryMergeMode(t *testing.T) {
 	}
 }
 
+func TestWithASoftNeedBothTicketsRunAndTheDependentMergesAfterTheNeed(t *testing.T) {
+	t.Parallel()
+	const need = "gh:acme/web#2"
+	f := newMergeEngine(t, merging("after_approval"), nil)
+	f.gh.approvedBy = "kim"
+	f.readyTicket(t, need)
+	f.readyTicket(t, ref)
+	if _, err := f.tickets.SetNeeds(ctx, "system", ref, []string{need}, []string{need}); err != nil {
+		t.Fatal(err)
+	}
+	f.reconcile(t)
+	if a, b := f.state(t, need), f.state(t, ref); a != core.TicketPlanning || b != core.TicketPlanning {
+		t.Fatalf("after one reconcile the need is %s and the dependent %s; want both planning (T3)", a, b)
+	}
+
+	f.readyToAwaitingApproval(t, ref)
+	f.reconcile(t)
+	if len(f.gh.mergedRefs) != 0 || f.state(t, ref) != core.TicketAwaitingApproval {
+		t.Fatalf("before the need is done: merged %v, dependent %s; want no merge, awaiting_approval", f.gh.mergedRefs, f.state(t, ref))
+	}
+
+	f.readyToAwaitingApproval(t, need)
+	f.reconcile(t)
+	if !slices.Equal(f.gh.mergedRefs, []string{need}) || f.state(t, need) != core.TicketDone {
+		t.Fatalf("merged %v, need %s; want the need merged first and done", f.gh.mergedRefs, f.state(t, need))
+	}
+	f.reconcile(t)
+	if !slices.Equal(f.gh.mergedRefs, []string{need, ref}) || f.state(t, ref) != core.TicketDone {
+		t.Fatalf("merged %v, dependent %s; want the dependent merged after the need and done", f.gh.mergedRefs, f.state(t, ref))
+	}
+}
+
 func TestACanceledSoftNeedKeepsTheMergeWaiting(t *testing.T) {
 	t.Parallel()
 	const need = "gh:acme/web#2"
