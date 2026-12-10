@@ -441,7 +441,9 @@ func TestTheHistoryOfATicketCanBeRebuiltFromTheLog(t *testing.T) {
 		func() (core.Ticket, error) { return tickets.Fire(ctx, "system", ref, "start") },
 		func() (core.Ticket, error) { return tickets.SetPriority(ctx, "human:alex", ref, "P0") },
 		func() (core.Ticket, error) { return tickets.SetSize(ctx, "agent:planner-1", ref, "M") },
-		func() (core.Ticket, error) { return tickets.SetNeeds(ctx, "system", ref, []string{"gh:acme/web#999"}, nil) },
+		func() (core.Ticket, error) {
+			return tickets.SetNeeds(ctx, "system", ref, []string{"gh:acme/web#999"}, nil)
+		},
 		func() (core.Ticket, error) { return tickets.SetHold(ctx, "system", ref, "waiting_zone") },
 		func() (core.Ticket, error) { return tickets.ClearHold(ctx, "system", ref, "") },
 		func() (core.Ticket, error) { return tickets.Fire(ctx, "system", ref, "plan_accepted") },
