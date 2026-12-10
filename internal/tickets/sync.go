@@ -49,6 +49,10 @@ type SyncRepo struct {
 	// member's manual admission or by inheritance from an admitted ticket, so
 	// that a trusted author alone is not enough (admission = "label", spec 4.5).
 	LabelOnly bool
+	// Released reports whether the repository has done_when = released: a
+	// merge there does not finish the ticket, it waits for a release with
+	// the hold waiting_release (spec 4.1, T11).
+	Released bool
 }
 
 // authorAdmits tells whether the ticket's author alone admits it: the
@@ -542,8 +546,10 @@ type side struct {
 
 func finished(s core.TicketState) bool { return s == core.TicketDone || s == core.TicketCanceled }
 
+// localSide is istari's side of a ticket. A ticket that waits for a release
+// has its issue closed: the merge of its pull request closed it.
 func localSide(tk core.Ticket) side {
-	return side{State: tk.State, Hold: tk.Hold, Closed: finished(tk.State)}
+	return side{State: tk.State, Hold: tk.Hold, Closed: finished(tk.State) || tk.Hold == core.HoldWaitingRelease}
 }
 
 const baseKind = "synced"
@@ -987,7 +993,7 @@ func (s *Syncer) merged(ctx context.Context, ref string, fresh bool) (bool, erro
 // issue that merge closed as a cancel. It reports whether it did; the
 // tracker then gets done on the reconcile that follows.
 func (s *Syncer) repairMerged(ctx context.Context, tk core.Ticket) (bool, error) {
-	if tk.State != core.TicketCanceled {
+	if tk.State != core.TicketCanceled || tk.Hold == core.HoldWaitingRelease {
 		return false, nil
 	}
 	merged, err := s.merged(ctx, tk.Ref, false)
@@ -999,11 +1005,17 @@ func (s *Syncer) repairMerged(ctx context.Context, tk core.Ticket) (bool, error)
 }
 
 // fireMerged fires T11 for the ticket after it tells the tickets in work of
-// the merge (SyncOptions.NotifyMerged).
+// the merge (SyncOptions.NotifyMerged). In a repository with done_when =
+// released the ticket waits for a release instead (spec 4.1).
 func (s *Syncer) fireMerged(ctx context.Context, ref string) (core.Ticket, error) {
 	if s.opts.NotifyMerged != nil {
 		if err := s.opts.NotifyMerged(ctx, ref); err != nil {
 			return core.Ticket{}, err
+		}
+	}
+	if r, err := ParseRef(ref); err == nil {
+		if repo, ok := s.repoOf(r); ok && repo.Released {
+			return s.tickets.AwaitRelease(ctx, "system", ref)
 		}
 	}
 	return s.tickets.Fire(ctx, "system", ref, "merged")

@@ -18,12 +18,34 @@ const MergedNotePrefix = "main changed in this ticket's change zone: "
 
 // finishMerged fires T11 for the ticket after it tells the tickets in work
 // of the merge. A failed notification fires nothing, so the next reconcile
-// tries both again.
+// tries both again. In a repository with done_when = released the ticket
+// waits for a release instead (spec 4.1).
 func (e *Engine) finishMerged(ctx context.Context, ref string, fire func(string) error) error {
 	if err := e.NotifyMerged(ctx, ref); err != nil {
 		return err
 	}
-	return fire("merged") // T11
+	waits, err := e.AwaitsRelease(ref)
+	if err != nil {
+		return err
+	}
+	if !waits {
+		return fire("merged") // T11
+	}
+	_, err = e.tickets.AwaitRelease(ctx, e.opts.Actor, ref)
+	return err
+}
+
+// AwaitsRelease tells whether a merge of the ticket's pull request waits for
+// a release: its repository has done_when = released (spec 4.4).
+func (e *Engine) AwaitsRelease(ref string) (bool, error) {
+	if e.opts.Released == nil {
+		return false, nil
+	}
+	r, err := tickets.ParseRef(ref)
+	if err != nil {
+		return false, err
+	}
+	return e.opts.Released(r.Repo), nil
 }
 
 // NotifyMerged notes the commits of the ticket's merged pull request in the

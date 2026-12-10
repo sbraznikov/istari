@@ -103,6 +103,10 @@ type EngineOptions struct {
 	// oldest first. With Changes, it tells the tickets in work whose change
 	// zone the merge touched (spec 4.9). nil: no ticket is told.
 	MergedCommits func(ctx context.Context, ref string) ([]vcs.Commit, error)
+	// Released tells whether a repository has done_when = released (spec
+	// 4.4): there a merge does not finish the ticket, it waits for a release
+	// with the hold waiting_release (spec 4.1, T11). nil: no repository has.
+	Released func(repo string) bool
 	// Log is where the engine records the events of its decisions that are
 	// no transition: a pull request auto mode leaves to a human. nil: none.
 	Log store.Store
