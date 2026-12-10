@@ -14,8 +14,12 @@ import (
 // slackChecks are the Slack rows of istari doctor (spec section 6): both
 // tokens, the bot token's scopes against the manifest, and the app's
 // membership in each channel of the config. The address of the Slack Web API
-// comes from SLACK_API_URL, as for istari slack setup.
+// comes from SLACK_API_URL, as for istari slack setup. A config that names no
+// Slack token and no Slack channel gets no rows and no Slack request.
 func slackChecks(ctx context.Context, cfg *config.Config) []doctorCheck {
+	if cfg.Slack.BotToken == "" && cfg.Slack.AppToken == "" && len(slackChannels(cfg)) == 0 {
+		return nil
+	}
 	var keychain slack.Keychain
 	client := slack.New(slack.Options{BaseURL: os.Getenv("SLACK_API_URL")})
 

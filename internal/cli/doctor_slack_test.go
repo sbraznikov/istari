@@ -143,6 +143,15 @@ func TestDoctorNamesEachChannelTheAppIsNotAMemberOf(t *testing.T) {
 	}
 }
 
+func TestDoctorWithoutSlackInTheConfigHasNoSlackRows(t *testing.T) {
+	// Not parallel: sets the process environment's SLACK_API_URL.
+	s := slacktest.New(t)
+	project := "[[project]]\nname = \"web\"\n"
+	if _, rows := slackDoctor(t, s, project); len(rows) != 0 {
+		t.Errorf("slack rows = %+v, want none", rows)
+	}
+}
+
 func TestDoctorNamesAnInvalidAppTokenWithSlacksError(t *testing.T) {
 	// Not parallel: sets the process environment's SLACK_API_URL.
 	s := slacktest.New(t)
