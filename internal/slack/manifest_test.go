@@ -58,7 +58,7 @@ func TestTheManifestNamesTheAppItsScopesTheSlashCommandSocketModeAndInteractivit
 	if got := slack.BotScopes(); !slices.Equal(got, wantScopes) {
 		t.Errorf("BotScopes() = %v, want the manifest's %v", got, wantScopes)
 	}
-	if len(m.Features.SlashCommands) != 1|| m.Features.SlashCommands[0].Command != "/istari" {
+	if len(m.Features.SlashCommands) != 1 || m.Features.SlashCommands[0].Command != "/istari" {
 		t.Errorf("features.slash_commands = %+v, want one /istari", m.Features.SlashCommands)
 	}
 	if !m.Settings.SocketModeEnabled {

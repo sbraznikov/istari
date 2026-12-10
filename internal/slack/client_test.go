@@ -125,6 +125,45 @@ func TestEnsureChannelUsesAPrivateChannelTheAppWasInvitedTo(t *testing.T) {
 	}
 }
 
+func TestChannelFindsAChannelByNameOnALaterPageAndSaysWhetherTheAppIsAMember(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	s.SetPageSize(1) // the channels are on the second and third page
+	s.AddChannel(slacktest.Channel{Name: "general"})
+	s.AddChannel(slacktest.Channel{Name: "agents-ops", Member: true})
+	s.AddChannel(slacktest.Channel{Name: "web-agents"})
+	c := slack.New(slack.Options{BaseURL: s.URL})
+	for _, tc := range []struct {
+		name   string
+		member bool
+	}{
+		{"#agents-ops", true},
+		{"web-agents", false},
+	} {
+		ch, found, err := c.Channel(context.Background(), s.BotToken, tc.name)
+		if err != nil {
+			t.Fatalf("channel %s: %v", tc.name, err)
+		}
+		if !found || ch.IsMember != tc.member {
+			t.Errorf("channel %s = %+v, found %v; want found, member %v", tc.name, ch, found, tc.member)
+		}
+	}
+}
+
+func TestChannelDoesNotFindAPrivateChannelTheAppIsNotIn(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	s.AddChannel(slacktest.Channel{Name: "web-decisions", Private: true})
+	c := slack.New(slack.Options{BaseURL: s.URL})
+	_, found, err := c.Channel(context.Background(), s.BotToken, "#web-decisions")
+	if err != nil {
+		t.Fatalf("channel: %v", err)
+	}
+	if found {
+		t.Error("found = true, want false: the app cannot see a private channel it is not in")
+	}
+}
+
 func TestABotTokenGivenAsTheAppTokenGivesSlacksError(t *testing.T) {
 	t.Parallel()
 	s := slacktest.New(t)

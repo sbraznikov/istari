@@ -118,7 +118,7 @@ func (c *Client) EnsureChannel(ctx context.Context, token, name string) (id stri
 	if se := (*Error)(nil); !errors.As(err, &se) || se.Code != "name_taken" {
 		return "", false, err
 	}
-	ch, found, err := c.findChannel(ctx, token, name)
+	ch, found, err := c.Channel(ctx, token, name)
 	if err != nil {
 		return "", false, err
 	}
@@ -135,19 +135,22 @@ func (c *Client) EnsureChannel(ctx context.Context, token, name string) (id stri
 	return ch.ID, false, nil
 }
 
-type listedChannel struct {
+// Channel is a channel the bot can see, from conversations.list.
+type Channel struct {
 	ID       string `json:"id"`
-	Name     string `json:"name"`
+	Name     string `json:"name"` // without "#"
 	IsMember bool   `json:"is_member"`
 }
 
-// findChannel looks for the channel name among the channels the bot can see,
-// page by page.
-func (c *Client) findChannel(ctx context.Context, token, name string) (listedChannel, bool, error) {
+// Channel looks for the channel name among the channels the bot can see,
+// page by page; a leading "#" is dropped. found is false when the bot cannot
+// see the channel: it does not exist, or it is private and the app is not in it.
+func (c *Client) Channel(ctx context.Context, token, name string) (ch Channel, found bool, err error) {
+	name = strings.TrimPrefix(name, "#")
 	cursor := ""
 	for {
 		var page struct {
-			Channels []listedChannel `json:"channels"`
+			Channels []Channel `json:"channels"`
 			Meta     struct {
 				NextCursor string `json:"next_cursor"`
 			} `json:"response_metadata"`
@@ -157,13 +160,13 @@ func (c *Client) findChannel(ctx context.Context, token, name string) (listedCha
 			form.Set("cursor", cursor)
 		}
 		if err := c.call(ctx, token, "conversations.list", form, &page); err != nil {
-			return listedChannel{}, false, err
+			return Channel{}, false, err
 		}
-		if i := slices.IndexFunc(page.Channels, func(ch listedChannel) bool { return ch.Name == name }); i >= 0 {
+		if i := slices.IndexFunc(page.Channels, func(ch Channel) bool { return ch.Name == name }); i >= 0 {
 			return page.Channels[i], true, nil
 		}
 		if page.Meta.NextCursor == "" {
-			return listedChannel{}, false, nil
+			return Channel{}, false, nil
 		}
 		cursor = page.Meta.NextCursor
 	}
