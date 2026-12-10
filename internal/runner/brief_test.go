@@ -500,6 +500,31 @@ func TestTheBriefNamesTheMergeCommitOfEachDoneNeed(t *testing.T) {
 	}
 }
 
+func TestTheBriefNamesTheReadOnlyCheckoutOfEachOtherRepositoryOfTheProject(t *testing.T) {
+	t.Parallel()
+	in := briefInput()
+	in.Siblings = []runner.Sibling{
+		{Repo: "acme/api", Dir: "/data/workspaces/web/web/7.repos/acme/api"},
+		{Repo: "acme/db", Dir: "/data/workspaces/web/web/7.repos/acme/db"},
+	}
+	b := runner.Brief(in)
+	want := "## Other repositories of the project\n\n" +
+		"You may read these checkouts of the main branch of the other repositories of the project. They are read-only: do not write to them.\n\n" +
+		"- acme/api: `/data/workspaces/web/web/7.repos/acme/api`\n" +
+		"- acme/db: `/data/workspaces/web/web/7.repos/acme/db`\n\n"
+	section, next := strings.Index(b, want), strings.Index(b, "## Next step")
+	if section < 0 || section > next {
+		t.Fatalf("want the section\n%s\nbefore the next step; brief:\n%s", want, b)
+	}
+}
+
+func TestWithoutOtherRepositoriesTheBriefHasNoSectionForThem(t *testing.T) {
+	t.Parallel()
+	if b := runner.Brief(briefInput()); strings.Contains(b, "Other repositories") {
+		t.Error("the brief has a section for other repositories without any")
+	}
+}
+
 func TestWithoutDoneNeedsTheBriefHasNoDoneNeedsSection(t *testing.T) {
 	t.Parallel()
 	if b := runner.Brief(briefInput()); strings.Contains(b, "Done needs") {

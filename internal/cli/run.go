@@ -131,6 +131,9 @@ func logLine(line json.RawMessage, asJSON bool) string {
 	}
 }
 
+// heldNote tells an agent whose question holds the ticket to end its run.
+const heldNote = "the ticket is held needs_input: end your run now; the next run's brief has the answer"
+
 // newAgentCommands returns the commands of an agent in a run (spec section
 // 7.4): istari whoami and istari complete. They need ISTARI_TOKEN.
 func newAgentCommands(opts *Options) []*cobra.Command {
@@ -300,7 +303,38 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 	prOpen.Flags().StringVar(&prTitle, "title", "", "the pull request's title")
 	prOpen.Flags().StringVar(&prBody, "body-file", "", "the description: Summary, Evidence, Merge Danger; - reads standard input")
 	pr.AddCommand(prOpen)
-	return []*cobra.Command{whoami, complete, checkpoint, refine, plan, review, pr}
+	ask := writeCommand(opts, &cobra.Command{
+		Use: "ask \"<question>\"", Short: "For an agent: ask a human; the ticket is held needs_input and the run ends until the answer", Args: Args(cobra.ExactArgs(1)),
+	}, func(cmd *cobra.Command, args []string, key string) error {
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
+		var q journal.Entry
+		if err := opts.call(cmd, "ask", key, api.AskRequest{Actor: actor, Question: args[0]}, &q); err != nil {
+			return err
+		}
+		rows := [][]string{{q.ID, q.Text}, {"", heldNote}}
+		return render(cmd.OutOrStdout(), opts, q, []string{"QUESTION", "TEXT"}, rows)
+	})
+	assume := writeCommand(opts, &cobra.Command{
+		Use: "assume \"<assumption>\"", Short: "For an agent: record a choice it made on its own; refused in the questions mode hold", Args: Args(cobra.ExactArgs(1)),
+	}, func(cmd *cobra.Command, args []string, key string) error {
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
+		var e journal.Entry
+		if err := opts.call(cmd, "assume", key, api.AssumeRequest{Actor: actor, Assumption: args[0]}, &e); err != nil {
+			return err
+		}
+		rows := [][]string{{string(e.Kind), e.Text}}
+		if e.Kind == journal.Question {
+			rows = append(rows, []string{"", heldNote})
+		}
+		return render(cmd.OutOrStdout(), opts, e, []string{"KIND", "TEXT"}, rows)
+	})
+	return []*cobra.Command{whoami, complete, checkpoint, refine, plan, review, pr, ask, assume}
 }
 
 func budgetText(w api.Whoami) string {

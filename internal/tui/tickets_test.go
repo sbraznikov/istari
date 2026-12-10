@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"strconv"
@@ -513,6 +514,100 @@ func TestTheFillOfTheSelectedRowCoversTheInnerWidthOfThePanel(t *testing.T) {
 				if got := paddingBgs(t, ls[i]); got != [2]string{want, want} {
 					t.Errorf("the padding of the row %q has the backgrounds %q, want %q", plain(ls[i]), got, want)
 				}
+			}
+		})
+	}
+}
+
+func TestRTAndXOnTheTicketsScreenResumeRetryAndCancelAfterY(t *testing.T) {
+	t.Parallel()
+	row := tui.TicketRow{Ref: "gh:acme/service#214", Title: "Export audit log", State: "in_progress", Hold: "attempts_exhausted"}
+	cases := map[string]struct {
+		question string
+		action   tui.DecisionAction
+	}{
+		"r": {"resume service#214?", tui.DecisionResume},
+		"t": {"retry the failed tasks of service#214?", tui.DecisionRetry},
+		"x": {"cancel service#214?", tui.DecisionCancel},
+	}
+	for key, c := range cases {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			d := &decided{}
+			m := press(ticketsActions(t, tui.Options{Decide: d.decide}, row), key)
+			if got := footerOf(m); !strings.HasPrefix(got, c.question) {
+				t.Fatalf("footer after %s = %q, want it to start with %q", key, got, c.question)
+			}
+			if press(m, "esc", "y"); len(d.got) != 0 {
+				t.Fatalf("decisions after esc = %+v, want none", d.got)
+			}
+			press(m, "y")
+			want := tui.Decision{Action: c.action, Item: tui.WaitingItem{Ticket: row.Ref, Title: row.Title}}
+			if len(d.got) != 1 || d.got[0] != want {
+				t.Errorf("decisions after y = %+v, want %+v", d.got, want)
+			}
+		})
+	}
+}
+
+func TestARefusedTicketActionShowsTheReasonInTheFooter(t *testing.T) {
+	t.Parallel()
+	reason := errors.New("invalid_state: ticket gh:acme/service#214 is done")
+	d := &decided{err: reason}
+	m := press(ticketsActions(t, tui.Options{Decide: d.decide}, tui.TicketRow{Ref: "gh:acme/service#214", State: "ready"}), "x", "y")
+	if got, want := footerOf(m), "✗ "+reason.Error(); !strings.HasPrefix(got, want) {
+		t.Errorf("footer = %q, want it to start with %q", got, want)
+	}
+}
+
+func TestOAndGOnTheTicketsScreenOpenTheTicketAndItsPullRequest(t *testing.T) {
+	t.Parallel()
+	row := tui.TicketRow{Ref: "gh:acme/service#214", State: "in_review", URL: "https://github.com/acme/service/issues/214",
+		WorkState: journal.WorkState{PR: "https://github.com/acme/service/pull/231"}}
+	for key, want := range map[string]string{"o": row.URL, "g": row.WorkState.PR} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			o := &opened{}
+			press(ticketsActions(t, tui.Options{OpenURL: o.open}, row), key)
+			if !slices.Equal(o.got, []string{want}) {
+				t.Errorf("opened = %v, want %v", o.got, []string{want})
+			}
+		})
+	}
+}
+
+// ticketsActions is the TUI on the Tickets tab with the options o and the
+// open tickets rows.
+func ticketsActions(t *testing.T, o tui.Options, rows ...tui.TicketRow) tui.Model {
+	t.Helper()
+	st := billing()
+	st.Tickets = rows
+	o.Profile, o.Projects, o.Height = tui.ProfileNoColor, []tui.Status{st}, 30
+	return press(newModel(t, o), "2")
+}
+
+func TestPOnTheTicketsScreenPausesATicketAndUnpausesAPausedOneAfterY(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		row      tui.TicketRow
+		question string
+		action   tui.DecisionAction
+	}{
+		"a ticket without a hold": {tui.TicketRow{Ref: "gh:acme/service#214", Title: "Export audit log", State: "in_progress"}, "pause service#214?", tui.DecisionPause},
+		"a paused ticket":         {tui.TicketRow{Ref: "gh:acme/service#214", Title: "Export audit log", State: "in_progress", Hold: "paused"}, "unpause service#214?", tui.DecisionResume},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := &decided{}
+			m := press(ticketsActions(t, tui.Options{Decide: d.decide}, c.row), "p")
+			if got := footerOf(m); !strings.HasPrefix(got, c.question) {
+				t.Fatalf("footer after p = %q, want it to start with %q", got, c.question)
+			}
+			press(m, "y")
+			want := tui.Decision{Action: c.action, Item: tui.WaitingItem{Ticket: c.row.Ref, Title: c.row.Title}}
+			if len(d.got) != 1 || d.got[0] != want {
+				t.Errorf("decisions after y = %+v, want %+v", d.got, want)
 			}
 		})
 	}

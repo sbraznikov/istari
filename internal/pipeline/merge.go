@@ -398,13 +398,7 @@ func (e *Engine) assumptions(ctx context.Context, refText string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	n := 0
-	for i, en := range entries {
-		if en.Kind == journal.Assumption && !journal.IsSeams(entries, i) && !journal.IsSizeChange(en) {
-			n++
-		}
-	}
-	return n, nil
+	return len(journal.Assumptions(entries)), nil
 }
 
 // entries returns the ticket's journal; none without a journal.

@@ -286,6 +286,8 @@ type Settings struct {
 	PlanGate        bool
 	MaxReviewRounds int
 	MaxAttempts     int
+	Questions       string // decide or hold (spec 7.1); "decide" by default
+	MaxAssumptions  int    // assumptions per ticket (spec 7.7); 3 by default
 	Merge           MergeSettings
 }
 
@@ -321,6 +323,13 @@ func (p Pipeline) Settings(global config.Defaults) Settings {
 	}
 	if p.Limits.MaxAttempts > 0 {
 		s.MaxAttempts = p.Limits.MaxAttempts
+	}
+	s.Questions, s.MaxAssumptions = "decide", 3
+	if p.Limits.Questions != "" {
+		s.Questions = p.Limits.Questions
+	}
+	if p.Limits.MaxAssumptions > 0 {
+		s.MaxAssumptions = p.Limits.MaxAssumptions
 	}
 	for _, st := range p.Stages {
 		if st.Name == "plan" && st.Gate != nil {

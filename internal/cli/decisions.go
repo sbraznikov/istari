@@ -48,6 +48,14 @@ func (tr topRows) waiting(st *tui.Status, tickets []api.TicketView) error {
 		}
 	}
 	st.Waiting = append(append(questions, prs...), holds...)
+	// o opens the ticket and g the pull request on each item (spec 10.4).
+	for i := range st.Waiting {
+		it := &st.Waiting[i]
+		it.URL = tr.byRef[it.Ticket].URL
+		if it.PR == "" {
+			it.PR = tr.journals[it.Ticket].WorkState.PR
+		}
+	}
 	return nil
 }
 
@@ -89,6 +97,12 @@ func (dc decider) decide(ctx context.Context, d tui.Decision) error {
 		return err
 	case d.Action == tui.DecisionResume:
 		return dc.c.call(ctx, "ticket.resume", "", api.TicketResumeRequest{Actor: actor, Ref: it.Ticket}, &ticket)
+	case d.Action == tui.DecisionStop:
+		return dc.c.call(ctx, "run.stop", "", api.RunActRequest{Actor: actor, ID: d.Run}, &api.OK{})
+	case d.Action == tui.DecisionPause:
+		return dc.c.call(ctx, "ticket.hold", "", api.TicketHoldRequest{Actor: actor, Ref: it.Ticket, Reason: "paused"}, &ticket)
+	case d.Action == tui.DecisionCancel:
+		return dc.c.call(ctx, "ticket.fire", "", api.TicketFireRequest{Actor: actor, Ref: it.Ticket, Trigger: "cancel"}, &ticket)
 	}
 	return fmt.Errorf("decide: unknown action %d", d.Action)
 }

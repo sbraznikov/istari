@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/harness"
 	"github.com/sbraznikov/istari/internal/runner"
 )
 
@@ -201,4 +203,51 @@ func TestASlotStartsNoRunOnATicketWithARunAndTheLogSaysWhyOnce(t *testing.T) {
 			t.Fatalf("the run is of task %q, want the waiting %q", s.spec.Env["ISTARI_TASK"], waiting.ID)
 		}
 	})
+}
+
+// withSiblingRunner gives f a runner of one slot of role whose workspaces
+// know acme/api as a second repository of the project web.
+func (f *runFixture) withSiblingRunner(t *testing.T, role string) {
+	t.Helper()
+	f.runner = runner.New(f.store, f.tasks, f.tickets, f.withSibling(t),
+		runner.RunnerOptions{DataDir: f.data, Projects: []string{"web"}, Slots: []runner.Slot{{Profile: role + "-1", Role: role, Harness: harness.Profile{Harness: f.h.name}}}})
+}
+
+func TestARunInTheWorktreeReadsTheOtherRepositoriesOfTheProjectAndMayNotWriteThem(t *testing.T) {
+	t.Parallel()
+	f := newRunner(t, runner.RunnerOptions{})
+	f.withSiblingRunner(t, "implementer")
+	f.readyTask(t, 7)
+	f.start(t)
+	s := f.session(t)
+	defer s.Stop(0) //nolint:errcheck // the fake session's Stop always returns nil
+	want := filepath.Join(f.data, "workspaces", "web", "web", "7.repos", "acme", "api")
+	if dirs := s.spec.Permissions.ReadDirs; len(dirs) != 1 || dirs[0] != want {
+		t.Fatalf("ReadDirs = %q, want [%s]", dirs, want)
+	}
+	if got := s.spec.Env["ISTARI_READONLY"]; got != want {
+		t.Fatalf("ISTARI_READONLY = %q, want %s", got, want)
+	}
+	if !exists(filepath.Join(want, "api.proto")) {
+		t.Fatalf("the checkout %s lacks the sibling's main branch", want)
+	}
+	if !strings.Contains(s.spec.Brief, "## Other repositories of the project") || !strings.Contains(s.spec.Brief, "- acme/api: `"+want+"`") {
+		t.Fatalf("the brief lacks the section for acme/api:\n%s", s.spec.Brief)
+	}
+}
+
+func TestTheRefinerGetsNoCheckoutsOfTheOtherRepositories(t *testing.T) {
+	t.Parallel()
+	f := newRunner(t, runner.RunnerOptions{})
+	f.withSiblingRunner(t, "refiner")
+	tk := f.ticket(t, 8, "Raw idea")
+	if _, err := f.tasks.Create(ctx, "system", core.NewTask{Ticket: tk.Ref, Project: "web", Role: "refiner"}); err != nil {
+		t.Fatal(err)
+	}
+	f.start(t)
+	s := f.session(t)
+	defer s.Stop(0) //nolint:errcheck // the fake session's Stop always returns nil
+	if len(s.spec.Permissions.ReadDirs) != 0 || s.spec.Env["ISTARI_READONLY"] != "" || strings.Contains(s.spec.Brief, "Other repositories") {
+		t.Fatalf("the refiner got read-only directories %q, ISTARI_READONLY %q or the brief section", s.spec.Permissions.ReadDirs, s.spec.Env["ISTARI_READONLY"])
+	}
 }

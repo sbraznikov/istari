@@ -446,7 +446,7 @@ If the agent is not taking part in the discussion (only humans are talking in th
 
 Directly, without confirmation, the agent records only assumptions (`istari assume`): they are marked as its own and are visible during review.
 
-**Summary.** In the ticket body istari maintains a "Work state" block: stage, branch, PR, last checkpoint, open questions, next step. Code assembles the block from the fields of journal entries, without retelling by the model, and updates it on every entry. From it a human understands in a minute where the ticket is; an agent starts from it.
+**Summary.** In the ticket body istari maintains a "Work state" block: stage, branch, PR, last checkpoint, open questions, assumptions, next step. The assumptions row lists the agents' assumptions (`istari assume`); the seams entry and a size change are not assumptions and are not in it. Code assembles the block from the fields of journal entries, without retelling by the model, and updates it on every entry. From it a human understands in a minute where the ticket is; an agent starts from it.
 
 **Rules.**
 
@@ -768,6 +768,8 @@ Rules:
 - Before deleting, istari checks that the worktree has no uncommitted or unpushed changes. If there are any, the worktree is not deleted and a message goes to the `#agents-ops` channel: losing work is worse than leaving a directory behind.
 - `istari doctor` finds worktrees without a ticket and tickets in `done` whose worktree was not removed; `istari workspace prune` removes them. A worktree kept for unsaved work is reported, not removed: `prune` lists it with its path and the reason (uncommitted changes, or the count of commits not on the remote), and `doctor` shows it as a warning naming the ticket, the path and the reason, failing only on worktrees `prune` would remove.
 
+**The other repositories of the project.** An agent writes only to the repository of its ticket and reads the other repositories of the project (section 4.4). For each of them, the ticket's worktree has a checkout of its main branch next to it: `<data_dir>/workspaces/<project>/<repo>/<ticket>.repos/<owner>/<other-repo>`. The Runner makes each checkout from istari's clone of that repository, fetched just now, at the start of each run in the ticket's worktree. At a later run it moves the checkout to the main branch again and removes local changes and untracked files. The checkout holds nothing to lose: istari deletes it together with the ticket's worktree. The refiner has no ticket worktree and gets no checkouts. The brief has a section "Other repositories of the project": each repository, its path, and the rule that the agent may read it and may not write to it.
+
 **Who starts agents.** Only the Runner, a part of the daemon. The human starts the daemon itself once (`istari daemon`, or as a system service via `istari daemon install`); after that agents start without their involvement. A run starts when four conditions are met: the ticket has a task in the `ready` state, there is no hold on the ticket, no other run of the ticket is running, and there is a free slot within the parallel run limit.
 
 This is the same "claim, not get assigned" model as in Board: nobody decides that a task will go to `implementer-2`; the first free slot takes it. The task is claimed by the Runner slot itself in ordinary code, not by the model inside the harness: it takes the ready task of its role with the highest priority (the oldest one on a tie), obtains a lease on it and only then starts the harness. The model starts working with a task already in hand and cannot take someone else's.
@@ -806,13 +808,14 @@ type Session interface {
 
 The first adapter is Claude Code in headless mode, followed by Codex and others. The requirements for a harness are minimal: start without a TTY, be able to execute shell commands, and run istari's git guard as a hook before each shell command and file write of the agent (section 7.7). A harness that cannot run the guard gets no Runner slots, and the Runner starts no run on it. The daemon log and `istari doctor` name the harness and the reason. Container isolation (section 7.2) can later be a second way to enforce the prohibitions; it is not one now.
 
-**What "starting the harness" means.** A harness is an ordinary command-line program. The Runner starts it as a child process of the operating system, the same way a human would start it in a terminal, only without a window and without keyboard input. The start directory is the worktree of the ticket, so the agent sees only the worktree of its own ticket. The environment variables give the agent's identity and the token for `istari` commands. The brief arrives as the first message, the role instruction as the system prompt, and the process exits when the agent is done. The harness prints every message and tool call as a stream; the Runner reads this stream, writes it to the event log and shows it in the TUI. Section "Claude Code mapping" below shows the command of the first adapter.
+**What "starting the harness" means.** A harness is an ordinary command-line program. The Runner starts it as a child process of the operating system, the same way a human would start it in a terminal, only without a window and without keyboard input. The start directory is the worktree of the ticket. Besides it, the agent sees only the directories that its permission set lets it read. The environment variables give the agent's identity and the token for `istari` commands. The brief arrives as the first message, the role instruction as the system prompt, and the process exits when the agent is done. The harness prints every message and tool call as a stream; the Runner reads this stream, writes it to the event log and shows it in the TUI. Section "Claude Code mapping" below shows the command of the first adapter.
 
 **The permission set of a run.** There is nobody to ask, so the Runner tells the harness before the start what the agent may do. It gives the permission set in `RunSpec`, in a form that does not depend on a harness:
 
 | Item | Who gets it |
 |---|---|
 | read the worktree | every role |
+| read a directory and not write to it: the checkouts of the other repositories of the project (section 7.2) | every role that works in the ticket's worktree |
 | write the worktree | the implementer only |
 | write one named file | the refiner, the planner and the reviewer: the run's result file |
 | run a command whose words start with a given prefix (`istari`, `git log`), with any arguments after it | every role, from its profile |
@@ -827,6 +830,8 @@ The implementer also gets a prefix command for each command in `[checks]`, read 
 The read-only roles (refiner, planner, reviewer) may run `git log`, `git diff`, `git show` and `istari`; the reviewer may also run `git fetch origin main`, so it can see what the main branch has.
 
 **The permission sets of the roles.** The refiner, the planner and the reviewer change nothing in the repository: they may read the worktree, run `istari` and git's reading commands, and, as their one write, write the run's result file. The Runner gives each of their runs the path `ISTARI_RESULT` (`<data_dir>/runs/<run>/result.yaml`, inside the run's own directory) and adds this path to the permission set as the one named file. The guard hook refuses a file tool of these roles on any other path, so a settings file in the repository cannot widen it. The implementer keeps its permission set and gets no result file.
+
+The Runner gives each run the read-only directories in the variable `ISTARI_READONLY`, separated as in `PATH`. The guard hook refuses a file tool of any role on a path in one of them. It also refuses a git command there, as in every directory outside the worktree.
 
 The result file exists because a heredoc does not carry a long result: a harness can refuse a long shell command. Section "Claude Code mapping" gives the measured limit of Claude Code.
 
@@ -864,7 +869,7 @@ claude --print "$(cat brief.md)" \
 
 | Part of the command | Purpose |
 |---|---|
-| start directory | the agent sees only the worktree of its own ticket |
+| start directory | the agent works in the worktree of its own ticket |
 | environment variables | the agent's identity and the token for `istari` commands |
 | `--print` with the brief | mode without a terminal: the brief arrives as the first message, and the process exits when the agent is done |
 | `--append-system-prompt` | the role instruction |
@@ -881,6 +886,7 @@ The adapter translates the permission set of the run in this way, in this order:
 | a prefix command (`go test`) | `Bash(go test *)` |
 | an exact command (`git fetch origin main`) | `Bash(git fetch origin main)` |
 | one named file `<path>` | `Write(/<path>)`, `Edit(/<path>)`: an absolute path gives the rule `//<path>` |
+| read a directory `<dir>` and not write to it | `--add-dir <dir>`, and `--disallowedTools` with `Edit(/<dir>/**)` and `Write(/<dir>/**)`: a deny rule ranks above an allow rule and above `acceptEdits` |
 
 **How Claude Code refuses.** In a mode where nobody is asked (`dontAsk`), a command that no rule allows is denied, and a compound command (`a; b | c`) is denied whole when one of its parts is. So the adapter's text after the list in the brief section "Commands you may run" says:
 
