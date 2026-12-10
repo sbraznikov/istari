@@ -13,6 +13,7 @@ import (
 	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
+	"github.com/sbraznikov/istari/internal/vcs"
 )
 
 // threadsFixture is a store with the ticket machine, the fake Slack with the
@@ -198,6 +199,34 @@ func TestThePlanAndTheReviewAreRepliesUnderTheRoleNameAndTheTranscriptIsNot(t *t
 	}
 	if n := len(f.slack.Messages()); n != 1+len(want) {
 		t.Errorf("Slack got %d messages, want the card and %d replies: %+v", n, len(want), f.slack.Messages())
+	}
+}
+
+func TestAFinishedTicketsCardShowsTheOutcomeAndTheMergedPullRequest(t *testing.T) {
+	t.Parallel()
+	f := newThreadsFixture(t)
+	f.create("gh:acme/web#1", "Login page")
+	f.create("gh:acme/web#2", "Old idea")
+	f.publish()
+	if err := vcs.NewWatcher(nil, f.store, vcs.WatcherOptions{}).Track(f.ctx, "gh:acme/web#1", "acme/web", vcs.Opened{Number: 12, URL: "https://github.com/acme/web/pull/12"}); err != nil {
+		t.Fatal(err)
+	}
+	f.fire("gh:acme/web#1", "complete")
+	f.fire("gh:acme/web#2", "cancel")
+	f.publish()
+
+	roots := f.roots()
+	if len(roots) != 2 {
+		t.Fatalf("roots = %+v, want one per ticket", roots)
+	}
+	if want := "Outcome: done, merged <https://github.com/acme/web/pull/12|#12>"; !strings.Contains(roots[0].Text, want) {
+		t.Errorf("card of the done ticket %q does not show %q", roots[0].Text, want)
+	}
+	if want := "Outcome: canceled"; !strings.Contains(roots[1].Text, want) {
+		t.Errorf("card of the canceled ticket %q does not show %q", roots[1].Text, want)
+	}
+	if replies := f.replies(roots[0]); len(replies) != 1 {
+		t.Errorf("replies of the done ticket = %+v, want the thread kept with its one stage change", replies)
 	}
 }
 

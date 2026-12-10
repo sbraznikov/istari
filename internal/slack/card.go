@@ -77,6 +77,13 @@ func (c card) text() string {
 		ci = cmp.Or(c.pr.Checks, "—")
 	}
 	fmt.Fprintf(&b, "PR: %s · CI: %s · Cost: $%.2f", pr, ci, c.cost)
+	// A finished ticket's card gets the outcome; the thread stays as the archive (spec section 6, Rules).
+	switch {
+	case t.State == core.TicketDone && c.pr.Number != 0:
+		fmt.Fprintf(&b, "\nOutcome: done, merged %s", pr)
+	case t.State.Finished():
+		fmt.Fprintf(&b, "\nOutcome: %s", t.State)
+	}
 	if c.parent != "" {
 		fmt.Fprintf(&b, "\nParent: %s", ThreadLink(c.parent))
 	}
