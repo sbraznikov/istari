@@ -3,9 +3,11 @@ package skill_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/sbraznikov/istari/internal/cli"
 	"github.com/sbraznikov/istari/skill"
 )
 
@@ -18,7 +20,7 @@ var roleRules = map[string]map[string][]string{
 		"original kept verbatim, changes listed": {"keep the original text verbatim in a collapsed block", "list in a comment what you changed and which assumptions you made"},
 		"ask and needs_input":                    {"istari ask", "needs_input"},
 		"size set, author's checked":             {"Set the T-shirt size", "When the author gave a size, check it", "correct it and explain why"},
-		"duplicates become a decision card":      {"candidates code selected", "Do not resolve a duplicate or a contradiction silently", "decision card"},
+		"duplicates become a decision card":      {"candidates code selected", "Do not resolve a duplicate or a contradiction silently", "decision card", "`card` of your result"},
 		"checked against its documents":          {"check the ticket against them", "links the documents its behaviour is defined in", "changes documented behaviour", "deviation"},
 	},
 	"planner": {
@@ -43,6 +45,7 @@ var roleRules = map[string]map[string][]string{
 		"a larger size":           {"the size turned out larger"},
 		"brief PR prose":          {"keep the prose brief", "domain language from its glossary"},
 		"ADRs are replaced":       {"replaced by a new ADR"},
+		"a human choice is asked": {"a choice that only a human can make", "istari ask", "the options and your recommendation", "stop on `needs_input`"},
 	},
 	"reviewer": {
 		"two axes":                   {"**Standards**", "**Spec**", "Quote the line of the ticket"},
@@ -57,6 +60,7 @@ var roleRules = map[string]map[string][]string{
 		"smells defined":             {"a method that reaches into another object's data more than its own", "the same few fields or parameters keep travelling together"},
 		"next round":                 {"In the next round", "accept the explanation or insist"},
 		"conflict resolution only":   {"check only the conflict resolution"},
+		"a human choice is asked":    {"only a human choice can close", "istari ask", "the options and your recommendation", "stop on `needs_input`", "not another round of `changes_requested` with the same finding"},
 		"spec against documents":     {"against the documents the ticket links to", "changes documented behaviour the ticket does not ask for", "contradicts an ADR", "any file of the repository"},
 	},
 }
@@ -113,6 +117,28 @@ func TestTheBuiltInInstructionsCarryTheRulesOfTheSpec(t *testing.T) {
 				if !strings.Contains(text, phrase) {
 					t.Errorf("%s: rule %q: the instruction lacks %q", role, rule, phrase)
 				}
+			}
+		}
+	}
+}
+
+// namedCommand is a command an instruction names in code: `istari` and the
+// words of its command path, up to the first flag or argument.
+var namedCommand = regexp.MustCompile("`istari((?: [a-z][a-z-]*)+)")
+
+func TestNoInstructionNamesACommandTheBinaryDoesNotHave(t *testing.T) {
+	t.Parallel()
+	texts := map[string]string{"the agent skill": skill.Skill()}
+	for role := range roleRules {
+		texts[role] = instruction(t, role)
+	}
+	root := cli.NewRoot(&cli.Options{})
+	for name, text := range texts {
+		for _, m := range namedCommand.FindAllStringSubmatch(text, -1) {
+			words := strings.Fields(m[1])
+			cmd, _, err := root.Find(words)
+			if want := "istari " + strings.Join(words, " "); err != nil || cmd.CommandPath() != want {
+				t.Errorf("%s names %q, which the istari binary does not have", name, want)
 			}
 		}
 	}
