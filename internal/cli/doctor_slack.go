@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/sbraznikov/istari/internal/config"
 	"github.com/sbraznikov/istari/internal/slack"
@@ -42,11 +44,30 @@ func slackChecks(ctx context.Context, cfg *config.Config) []doctorCheck {
 	if !bot.OK {
 		return []doctorCheck{bot, app}
 	}
-	checks := []doctorCheck{bot, app, {Name: "slack scopes", OK: true}}
+	checks := []doctorCheck{bot, app, scopesCheck(id.Scopes)}
 
 	ch := doctorCheck{Name: "slack channel " + cfg.Slack.OpsChannel, OK: true}
 	if _, _, err := client.Channel(ctx, botToken, cfg.Slack.OpsChannel); err != nil {
 		ch.OK, ch.Detail = false, err.Error()
 	}
 	return append(checks, ch)
+}
+
+// scopesCheck compares the scopes Slack granted to the bot token with the bot
+// scopes of the manifest of istari slack setup, and names each missing one.
+func scopesCheck(granted []string) doctorCheck {
+	required := slack.BotScopes()
+	var missing []string
+	for _, s := range required {
+		if !slices.Contains(granted, s) {
+			missing = append(missing, s)
+		}
+	}
+	c := doctorCheck{Name: "slack scopes", OK: len(missing) == 0}
+	if !c.OK {
+		c.Detail = "missing: " + strings.Join(missing, ", ") + "; add them in OAuth & Permissions and reinstall the app"
+		return c
+	}
+	c.Detail = fmt.Sprintf("all %d bot scopes of the manifest", len(required))
+	return c
 }

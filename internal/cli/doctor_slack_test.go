@@ -102,6 +102,25 @@ func TestDoctorNamesAnInvalidBotTokenWithSlacksErrorAndSkipsTheRowsThatNeedIt(t 
 	}
 }
 
+func TestDoctorNamesEachMissingScope(t *testing.T) {
+	// Not parallel: sets the process environment's SLACK_API_URL.
+	s := slacktest.New(t)
+	s.AddChannel(slacktest.Channel{Name: "agents-ops", Member: true})
+	s.SetScopes("app_mentions:read", "channels:history", "channels:join", "channels:manage", "channels:read",
+		"chat:write", "chat:write.customize", "commands", "groups:history", "groups:read", "groups:write")
+	code, rows := slackDoctor(t, s, slackTokens(s, s.BotToken, s.AppToken))
+	if code == cli.ExitOK {
+		t.Errorf("exit code = %d, want a failure", code)
+	}
+	scopes := row(t, rows, "slack scopes")
+	if scopes.OK || !strings.Contains(scopes.Detail, "reactions:read") || !strings.Contains(scopes.Detail, "users:read") {
+		t.Errorf("scopes row = %+v, want FAIL that names reactions:read and users:read", scopes)
+	}
+	if strings.Contains(scopes.Detail, "chat:write,") || strings.Contains(scopes.Detail, "commands") {
+		t.Errorf("scopes row = %+v, names a scope that Slack granted", scopes)
+	}
+}
+
 func TestDoctorNamesAnInvalidAppTokenWithSlacksError(t *testing.T) {
 	// Not parallel: sets the process environment's SLACK_API_URL.
 	s := slacktest.New(t)
