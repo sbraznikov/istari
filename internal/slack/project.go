@@ -68,6 +68,34 @@ func SetupProject(ctx context.Context, c *Client, token string, p ProjectChannel
 	return done, nil
 }
 
+// ResolveChannels returns the channel ids of the channels of each project by
+// its name, for Threads. A channel that the app cannot see, or is not a
+// member of, is an error that names it and the next step.
+func ResolveChannels(ctx context.Context, c *Client, token string, projects map[string]ProjectChannels) (map[string]Channels, error) {
+	out := make(map[string]Channels, len(projects))
+	for name, p := range projects {
+		var ids Channels
+		for _, ch := range []struct {
+			name string
+			id   *string
+		}{{p.Work, &ids.Work}, {p.Decisions, &ids.Decisions}} {
+			if ch.name == "" {
+				continue
+			}
+			found, ok, err := c.Channel(ctx, token, ch.name)
+			if err != nil {
+				return nil, fmt.Errorf("project %s: channel %s: %w", name, ch.name, err)
+			}
+			if !ok || !found.IsMember {
+				return nil, fmt.Errorf("project %s: the app is not a member of channel %s; run istari init in the project, or invite the app to %s", name, ch.name, ch.name)
+			}
+			*ch.id = found.ID
+		}
+		out[name] = ids
+	}
+	return out, nil
+}
+
 // owner returns the Slack user id of the owner handle.
 func owner(ctx context.Context, c *Client, token, handle string) (string, error) {
 	id, found, err := c.UserID(ctx, token, handle)

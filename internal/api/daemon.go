@@ -85,6 +85,8 @@ type DaemonOptions struct {
 	// DailyBudgetUSD is the installation's [daemon] daily_budget_usd
 	// (ServerOptions.DailyBudgetUSD).
 	DailyBudgetUSD float64
+	// Slack turns on the ticket threads in Slack (ServerOptions.Slack).
+	Slack *SlackOptions
 }
 
 // RunDaemon owns the data directory until ctx is canceled: it takes an
@@ -133,7 +135,7 @@ func RunDaemon(ctx context.Context, opts DaemonOptions) (err error) {
 	defer os.Remove(socket) //nolint:errcheck // a socket left behind is removed by the next start
 
 	srv := NewServer(st, ServerOptions{Clock: time.Now, Limits: opts.Limits, Priority: opts.Priority, Tracker: opts.Tracker, Repos: opts.Repos, Standards: opts.Standards,
-		Workspaces: runner.WorkspaceOptions{DataDir: dataDir, Server: opts.GitServer}, Runner: runnerOptions(opts.Runner, dataDir, socket), Defaults: opts.Defaults, VCS: opts.VCS, GitHubApp: opts.GitHubApp, GitHub: opts.GitHub, Stepped: opts.Stepped, Retention: opts.Retention, DaemonLog: daemonLog, DailyBudgetUSD: opts.DailyBudgetUSD})
+		Workspaces: runner.WorkspaceOptions{DataDir: dataDir, Server: opts.GitServer}, Runner: runnerOptions(opts.Runner, dataDir, socket), Defaults: opts.Defaults, VCS: opts.VCS, GitHubApp: opts.GitHubApp, GitHub: opts.GitHub, Stepped: opts.Stepped, Retention: opts.Retention, DaemonLog: daemonLog, DailyBudgetUSD: opts.DailyBudgetUSD, Slack: opts.Slack})
 	// The lock proves no other daemon owns a run still recorded running.
 	if err := srv.EndRunsLeftRunning(ctx); err != nil {
 		return fmt.Errorf("ending runs left running: %w", err)
@@ -159,6 +161,8 @@ func RunDaemon(ctx context.Context, opts DaemonOptions) (err error) {
 		go func() { defer background.Done(); srv.RunWorkspaces(bgCtx) }()
 		background.Add(1)
 		go func() { defer background.Done(); srv.RunVCS(bgCtx, time.Minute) }()
+		background.Add(1)
+		go func() { defer background.Done(); srv.RunSlack(bgCtx) }()
 		if srv.Syncer() != nil {
 			background.Add(1)
 			go func() { defer background.Done(); srv.Syncer().Run(bgCtx, opts.SyncInterval) }()

@@ -59,6 +59,7 @@ type Server struct {
 	reviews   *runner.Reviews
 	prs       *runner.PullRequests
 	questions *runner.Questions
+	slack     *slackLoop // nil: Slack is off
 	tracker   tickets.SyncProvider
 	github    *ratelimit.Transport // nil: no counts, no hold
 	priority  string               // the default ticket priority; "" means core.DefaultPriority
@@ -117,6 +118,8 @@ type ServerOptions struct {
 	// DailyBudgetUSD is the installation's [daemon] daily_budget_usd, which
 	// budget.daily shows; 0: no cap (spec section 7.5).
 	DailyBudgetUSD float64
+	// Slack turns on the ticket threads in Slack; nil: Slack is off.
+	Slack *SlackOptions
 }
 
 // NewServer returns the API on top of a store. Every append made through the
@@ -176,6 +179,9 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	}
 	srv.github = opts.GitHub
 	srv.tracker = opts.Tracker
+	if opts.Slack != nil {
+		srv.slack = newSlackLoop(ns, *opts.Slack)
+	}
 	if len(opts.Repos) > 0 {
 		srv.firstRepo = opts.Repos[0].Repo
 	}
