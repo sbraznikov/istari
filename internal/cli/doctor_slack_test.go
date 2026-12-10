@@ -46,8 +46,8 @@ func slackDoctor(t *testing.T, s *slacktest.Server, body string) (int, []doctorR
 	return code, slackRows
 }
 
-// slackTokens is the [slack] table with the fake's tokens and the ops channel.
-func slackTokens(s *slacktest.Server, bot, app string) string {
+// slackTokens is the [slack] table with the given tokens and the ops channel.
+func slackTokens(bot, app string) string {
 	return "[slack]\nbot_token = " + strconv.Quote(bot) + "\napp_token = " + strconv.Quote(app) + "\nops_channel = \"#agents-ops\"\n"
 }
 
@@ -67,7 +67,7 @@ func TestDoctorChecksTheSlackTokensScopesAndOpsChannel(t *testing.T) {
 	// Not parallel: sets the process environment's SLACK_API_URL.
 	s := slacktest.New(t)
 	s.AddChannel(slacktest.Channel{Name: "agents-ops", Member: true})
-	_, rows := slackDoctor(t, s, slackTokens(s, s.BotToken, s.AppToken))
+	_, rows := slackDoctor(t, s, slackTokens(s.BotToken, s.AppToken))
 	var names []string
 	for _, r := range rows {
 		names = append(names, r.Name)
@@ -89,7 +89,7 @@ func TestDoctorNamesAnInvalidBotTokenWithSlacksErrorAndSkipsTheRowsThatNeedIt(t 
 	s := slacktest.New(t)
 	s.AddChannel(slacktest.Channel{Name: "agents-ops", Member: true})
 	const token = "xoxb-not-valid"
-	code, rows := slackDoctor(t, s, slackTokens(s, token, s.AppToken))
+	code, rows := slackDoctor(t, s, slackTokens(token, s.AppToken))
 	if code == cli.ExitOK {
 		t.Errorf("exit code = %d, want a failure", code)
 	}
@@ -108,7 +108,7 @@ func TestDoctorNamesEachMissingScope(t *testing.T) {
 	s.AddChannel(slacktest.Channel{Name: "agents-ops", Member: true})
 	s.SetScopes("app_mentions:read", "channels:history", "channels:join", "channels:manage", "channels:read",
 		"chat:write", "chat:write.customize", "commands", "groups:history", "groups:read", "groups:write")
-	code, rows := slackDoctor(t, s, slackTokens(s, s.BotToken, s.AppToken))
+	code, rows := slackDoctor(t, s, slackTokens(s.BotToken, s.AppToken))
 	if code == cli.ExitOK {
 		t.Errorf("exit code = %d, want a failure", code)
 	}
@@ -128,7 +128,7 @@ func TestDoctorNamesEachChannelTheAppIsNotAMemberOf(t *testing.T) {
 	s.AddChannel(slacktest.Channel{Name: "web-agents"})
 	s.AddChannel(slacktest.Channel{Name: "web-decisions", Private: true})
 	project := "\n[[project]]\nname = \"web\"\n\n[project.slack]\nwork = \"#web-agents\"\ndecisions = \"#web-decisions\"\n"
-	code, rows := slackDoctor(t, s, slackTokens(s, s.BotToken, s.AppToken)+project)
+	code, rows := slackDoctor(t, s, slackTokens(s.BotToken, s.AppToken)+project)
 	if code == cli.ExitOK {
 		t.Errorf("exit code = %d, want a failure", code)
 	}
@@ -157,7 +157,7 @@ func TestDoctorNamesAnInvalidAppTokenWithSlacksError(t *testing.T) {
 	s := slacktest.New(t)
 	s.AddChannel(slacktest.Channel{Name: "agents-ops", Member: true})
 	const token = "xapp-not-valid"
-	code, rows := slackDoctor(t, s, slackTokens(s, s.BotToken, token))
+	code, rows := slackDoctor(t, s, slackTokens(s.BotToken, token))
 	if code == cli.ExitOK {
 		t.Errorf("exit code = %d, want a failure", code)
 	}
