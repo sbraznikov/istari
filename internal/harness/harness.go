@@ -175,6 +175,10 @@ type Permissions struct {
 	WriteWorktree bool      // the run may write its worktree: the implementer only
 	Files         []string  // absolute paths of single files the run may write, such as the result file
 	Commands      []Command // the shell commands the run may run
+	// ReadDirs are absolute directories outside the worktree the run may
+	// read and may not write: the checkouts of the other repositories of
+	// the project (spec sections 7.2 and 7.3).
+	ReadDirs []string
 }
 
 // Command is a shell command a run may run: its leading words, with any
@@ -197,6 +201,7 @@ func (c Command) Pattern() string {
 func (p Permissions) Clone() Permissions {
 	p.Files = slices.Clone(p.Files)
 	p.Commands = slices.Clone(p.Commands)
+	p.ReadDirs = slices.Clone(p.ReadDirs)
 	return p
 }
 

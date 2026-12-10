@@ -133,6 +133,7 @@ func TestTheWorkStateIsBuiltFromTheEntries(t *testing.T) {
 	want := journal.WorkState{
 		Stage: "planning", Branch: "istari/123/add-cache", PR: "https://github.com/acme/web/pull/7",
 		LastCheckpoint: "Cache layer rewritten (a1b2c3d)", Next: "The race test",
+		Assumptions: []string{"Taking the cache size from the current config --> not a marker end <!-- either"},
 	}
 	if !reflect.DeepEqual(w, want) {
 		t.Fatalf("work state = %+v\nwant %+v", w, want)
@@ -140,6 +141,25 @@ func TestTheWorkStateIsBuiltFromTheEntries(t *testing.T) {
 	open := journal.Summarize(every[:2]) // a question without its answer
 	if len(open.OpenQuestions) != 1 || open.OpenQuestions[0] != "Is the reverse format needed for the v1 API?" {
 		t.Fatalf("open questions = %v", open.OpenQuestions)
+	}
+}
+
+func TestTheWorkStateListsTheAssumptionsWithoutSeamsAndSizeChanges(t *testing.T) {
+	t.Parallel()
+	w := journal.Summarize([]journal.Entry{
+		{Kind: journal.Seams, Actor: "agent:planner-1", Text: "Seams agreed by the planner, without a human: Cache.Get"},
+		{Kind: journal.Size, Actor: "agent:planner-1", Text: "Size S → M: 7 files"},
+		{Kind: journal.Assumption, Actor: "agent:planner-1", Text: "LRU eviction."},
+		{Kind: journal.Assumption, Actor: "agent:implementer-1", Text: "The old API stays."},
+	})
+	if want := []string{"LRU eviction.", "The old API stays."}; !reflect.DeepEqual(w.Assumptions, want) {
+		t.Fatalf("assumptions = %q, want %q", w.Assumptions, want)
+	}
+	if body := journal.WithWorkState("", w); !strings.Contains(body, "| Assumptions | LRU eviction.<br>The old API stays. |\n") {
+		t.Fatalf("the block lacks the assumptions row:\n%s", body)
+	}
+	if body := journal.WithWorkState("", journal.WorkState{Stage: "planning"}); !strings.Contains(body, "| Open questions | — |\n| Assumptions | — |\n| Next step |") {
+		t.Fatalf("without assumptions the row is not a dash after the open questions:\n%s", body)
 	}
 }
 
