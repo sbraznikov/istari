@@ -10,6 +10,7 @@ import (
 
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
 // The records of Threads: its cursor in the log and the last card text of each ticket.
@@ -122,7 +123,7 @@ var cardEvents = map[string]bool{
 
 // handle queues the messages of event e, with the cursor after e, in one append.
 func (t *Threads) handle(ctx context.Context, e store.Event) error {
-	if e.Ticket == "" || !cardEvents[e.Type] {
+	if e.Ticket == "" || !cardEvents[e.Type] && !replyEvents[e.Type] {
 		return nil
 	}
 	c, err := readCard(ctx, t.opts.Store, e.Ticket)
@@ -166,24 +167,56 @@ func (t *Threads) handle(ctx context.Context, e store.Event) error {
 	return nil
 }
 
+// replyEvents are the events of the structured results that agents hand each
+// other (spec section 6, "Agent ↔ agent"). A checkpoint is not one of them:
+// checkpoints and the run transcript are not published to Slack.
+var replyEvents = map[string]bool{
+	journal.EventPrefix + string(journal.Plan):   true,
+	journal.EventPrefix + string(journal.Review): true,
+}
+
 // replyOf is the reply in the ticket thread that event e gives, without its
-// channel and thread: a stage change. ok is false for every other event.
+// channel and thread: a stage change, a plan or a review result, under the
+// name of who made it. ok is false for every other event.
 func replyOf(e store.Event) (m Message, ok bool, err error) {
-	if e.Type != core.EventTicketTransitioned {
+	var text string
+	switch e.Type {
+	case core.EventTicketTransitioned:
+		var p struct {
+			From    string `json:"from"`
+			To      string `json:"to"`
+			Trigger string `json:"trigger"`
+		}
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return Message{}, false, err
+		}
+		if p.From == "" {
+			return Message{}, false, nil // the ticket is created: the card says it
+		}
+		text = fmt.Sprintf("Stage: %s → %s (%s)", p.From, p.To, p.Trigger)
+	case journal.EventPrefix + string(journal.Plan), journal.EventPrefix + string(journal.Review):
+		var entry journal.Entry
+		if err := json.Unmarshal(e.Payload, &entry); err != nil {
+			return Message{}, false, err
+		}
+		switch {
+		case entry.Plan != nil:
+			text = "Plan: " + entry.Plan.Summary
+			for i, s := range entry.Plan.Slices {
+				text += fmt.Sprintf("\n%d. %s", i+1, s)
+			}
+		case entry.Review != nil:
+			text = fmt.Sprintf("Review: %s, %d findings.", entry.Review.Verdict, len(entry.Review.Findings))
+			if entry.Review.Summary != "" {
+				text += " " + entry.Review.Summary
+			}
+		default:
+			return Message{}, false, nil
+		}
+	default:
 		return Message{}, false, nil
 	}
-	var p struct {
-		From    string `json:"from"`
-		To      string `json:"to"`
-		Trigger string `json:"trigger"`
-	}
-	if err := json.Unmarshal(e.Payload, &p); err != nil {
-		return Message{}, false, err
-	}
-	if p.From == "" {
-		return Message{}, false, nil // the ticket is created: the card says it
-	}
-	return Message{Username: author(e.Actor), Text: fmt.Sprintf("Stage: %s → %s (%s)", p.From, p.To, p.Trigger)}, true, nil
+	return Message{Username: author(e.Actor), Text: text}, true, nil
 }
 
 // author is the name a message of actor shows: the profile of an agent, or

@@ -11,6 +11,8 @@ import (
 	"github.com/sbraznikov/istari/internal/slack"
 	"github.com/sbraznikov/istari/internal/slack/slacktest"
 	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
 // threadsFixture is a store with the ticket machine, the fake Slack with the
@@ -143,5 +145,58 @@ func TestEachStageChangePostsOneReplyAndARestartPostsNoneTwice(t *testing.T) {
 	want := []string{"Stage: new → ready (accept)", "Stage: ready → planning (start)"}
 	if !slices.Equal(got, want) {
 		t.Errorf("replies = %q, want %q", got, want)
+	}
+}
+
+// journal appends entry e to the journal of ref, in istari's log only.
+func (f *threadsFixture) journal(ref string, e journal.Entry) {
+	f.t.Helper()
+	r, err := tickets.ParseRef(ref)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := journal.New(nil, f.store, nil).Append(f.ctx, r, e); err != nil {
+		f.t.Fatalf("journal %s of %s: %v", e.Kind, ref, err)
+	}
+}
+
+func TestThePlanAndTheReviewAreRepliesUnderTheRoleNameAndTheTranscriptIsNot(t *testing.T) {
+	t.Parallel()
+	f := newThreadsFixture(t)
+	ref := "gh:acme/web#1"
+	f.create(ref, "Login page")
+	f.fire(ref, "accept")
+	f.journal(ref, journal.Entry{Kind: journal.Plan, Actor: "agent:planner-1", Plan: &journal.PlanEntry{
+		Summary: "Add the login form.", Slices: []string{"form renders", "form submits"}}})
+	f.journal(ref, journal.Entry{Kind: journal.Checkpoint, Actor: "agent:implementer-2", Checkpoint: &journal.CheckpointEntry{Done: "secret checkpoint"}})
+	if _, err := f.store.Append(f.ctx, store.Event{Type: "run.tool", Actor: "agent:implementer-2", Ticket: ref, Payload: []byte(`{"tool":"Bash"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Append(f.ctx, store.Event{Type: "run.usage", Actor: "agent:implementer-2", Ticket: ref, Payload: []byte(`{"total_usd":1}`)}); err != nil {
+		t.Fatal(err)
+	}
+	f.journal(ref, journal.Entry{Kind: journal.Review, Actor: "agent:reviewer-1", Review: &journal.ReviewEntry{
+		Verdict: "changes_requested", Summary: "Two findings.", Findings: []string{"one", "two"}}})
+	f.publish()
+
+	roots := f.roots()
+	if len(roots) != 1 {
+		t.Fatalf("roots = %+v, want one card", roots)
+	}
+	type reply struct{ author, text string }
+	var got []reply
+	for _, r := range f.replies(roots[0]) {
+		got = append(got, reply{r.Username, r.Text})
+	}
+	want := []reply{
+		{"", "Stage: new → ready (accept)"},
+		{"planner-1", "Plan: Add the login form.\n1. form renders\n2. form submits"},
+		{"reviewer-1", "Review: changes_requested, 2 findings. Two findings."},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("replies = %q, want %q", got, want)
+	}
+	if n := len(f.slack.Messages()); n != 1+len(want) {
+		t.Errorf("Slack got %d messages, want the card and %d replies: %+v", n, len(want), f.slack.Messages())
 	}
 }
