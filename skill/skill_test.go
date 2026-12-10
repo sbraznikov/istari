@@ -138,6 +138,18 @@ func repositoryInstruction(t *testing.T, role string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
+func TestThisRepositorysInstructionsAskForAHumanChoice(t *testing.T) {
+	t.Parallel()
+	for _, role := range []string{"implementer", "reviewer"} {
+		text := repositoryInstruction(t, role)
+		for _, phrase := range roleRules[role]["a human choice is asked"] {
+			if !strings.Contains(text, phrase) {
+				t.Errorf("%s of this repository: the instruction lacks %q", role, phrase)
+			}
+		}
+	}
+}
+
 func TestNoInstructionNamesACommandTheBinaryDoesNotHave(t *testing.T) {
 	t.Parallel()
 	texts := map[string]string{"the agent skill": skill.Skill()}
