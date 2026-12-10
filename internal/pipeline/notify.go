@@ -24,7 +24,7 @@ func (e *Engine) finishMerged(ctx context.Context, ref string, fire func(string)
 	if err := e.NotifyMerged(ctx, ref); err != nil {
 		return err
 	}
-	waits, err := e.AwaitsRelease(ref)
+	waits, err := e.awaitsRelease(ref)
 	if err != nil {
 		return err
 	}
@@ -35,9 +35,9 @@ func (e *Engine) finishMerged(ctx context.Context, ref string, fire func(string)
 	return err
 }
 
-// AwaitsRelease tells whether a merge of the ticket's pull request waits for
+// awaitsRelease tells whether a merge of the ticket's pull request waits for
 // a release: its repository has done_when = released (spec 4.4).
-func (e *Engine) AwaitsRelease(ref string) (bool, error) {
+func (e *Engine) awaitsRelease(ref string) (bool, error) {
 	if e.opts.Released == nil {
 		return false, nil
 	}

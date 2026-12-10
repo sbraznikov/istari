@@ -1242,7 +1242,10 @@ func (r *Runner) releaseVersion(ctx context.Context, ref string) (string, error)
 	}
 	version := ""
 	for _, e := range entries {
-		if v, ok := pipeline.ReleasedVersion(e.Text); ok && e.Kind == journal.Note {
+		if e.Kind != journal.Note {
+			continue
+		}
+		if v, ok := pipeline.ReleasedVersion(e.Text); ok {
 			version = v
 		}
 	}
