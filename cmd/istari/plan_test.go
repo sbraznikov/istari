@@ -305,6 +305,72 @@ func TestAPlanWithASpecChangeHoldsTheTicketForTheSpecApprovalWithoutALostAttempt
 	}
 }
 
+// latePlanner logs the role and task of each run. Its first planner run ends
+// with istari complete and no plan; its next run submits a plan and completes.
+const latePlanner = `#!/bin/sh
+[ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }
+istari=%[1]q
+log=%[2]q
+echo "$ISTARI_ROLE $ISTARI_TASK" >> "$log"
+if [ "$ISTARI_ROLE" = planner ]; then
+  if [ ! -e "$log.refused" ]; then
+    : > "$log.refused"
+    "$istari" complete "no plan" >> "$log" 2>&1
+  else
+    "$istari" plan submit --file - >> "$log" 2>&1 <<'PLAN'
+summary: Write the feature file
+slices: [the feature file]
+seams: [{name: feature.txt, catches: its presence, misses: its content}]
+zone: [feature.txt (new)]
+PLAN
+    "$istari" complete "planned" >> "$log" 2>&1
+  fi
+fi
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+`
+
+// agentRuns returns the "role task" lines of the agent log, in order.
+func agentRuns(t *testing.T, log string) []string {
+	t.Helper()
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatalf("reading the agent log: %v", err)
+	}
+	var lines []string
+	for line := range strings.Lines(string(data)) {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "planner s_") || strings.HasPrefix(line, "implementer s_") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+func TestAPlannersCompleteWithoutAPlanIsRefusedAndItsTaskReleased(t *testing.T) {
+	t.Parallel()
+	d, _, n, log := pipelineDaemon(t, planImplementPipeline, func(log string) string { return fmt.Sprintf(latePlanner, binary, log) })
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	runs := endedRuns(t, d, log, "planner", 2)
+	out, _ := os.ReadFile(log)
+	if !strings.Contains(string(out), "istari plan submit") || !strings.Contains(string(out), "istari ask") {
+		t.Fatalf("the complete without a plan was not refused naming istari plan submit and istari ask:\n%s", out)
+	}
+	if runs[0].Task != runs[1].Task {
+		t.Fatalf("planner runs of tasks %s and %s, want the refused run's task run again", runs[0].Task, runs[1].Task)
+	}
+	if got := d.eventTypes(t, ref, "run.yielded"); len(got) != 1 {
+		t.Fatalf("run.yielded events = %v, want the refused run's", got)
+	}
+	d.waitForEvents(t, ref, "task.completed", 1)
+	if task := showTask(t, d, runs[0].Task); task.State != "completed" || task.Attempts != 0 {
+		t.Fatalf("the plan task is %+v, want it completed by the second run with no failed attempt", task)
+	}
+	order := agentRuns(t, log)
+	if len(order) < 2 || order[0] != "planner "+runs[0].Task || order[1] != "planner "+runs[0].Task {
+		t.Fatalf("agent runs %v, want two planner runs before an implementer run", order)
+	}
+}
+
 // replanner submits a plan in its first run; a later run submits one again
 // only when its third argument is "yes", else it completes without a plan.
 const replanner = `#!/bin/sh
