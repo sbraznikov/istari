@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/sbraznikov/istari/internal/config"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/github"
 	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
@@ -315,6 +317,75 @@ func TestASoftNeedMustExistNotBeCanceledAndCloseNoCycle(t *testing.T) {
 	ref = tickets.Ref{Provider: "gh", Repo: githubtest.Repo, Number: 3}
 	res = f.check(t, standard.Draft{Ref: &ref, Body: body(map[string]string{"needs": "#2"})})
 	assertDeviation(t, res, "cycle", "gh:acme/web#3 → gh:acme/web#2 → gh:acme/web#3")
+}
+
+// linkDeviations returns the dependency deviations about the link of a soft
+// need.
+func linkDeviations(res standard.Result) []string {
+	var out []string
+	for _, d := range res.Deviations {
+		if d.Rule == "dependency" && strings.Contains(d.Message, "link") {
+			out = append(out, d.Message)
+		}
+	}
+	return out
+}
+
+func TestACrossRepositorySoftNeedNeedsALink(t *testing.T) {
+	t.Parallel()
+	others := []string{"acme/pkg", "acme/sub", "acme/dir", "acme/none", "acme/bare", "acme/elsewhere"}
+	gh := githubtest.New(t, githubtest.Siblings(others...))
+	n := map[string]int{githubtest.Repo: gh.Seed("dep", body(nil), "alex")}
+	for _, r := range others {
+		n[r] = gh.SeedIn(r, "dep", body(nil), "alex")
+	}
+	projects := []config.Project{
+		{Name: "solo", Repo: "acme/elsewhere"},
+		{Name: "acme", Repos: []config.ProjectRepo{
+			{Repo: "acme/web", Primary: true},
+			{Repo: "acme/pkg", Link: "package"},
+			{Repo: "acme/sub", Link: "submodule"},
+			{Repo: "acme/dir", Link: "path"},
+			{Repo: "acme/none", Link: "none"},
+			{Repo: "acme/bare"},
+		}},
+	}
+	check := func(from, to string, projects []config.Project) standard.Result {
+		t.Helper()
+		c := standard.Checker{Standard: standard.Default(), Tracker: github.New(github.Options{BaseURL: gh.URL, Token: gh.Token}), Repo: from, Projects: projects}
+		res, err := c.Check(ctx, standard.Draft{Body: body(map[string]string{"soft": fmt.Sprintf("%s#%d", to, n[to])})})
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		return res
+	}
+	for _, c := range []struct{ from, to string }{
+		{"acme/web", "acme/pkg"}, {"acme/web", "acme/sub"}, {"acme/web", "acme/dir"},
+		{"acme/pkg", "acme/web"}, {"acme/web", "acme/web"}, {"acme/none", "acme/none"},
+	} {
+		if got := linkDeviations(check(c.from, c.to, projects)); len(got) != 0 {
+			t.Errorf("%s soft-needs %s: link deviations %q, want none", c.from, c.to, got)
+		}
+	}
+	for _, c := range []struct{ from, to, says string }{
+		{"acme/web", "acme/none", "the link of acme/none is none"},
+		{"acme/none", "acme/web", "the link of acme/none is none"},
+		{"acme/web", "acme/bare", "acme/bare has no link"},
+		{"acme/pkg", "acme/sub", "neither acme/pkg nor acme/sub is the primary repository"},
+		{"acme/web", "acme/elsewhere", "acme/elsewhere is not a repository of the project of acme/web"},
+	} {
+		assertDeviation(t, check(c.from, c.to, projects), "dependency", c.says)
+	}
+
+	// Without the project's repositories the link is not checked: a note
+	// says so.
+	res := check("acme/web", "acme/none", nil)
+	if got := linkDeviations(res); len(got) != 0 {
+		t.Fatalf("link deviations %q without projects, want none", got)
+	}
+	if !slices.Contains(res.Notes, "soft needs: the link is not checked, there are no project repositories here") {
+		t.Fatalf("notes = %q, want the note that the link is not checked", res.Notes)
+	}
 }
 
 func TestAShorthandWithoutAKnownRepositoryIsReported(t *testing.T) {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/sbraznikov/istari/internal/config"
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/tickets"
 )
@@ -166,6 +167,9 @@ type Checker struct {
 	Root            string           // the repository's checkout, for paths; "" skips the path check
 	Repo            string           // owner/repo that #n refers to
 	DefaultPriority string           // [defaults] priority
+	// Projects are the configured projects, for the link a soft need on
+	// another repository needs (spec 4.4); nil skips that check.
+	Projects []config.Project
 }
 
 // Check checks a draft. It reads but never writes.
@@ -271,6 +275,64 @@ func (c Checker) Check(ctx context.Context, d Draft) (Result, error) {
 	return res, nil
 }
 
+// checkLinks fails each soft need on another repository that the project's
+// repositories do not link (spec 4.4): one of the two repositories must be
+// the primary one and the link of the other package, submodule or path.
+func (c Checker) checkLinks(repo string, res *Result, fail func(string, string, ...any)) {
+	var others []tickets.Ref
+	for _, s := range res.SoftNeeds {
+		if ref, err := tickets.ParseRef(s); err == nil && !strings.EqualFold(ref.Repo, repo) {
+			others = append(others, ref)
+		}
+	}
+	if len(others) == 0 {
+		return
+	}
+	if c.Projects == nil {
+		res.Notes = append(res.Notes, "soft needs: the link is not checked, there are no project repositories here")
+		return
+	}
+	var repos []config.ProjectRepo
+	for _, p := range c.Projects {
+		if slices.ContainsFunc(p.RepoList(), func(r config.ProjectRepo) bool { return strings.EqualFold(r.Repo, repo) }) {
+			repos = p.RepoList()
+			break
+		}
+	}
+	find := func(name string) (config.ProjectRepo, bool) {
+		i := slices.IndexFunc(repos, func(r config.ProjectRepo) bool { return strings.EqualFold(r.Repo, name) })
+		if i < 0 {
+			return config.ProjectRepo{}, false
+		}
+		return repos[i], true
+	}
+	from, _ := find(repo)
+	for _, ref := range others {
+		to, ok := find(ref.Repo)
+		if !ok {
+			fail("dependency", "the soft need %s needs a link, but %s is not a repository of the project of %s", ref, ref.Repo, repo)
+			continue
+		}
+		var linked config.ProjectRepo
+		switch {
+		case from.Primary:
+			linked = to
+		case to.Primary:
+			linked = from
+		default:
+			fail("dependency", "the soft need %s needs a link, but neither %s nor %s is the primary repository", ref, repo, ref.Repo)
+			continue
+		}
+		switch linked.Link {
+		case "package", "submodule", "path":
+		case "":
+			fail("dependency", "the soft need %s needs a link, but %s has no link: describe it (package, submodule or path) or make the need hard", ref, linked.Repo)
+		default:
+			fail("dependency", "the soft need %s needs a link, but the link of %s is %s: describe it (package, submodule or path) or make the need hard", ref, linked.Repo, linked.Link)
+		}
+	}
+}
+
 // maxGraph bounds how many tickets the cycle search reads.
 const maxGraph = 500
 
@@ -306,6 +368,7 @@ func (c Checker) checkDependencies(ctx context.Context, d Draft, b body, repo st
 		hard[key(n)] = true
 	}
 	read(softWord, &res.SoftNeeds)
+	c.checkLinks(repo, res, fail)
 	if c.Tracker == nil {
 		return nil
 	}
