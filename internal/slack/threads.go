@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/store"
@@ -147,6 +148,12 @@ func (t *Threads) handle(ctx context.Context, e store.Event) error {
 		data, _ := json.Marshal(map[string]string{"text": text}) // Safe to drop: a string always marshals.
 		changes = append(changes, store.Change{Kind: kindCard, ID: e.Ticket, Data: data, IfVersion: version})
 	}
+	if reply, ok, err := replyOf(e); err != nil {
+		return fmt.Errorf("slack: threads: %s: %w", e.Ticket, err)
+	} else if ok {
+		reply.Channel, reply.Thread = ch.Work, e.Ticket
+		msgs = append(msgs, reply)
+	}
 	if len(msgs) == 0 {
 		return nil
 	}
@@ -157,6 +164,35 @@ func (t *Threads) handle(ctx context.Context, e store.Event) error {
 	}
 	t.saved++
 	return nil
+}
+
+// replyOf is the reply in the ticket thread that event e gives, without its
+// channel and thread: a stage change. ok is false for every other event.
+func replyOf(e store.Event) (m Message, ok bool, err error) {
+	if e.Type != core.EventTicketTransitioned {
+		return Message{}, false, nil
+	}
+	var p struct {
+		From    string `json:"from"`
+		To      string `json:"to"`
+		Trigger string `json:"trigger"`
+	}
+	if err := json.Unmarshal(e.Payload, &p); err != nil {
+		return Message{}, false, err
+	}
+	if p.From == "" {
+		return Message{}, false, nil // the ticket is created: the card says it
+	}
+	return Message{Username: author(e.Actor), Text: fmt.Sprintf("Stage: %s → %s (%s)", p.From, p.To, p.Trigger)}, true, nil
+}
+
+// author is the name a message of actor shows: the profile of an agent, or
+// "" (the app, istari) for code and humans.
+func author(actor string) string {
+	if profile, ok := strings.CutPrefix(actor, "agent:"); ok {
+		return profile
+	}
+	return ""
 }
 
 // shownCard returns the last card text queued for ticket and the version of its record.

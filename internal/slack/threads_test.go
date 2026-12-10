@@ -3,6 +3,7 @@ package slack_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -110,5 +111,37 @@ func TestATicketHasOneRootCardForItsWholeLifeEditedInPlace(t *testing.T) {
 		if !strings.Contains(roots[0].Text, want) {
 			t.Errorf("card %q does not show %s", roots[0].Text, want)
 		}
+	}
+}
+
+func TestEachStageChangePostsOneReplyAndARestartPostsNoneTwice(t *testing.T) {
+	t.Parallel()
+	f := newThreadsFixture(t)
+	f.create("gh:acme/web#1", "Login page")
+	f.fire("gh:acme/web#1", "accept")
+	f.publish()
+	f.fire("gh:acme/web#1", "start")
+	f.publish()
+
+	// A new Threads on the same store is the daemon after a restart.
+	restarted := slack.NewThreads(slack.ThreadsOptions{Store: f.store, Outbox: f.outbox, Projects: map[string]slack.Channels{"web": {Work: f.work.ID}}, Logf: t.Logf})
+	if err := restarted.Step(f.ctx); err != nil {
+		t.Fatalf("step after the restart: %v", err)
+	}
+	if err := f.outbox.Flush(f.ctx); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+
+	roots := f.roots()
+	if len(roots) != 1 || !strings.Contains(roots[0].Text, "Stage: planning") {
+		t.Fatalf("roots = %+v, want one card at planning", roots)
+	}
+	var got []string
+	for _, r := range f.replies(roots[0]) {
+		got = append(got, r.Text)
+	}
+	want := []string{"Stage: new → ready (accept)", "Stage: ready → planning (start)"}
+	if !slices.Equal(got, want) {
+		t.Errorf("replies = %q, want %q", got, want)
 	}
 }
