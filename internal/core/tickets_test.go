@@ -701,7 +701,10 @@ func TestAReleaseFinishesATicketThatWaitsForIt(t *testing.T) {
 			}
 			events, _ := s.Read(ctx, "", store.Filter{Ticket: ref}, 0)
 			last := events[len(events)-1]
-			var p struct{ From, To, Trigger, HoldCleared string `json:"hold_cleared"` }
+			var p struct {
+				From, To, Trigger string
+				HoldCleared       string `json:"hold_cleared"`
+			}
 			if err := json.Unmarshal(last.Payload, &p); err != nil {
 				t.Fatal(err)
 			}

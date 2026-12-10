@@ -47,7 +47,8 @@ func HoldReasons() []string {
 const HoldWaitingRelease = "waiting_release"
 
 // HumanHold reports whether a human lifts the hold (the hold table of spec
-// section 4.1). The system lifts waiting_dependency and waiting_zone.
+// section 4.1). The system lifts waiting_dependency, waiting_zone and
+// waiting_release.
 func HumanHold(reason string) bool {
 	switch reason {
 	case "needs_input", "attempts_exhausted", "budget_exceeded", "paused":
@@ -374,14 +375,19 @@ func (t *Ticket) reopen(at time.Time) {
 	t.GrantedRounds = 0
 }
 
+// TriggerReleased is the trigger of T17: a published release contains the
+// merge commit of a ticket that waits for it (spec section 4.1).
+const TriggerReleased = "released"
+
 // endTriggers end a ticket whatever its hold, and clear it (spec section 4.1).
-var endTriggers = []string{"cancel", "merged", "complete"}
+var endTriggers = []string{"cancel", "merged", "complete", TriggerReleased}
 
 // Fire applies the transition for trigger from the ticket's current state.
 // A pair (state, trigger) outside the table fails with invalid_transition and
 // a refused guard with guard_failed; neither appends anything. While a hold is
-// set the state does not change: only cancel, merged and complete are
-// allowed, and they clear it (spec section 4.1).
+// set the state does not change: only cancel, merged, complete and released
+// are allowed, and they clear it (spec section 4.1). released needs the hold
+// waiting_release.
 func (m *Tickets) Fire(ctx context.Context, actor, ref, trigger string) (Ticket, error) {
 	return m.FireWith(ctx, actor, ref, trigger, nil)
 }
@@ -399,6 +405,9 @@ func (m *Tickets) FireWith(ctx context.Context, actor, ref, trigger string, more
 		row, ok := findTransition(ticket.State, trigger)
 		if !ok {
 			return errorf(CodeInvalidTransition, "ticket %s is %s; %s is not allowed from there", ref, ticket.State, trigger)
+		}
+		if trigger == TriggerReleased && ticket.Hold != HoldWaitingRelease {
+			return errorf(CodeInvalidState, "ticket %s does not wait for a release", ref)
 		}
 		if ticket.Hold != "" && !slices.Contains(endTriggers, trigger) {
 			return errorf(CodeTicketHeld, "ticket %s is on hold (%s)", ref, ticket.Hold)
@@ -459,6 +468,44 @@ func (m *Tickets) SetHold(ctx context.Context, actor, ref, reason string) (Ticke
 		ticket.Hold = reason
 		return reason, nil
 	})
+}
+
+// AwaitRelease records that the ticket's PR is merged in a repository with
+// done_when = released (spec section 4.1, T11): the state stays, the hold
+// waiting_release replaces any other hold, and the ticket's open tasks are
+// canceled as on a transition to done. T17 finishes the ticket.
+func (m *Tickets) AwaitRelease(ctx context.Context, actor, ref string) (Ticket, error) {
+	var ticket Ticket
+	err := retry(func() error {
+		var err error
+		if ticket, err = m.Get(ctx, ref); err != nil {
+			return err
+		}
+		if _, ok := findTransition(ticket.State, TriggerReleased); !ok {
+			return errorf(CodeInvalidState, "ticket %s is %s; a merge from there does not wait for a release", ref, ticket.State)
+		}
+		if ticket.Hold == HoldWaitingRelease {
+			return nil // it waits already: nothing to record
+		}
+		payload := map[string]any{"reason": HoldWaitingRelease, "state": ticket.State, "actor": actor}
+		if ticket.Hold != "" {
+			payload["hold_replaced"] = ticket.Hold
+		}
+		ticket.Hold = HoldWaitingRelease
+		ticket.Updated = m.opts.Clock()
+		ids, ended, err := cancelTasksOf(ctx, m.store, ref)
+		if err != nil {
+			return err
+		}
+		if len(ids) > 0 {
+			payload["tasks_canceled"] = ids
+		}
+		return m.commit(ctx, actor, EventTicketHoldSet, ticket, payload, ended...)
+	})
+	if err != nil {
+		return Ticket{}, err
+	}
+	return ticket, nil
 }
 
 // ClearHold clears the hold flag; the ticket continues from the same state.

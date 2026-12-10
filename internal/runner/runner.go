@@ -451,6 +451,7 @@ var holdLiftedBy = map[string]string{
 	"paused":             "istari ticket resume lifts it",
 	"waiting_dependency": "istari lifts it when every need is done",
 	"waiting_zone":       "istari lifts it when the overlapping ticket is merged or canceled",
+	"waiting_release":    "istari finishes the ticket when a published release has the merge commit",
 }
 
 // LiftBudgetHold is a human's decision on an exceeded budget (spec section
