@@ -133,6 +133,13 @@ func (f *mergeFixture) awaitingApproval(t *testing.T) {
 func (f *mergeFixture) awaitingApprovalOf(t *testing.T, ref string) {
 	t.Helper()
 	f.readyTicket(t, ref)
+	f.readyToAwaitingApproval(t, ref)
+}
+
+// readyToAwaitingApproval brings the ready ticket ref through plan,
+// implement, verify and review to awaiting_approval.
+func (f *mergeFixture) readyToAwaitingApproval(t *testing.T, ref string) {
+	t.Helper()
 	if _, err := f.tickets.SetSize(ctx, "agent:planner-1", ref, "S"); err != nil {
 		t.Fatal(err)
 	}
@@ -565,6 +572,98 @@ func TestInManualModeIstariNeitherAsksNorMergesAndAHumansMergeFinishesTheTicket(
 	f.reconcile(t)
 	if st := f.state(t, ref); st != core.TicketDone {
 		t.Fatalf("after the human's merge the ticket is %s, want done (T11)", st)
+	}
+}
+
+// notesNaming counts the journal notes of ref that contain each of says.
+func (f *mergeFixture) notesNaming(t *testing.T, ref string, says ...string) int {
+	t.Helper()
+	r, err := tickets.ParseRef(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := f.journal.Stored(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range entries {
+		if e.Kind == journal.Note && !slices.ContainsFunc(says, func(s string) bool { return !strings.Contains(e.Text, s) }) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestAnOpenSoftNeedKeepsTheMergeWaitingInEveryMergeMode(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"after_approval", "auto", "manual"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			const need = "gh:acme/web#2"
+			f := newMergeEngine(t, merging(mode), nil)
+			if _, err := f.tickets.Create(ctx, "human:alex", need, "web"); err != nil {
+				t.Fatal(err)
+			}
+			f.readyTicket(t, ref)
+			if _, err := f.tickets.SetNeeds(ctx, "system", ref, []string{need}, []string{need}); err != nil {
+				t.Fatal(err)
+			}
+			f.gh.approvedBy = "kim"
+			f.readyToAwaitingApproval(t, ref)
+			f.reconcile(t)
+			f.reconcile(t)
+			if len(f.gh.merges) != 0 || f.state(t, ref) != core.TicketAwaitingApproval {
+				t.Fatalf("with an open soft need: merges %v, ticket %s; want no merge, awaiting_approval", f.gh.merges, f.state(t, ref))
+			}
+			if mode != "manual" {
+				if m := f.stage(t, ref, pipeline.StageMerge); m.State != core.TaskReady {
+					t.Fatalf("the merge task is %s, want ready: the approve stage goes on, the merge waits", m.State)
+				}
+			}
+			if n := f.notesNaming(t, ref, "soft need", need); n != 1 {
+				t.Fatalf("%d journal notes name the soft need %s, want one", n, need)
+			}
+
+			for _, tr := range []string{"accept", "start", "plan_accepted", "pr_ready", "review_passed", "merged"} {
+				if _, err := f.tickets.Fire(ctx, "system", need, tr); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.reconcile(t)
+			if mode == "manual" {
+				if len(f.gh.merges) != 0 {
+					t.Fatalf("manual mode: merges %v, want none: a human merges", f.gh.merges)
+				}
+				return
+			}
+			if len(f.gh.merges) != 1 || f.state(t, ref) != core.TicketDone {
+				t.Fatalf("after the soft need is done: merges %v, ticket %s; want merged and done", f.gh.merges, f.state(t, ref))
+			}
+		})
+	}
+}
+
+func TestACanceledSoftNeedKeepsTheMergeWaiting(t *testing.T) {
+	t.Parallel()
+	const need = "gh:acme/web#2"
+	f := newMergeEngine(t, merging("after_approval"), nil)
+	if _, err := f.tickets.Create(ctx, "human:alex", need, "web"); err != nil {
+		t.Fatal(err)
+	}
+	f.readyTicket(t, ref)
+	if _, err := f.tickets.SetNeeds(ctx, "system", ref, []string{need}, []string{need}); err != nil {
+		t.Fatal(err)
+	}
+	f.gh.approvedBy = "kim"
+	f.readyToAwaitingApproval(t, ref)
+	if _, err := f.tickets.Fire(ctx, "system", need, "cancel"); err != nil {
+		t.Fatal(err)
+	}
+	f.reconcile(t)
+	f.reconcile(t)
+	if len(f.gh.merges) != 0 || f.state(t, ref) != core.TicketAwaitingApproval {
+		t.Fatalf("with a canceled soft need: merges %v, ticket %s; want no merge until a human changes the needs", f.gh.merges, f.state(t, ref))
 	}
 }
 
