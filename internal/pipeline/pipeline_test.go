@@ -341,3 +341,18 @@ func TestANegativeLimitsNumberIsRefusedWithItsKey(t *testing.T) {
 		}
 	}
 }
+
+// Zero and an unset key mean the default. The pipeline of this repository
+// and the template: TestTheInitPipelineAndThisRepositorysLoadAndTheirReviewWaitsForVerify.
+func TestLimitsValuesInTheirRangeAndUnsetKeysAreValid(t *testing.T) {
+	t.Parallel()
+	for _, file := range []string{
+		"[limits]\nquestions = \"hold\"\nmax_size = \"M\"\nmax_assumptions = 0\nmax_attempts = 0\nmax_review_rounds = 0\n",
+		"[limits]\nquestions = \"decide\"\nmax_size = \"XL\"\nmax_assumptions = 5\n",
+		"[limits]\nself_review = false\n",
+	} {
+		if err := parseAndValidate(file); err != nil {
+			t.Errorf("%q: %v, want it valid", file, err)
+		}
+	}
+}

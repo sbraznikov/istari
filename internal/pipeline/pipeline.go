@@ -220,9 +220,11 @@ func (p Pipeline) Warnings() []string {
 }
 
 // Validate checks the stages: a name each, once; a known role or kind;
-// needs that name stages; no cycle. It checks the [merge] keys the merge
-// stage reads too: a mistyped irreversible_paths would let auto mode merge
-// what it protects (spec 4.8).
+// needs that name stages; no cycle. It checks the [limits] values too: a
+// mistyped questions such as "Hold" would act as decide and let agents
+// record assumptions (spec 7.1, 7.7).
+// And it checks the [merge] keys the merge stage reads: a mistyped
+// irreversible_paths would let auto mode merge what it protects (spec 4.8).
 func (p Pipeline) Validate() error {
 	if err := p.validateLimits(); err != nil {
 		return err
@@ -367,7 +369,7 @@ func (p Pipeline) validateLimits() error {
 		key, value string
 		allowed    []string
 	}{
-		{"questions", p.Limits.Questions, questionsModes},
+		{"questions", p.Limits.Questions, questionsModes()},
 		{"max_size", p.Limits.MaxSize, core.Sizes()},
 	} {
 		if k.value != "" && !slices.Contains(k.allowed, k.value) {
@@ -390,7 +392,7 @@ func (p Pipeline) validateLimits() error {
 }
 
 // questionsModes are the values of [limits] questions (spec 7.1).
-var questionsModes = []string{"decide", "hold"}
+func questionsModes() []string { return []string{"decide", "hold"} }
 
 // validateMerge checks the [merge] keys mergeSettings reads.
 func (p Pipeline) validateMerge() error {
