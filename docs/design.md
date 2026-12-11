@@ -699,7 +699,7 @@ The project channels are created by istari itself on `istari init`: the app has 
 
 `istari doctor` checks that the tokens are valid, that the app is a member of all channels from the config and that it has the required permissions. The exact list of app permissions is fixed during the implementation of milestone M4 and verified against a real Slack workspace.
 
-**Agent ↔ agent.** Agents of one ticket do not work at the same time: each run does its own stage and exits. So they do not exchange free-form messages; they hand each other structured results: the plan, the review report, checkpoints. Code publishes each such result in the ticket thread, so all coordination is visible in Slack and there is no hidden channel. Free-form messages (`istari post`) remain for explanations to a human.
+**Agent ↔ agent.** Agents of one ticket do not work at the same time: each run does its own stage and exits. They pass work between stages through structured results: the plan, the review report and checkpoints. Code publishes plans and review reports in the ticket thread in Slack. Code does not publish checkpoints to Slack: they stay in the ticket journal and in the TUI. Free-form messages (`istari post`) remain for explanations to a human.
 
 Technically the agent calls `istari post`, the daemon publishes the message to Slack on behalf of the profile (`chat:write.customize`: the role's name and avatar) and only after a successful publish delivers it to the addressee. The copy in the event log is needed for delivery, the TUI and audit. If Slack is unavailable, messages wait in the send queue.
 
