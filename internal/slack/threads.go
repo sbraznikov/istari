@@ -119,6 +119,7 @@ var cardEvents = map[string]bool{
 	"vcs.tracked":                true,
 	"vcs.checks":                 true,
 	"vcs.closed":                 true,
+	"run.usage":                  true,
 	"run.exited":                 true,
 }
 

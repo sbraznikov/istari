@@ -161,8 +161,7 @@ func RunDaemon(ctx context.Context, opts DaemonOptions) (err error) {
 		go func() { defer background.Done(); srv.RunWorkspaces(bgCtx) }()
 		background.Add(1)
 		go func() { defer background.Done(); srv.RunVCS(bgCtx, time.Minute) }()
-		background.Add(1)
-		go func() { defer background.Done(); srv.RunSlack(bgCtx) }()
+		background.Go(func() { srv.RunSlack(bgCtx) })
 		if srv.Syncer() != nil {
 			background.Add(1)
 			go func() { defer background.Done(); srv.Syncer().Run(bgCtx, opts.SyncInterval) }()

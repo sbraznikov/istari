@@ -324,3 +324,24 @@ func TestParentAndChildLinksExistWhenTheSplitPrecedesTheFirstPublish(t *testing.
 		t.Errorf("cards = %+v, want links in both directions", roots)
 	}
 }
+
+func TestUsageUpdatesTheCardCostWithoutPostingAReply(t *testing.T) {
+	t.Parallel()
+	f := newThreadsFixture(t)
+	ref := "gh:acme/web#1"
+	f.create(ref, "Login page")
+	f.publish()
+	// Feed the subscriber the event and projection of a running agent.
+	if _, err := f.store.Append(f.ctx, store.Event{Type: "run.usage", Ticket: ref, Payload: []byte(`{"total_usd":1.25}`)},
+		store.Change{Kind: "run", ID: "r1", Data: []byte(`{"id":"r1","ticket":"gh:acme/web#1","state":"running","estimate":{"cost_usd":1.25}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	f.publish()
+	roots := f.roots()
+	if len(roots) != 1 || !strings.Contains(roots[0].Text, "Cost: $1.25") {
+		t.Fatalf("cards = %+v, want one card with cost $1.25", roots)
+	}
+	if replies := f.replies(roots[0]); len(replies) != 0 {
+		t.Errorf("usage replies = %+v, want none", replies)
+	}
+}

@@ -3,6 +3,8 @@ package slack
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -73,7 +75,8 @@ func SetupProject(ctx context.Context, c *Client, token string, p ProjectChannel
 // member of, is an error that names it and the next step.
 func ResolveChannels(ctx context.Context, c *Client, token string, projects map[string]ProjectChannels) (map[string]Channels, error) {
 	out := make(map[string]Channels, len(projects))
-	for name, p := range projects {
+	for _, name := range slices.Sorted(maps.Keys(projects)) {
+		p := projects[name]
 		var ids Channels
 		for _, ch := range []struct {
 			name string
