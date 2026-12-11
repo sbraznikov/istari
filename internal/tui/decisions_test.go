@@ -198,6 +198,27 @@ func TestAnAnswerIsALineInTheFooterThatYConfirms(t *testing.T) {
 	}
 }
 
+func TestRaisingTheSizeNeedsTextAndConfirmation(t *testing.T) {
+	t.Parallel()
+	d := &decided{}
+	m := decisionsScreen(t, []tui.WaitingItem{budgetHold}, tui.Options{Decide: d.decide})
+	m = press(m, "b", "M")
+	if got := footerOf(m); !strings.HasPrefix(got, "new size of service#177: M") {
+		t.Fatalf("footer = %q, want the new size input", got)
+	}
+	m = press(m, "enter")
+	if got := footerOf(m); !strings.HasPrefix(got, "raise the size of service#177 to M?") {
+		t.Fatalf("footer = %q, want the size confirmation", got)
+	}
+	if len(d.got) != 0 {
+		t.Fatalf("decisions before y = %v, want none", d.got)
+	}
+	press(m, "y")
+	if len(d.got) != 1 || d.got[0].Text != "M" || d.got[0].Item != budgetHold {
+		t.Fatalf("decisions = %v, want size M for the budget hold", d.got)
+	}
+}
+
 // The items of one kind each, as the actions use them.
 var (
 	specItem     = waitingItems()[0]
