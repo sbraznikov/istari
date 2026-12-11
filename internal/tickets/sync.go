@@ -1035,6 +1035,23 @@ func (s *Syncer) repairMerged(ctx context.Context, tk core.Ticket) (bool, error)
 	if tk.State != core.TicketCanceled || tk.Hold == core.HoldWaitingRelease {
 		return false, nil
 	}
+	// T13 after the merge is a human cancellation, not a merge-close
+	// repair (spec 4.1, T11). The transition keeps the cleared hold.
+	events, err := s.store.Read(ctx, "", store.Filter{Ticket: tk.Ref, TypePrefix: core.EventTicketTransitioned}, 0)
+	if err != nil {
+		return false, err
+	}
+	if len(events) > 0 {
+		var last struct {
+			HoldCleared string `json:"hold_cleared"`
+		}
+		if err := json.Unmarshal(events[len(events)-1].Payload, &last); err != nil {
+			return false, err
+		}
+		if last.HoldCleared == core.HoldWaitingRelease {
+			return false, nil
+		}
+	}
 	merged, err := s.merged(ctx, tk.Ref, false)
 	if err != nil || !merged {
 		return false, err

@@ -699,7 +699,10 @@ func TestAReleaseFinishesATicketThatWaitsForIt(t *testing.T) {
 			if err != nil || got.State != core.TicketDone || got.Hold != "" {
 				t.Fatalf("released = %s/%q, %v; want done without a hold", got.State, got.Hold, err)
 			}
-			events, _ := s.Read(ctx, "", store.Filter{Ticket: ref}, 0)
+			events, err := s.Read(ctx, "", store.Filter{Ticket: ref}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
 			last := events[len(events)-1]
 			var p struct {
 				From, To, Trigger string

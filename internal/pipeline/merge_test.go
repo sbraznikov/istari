@@ -614,7 +614,10 @@ func TestAMergeInARepositoryDoneWhenReleasedWaitsForARelease(t *testing.T) {
 			if err != nil || tk.State != core.TicketAwaitingApproval || tk.Hold != core.HoldWaitingRelease {
 				t.Fatalf("after the merge the ticket is %s/%q (%v), want awaiting_approval/waiting_release", tk.State, tk.Hold, err)
 			}
-			all, _ := f.tasks.List(ctx)
+			all, err := f.tasks.List(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
 			for _, task := range all {
 				if task.Ticket == ref && !slices.Contains([]core.TaskState{core.TaskCompleted, core.TaskFailed, core.TaskCanceled}, task.State) {
 					t.Errorf("task %s is %s, want no open task", task.ID, task.State)

@@ -277,6 +277,34 @@ func TestAHumansCloseAfterAReopenFinishesATicketThatWaitsForARelease(t *testing.
 	}
 }
 
+func TestAHumanCancellationAfterTheMergeStaysCanceledAfterARelease(t *testing.T) {
+	t.Parallel()
+	project := fmt.Sprintf("[[project]]\nname = \"web\"\n\n  [[project.repos]]\n  repo = %q\n  done_when = \"released\"\n", githubtest.Repo)
+	w := newApprovalWaitIn(t, plannerBriefLogger, project, "", nil)
+	w.gh.SetPermission("kim", "write")
+	w.gh.AddReview(w.pr, "kim", "APPROVED")
+	w.d.step(t, "watch")
+	w.d.step(t, "pipeline")
+	w.d.mustCLI(t, nil, "sync")
+	w.gh.HumanClose(w.ref.Number, "kim", "not_planned")
+	w.d.mustCLI(t, nil, "sync")
+	w.d.step(t, "watch")
+	for range 3 {
+		w.d.mustCLI(t, nil, "sync")
+	}
+	w.gh.AddRelease(githubtest.Release{Tag: "v2.0.0", Commits: []string{"merge-h1"}})
+	w.d.step(t, "pipeline")
+	w.d.step(t, "pipeline")
+	var tk struct{ State, Hold string }
+	w.d.mustCLI(t, &tk, "ticket", "show", w.ref.String())
+	if tk.State != "canceled" || tk.Hold != "" {
+		t.Fatalf("after the release the ticket is %s/%q, want canceled without a hold", tk.State, tk.Hold)
+	}
+	if state := w.state(t, w.depRef); state != "ready" {
+		t.Fatalf("dependent state = %s, want ready", state)
+	}
+}
+
 func TestAnApprovedPullRequestBehindMainIsUpdatedAndMergesAfterTheFreshCIRun(t *testing.T) {
 	t.Parallel()
 	w := newApprovalWait(t)
