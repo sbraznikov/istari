@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/sbraznikov/istari/internal/config"
 	"github.com/sbraznikov/istari/internal/project"
+	"github.com/sbraznikov/istari/internal/slack"
 )
 
 // configPath is the installation config the project commands edit.
@@ -67,13 +69,17 @@ func newInitCommand(opts *Options) *cobra.Command {
 				return err
 			}
 			res := struct {
-				Project    string   `json:"project"`
-				Repo       string   `json:"repo"`
-				Registered bool     `json:"registered"`
-				Created    []string `json:"created"`
+				Project    string               `json:"project"`
+				Repo       string               `json:"repo"`
+				Registered bool                 `json:"registered"`
+				Created    []string             `json:"created"`
+				Channels   []slack.ChannelSetup `json:"channels,omitempty"`
 			}{Repo: repo, Created: created}
+			var slackErr error
 			if p, ok := project.ByRepo(cfg, repo); ok {
 				res.Project = p.Name
+				// A new project has no slack table yet: AppendProject writes none.
+				res.Channels, slackErr = setupProjectChannels(cmd.Context(), cfg, p)
 			} else {
 				if name == "" {
 					name = path.Base(repo)
@@ -89,7 +95,10 @@ func newInitCommand(opts *Options) *cobra.Command {
 				res.Project, res.Registered = name, true
 			}
 			if opts.JSON {
-				return render(cmd.OutOrStdout(), opts, res, nil, nil)
+				if err := render(cmd.OutOrStdout(), opts, res, nil, nil); err != nil {
+					return err
+				}
+				return slackErr
 			}
 			out := cmd.OutOrStdout()
 			if res.Registered {
@@ -100,11 +109,42 @@ func newInitCommand(opts *Options) *cobra.Command {
 			for _, f := range created {
 				fmt.Fprintf(out, "created %s\n", f)
 			}
-			return nil
+			for _, ch := range res.Channels {
+				if ch.Created {
+					fmt.Fprintf(out, "created Slack channel %s\n", ch.Name)
+				} else {
+					fmt.Fprintf(out, "joined Slack channel %s; it is not changed\n", ch.Name)
+				}
+			}
+			return slackErr
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "project name (default: the repository name)")
 	return cmd
+}
+
+// setupProjectChannels connects the Slack channels of project p on istari
+// init (spec section 6). A project without a work and a decisions channel
+// sends no Slack request. The address of the Slack Web API comes from
+// SLACK_API_URL, as for istari slack setup. The error tells what to do next:
+// the project stays registered.
+func setupProjectChannels(ctx context.Context, cfg *config.Config, p config.Project) ([]slack.ChannelSetup, error) {
+	if p.Slack.Work == "" && p.Slack.Decisions == "" {
+		return nil, nil
+	}
+	next := "; the project is registered: correct the cause and run istari init again"
+	token, err := slack.Token(ctx, cfg.Slack.BotToken, slack.AccountBotToken, slack.Keychain{})
+	if err != nil {
+		return nil, fmt.Errorf("slack channels of project %s: %v%s", p.Name, err, next)
+	}
+	client := slack.New(slack.Options{BaseURL: os.Getenv("SLACK_API_URL")})
+	done, err := slack.SetupProject(ctx, client, token, slack.ProjectChannels{
+		Project: p.Name, Work: p.Slack.Work, Decisions: p.Slack.Decisions, Owner: p.Slack.Owner,
+	})
+	if err != nil {
+		return done, fmt.Errorf("slack channels of project %s: %v%s", p.Name, err, next)
+	}
+	return done, nil
 }
 
 // currentProject resolves the project of the repository the command runs in.

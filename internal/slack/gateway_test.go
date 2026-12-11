@@ -249,7 +249,11 @@ func TestQueuedMessagesGoOutOnceInOrderAfterTheGatewayReconnects(t *testing.T) {
 		t.Fatalf("wait for the connection after the drop: %v", err)
 	}
 	waitFlush(ctx, t, flushed)
-	want := []slacktest.Message{{Channel: ops.ID, Text: "one"}, {Channel: ops.ID, Text: "two"}, {Channel: ops.ID, Text: "three"}}
+	want := []slacktest.Message{
+		{Channel: ops.ID, TS: "1700000000.000001", Text: "one"},
+		{Channel: ops.ID, TS: "1700000000.000002", Text: "two"},
+		{Channel: ops.ID, TS: "1700000000.000003", Text: "three"},
+	}
 	if got := s.Messages(); !slices.Equal(got, want) {
 		t.Errorf("posted = %+v, want %+v", got, want)
 	}
@@ -298,7 +302,7 @@ func TestTheGatewayTriesAFailedFlushAgainWhileTheConnectionStaysUp(t *testing.T)
 		}
 	}
 	waitFlush(ctx, t, flushed)
-	want := []slacktest.Message{{Channel: ops.ID, Text: "one"}}
+	want := []slacktest.Message{{Channel: ops.ID, TS: "1700000000.000001", Text: "one"}}
 	if got := s.Messages(); !slices.Equal(got, want) {
 		t.Errorf("posted = %+v, want %+v", got, want)
 	}
