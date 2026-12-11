@@ -17,7 +17,86 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/sbraznikov/istari/internal/api"
+	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/exectest"
+	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
 )
+
+func TestAnOpenSoftNeedReachesTheImplementerWithItsFetchedTicketBranch(t *testing.T) {
+	t.Parallel()
+	server := gitServer(t)
+	seed := filepath.Join(server, "seed")
+	component := filepath.Join(server, "acme", "component.git")
+	git(t, server, "init", "-q", "--bare", "-b", "main", component)
+	git(t, seed, "push", "-q", component, "main")
+	// The title changed since the branch was created. Do not derive its slug.
+	branch := "istari/2/original-component-title"
+	git(t, seed, "switch", "-q", "-c", branch)
+	git(t, seed, "commit", "-q", "--allow-empty", "-m", "component change")
+	git(t, seed, "push", "-q", component, branch)
+	cmd := exec.Command("git", "-C", seed, "rev-parse", "HEAD")
+	head, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh := githubtest.New(t, githubtest.Siblings("acme/component"))
+	gh.Seed("Use component", "Use the component", "alex")
+	gh.SeedIn("acme/component", "New component title", "Component", "alex")
+	dataDir := newDataDir(t)
+	s, err := store.Open(filepath.Join(dataDir, api.DatabaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	tickets := core.NewTickets(s, core.TicketOptions{})
+	for _, tk := range []core.NewTicket{
+		{Ref: "gh:acme/web#1", Project: "web", Title: "Use component"},
+		{Ref: "gh:acme/component#2", Project: "web", Title: "New component title"},
+	} {
+		if _, err := tickets.CreateWith(ctx, "human:alex", tk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, trigger := range []string{"accept", "start", "plan_accepted"} {
+		if _, err := tickets.Fire(ctx, "system", "gh:acme/web#1", trigger); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tickets.SetNeeds(ctx, "system", "gh:acme/web#1", []string{"gh:acme/component#2"}, []string{"gh:acme/component#2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "agent.log")
+	bin := t.TempDir()
+	exectest.Write(t, filepath.Join(bin, "claude"), fmt.Sprintf(briefLogger, binary, log))
+	config := writeDaemonConfig(t, dataDir, `[[project]]
+name = "web"
+[[project.repos]]
+repo = "acme/web"
+primary = true
+[[project.repos]]
+repo = "acme/component"
+link = "package"
+done_when = "released"`)
+	d := startSteppedDaemon(t, dataDir, config, "GITHUB_SERVER_URL=file://"+server,
+		"PATH="+bin+string(os.PathListSeparator)+fakeGH(t, gh.Token), "GITHUB_API_URL="+gh.URL)
+	d.call(t, "task.create", map[string]any{"actor": "system", "id": "soft_implement", "ticket": "gh:acme/web#1", "project": "web", "role": "implementer"}, nil)
+	endedRuns(t, d, log, "implementer", 1)
+	out, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"## Soft needs", "acme/component", "link package", "branch " + branch, "commit " + strings.TrimSpace(string(head))} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("implementer brief lacks %q:\n%s", want, out)
+		}
+	}
+}
 
 type daemon struct {
 	dataDir string
