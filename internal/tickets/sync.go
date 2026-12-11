@@ -49,6 +49,10 @@ type SyncRepo struct {
 	// member's manual admission or by inheritance from an admitted ticket, so
 	// that a trusted author alone is not enough (admission = "label", spec 4.5).
 	LabelOnly bool
+	// Released reports whether the repository has done_when = released: a
+	// merge there does not finish the ticket, it waits for a release with
+	// the hold waiting_release (spec 4.1, T11).
+	Released bool
 }
 
 // authorAdmits tells whether the ticket's author alone admits it: the
@@ -568,6 +572,9 @@ type baseRecord struct {
 	// CloseRead is set once the close reason of a canceled ticket's issue
 	// was read for the repair to done (repairCompleted).
 	CloseRead bool `json:"close_read,omitempty"`
+	// ReleaseClose is what the sync saw of the issue of a ticket with the
+	// hold waiting_release: "closed" by the merge, then "reopened".
+	ReleaseClose string `json:"release_close,omitempty"`
 }
 
 // base returns the ticket's base record; version 0 means istari has never
@@ -681,6 +688,11 @@ func (s *Syncer) reconcile(ctx context.Context, repo SyncRepo, t Ticket, report 
 func (s *Syncer) reconcileState(ctx context.Context, x *syncing) error {
 	local := localSide(x.tk)
 	tracker := side{State: x.t.State.State, Hold: x.t.State.Hold, Closed: x.t.Closed}
+	if local.Hold == core.HoldWaitingRelease && !local.Closed {
+		if err := s.releaseClose(ctx, x, &tracker); err != nil {
+			return err
+		}
+	}
 	if len(x.t.StateLabels) > 1 {
 		// A label added next to the old one: the request is the one that
 		// differs from istari's state.
@@ -724,6 +736,37 @@ func (s *Syncer) reconcileState(ctx context.Context, x *syncing) error {
 	default:
 		return s.request(ctx, x, tracker)
 	}
+}
+
+// The closes of the issue of a ticket that waits for a release, as the base
+// remembers them (spec 4.1, T16).
+const (
+	releaseClosed   = "closed"   // the sync saw the close of the merge
+	releaseReopened = "reopened" // then it saw the issue open again
+)
+
+// releaseClose tells the close of the merge from a human's close for a
+// ticket with the hold waiting_release (spec 4.1, T16). The merge of its pull
+// request closes the issue as completed ("Closes #N"), so the sync ignores
+// that close. A close as completed after the sync saw the issue reopened is a
+// human's close: it stays in tracker, and request fires T16.
+func (s *Syncer) releaseClose(ctx context.Context, x *syncing, tracker *side) error {
+	if !tracker.Closed {
+		if x.base.ReleaseClose != releaseClosed {
+			return nil
+		}
+		x.base.ReleaseClose = releaseReopened
+		return s.record(ctx, x, EventSyncObserved, "system", x.tk, map[string]any{"issue": releaseReopened})
+	}
+	if closedState(x.t.ClosedAs) != core.TicketDone || x.base.ReleaseClose == releaseReopened {
+		return nil
+	}
+	tracker.Closed = false
+	if x.base.ReleaseClose == releaseClosed {
+		return nil
+	}
+	x.base.ReleaseClose = releaseClosed
+	return s.record(ctx, x, EventSyncObserved, "system", x.tk, map[string]any{"issue": releaseClosed})
 }
 
 // labelValues returns the values of the ticket's labels prefix+value whose
@@ -891,7 +934,9 @@ func (s *Syncer) request(ctx context.Context, x *syncing, tracker side) error {
 	default:
 		target, kind, label, c.what = local, "labeled", "istari:hold:"+tracker.Hold, "the hold label"
 	}
-	if kind == "closed" {
+	if kind == "closed" && x.tk.Hold != core.HoldWaitingRelease {
+		// A ticket that waits for a release has a merged pull request
+		// already: releaseClose let only a human's close through.
 		merged, err := s.merged(ctx, x.tk.Ref, true)
 		if err != nil {
 			return err
@@ -987,8 +1032,25 @@ func (s *Syncer) merged(ctx context.Context, ref string, fresh bool) (bool, erro
 // issue that merge closed as a cancel. It reports whether it did; the
 // tracker then gets done on the reconcile that follows.
 func (s *Syncer) repairMerged(ctx context.Context, tk core.Ticket) (bool, error) {
-	if tk.State != core.TicketCanceled {
+	if tk.State != core.TicketCanceled || tk.Hold == core.HoldWaitingRelease {
 		return false, nil
+	}
+	// T13 after the merge is a human cancellation, not a merge-close
+	// repair (spec 4.1, T11). The transition keeps the cleared hold.
+	events, err := s.store.Read(ctx, "", store.Filter{Ticket: tk.Ref, TypePrefix: core.EventTicketTransitioned}, 0)
+	if err != nil {
+		return false, err
+	}
+	if len(events) > 0 {
+		var last struct {
+			HoldCleared string `json:"hold_cleared"`
+		}
+		if err := json.Unmarshal(events[len(events)-1].Payload, &last); err != nil {
+			return false, err
+		}
+		if last.HoldCleared == core.HoldWaitingRelease {
+			return false, nil
+		}
 	}
 	merged, err := s.merged(ctx, tk.Ref, false)
 	if err != nil || !merged {
@@ -999,11 +1061,17 @@ func (s *Syncer) repairMerged(ctx context.Context, tk core.Ticket) (bool, error)
 }
 
 // fireMerged fires T11 for the ticket after it tells the tickets in work of
-// the merge (SyncOptions.NotifyMerged).
+// the merge (SyncOptions.NotifyMerged). In a repository with done_when =
+// released the ticket waits for a release instead (spec 4.1).
 func (s *Syncer) fireMerged(ctx context.Context, ref string) (core.Ticket, error) {
 	if s.opts.NotifyMerged != nil {
 		if err := s.opts.NotifyMerged(ctx, ref); err != nil {
 			return core.Ticket{}, err
+		}
+	}
+	if r, err := ParseRef(ref); err == nil {
+		if repo, ok := s.repoOf(r); ok && repo.Released {
+			return s.tickets.AwaitRelease(ctx, "system", ref)
 		}
 	}
 	return s.tickets.Fire(ctx, "system", ref, "merged")
@@ -1017,7 +1085,7 @@ func (s *Syncer) fireMerged(ctx context.Context, ref string) (core.Ticket, error
 // reports whether it repaired; the tracker then gets done on the reconcile
 // that follows.
 func (s *Syncer) repairCompleted(ctx context.Context, ref Ref, tk core.Ticket, base baseRecord, version int64) (bool, error) {
-	if tk.State != core.TicketCanceled || base.CloseRead {
+	if tk.State != core.TicketCanceled || base.CloseRead || tk.Hold == core.HoldWaitingRelease {
 		return false, nil
 	}
 	t, err := s.provider.Get(ctx, ref)
@@ -1384,6 +1452,41 @@ func (s *Syncer) SetPriority(ctx context.Context, actor, refText, priority strin
 		return tk, err
 	}
 	return s.tickets.Get(ctx, refText)
+}
+
+// RaiseSize raises the size of a synced ticket for actor, a trusted member
+// (spec 4.7 and 7.5). It writes the size label in the tracker first: a sync
+// takes a size label that differs from the stored size as the new size, so
+// the raise is not lost. A smaller size is refused; the same size changes
+// nothing.
+func (s *Syncer) RaiseSize(ctx context.Context, actor, refText, size string) (core.Ticket, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ref, err := ParseRef(refText)
+	if err != nil {
+		return core.Ticket{}, err
+	}
+	if err := s.RequireTrusted(ctx, ref, strings.TrimPrefix(actor, "human:")); err != nil {
+		return core.Ticket{}, err
+	}
+	tk, err := s.tickets.Get(ctx, refText)
+	if err != nil {
+		return core.Ticket{}, err
+	}
+	to := slices.Index(core.Sizes(), size)
+	if to < 0 {
+		return core.Ticket{}, &core.Error{Code: core.CodeInvalidTicket, Message: fmt.Sprintf("size %q is not one of %s", size, strings.Join(core.Sizes(), ", "))}
+	}
+	switch from := slices.Index(core.Sizes(), tk.Size); {
+	case to == from:
+		return tk, nil
+	case to < from:
+		return core.Ticket{}, &core.Error{Code: core.CodeInvalidTicket, Message: fmt.Sprintf("the size of %s is %s: choose %s or a larger size instead of %s", refText, tk.Size, tk.Size, size)}
+	}
+	if err := s.provider.SetSize(ctx, ref, size); err != nil {
+		return core.Ticket{}, err
+	}
+	return s.tickets.SetSize(ctx, actor, refText, size)
 }
 
 // Created mirrors tickets istari just created in the tracker for actor, who

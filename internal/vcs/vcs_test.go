@@ -316,6 +316,38 @@ func TestMergeCommitIsThePullRequestsMergeCommitOnceItIsMerged(t *testing.T) {
 	}
 }
 
+// The release of a merge commit is the oldest published release whose tag
+// contains it (spec section 4.4).
+func TestReleaseIsTheOldestPublishedReleaseThatContainsTheCommit(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+	release := func(sha string) string {
+		t.Helper()
+		tag, err := c.Release(ctx, githubtest.Repo, sha)
+		if err != nil {
+			t.Fatalf("Release(%s): %v", sha, err)
+		}
+		return tag
+	}
+	if got := release("m1"); got != "" {
+		t.Fatalf("Release before any release = %q, want none", got)
+	}
+	gh.AddRelease(githubtest.Release{Tag: "v1.0.0", Commits: []string{"m0"}})
+	gh.AddRelease(githubtest.Release{Tag: "v1.1.0-rc.1", Commits: []string{"m0", "m1"}, Prerelease: true})
+	gh.AddRelease(githubtest.Release{Tag: "v1.1.0", Commits: []string{"m0", "m1"}, Draft: true})
+	if got := release("m1"); got != "" {
+		t.Fatalf("Release with only a prerelease and a draft that contain m1 = %q, want none", got)
+	}
+	gh.AddRelease(githubtest.Release{Tag: "v1.2.0", Commits: []string{"m0", "m1", "m2"}})
+	gh.AddRelease(githubtest.Release{Tag: "v1.3.0", Commits: []string{"m0", "m1", "m2", "m3"}})
+	for sha, want := range map[string]string{"m0": "v1.0.0", "m1": "v1.2.0", "m2": "v1.2.0", "m3": "v1.3.0", "m4": ""} {
+		if got := release(sha); got != want {
+			t.Errorf("Release(%s) = %q, want %q", sha, got, want)
+		}
+	}
+}
+
 func TestWithoutCodeOwnersNoReviewApproves(t *testing.T) {
 	t.Parallel()
 	gh := githubtest.New(t)

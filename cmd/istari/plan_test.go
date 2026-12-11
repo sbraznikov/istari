@@ -236,6 +236,9 @@ log=%[2]q
 case "$ISTARI_ROLE" in
 planner)
   printf 'PLANNER BRIEF START\n%%s\nPLANNER BRIEF END\n' "$*" >> "$log"
+  if [ -e "$log.no-plan" ]; then
+    "$istari" complete "no new plan" >> "$log" 2>&1
+  else
   "$istari" plan submit --file - >> "$log" 2>&1 <<'PLAN'
 summary: Write the feature file
 slices: [the feature file]
@@ -245,6 +248,7 @@ spec_change: |
   SPEC-TEXT: 4.3 says a feature file exists.
 PLAN
   "$istari" complete "planned" >> "$log" 2>&1
+  fi
   ;;
 implementer)
   printf 'BRIEF START\n%%s\nBRIEF END\n' "$*" >> "$log"
@@ -305,6 +309,134 @@ func TestAPlanWithASpecChangeHoldsTheTicketForTheSpecApprovalWithoutALostAttempt
 	}
 }
 
+func TestAReplanRoundDoesNotTakeTheRejectedPlan(t *testing.T) {
+	t.Parallel()
+	d, _, n, log, _ := specApprovalHeld(t)
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	if err := os.WriteFile(log+".no-plan", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.mustCLI(t, nil, "ticket", "answer", ref, "--reject", "wrong section")
+	d.step(t, "pipeline") // the replan task runs after the rejection
+	runs := endedRuns(t, d, log, "planner", 2)
+	var replan agentRun
+	for _, r := range runs {
+		if strings.HasSuffix(r.Task, "_r2p_plan") {
+			replan = r
+			break
+		}
+	}
+	if !strings.HasPrefix(replan.Reason, "yielded: ") {
+		t.Fatalf("replan run = %+v, want yielded without a plan of this round", replan)
+	}
+	if task := showTask(t, d, replan.Task); task.State == "completed" || task.Attempts != 0 {
+		t.Fatalf("replan task = %+v, want not completed with no failed attempt", task)
+	}
+	d.step(t, "pipeline")
+	var all []agentRun
+	d.mustCLI(t, &all, "run", "list")
+	for _, r := range all {
+		if r.Role == "implementer" {
+			t.Fatalf("implementer run = %+v, want none from the rejected plan", r)
+		}
+	}
+	out, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatalf("reading the agent log: %v", err)
+	}
+	if !strings.Contains(string(out), "invalid_state") || !strings.Contains(string(out), "istari plan submit") || !strings.Contains(string(out), "istari ask") {
+		t.Fatalf("replan refusal = %s, want invalid_state naming istari plan submit and istari ask", out)
+	}
+}
+
+// latePlanner logs the role and task of each run. Its first planner run ends
+// with istari complete and no plan; its next run submits a plan and completes.
+const latePlanner = `#!/bin/sh
+[ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }
+istari=%[1]q
+log=%[2]q
+echo "$ISTARI_ROLE $ISTARI_TASK" >> "$log"
+if [ "$ISTARI_ROLE" = planner ]; then
+  if [ ! -e "$log.refused" ]; then
+    : > "$log.refused"
+    "$istari" complete "no plan" >> "$log" 2>&1
+  else
+    while [ ! -e "$log.continue" ]; do sleep 0.01; done
+    "$istari" plan submit --file - >> "$log" 2>&1 <<'PLAN'
+summary: Write the feature file
+slices: [the feature file]
+seams: [{name: feature.txt, catches: its presence, misses: its content}]
+zone: [feature.txt (new)]
+PLAN
+    "$istari" complete "planned" >> "$log" 2>&1
+  fi
+fi
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+`
+
+// agentRuns returns the "role task" lines of the agent log, in order.
+func agentRuns(t *testing.T, log string) []string {
+	t.Helper()
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatalf("reading the agent log: %v", err)
+	}
+	var lines []string
+	for line := range strings.Lines(string(data)) {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "planner s_") || strings.HasPrefix(line, "implementer s_") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+func TestAPlannersCompleteWithoutAPlanIsRefusedAndItsTaskReleased(t *testing.T) {
+	t.Parallel()
+	d, _, n, log := pipelineDaemon(t, planImplementPipeline, func(log string) string { return fmt.Sprintf(latePlanner, binary, log) })
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	first := endedRuns(t, d, log, "planner", 1)[0]
+	if task := showTask(t, d, first.Task); task.State == "completed" || task.Attempts != 0 {
+		t.Fatalf("the refused plan task is %+v, want not completed with no failed attempt", task)
+	}
+	if got := d.eventTypes(t, ref, "task.completed"); len(got) != 0 {
+		t.Fatalf("task.completed events = %v, want none before a plan is submitted", got)
+	}
+	d.step(t, "pipeline")
+	var all []agentRun
+	d.mustCLI(t, &all, "run", "list")
+	for _, r := range all {
+		if r.Role == "implementer" {
+			t.Fatalf("implementer run = %+v, want none before a plan is submitted", r)
+		}
+	}
+	if err := os.WriteFile(log+".continue", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runs := endedRuns(t, d, log, "planner", 2)
+	out, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatalf("reading the agent log: %v", err)
+	}
+	if !strings.Contains(string(out), "istari plan submit") || !strings.Contains(string(out), "istari ask") {
+		t.Fatalf("the complete without a plan was not refused naming istari plan submit and istari ask:\n%s", out)
+	}
+	if runs[0].Task != runs[1].Task {
+		t.Fatalf("planner runs of tasks %s and %s, want the refused run's task run again", runs[0].Task, runs[1].Task)
+	}
+	if got := d.eventTypes(t, ref, "run.yielded"); len(got) != 1 {
+		t.Fatalf("run.yielded events = %v, want the refused run's", got)
+	}
+	d.waitForEvents(t, ref, "task.completed", 1)
+	if task := showTask(t, d, runs[0].Task); task.State != "completed" || task.Attempts != 0 {
+		t.Fatalf("the plan task is %+v, want it completed by the second run with no failed attempt", task)
+	}
+	order := agentRuns(t, log)
+	if len(order) < 2 || order[0] != "planner "+runs[0].Task || order[1] != "planner "+runs[0].Task {
+		t.Fatalf("agent runs %v, want two planner runs before an implementer run", order)
+	}
+}
+
 // replanner submits a plan in its first run; a later run submits one again
 // only when its third argument is "yes", else it completes without a plan.
 const replanner = `#!/bin/sh
@@ -329,7 +461,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","n
 `
 
 // reopenedAfterAPlan runs a ticket through a plan to in_progress, cancels
-// and reopens it, and returns once the plan task of its new work is done and
+// and reopens it, and returns once the planner of its new work ends and
 // a pipeline pass has run; replan tells whether that task submits a plan.
 func reopenedAfterAPlan(t *testing.T, replan string) (state, hold, log string) {
 	t.Helper()
@@ -355,7 +487,14 @@ func reopenedAfterAPlan(t *testing.T, replan string) (state, hold, log string) {
 		t.Fatalf("the reopened ticket is %s, hold %q after its start; want planning: the plan before the cancel does not count (T14)", st, h)
 	}
 	endedRuns(t, d, log, "planner", 2)
-	d.waitForEvents(t, ref, "task.completed", 2)
+	if replan == "yes" {
+		d.waitForEvents(t, ref, "task.completed", 2)
+	} else {
+		d.waitForEvents(t, ref, "run.yielded", 1)
+		if got := d.eventTypes(t, ref, "task.completed"); len(got) != 1 {
+			t.Fatalf("task.completed events = %v, want only the task from before the cancel", got)
+		}
+	}
 	d.step(t, "pipeline")
 	state, hold = ticket()
 	return state, hold, log
@@ -363,9 +502,9 @@ func reopenedAfterAPlan(t *testing.T, replan string) (state, hold, log string) {
 
 func TestAReopenedTicketDoesNotTakeThePlanFromBeforeTheCancel(t *testing.T) {
 	t.Parallel()
-	if st, hold, log := reopenedAfterAPlan(t, "no"); st != "planning" || hold != "needs_input" {
+	if st, hold, log := reopenedAfterAPlan(t, "no"); st != "planning" || hold != "" {
 		out, _ := os.ReadFile(log)
-		t.Fatalf("after a plan task done without a new plan the ticket is %s, hold %q; want planning, held needs_input (T4)\nagent log:\n%s", st, hold, out)
+		t.Fatalf("after a planner ends without a new plan the ticket is %s, hold %q; want planning, no hold\nagent log:\n%s", st, hold, out)
 	}
 }
 
@@ -437,6 +576,12 @@ if [ "$ISTARI_ROLE" = planner ]; then
   printf '# Found while planning\n\n## Context\n\nA gap.\n' > "$ISTARI_RESULT.md"
   "$istari" ticket create --file "$ISTARI_RESULT.md" >> "$log" 2>&1
   echo "create exit $?" >> "$log"
+  "$istari" plan submit --file - >> "$log" 2>&1 <<'PLAN'
+summary: Write the feature file
+slices: [the feature file]
+seams: [{name: feature.txt, catches: its presence, misses: its content}]
+zone: [feature.txt (new)]
+PLAN
   "$istari" complete "filed" >> "$log" 2>&1
 fi
 echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'

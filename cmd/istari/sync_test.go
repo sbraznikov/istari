@@ -208,6 +208,87 @@ func TestTicketPrioritySetsTheLabelForAHumanOnly(t *testing.T) {
 	}
 }
 
+// sizedDaemon starts a stepped daemon over one synced issue with the labels
+// size:S and bug, and returns the daemon, the fake GitHub, the issue number
+// and its reference.
+func sizedDaemon(t *testing.T) (*daemon, *githubtest.Server, int, string) {
+	t.Helper()
+	gh := githubtest.New(t)
+	n := gh.Seed("Add rate limits", "", "bob", "size:S", "bug")
+	dataDir := newDataDir(t)
+	config := filepath.Join(t.TempDir(), "config.toml")
+	cfg := fmt.Sprintf("[daemon]\ndata_dir = %q\n\n[[project]]\nname = \"web\"\nrepo = %q\n", dataDir, githubtest.Repo)
+	if err := os.WriteFile(config, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=" + fakeGH(t, gh.Token), "GITHUB_API_URL=" + gh.URL}
+	// Stepped, with no pass: istari sync is the only sync and the only
+	// writer of labels besides ticket size.
+	d := startSteppedDaemon(t, dataDir, config, env...)
+	d.mustCLI(t, nil, "sync")
+	return d, gh, n, fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+}
+
+func TestTicketSizeRaisesTheSizeLabelForATrustedMember(t *testing.T) {
+	t.Parallel()
+	d, gh, n, ref := sizedDaemon(t)
+
+	var tk struct{ Size string }
+	d.mustCLI(t, &tk, "ticket", "size", ref, "M", "--actor", "human:alex")
+	if tk.Size != "M" {
+		t.Fatalf("ticket size answered %+v, want M", tk)
+	}
+	labels := gh.Issue(n).Labels
+	if !slices.Contains(labels, "size:M") || slices.Contains(labels, "size:S") || !slices.Contains(labels, "bug") {
+		t.Fatalf("issue labels = %v, want size:M written at once, size:S gone, bug kept", labels)
+	}
+	var events []struct {
+		Actor   string
+		Payload struct{ From, Size string }
+	}
+	d.mustCLI(t, &events, "tail", "--ticket", ref, "--type", "ticket.sized")
+	last := events[len(events)-1]
+	if last.Actor != "human:alex" || last.Payload.From != "S" || last.Payload.Size != "M" {
+		t.Fatalf("ticket.sized events = %+v, want the last by human:alex from S to M", events)
+	}
+}
+
+func TestTicketSizeRefusalsAndTheCurrentSizeChangeNothing(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, actor, size, reason string
+		code                      int
+	}{
+		{"agent", "agent:implementer-1", "M", "human_only", 1},
+		{"untrusted", "human:carol", "M", "not_trusted", 1},
+		{"smaller", "human:alex", "XS", "is S", 1},
+		{"invalid", "human:alex", "XXL", "invalid_ticket", 1},
+		{"equal", "human:alex", "S", "", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			d, gh, n, ref := sizedDaemon(t)
+			before := ticketEvents(t, d, ref)
+			labels := gh.Issue(n).Labels
+			_, stderr, code := d.cli(t, "ticket", "size", ref, c.size, "--actor", c.actor)
+			if code != c.code || !strings.Contains(stderr, c.reason) {
+				t.Fatalf("ticket size = exit %d %q, want exit %d mentioning %q", code, stderr, c.code, c.reason)
+			}
+			if got := gh.Issue(n).Labels; !slices.Equal(got, labels) {
+				t.Errorf("labels = %v, want %v", got, labels)
+			}
+			var tk struct{ Size string }
+			d.mustCLI(t, &tk, "ticket", "show", ref)
+			if tk.Size != "S" {
+				t.Errorf("size = %q, want S", tk.Size)
+			}
+			if got := ticketEvents(t, d, ref); !slices.Equal(got, before) {
+				t.Errorf("events = %v, want %v", got, before)
+			}
+		})
+	}
+}
+
 func TestARawTicketOfAnOutsiderIsRefinedOnlyAfterATrustedReady(t *testing.T) {
 	t.Parallel()
 	gh := githubtest.New(t)

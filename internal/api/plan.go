@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
 // EventPlanCreated records the tickets a plan created, by key.
@@ -114,6 +116,37 @@ func (s *Server) planAgain(ctx context.Context, done requestRecord) (any, error)
 type PlanAnswer struct {
 	Size     string   `json:"size,omitempty"`
 	Children []string `json:"children,omitempty"`
+}
+
+// requirePlan releases a planner without a plan instead of completing its
+// task (spec section 4.3).
+func (s *Server) requirePlan(ctx context.Context, run runner.Run) error {
+	if s.plans == nil {
+		return nil
+	}
+	ref, err := tickets.ParseRef(run.Ticket)
+	if err != nil {
+		return err
+	}
+	entries, err := s.journal.Stored(ctx, ref)
+	if err != nil {
+		return err
+	}
+	task, err := s.tasks.Get(ctx, run.Task)
+	if err != nil {
+		return err
+	}
+	// The task starts this round: a plan from before it cannot complete it.
+	if slices.ContainsFunc(entries, func(entry journal.Entry) bool {
+		return entry.Kind == journal.Plan && !entry.At.Before(task.CreatedAt)
+	}) {
+		return nil
+	}
+	reason := "the round has no plan: submit a plan with istari plan submit or ask a human with istari ask"
+	if _, err := s.runs.Yield(ctx, run.ID, reason); err != nil {
+		return err
+	}
+	return &core.Error{Code: core.CodeInvalidState, Message: reason + ". This run ends without a result and costs no attempt: stop now; the task is handed out again"}
 }
 
 // submitPlan checks, records and, for a split, carries out the planner's

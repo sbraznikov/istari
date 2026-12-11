@@ -94,6 +94,8 @@ func (dc decider) decide(ctx context.Context, d tui.Decision) error {
 	case d.Action == tui.DecisionUnhold, d.Action == tui.DecisionUnholdAnyway:
 		req := api.TicketUnholdBudgetRequest{Actor: actor, Ref: it.Ticket, Anyway: d.Action == tui.DecisionUnholdAnyway}
 		return dc.c.call(ctx, "ticket.unhold_budget", "", req, &ticket)
+	case d.Action == tui.DecisionRaiseSize:
+		return dc.c.call(ctx, "ticket.size", "", api.TicketSizeRequest{Actor: actor, Ref: it.Ticket, Size: d.Text}, &ticket)
 	case d.Action == tui.DecisionRetry:
 		_, _, err := retryTicket(ctx, dc.c, actor, it.Ticket, retryReason, "")
 		return err

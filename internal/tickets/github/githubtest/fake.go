@@ -77,6 +77,7 @@ type Server struct {
 	protection map[string]Protection // branch → its classic protection
 	rulesets   []Ruleset
 	siblings   []string // the repositories served besides Repo
+	releases   []Release
 }
 
 // Label is a repository label.
@@ -201,6 +202,7 @@ func New(t testing.TB, opts ...Option) *Server {
 	mux.HandleFunc("PUT "+repo+"/pulls/{n}/merge", s.mergePull)
 	mux.HandleFunc("PUT "+repo+"/pulls/{n}/update-branch", s.updateBranch)
 	mux.HandleFunc("GET "+repo+"/compare/{basehead}", s.compare)
+	mux.HandleFunc("GET "+repo+"/releases", s.listReleases)
 	mux.HandleFunc("GET "+repo, s.getRepo)
 	mux.HandleFunc("GET "+repo+"/branches/{branch}/protection", s.branchProtection)
 	mux.HandleFunc("GET "+repo+"/rules/branches/{branch}", s.branchRules)
