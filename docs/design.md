@@ -895,6 +895,28 @@ The adapter translates the permission set of the run in this way, in this order:
 
 **The limit of a long command.** Claude Code's shell parser gives up on a long command ("Parser aborted (timeout, resource limit, or over-length)"), and then `Bash(istari *)` is not matched and the command is refused. Measured on 2026-11-25: a heredoc `istari` command of 9,014 and of 9,335 characters was allowed; one of 9,999, 10,000, 10,125 and 13,842 characters was refused, whatever the lines and characters in it.
 
+#### Codex mapping
+
+The Codex adapter requires Codex CLI 0.177.0 or later. Set `harness = "codex"` in each role table. Its default model is `gpt-6.1-sol`. Its default reasoning effort is `medium`. The installation can set `reasoning_effort` for each role.
+
+The adapter starts `codex exec --json` without a terminal. The brief arrives on stdin. The role instruction arrives as `developer_instructions`. The adapter passes the model and `model_reasoning_effort` as command-line settings. Runs do not resume earlier sessions.
+
+Each run has a temporary Codex home. It links the existing `auth.json` for the login. It does not load the user's config. The project is untrusted, so project config cannot add tools or change hooks. Apps, plugins, web search and agent delegation are disabled. The run gets the provider environment and its own identity variables.
+
+Tracker and Slack credentials stay with the daemon.
+
+The adapter installs a `PreToolUse` hook for all local tools. The hook runs `istari hook git-guard --harness codex`. The command-line hook-trust flag trusts these generated hooks for this run. Shell commands and patch writes pass the shared git guard. A patch checks each source and destination path. The permission set also limits each patch to the worktree or a named result file.
+
+It refuses writes into read-only directories.
+
+Codex uses shell commands for file reads. The adapter permits `cat`, `ls`, `pwd` and `rg` as read tools. It refuses `rg` options that execute a program. Other commands must match a prefix or exact command in the permission set. Shell arguments must be literal. The adapter refuses assignments, expansions, redirects, background commands and other shell syntax.
+
+The agent uses `apply_patch` for file writes. The hook also permits `update_plan` and `view_image`. It refuses other local tools. Codex runs without its OS sandbox because git operations need access to the worktree's shared git directory. The hooks and run token enforce the boundaries, as for the first adapter.
+
+The adapter reads messages, tool calls, errors and final token counts from JSONL. A `PostModelRequest` hook writes token counts after each model request. The adapter reads those counts during the run, so the Runner can enforce budgets. It estimates cost from the published model rates. A model absent from the table uses the highest known rates (section 7.5). Codex reports no final dollar cost, so the estimate counts against the ticket budget.
+
+Usage-limit errors pause the harness under the existing rule. Without a reset time, the existing backoff applies. Stop and cancellation terminate the process group.
+
 ### 7.4 How the agent talks to istari
 
 Through the same CLI as a human, with the run token in the environment (`ISTARI_TOKEN`, `ISTARI_TASK`):
@@ -1362,6 +1384,7 @@ L  = 30
 [roles.reviewer]                      # how a role runs; absent — the adapter's default
 harness = "claude-code"               # a registered harness; another stops the daemon start
 model   = "claude-opus-5-5"           # absent — the harness's default model for the role
+# reasoning_effort = "medium"          # Codex only; absent — the adapter's default
 
 [github_app]                          # VCS (section 3.1): pushes, pull requests, checks and reviews; absent — the gh CLI's token (section 11)
 app_id      = 123456
@@ -1488,7 +1511,7 @@ internal/tickets/      TicketProvider + github/
 internal/vcs/          GitHub App: branches, PRs, checks
 internal/slack/        Socket Mode, Block Kit, thread sync
 internal/runner/       environments, run lifecycle
-internal/harness/      Harness + claudecode/
+internal/harness/      Harness + claudecode/ + codex/
 internal/api/          daemon lifecycle, gRPC/HTTP, SSE
 internal/cli/          commands
 internal/tui/          Bubble Tea

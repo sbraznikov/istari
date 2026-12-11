@@ -173,8 +173,9 @@ type Defaults struct {
 // Role is one [roles.<role>] table: the harness and the model of the role's
 // runs. "": the default profile the harness adapter registers.
 type Role struct {
-	Harness string `toml:"harness"`
-	Model   string `toml:"model"`
+	Harness         string `toml:"harness"`
+	Model           string `toml:"model"`
+	ReasoningEffort string `toml:"reasoning_effort"`
 }
 
 // Merge sets how pull requests are merged.
