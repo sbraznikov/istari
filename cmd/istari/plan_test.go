@@ -340,7 +340,10 @@ func TestAReplanRoundDoesNotTakeTheRejectedPlan(t *testing.T) {
 			t.Fatalf("implementer run = %+v, want none from the rejected plan", r)
 		}
 	}
-	out, _ := os.ReadFile(log)
+	out, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatalf("reading the agent log: %v", err)
+	}
 	if !strings.Contains(string(out), "invalid_state") || !strings.Contains(string(out), "istari plan submit") || !strings.Contains(string(out), "istari ask") {
 		t.Fatalf("replan refusal = %s, want invalid_state naming istari plan submit and istari ask", out)
 	}
@@ -411,7 +414,10 @@ func TestAPlannersCompleteWithoutAPlanIsRefusedAndItsTaskReleased(t *testing.T) 
 		t.Fatal(err)
 	}
 	runs := endedRuns(t, d, log, "planner", 2)
-	out, _ := os.ReadFile(log)
+	out, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatalf("reading the agent log: %v", err)
+	}
 	if !strings.Contains(string(out), "istari plan submit") || !strings.Contains(string(out), "istari ask") {
 		t.Fatalf("the complete without a plan was not refused naming istari plan submit and istari ask:\n%s", out)
 	}
