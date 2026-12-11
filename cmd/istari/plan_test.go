@@ -236,6 +236,9 @@ log=%[2]q
 case "$ISTARI_ROLE" in
 planner)
   printf 'PLANNER BRIEF START\n%%s\nPLANNER BRIEF END\n' "$*" >> "$log"
+  if [ -e "$log.no-plan" ]; then
+    "$istari" complete "no new plan" >> "$log" 2>&1
+  else
   "$istari" plan submit --file - >> "$log" 2>&1 <<'PLAN'
 summary: Write the feature file
 slices: [the feature file]
@@ -245,6 +248,7 @@ spec_change: |
   SPEC-TEXT: 4.3 says a feature file exists.
 PLAN
   "$istari" complete "planned" >> "$log" 2>&1
+  fi
   ;;
 implementer)
   printf 'BRIEF START\n%%s\nBRIEF END\n' "$*" >> "$log"
@@ -302,6 +306,43 @@ func TestAPlanWithASpecChangeHoldsTheTicketForTheSpecApprovalWithoutALostAttempt
 	}
 	if !strings.Contains(question, "spec approval") || !strings.Contains(question, "SPEC-TEXT: 4.3 says a feature file exists.") {
 		t.Fatalf("the question in the ticket = %q, want the spec approval with the spec change\ncomments: %+v", question, gh.Issue(n).Comments)
+	}
+}
+
+func TestAReplanRoundDoesNotTakeTheRejectedPlan(t *testing.T) {
+	t.Parallel()
+	d, _, n, log, _ := specApprovalHeld(t)
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	if err := os.WriteFile(log+".no-plan", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.mustCLI(t, nil, "ticket", "answer", ref, "--reject", "wrong section")
+	d.step(t, "pipeline") // the replan task runs after the rejection
+	runs := endedRuns(t, d, log, "planner", 2)
+	var replan agentRun
+	for _, r := range runs {
+		if strings.HasSuffix(r.Task, "_r2p_plan") {
+			replan = r
+			break
+		}
+	}
+	if !strings.HasPrefix(replan.Reason, "yielded: ") {
+		t.Fatalf("replan run = %+v, want yielded without a plan of this round", replan)
+	}
+	if task := showTask(t, d, replan.Task); task.State == "completed" || task.Attempts != 0 {
+		t.Fatalf("replan task = %+v, want not completed with no failed attempt", task)
+	}
+	d.step(t, "pipeline")
+	var all []agentRun
+	d.mustCLI(t, &all, "run", "list")
+	for _, r := range all {
+		if r.Role == "implementer" {
+			t.Fatalf("implementer run = %+v, want none from the rejected plan", r)
+		}
+	}
+	out, _ := os.ReadFile(log)
+	if !strings.Contains(string(out), "invalid_state") || !strings.Contains(string(out), "istari plan submit") || !strings.Contains(string(out), "istari ask") {
+		t.Fatalf("replan refusal = %s, want invalid_state naming istari plan submit and istari ask", out)
 	}
 }
 
@@ -414,7 +455,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","n
 `
 
 // reopenedAfterAPlan runs a ticket through a plan to in_progress, cancels
-// and reopens it, and returns once the plan task of its new work is done and
+// and reopens it, and returns once the planner of its new work ends and
 // a pipeline pass has run; replan tells whether that task submits a plan.
 func reopenedAfterAPlan(t *testing.T, replan string) (state, hold, log string) {
 	t.Helper()
@@ -440,7 +481,14 @@ func reopenedAfterAPlan(t *testing.T, replan string) (state, hold, log string) {
 		t.Fatalf("the reopened ticket is %s, hold %q after its start; want planning: the plan before the cancel does not count (T14)", st, h)
 	}
 	endedRuns(t, d, log, "planner", 2)
-	d.waitForEvents(t, ref, "task.completed", 2)
+	if replan == "yes" {
+		d.waitForEvents(t, ref, "task.completed", 2)
+	} else {
+		d.waitForEvents(t, ref, "run.yielded", 1)
+		if got := d.eventTypes(t, ref, "task.completed"); len(got) != 1 {
+			t.Fatalf("task.completed events = %v, want only the task from before the cancel", got)
+		}
+	}
 	d.step(t, "pipeline")
 	state, hold = ticket()
 	return state, hold, log
@@ -448,9 +496,9 @@ func reopenedAfterAPlan(t *testing.T, replan string) (state, hold, log string) {
 
 func TestAReopenedTicketDoesNotTakeThePlanFromBeforeTheCancel(t *testing.T) {
 	t.Parallel()
-	if st, hold, log := reopenedAfterAPlan(t, "no"); st != "planning" || hold != "needs_input" {
+	if st, hold, log := reopenedAfterAPlan(t, "no"); st != "planning" || hold != "" {
 		out, _ := os.ReadFile(log)
-		t.Fatalf("after a plan task done without a new plan the ticket is %s, hold %q; want planning, held needs_input (T4)\nagent log:\n%s", st, hold, out)
+		t.Fatalf("after a planner ends without a new plan the ticket is %s, hold %q; want planning, no hold\nagent log:\n%s", st, hold, out)
 	}
 }
 
@@ -522,6 +570,12 @@ if [ "$ISTARI_ROLE" = planner ]; then
   printf '# Found while planning\n\n## Context\n\nA gap.\n' > "$ISTARI_RESULT.md"
   "$istari" ticket create --file "$ISTARI_RESULT.md" >> "$log" 2>&1
   echo "create exit $?" >> "$log"
+  "$istari" plan submit --file - >> "$log" 2>&1 <<'PLAN'
+summary: Write the feature file
+slices: [the feature file]
+seams: [{name: feature.txt, catches: its presence, misses: its content}]
+zone: [feature.txt (new)]
+PLAN
   "$istari" complete "filed" >> "$log" 2>&1
 fi
 echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'

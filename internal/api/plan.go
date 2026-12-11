@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 
 	"github.com/sbraznikov/istari/internal/core"
@@ -131,10 +132,15 @@ func (s *Server) requirePlan(ctx context.Context, run runner.Run) error {
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
-		if entry.Kind == journal.Plan {
-			return nil
-		}
+	task, err := s.tasks.Get(ctx, run.Task)
+	if err != nil {
+		return err
+	}
+	// The task starts this round: a plan from before it cannot complete it.
+	if slices.ContainsFunc(entries, func(entry journal.Entry) bool {
+		return entry.Kind == journal.Plan && !entry.At.Before(task.CreatedAt)
+	}) {
+		return nil
 	}
 	reason := "the round has no plan: submit a plan with istari plan submit or ask a human with istari ask"
 	if _, err := s.runs.Yield(ctx, run.ID, reason); err != nil {
