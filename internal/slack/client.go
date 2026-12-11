@@ -98,6 +98,9 @@ func (c *Client) ConnectionsOpen(ctx context.Context, appToken string) (string, 
 // under that name (chat:write.customize, spec section 6). m.TS is not used.
 func (c *Client) PostMessage(ctx context.Context, token string, m Message) (string, error) {
 	form := url.Values{"channel": {m.Channel}, "text": {m.Text}}
+	if m.ClientID != "" {
+		form.Set("client_msg_id", m.ClientID)
+	}
 	if m.ThreadTS != "" {
 		form.Set("thread_ts", m.ThreadTS)
 	}
@@ -111,6 +114,35 @@ func (c *Client) PostMessage(ctx context.Context, token string, m Message) (stri
 		return "", err
 	}
 	return out.TS, nil
+}
+
+// FindMessage recovers the timestamp of a post with m.ClientID after an
+// uncertain send. It reads all pages; an unavailable history stops the send.
+func (c *Client) FindMessage(ctx context.Context, token string, m Message) (string, error) {
+	form := url.Values{"channel": {m.Channel}, "limit": {"100"}}
+	for {
+		var out struct {
+			Messages []struct {
+				ClientID string `json:"client_msg_id"`
+				TS       string `json:"ts"`
+			} `json:"messages"`
+			Meta struct {
+				Next string `json:"next_cursor"`
+			} `json:"response_metadata"`
+		}
+		if err := c.call(ctx, token, "conversations.history", form, &out); err != nil {
+			return "", err
+		}
+		for _, posted := range out.Messages {
+			if posted.ClientID == m.ClientID {
+				return posted.TS, nil
+			}
+		}
+		if out.Meta.Next == "" {
+			return "", nil
+		}
+		form.Set("cursor", out.Meta.Next)
+	}
 }
 
 // UpdateMessage replaces the text of the message m.TS in m.Channel with

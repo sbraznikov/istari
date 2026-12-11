@@ -2,6 +2,7 @@ package slack
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,8 @@ const (
 // Message is a message that istari posts with chat.postMessage or edits with
 // chat.update.
 type Message struct {
+	ClientID string `json:"client_msg_id,omitempty"` // durable identity for post retries
+
 	Channel  string `json:"channel"`             // channel id
 	TS       string `json:"ts,omitempty"`        // the message to edit; "": a new message
 	ThreadTS string `json:"thread_ts,omitempty"` // the root of the thread; "": a top-level message
@@ -74,6 +77,8 @@ func NewOutbox(opts OutboxOptions) *Outbox {
 // queued is the record of one message in the send queue.
 type queued struct {
 	Message
+	Attempted bool `json:"attempted,omitempty"` // saved before the HTTP request
+
 	Sent    bool   `json:"sent"`              // the queue is done with the message
 	Refused string `json:"refused,omitempty"` // Slack's error code when Slack refused the message
 }
@@ -91,6 +96,12 @@ func (o *Outbox) enqueue(ctx context.Context, msgs []Message, more ...store.Chan
 	defer o.mu.Unlock()
 	data := make([][]byte, len(msgs))
 	for i, m := range msgs {
+		id := [16]byte{}
+		if _, err := rand.Read(id[:]); err != nil {
+			return fmt.Errorf("slack: message identity: %v", err)
+		}
+		id[6], id[8] = (id[6]&15)|64, (id[8]&63)|128
+		m.ClientID = fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 		var err error
 		if data[i], err = json.Marshal(queued{Message: m}); err != nil {
 			return fmt.Errorf("slack: enqueue: %v", err)
@@ -214,7 +225,31 @@ func (o *Outbox) send(ctx context.Context, r store.Record, q queued, root thread
 		if q.Thread != "" && !q.Root {
 			m.ThreadTS = root.TS
 		}
-		ts, err = o.opts.Client.PostMessage(ctx, o.opts.BotToken, m)
+		if q.Attempted && m.ThreadTS == "" {
+			ts, err = o.opts.Client.FindMessage(ctx, o.opts.BotToken, m)
+			if err != nil {
+				return err // An unavailable history cannot prove that the post is absent.
+			}
+		}
+		if !q.Attempted {
+			q.Attempted = true
+			data, err := json.Marshal(q)
+			if err != nil {
+				return fmt.Errorf("slack: prepare send: %v", err)
+			}
+			if _, err := o.opts.Store.Append(ctx, store.Event{Type: "slack.message_sending", Payload: idPayload(r.ID, "")},
+				store.Change{Kind: kindMessage, ID: r.ID, IfVersion: r.Version, Data: data}); err != nil {
+				return fmt.Errorf("slack: prepare send: %w", err)
+			}
+			r.Version++
+		}
+		if err == nil && ts == "" {
+			ts, err = o.opts.Client.PostMessage(ctx, o.opts.BotToken, m)
+			var se *Error
+			if m.ThreadTS != "" && errors.As(err, &se) && se.Code == "duplicate_message" {
+				err = nil // Replies need no timestamp; Slack already accepted this identity.
+			}
+		}
 	}
 	event := store.Event{Type: eventMessageSent, Payload: idPayload(r.ID, "")}
 	if err != nil {
@@ -291,7 +326,7 @@ func refusedMessage(err error) (code string, refused bool) {
 		return "", false
 	}
 	switch se.Code {
-	case "ratelimited", "internal_error", "fatal_error", "service_unavailable", "request_timeout", "team_access_not_granted":
+	case "ratelimited", "internal_error", "fatal_error", "service_unavailable", "request_timeout", "team_access_not_granted", "duplicate_message":
 		return "", false
 	}
 	return se.Code, true

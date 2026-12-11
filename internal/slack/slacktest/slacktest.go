@@ -34,6 +34,8 @@ type Server struct {
 	tickets  int             // Socket Mode addresses given
 	unused   map[string]bool // Socket Mode tickets given and not used yet
 	down     bool            // Slack is unavailable
+	identities map[string]string // client message id to timestamp
+
 	// failPosts is the number of the next chat.postMessage calls that get HTTP 503.
 	failPosts int
 	// refuseSocket makes the next Socket Mode handshake fail.
@@ -46,12 +48,13 @@ type Server struct {
 func New(t testing.TB) *Server {
 	t.Helper()
 	s := &Server{
-		BotToken: "xoxb-test-bot-token",
-		AppToken: "xapp-test-app-token",
-		pageSize: 100,
-		scopes:   slack.BotScopes(),
-		unused:   map[string]bool{},
-		sockets:  make(chan *Socket, 16),
+		BotToken:   "xoxb-test-bot-token",
+		AppToken:   "xapp-test-app-token",
+		pageSize:   100,
+		scopes:     slack.BotScopes(),
+		unused:     map[string]bool{},
+		identities: map[string]string{},
+		sockets:    make(chan *Socket, 16),
 	}
 	srv := httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(srv.Close)
@@ -105,6 +108,24 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.withToken(w, token, s.BotToken, func() { s.updateMessage(w, r) })
 	case "chat.getPermalink":
 		s.withToken(w, token, s.BotToken, func() { s.permalink(w, r) })
+	case "conversations.history":
+		s.withToken(w, token, s.BotToken, func() {
+			if _, ok := s.memberOf(w, r.PostForm.Get("channel")); !ok {
+				return
+			}
+			var messages []map[string]string
+			for _, m := range s.messages {
+				if m.Channel != r.PostForm.Get("channel") || m.ThreadTS != r.PostForm.Get("ts") {
+					continue
+				}
+				for id, ts := range s.identities {
+					if ts == m.TS {
+						messages = append(messages, map[string]string{"ts": ts, "client_msg_id": id})
+					}
+				}
+			}
+			reply(w, map[string]any{"ok": true, "messages": messages})
+		})
 	case "conversations.create", "conversations.list", "conversations.join", "conversations.setPurpose", "conversations.invite":
 		s.withToken(w, token, s.BotToken, func() { s.conversations(w, r, method) })
 	case "users.list":
@@ -277,8 +298,15 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	case m.ThreadTS != "" && s.message(m.Channel, m.ThreadTS) < 0:
 		reply(w, map[string]any{"ok": false, "error": "thread_not_found"})
 	default:
+		if ts := s.identities[r.PostForm.Get("client_msg_id")]; ts != "" {
+			reply(w, map[string]any{"ok": false, "error": "duplicate_message"})
+			return
+		}
 		m.TS = fmt.Sprintf("1700000000.%06d", len(s.messages)+1)
 		s.messages = append(s.messages, m)
+		if id := r.PostForm.Get("client_msg_id"); id != "" {
+			s.identities[id] = m.TS
+		}
 		reply(w, map[string]any{"ok": true, "channel": m.Channel, "ts": m.TS})
 	}
 }

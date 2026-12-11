@@ -1,7 +1,6 @@
 package slack_test
 
 import (
-	"context"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,7 +19,6 @@ import (
 // work channel of project web, and Threads with its Outbox on top of them.
 type threadsFixture struct {
 	t       *testing.T
-	ctx     context.Context
 	store   *store.SQLite
 	slack   *slacktest.Server
 	work    slacktest.Channel
@@ -31,21 +29,21 @@ type threadsFixture struct {
 
 func newThreadsFixture(t *testing.T) *threadsFixture {
 	t.Helper()
-	f := &threadsFixture{t: t, ctx: context.Background(), store: openStore(t, filepath.Join(t.TempDir(), "istari.db")), slack: slacktest.New(t)}
+	f := &threadsFixture{t: t, store: openStore(t, filepath.Join(t.TempDir(), "istari.db")), slack: slacktest.New(t)}
 	f.work = f.slack.AddChannel(slacktest.Channel{Name: "web-agents", Member: true})
 	f.tickets = core.NewTickets(f.store, core.TicketOptions{})
 	f.outbox = slack.NewOutbox(slack.OutboxOptions{Store: f.store, Client: slack.New(slack.Options{BaseURL: f.slack.URL}), BotToken: f.slack.BotToken, Logf: t.Logf})
-	f.threads = slack.NewThreads(slack.ThreadsOptions{Store: f.store, Outbox: f.outbox, Projects: map[string]slack.Channels{"web": {Work: f.work.ID}}, Logf: t.Logf})
+	f.threads = slack.NewThreads(slack.ThreadsOptions{Store: f.store, Outbox: f.outbox, Projects: map[string]slack.Channels{"web": {Work: f.work.ID}}})
 	return f
 }
 
 // publish runs one step of Threads and flushes the Outbox.
 func (f *threadsFixture) publish() {
 	f.t.Helper()
-	if err := f.threads.Step(f.ctx); err != nil {
+	if err := f.threads.Step(f.t.Context()); err != nil {
 		f.t.Fatalf("threads step: %v", err)
 	}
-	if err := f.outbox.Flush(f.ctx); err != nil {
+	if err := f.outbox.Flush(f.t.Context()); err != nil {
 		f.t.Fatalf("flush: %v", err)
 	}
 }
@@ -53,7 +51,7 @@ func (f *threadsFixture) publish() {
 // create makes the ticket ref of project web in state new.
 func (f *threadsFixture) create(ref, title string) {
 	f.t.Helper()
-	if _, err := f.tickets.CreateWith(f.ctx, "system", core.NewTicket{Ref: ref, Project: "web", Title: title, URL: "https://github.com/acme/web/issues/" + ref[strings.LastIndex(ref, "#")+1:]}); err != nil {
+	if _, err := f.tickets.CreateWith(f.t.Context(), "system", core.NewTicket{Ref: ref, Project: "web", Title: title, URL: "https://github.com/acme/web/issues/" + ref[strings.LastIndex(ref, "#")+1:]}); err != nil {
 		f.t.Fatalf("create %s: %v", ref, err)
 	}
 }
@@ -61,7 +59,7 @@ func (f *threadsFixture) create(ref, title string) {
 // fire fires trigger on ref.
 func (f *threadsFixture) fire(ref, trigger string) {
 	f.t.Helper()
-	if _, err := f.tickets.Fire(f.ctx, "system", ref, trigger); err != nil {
+	if _, err := f.tickets.Fire(f.t.Context(), "system", ref, trigger); err != nil {
 		f.t.Fatalf("fire %s on %s: %v", trigger, ref, err)
 	}
 }
@@ -98,10 +96,10 @@ func TestATicketHasOneRootCardForItsWholeLifeEditedInPlace(t *testing.T) {
 		t.Fatalf("roots after create = %+v, want one card of gh:acme/web#1 by istari", roots)
 	}
 
-	if _, err := f.tickets.SetSize(f.ctx, "agent:refiner-1", "gh:acme/web#1", "L"); err != nil {
+	if _, err := f.tickets.SetSize(f.t.Context(), "agent:refiner-1", "gh:acme/web#1", "L"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.tickets.SetPriority(f.ctx, "human:alex", "gh:acme/web#1", "P1"); err != nil {
+	if _, err := f.tickets.SetPriority(f.t.Context(), "human:alex", "gh:acme/web#1", "P1"); err != nil {
 		t.Fatal(err)
 	}
 	f.publish()
@@ -127,11 +125,11 @@ func TestEachStageChangePostsOneReplyAndARestartPostsNoneTwice(t *testing.T) {
 	f.publish()
 
 	// A new Threads on the same store is the daemon after a restart.
-	restarted := slack.NewThreads(slack.ThreadsOptions{Store: f.store, Outbox: f.outbox, Projects: map[string]slack.Channels{"web": {Work: f.work.ID}}, Logf: t.Logf})
-	if err := restarted.Step(f.ctx); err != nil {
+	restarted := slack.NewThreads(slack.ThreadsOptions{Store: f.store, Outbox: f.outbox, Projects: map[string]slack.Channels{"web": {Work: f.work.ID}}})
+	if err := restarted.Step(f.t.Context()); err != nil {
 		t.Fatalf("step after the restart: %v", err)
 	}
-	if err := f.outbox.Flush(f.ctx); err != nil {
+	if err := f.outbox.Flush(f.t.Context()); err != nil {
 		t.Fatalf("flush: %v", err)
 	}
 
@@ -156,7 +154,7 @@ func (f *threadsFixture) journal(ref string, e journal.Entry) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if err := journal.New(nil, f.store, nil).Append(f.ctx, r, e); err != nil {
+	if err := journal.New(nil, f.store, nil).Append(f.t.Context(), r, e); err != nil {
 		f.t.Fatalf("journal %s of %s: %v", e.Kind, ref, err)
 	}
 }
@@ -170,10 +168,10 @@ func TestThePlanAndTheReviewAreRepliesUnderTheRoleNameAndTheTranscriptIsNot(t *t
 	f.journal(ref, journal.Entry{Kind: journal.Plan, Actor: "agent:planner-1", Plan: &journal.PlanEntry{
 		Summary: "Add the login form.", Slices: []string{"form renders", "form submits"}}})
 	f.journal(ref, journal.Entry{Kind: journal.Checkpoint, Actor: "agent:implementer-2", Checkpoint: &journal.CheckpointEntry{Done: "secret checkpoint"}})
-	if _, err := f.store.Append(f.ctx, store.Event{Type: "run.tool", Actor: "agent:implementer-2", Ticket: ref, Payload: []byte(`{"tool":"Bash"}`)}); err != nil {
+	if _, err := f.store.Append(f.t.Context(), store.Event{Type: "run.tool", Actor: "agent:implementer-2", Ticket: ref, Payload: []byte(`{"tool":"Bash"}`)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.Append(f.ctx, store.Event{Type: "run.usage", Actor: "agent:implementer-2", Ticket: ref, Payload: []byte(`{"total_usd":1}`)}); err != nil {
+	if _, err := f.store.Append(f.t.Context(), store.Event{Type: "run.usage", Actor: "agent:implementer-2", Ticket: ref, Payload: []byte(`{"total_usd":1}`)}); err != nil {
 		t.Fatal(err)
 	}
 	f.journal(ref, journal.Entry{Kind: journal.Review, Actor: "agent:reviewer-1", Review: &journal.ReviewEntry{
@@ -208,7 +206,7 @@ func TestAFinishedTicketsCardShowsTheOutcomeAndTheMergedPullRequest(t *testing.T
 	f.create("gh:acme/web#1", "Login page")
 	f.create("gh:acme/web#2", "Old idea")
 	f.publish()
-	if err := vcs.NewWatcher(nil, f.store, vcs.WatcherOptions{}).Track(f.ctx, "gh:acme/web#1", "acme/web", vcs.Opened{Number: 12, URL: "https://github.com/acme/web/pull/12"}); err != nil {
+	if err := vcs.NewWatcher(nil, f.store, vcs.WatcherOptions{}).Track(f.t.Context(), "gh:acme/web#1", "acme/web", vcs.Opened{Number: 12, URL: "https://github.com/acme/web/pull/12"}); err != nil {
 		t.Fatal(err)
 	}
 	f.fire("gh:acme/web#1", "complete")
@@ -234,7 +232,7 @@ func TestAQuestionIsATopLevelMessageInTheDecisionsChannelWithALinkInTheTicketThr
 	t.Parallel()
 	f := newThreadsFixture(t)
 	decisions := f.slack.AddChannel(slacktest.Channel{Name: "web-decisions", Member: true})
-	f.threads = slack.NewThreads(slack.ThreadsOptions{Store: f.store, Outbox: f.outbox, Logf: t.Logf,
+	f.threads = slack.NewThreads(slack.ThreadsOptions{Store: f.store, Outbox: f.outbox,
 		Projects: map[string]slack.Channels{"web": {Work: f.work.ID, Decisions: decisions.ID}}})
 	f.create("gh:acme/web#1", "Login page")
 	f.journal("gh:acme/web#1", journal.Entry{Kind: journal.Question, Actor: "agent:implementer-2", ID: "r1-q1", Text: "Which login provider?"})
@@ -287,7 +285,7 @@ func TestParentAndChildTicketsHaveTheirOwnThreadsWithLinksToEachOther(t *testing
 	f.create("gh:acme/web#2", "Checkout: cart")
 	f.create("gh:acme/web#3", "Checkout: payment")
 	f.publish()
-	if _, err := f.tickets.SetChildren(f.ctx, "agent:planner-1", "gh:acme/web#1", []string{"gh:acme/web#2", "gh:acme/web#3"}); err != nil {
+	if _, err := f.tickets.SetChildren(f.t.Context(), "agent:planner-1", "gh:acme/web#1", []string{"gh:acme/web#2", "gh:acme/web#3"}); err != nil {
 		t.Fatal(err)
 	}
 	f.publish()
@@ -312,7 +310,7 @@ func TestParentAndChildLinksExistWhenTheSplitPrecedesTheFirstPublish(t *testing.
 	f := newThreadsFixture(t)
 	f.create("gh:acme/web#1", "Checkout")
 	f.create("gh:acme/web#2", "Cart")
-	if _, err := f.tickets.SetChildren(f.ctx, "agent:planner-1", "gh:acme/web#1", []string{"gh:acme/web#2"}); err != nil {
+	if _, err := f.tickets.SetChildren(f.t.Context(), "agent:planner-1", "gh:acme/web#1", []string{"gh:acme/web#2"}); err != nil {
 		t.Fatal(err)
 	}
 	f.publish()
@@ -332,7 +330,7 @@ func TestUsageUpdatesTheCardCostWithoutPostingAReply(t *testing.T) {
 	f.create(ref, "Login page")
 	f.publish()
 	// Feed the subscriber the event and projection of a running agent.
-	if _, err := f.store.Append(f.ctx, store.Event{Type: "run.usage", Ticket: ref, Payload: []byte(`{"total_usd":1.25}`)},
+	if _, err := f.store.Append(f.t.Context(), store.Event{Type: "run.usage", Ticket: ref, Payload: []byte(`{"total_usd":1.25}`)},
 		store.Change{Kind: "run", ID: "r1", Data: []byte(`{"id":"r1","ticket":"gh:acme/web#1","state":"running","estimate":{"cost_usd":1.25}}`)}); err != nil {
 		t.Fatal(err)
 	}

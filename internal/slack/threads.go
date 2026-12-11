@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/sbraznikov/istari/internal/core"
@@ -35,7 +34,6 @@ type ThreadsOptions struct {
 	// Projects are the channels of each project by its name. A ticket of a
 	// project without a work channel gets no thread.
 	Projects map[string]Channels
-	Logf     func(format string, args ...any) // nil: log.Printf
 }
 
 // Threads is the subscriber of the log that keeps one thread per ticket in
@@ -53,9 +51,6 @@ type Threads struct {
 
 // NewThreads returns Threads on the log of opts.Store.
 func NewThreads(opts ThreadsOptions) *Threads {
-	if opts.Logf == nil {
-		opts.Logf = log.Printf
-	}
 	return &Threads{opts: opts}
 }
 

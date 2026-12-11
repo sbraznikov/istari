@@ -2,6 +2,8 @@ package slack_test
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +13,100 @@ import (
 	"github.com/sbraznikov/istari/internal/slack/slacktest"
 	"github.com/sbraznikov/istari/internal/store"
 )
+
+type postTransport struct {
+	after func()
+}
+
+func (p postTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := http.DefaultTransport.RoundTrip(r)
+	if err == nil && r.URL.Path == "/chat.postMessage" {
+		p.after()
+	}
+	return res, err
+}
+
+func TestAcceptedMessagesAreRecoveredAfterAStopBeforeTheStoreAppend(t *testing.T) {
+	t.Parallel()
+	for _, reply := range []bool{false, true} {
+		t.Run(map[bool]string{false: "root", true: "reply"}[reply], func(t *testing.T) {
+			t.Parallel()
+			s := slacktest.New(t)
+			work := s.AddChannel(slacktest.Channel{Name: "work", Member: true})
+			path := filepath.Join(t.TempDir(), "istari.db")
+			st := openStore(t, path)
+			ctx := t.Context()
+			client := slack.New(slack.Options{BaseURL: s.URL})
+			o := slack.NewOutbox(slack.OutboxOptions{Store: st, Client: client, BotToken: s.BotToken})
+			m := slack.Message{Channel: work.ID, Thread: "ticket", Root: true, Text: "card"}
+			want := 1
+			if reply {
+				if err := o.Enqueue(ctx, m); err != nil {
+					t.Fatal(err)
+				}
+				if err := o.Flush(ctx); err != nil {
+					t.Fatal(err)
+				}
+				m.Root, m.Text = false, "Stage: new → ready"
+				want = 2
+			}
+			if err := o.Enqueue(ctx, m); err != nil {
+				t.Fatal(err)
+			}
+			client = slack.New(slack.Options{BaseURL: s.URL, HTTPClient: &http.Client{Transport: postTransport{after: func() {
+				if err := st.Close(); err != nil {
+					t.Error(err)
+				}
+			}}}})
+			o = slack.NewOutbox(slack.OutboxOptions{Store: st, Client: client, BotToken: s.BotToken})
+			if err := o.Flush(ctx); err == nil {
+				t.Fatal("flush after store close succeeded")
+			}
+			o = slack.NewOutbox(slack.OutboxOptions{Store: openStore(t, path), Client: slack.New(slack.Options{BaseURL: s.URL}), BotToken: s.BotToken})
+			if err := o.Flush(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.Messages(); len(got) != want {
+				t.Fatalf("messages = %+v, want %d", got, want)
+			}
+		})
+	}
+}
+
+type lostResponseTransport struct{}
+
+func (lostResponseTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := http.DefaultTransport.RoundTrip(r)
+	if err == nil && r.URL.Path == "/chat.postMessage" {
+		// The server accepted the post, but its response never reaches the client.
+		_ = res.Body.Close() // Safe to drop: the response is discarded.
+		return nil, errors.New("response lost")
+	}
+	return res, err
+}
+
+func TestAnAcceptedPostWithALostResponseIsNotPostedAgain(t *testing.T) {
+	t.Parallel()
+	s := slacktest.New(t)
+	work := s.AddChannel(slacktest.Channel{Name: "work", Member: true})
+	st := openStore(t, filepath.Join(t.TempDir(), "istari.db"))
+	ctx := t.Context()
+	client := slack.New(slack.Options{BaseURL: s.URL, HTTPClient: &http.Client{Transport: lostResponseTransport{}}})
+	o := slack.NewOutbox(slack.OutboxOptions{Store: st, Client: client, BotToken: s.BotToken})
+	if err := o.Enqueue(ctx, slack.Message{Channel: work.ID, Thread: "ticket", Root: true, Text: "card"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Flush(ctx); err == nil {
+		t.Fatal("flush with lost response succeeded")
+	}
+	o = slack.NewOutbox(slack.OutboxOptions{Store: st, Client: slack.New(slack.Options{BaseURL: s.URL}), BotToken: s.BotToken})
+	if err := o.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Messages(); len(got) != 1 {
+		t.Fatalf("messages = %+v, want one", got)
+	}
+}
 
 // openStore opens the SQLite store at path and closes it when the test ends.
 func openStore(t *testing.T, path string) *store.SQLite {
