@@ -187,6 +187,9 @@ func (o *Outbox) pass(ctx context.Context) (sent int, waiting bool, err error) {
 		if err := o.send(ctx, r, q, root, rootVersion); err != nil {
 			return sent, waiting, err
 		}
+		if q.Root && rootVersion == 0 && len(q.Links) > 0 {
+			waiting = true // complete links after the other roots are posted
+		}
 		sent++
 	}
 	return sent, waiting, nil
@@ -225,6 +228,11 @@ func (o *Outbox) send(ctx context.Context, r store.Record, q queued, root thread
 		o.opts.Logf("istari: slack: message %s to %s is not sent: Slack refused it: %s", r.ID, q.Channel, code)
 	}
 	q.Sent = true
+	if q.Root && rootVersion == 0 && q.Refused == "" && len(q.Links) > 0 {
+		// A split can reach Slack before either root exists. Keep this edit
+		// queued for the next pass, when both roots have their timestamps.
+		q.Sent = false
+	}
 	data, err := json.Marshal(q)
 	if err != nil {
 		return fmt.Errorf("slack: flush: message %s: %v", r.ID, err)

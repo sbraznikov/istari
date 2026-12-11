@@ -306,3 +306,21 @@ func TestParentAndChildTicketsHaveTheirOwnThreadsWithLinksToEachOther(t *testing
 		}
 	}
 }
+
+func TestParentAndChildLinksExistWhenTheSplitPrecedesTheFirstPublish(t *testing.T) {
+	t.Parallel()
+	f := newThreadsFixture(t)
+	f.create("gh:acme/web#1", "Checkout")
+	f.create("gh:acme/web#2", "Cart")
+	if _, err := f.tickets.SetChildren(f.ctx, "agent:planner-1", "gh:acme/web#1", []string{"gh:acme/web#2"}); err != nil {
+		t.Fatal(err)
+	}
+	f.publish()
+	roots := f.roots()
+	if len(roots) != 2 {
+		t.Fatalf("roots = %+v, want two", roots)
+	}
+	if !strings.Contains(roots[0].Text, permalink(roots[1])) || !strings.Contains(roots[1].Text, permalink(roots[0])) {
+		t.Errorf("cards = %+v, want links in both directions", roots)
+	}
+}
