@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -130,8 +131,30 @@ wait
 	}
 }
 
-func TestTheGuardReadsShellAndPatchCalls(t *testing.T) {
+func TestTheGuardReadsShellAndPatchCallsWithInheritedRunPermissions(t *testing.T) {
 	t.Parallel()
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	policy, err := json.Marshal(harness.Permissions{WriteWorktree: true, Commands: []harness.Command{{Words: "git diff"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), binary, "-test.run=^TestTheGuardReadsShellAndPatchCalls$")
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(value string) bool {
+		return strings.HasPrefix(value, "ISTARI_CODEX_PERMISSIONS=") || strings.HasPrefix(value, "ISTARI_WORKTREE=")
+	})
+	cmd.Env = append(cmd.Env, "ISTARI_CODEX_PERMISSIONS="+string(policy), "ISTARI_WORKTREE="+work)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("guard test with inherited run permissions: %v\n%s", err, output)
+	}
+}
+
+func TestTheGuardReadsShellAndPatchCalls(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_CODEX_PERMISSIONS.
+	t.Setenv("ISTARI_CODEX_PERMISSIONS", "")
 	h := codex.New(codex.Options{})
 	for _, tc := range []struct {
 		input   string
