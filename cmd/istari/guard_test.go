@@ -108,3 +108,39 @@ func TestTheGitGuardHookDeniesAWriteIntoASiblingCheckout(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexChecksEveryPatchPathAndItsShellCommands(t *testing.T) {
+	t.Parallel()
+	wt := t.TempDir()
+	policy := `{"WriteWorktree":true,"Commands":[{"Words":"git"},{"Words":"istari"}]}`
+	for _, tc := range []struct {
+		name, input string
+		want        int
+	}{
+		{"own file", `{"tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Add File: a.go\n+x\n*** End Patch"}}`, 0},
+		{"second path", `{"tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: a.go\n@@\n-x\n+y\n*** Move to: .git/config\n*** End Patch"}}`, 2},
+		{"push", `{"tool_name":"Bash","tool_input":{"command":"git push origin HEAD"}}`, 2},
+		{"read", `{"tool_name":"Bash","tool_input":{"command":"git diff --stat"}}`, 0},
+		{"other command", `{"tool_name":"Bash","tool_input":{"command":"curl example.com"}}`, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := exec.Command(binary, "hook", "git-guard", "--harness", "codex")
+			cmd.Dir = wt
+			cmd.Env = append(os.Environ(), "ISTARI_WORKTREE="+wt, "ISTARI_CODEX_PERMISSIONS="+policy, "ISTARI_RESULT=", "ISTARI_READONLY=")
+			cmd.Stdin = strings.NewReader(tc.input)
+			output, err := cmd.CombinedOutput()
+			code := 0
+			if err != nil {
+				if exit, ok := err.(*exec.ExitError); ok {
+					code = exit.ExitCode()
+				} else {
+					t.Fatal(err)
+				}
+			}
+			if code != tc.want {
+				t.Errorf("hook exit=%d, want %d: %s", code, tc.want, output)
+			}
+		})
+	}
+}

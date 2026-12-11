@@ -132,7 +132,7 @@ func syncRepos(cfg *config.Config) []tickets.SyncRepo {
 func roleSettings(cfg *config.Config) map[string]harness.RoleSetting {
 	settings := make(map[string]harness.RoleSetting, len(cfg.Roles))
 	for role, r := range cfg.Roles {
-		settings[role] = harness.RoleSetting{Harness: r.Harness, Model: r.Model}
+		settings[role] = harness.RoleSetting{Harness: r.Harness, Model: r.Model, ReasoningEffort: r.ReasoningEffort}
 	}
 	return settings
 }
