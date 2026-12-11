@@ -304,10 +304,16 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	}
 	// The engine's notes go to the ticket when the tracker takes comments.
 	eo := pipeline.EngineOptions{Defaults: opts.Defaults, Files: files, Clock: opts.Clock, NeedsRefine: needsRefine, HasPlan: hasPlan, Checks: checks, MainChecks: mainChecks, Rerun: rerun, Spent: spent, Ready: ready, Review: srv.reviewOf, Merged: merged, Conflict: conflict, Journal: j, Log: ns}
+	eo.Released = func(repo string) bool {
+		return slices.ContainsFunc(opts.Repos, func(r tickets.SyncRepo) bool { return r.Released && strings.EqualFold(r.Repo, repo) })
+	}
 	if srv.watch != nil {
 		eo.Approval, eo.Changes, eo.Merge = srv.mergeHooks()
 		eo.MergedCommits = srv.mergedCommits
 		eo.UpdateBranch = srv.updateBranch
+		if srv.vcs != nil {
+			eo.MergeCommit, eo.Release = srv.mergeCommit, srv.vcs.Release
+		}
 	}
 	srv.engine = pipeline.NewEngine(srv.tasks, srv.tickets, eo)
 	if srv.runner != nil {

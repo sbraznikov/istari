@@ -70,6 +70,12 @@ func newSteppedRecovered(t *testing.T, agent, state string, before func(gh *gith
 // config, e.g. a [defaults] table.
 func recoverWith(t *testing.T, agent, state, extra string, before func(gh *githubtest.Server, pr int)) reviewed {
 	t.Helper()
+	return recoverIn(t, agent, state, fmt.Sprintf("[[project]]\nname = \"web\"\nrepo = %q\n", githubtest.Repo), extra, before)
+}
+
+// recoverIn is recoverWith whose config has project as its project block.
+func recoverIn(t *testing.T, agent, state, project, extra string, before func(gh *githubtest.Server, pr int)) reviewed {
+	t.Helper()
 	server := gitServer(t)
 	gh := githubtest.New(t)
 	gh.SetFile("go.mod", "module x\n")
@@ -103,7 +109,7 @@ func recoverWith(t *testing.T, agent, state, extra string, before func(gh *githu
 	bin := t.TempDir()
 	exectest.Write(t, filepath.Join(bin, "claude"), fmt.Sprintf(agent, binary, log))
 	config := filepath.Join(t.TempDir(), "config.toml")
-	cfg := fmt.Sprintf("[daemon]\ndata_dir = %q\n\n[[project]]\nname = \"web\"\nrepo = %q\n\n%s", dataDir, githubtest.Repo, extra)
+	cfg := fmt.Sprintf("[daemon]\ndata_dir = %q\n\n%s\n%s", dataDir, project, extra)
 	if err := os.WriteFile(config, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}

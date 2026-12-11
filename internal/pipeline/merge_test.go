@@ -38,6 +38,16 @@ type github struct {
 	updates   []string          // the tickets whose branch istari updated from main, in order
 	updateErr error             // what an update of a branch behind main answers; nil updates
 	headCI    map[string]string // the CI state of a ticket's updated head; none: ci
+	// mergeCommit is the merge commit of every merged pull request.
+	mergeCommit string
+	// releases are the published releases: the commit each contains → its tag.
+	releases map[string]string
+}
+
+func (g *github) mergeCommitOf(context.Context, string) (string, error) { return g.mergeCommit, nil }
+
+func (g *github) release(_ context.Context, _, sha string) (string, error) {
+	return g.releases[sha], nil
 }
 
 func (g *github) merged(context.Context, string) (bool, error) { return g.humanMerge, nil }
@@ -97,7 +107,12 @@ type mergeFixture struct {
 	journal *journal.Journal
 }
 
-func newMergeEngine(t *testing.T, defaults config.Defaults, repoFiles files) *mergeFixture {
+// doneWhenReleased makes every repository one with done_when = released.
+func doneWhenReleased(o *pipeline.EngineOptions) {
+	o.Released = func(string) bool { return true }
+}
+
+func newMergeEngine(t *testing.T, defaults config.Defaults, repoFiles files, with ...func(*pipeline.EngineOptions)) *mergeFixture {
 	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "istari.db"))
 	if err != nil {
@@ -109,15 +124,19 @@ func newMergeEngine(t *testing.T, defaults config.Defaults, repoFiles files) *me
 		}
 	})
 	gh := &github{ci: "success", mainCI: "success", mainSHA: "m1", changes: vcs.Changes{Head: "h1", Paths: []string{"web/page.go"}, Files: 1, Lines: 20},
-		behind: map[string]bool{}, headCI: map[string]string{}}
+		behind: map[string]bool{}, headCI: map[string]string{}, releases: map[string]string{}}
 	j := journal.New(nil, s, nil)
 	f := &engineFixture{store: s, tasks: core.NewTasks(s, core.TaskOptions{}), tickets: core.NewTickets(s, core.TicketOptions{})}
-	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{
+	opts := pipeline.EngineOptions{
 		Defaults: defaults, Files: repoFiles, Journal: j, Log: s,
 		Approval: gh.approval, Merge: gh.merge, Merged: gh.merged,
 		Checks: gh.checks, MainChecks: gh.mainChecks, Review: gh.review, Changes: gh.changesOf,
-		UpdateBranch: gh.updateBranch,
-	})
+		UpdateBranch: gh.updateBranch, MergeCommit: gh.mergeCommitOf, Release: gh.release,
+	}
+	for _, w := range with {
+		w(&opts)
+	}
+	f.engine = pipeline.NewEngine(f.tasks, f.tickets, opts)
 	return &mergeFixture{engineFixture: f, gh: gh, journal: j}
 }
 
@@ -572,6 +591,39 @@ func TestInManualModeIstariNeitherAsksNorMergesAndAHumansMergeFinishesTheTicket(
 	f.reconcile(t)
 	if st := f.state(t, ref); st != core.TicketDone {
 		t.Fatalf("after the human's merge the ticket is %s, want done (T11)", st)
+	}
+}
+
+// In a repository with done_when = released neither istari's merge nor a
+// human's finishes the ticket: it keeps its state, waits for a release with
+// the hold waiting_release and has no open tasks (spec 4.1, T11).
+func TestAMergeInARepositoryDoneWhenReleasedWaitsForARelease(t *testing.T) {
+	t.Parallel()
+	for name, merge := range map[string]func(f *mergeFixture){
+		"istari's merge":  func(f *mergeFixture) { f.gh.approvedBy = "kim" },
+		"a human's merge": func(f *mergeFixture) { f.gh.humanMerge = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newMergeEngine(t, merging("after_approval"), nil, doneWhenReleased)
+			f.awaitingApproval(t)
+			merge(f)
+			f.reconcile(t)
+			f.reconcile(t)
+			tk, err := f.tickets.Get(ctx, ref)
+			if err != nil || tk.State != core.TicketAwaitingApproval || tk.Hold != core.HoldWaitingRelease {
+				t.Fatalf("after the merge the ticket is %s/%q (%v), want awaiting_approval/waiting_release", tk.State, tk.Hold, err)
+			}
+			all, err := f.tasks.List(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, task := range all {
+				if task.Ticket == ref && !slices.Contains([]core.TaskState{core.TaskCompleted, core.TaskFailed, core.TaskCanceled}, task.State) {
+					t.Errorf("task %s is %s, want no open task", task.ID, task.State)
+				}
+			}
+		})
 	}
 }
 

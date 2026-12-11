@@ -103,6 +103,17 @@ type EngineOptions struct {
 	// oldest first. With Changes, it tells the tickets in work whose change
 	// zone the merge touched (spec 4.9). nil: no ticket is told.
 	MergedCommits func(ctx context.Context, ref string) ([]vcs.Commit, error)
+	// Released tells whether a repository has done_when = released (spec
+	// 4.4): there a merge does not finish the ticket, it waits for a release
+	// with the hold waiting_release (spec 4.1, T11). nil: no repository has.
+	Released func(repo string) bool
+	// MergeCommit tells the merge commit of the ticket's merged pull request,
+	// "" when it is unknown. Release tells the tag of the oldest published
+	// release of the repository that contains the commit sha, "" while there
+	// is none. With both, a ticket that waits for a release is finished
+	// (spec 4.1, T17; spec 4.4). nil: no ticket is.
+	MergeCommit func(ctx context.Context, ref string) (string, error)
+	Release     func(ctx context.Context, repo, sha string) (string, error)
 	// Log is where the engine records the events of its decisions that are
 	// no transition: a pull request auto mode leaves to a human. nil: none.
 	Log store.Store
@@ -442,6 +453,9 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 			return err
 		}
 		tk.Hold = ""
+	}
+	if tk.Hold == core.HoldWaitingRelease {
+		return e.released(ctx, tk)
 	}
 	if tk.Hold != "" {
 		return nil
