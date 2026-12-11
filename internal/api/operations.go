@@ -181,6 +181,7 @@ type (
 		Ref      string `json:"ref"`
 		Priority string `json:"priority"`
 	}
+	// TicketSizeRequest raises a ticket's size label for a trusted human.
 	TicketSizeRequest struct {
 		Actor string `json:"actor"`
 		Ref   string `json:"ref"`

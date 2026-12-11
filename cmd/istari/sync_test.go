@@ -257,7 +257,7 @@ func TestTicketSizeRefusalsAndTheCurrentSizeChangeNothing(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name, actor, size, reason string
-		code                     int
+		code                      int
 	}{
 		{"agent", "agent:implementer-1", "M", "human_only", 1},
 		{"untrusted", "human:carol", "M", "not_trusted", 1},

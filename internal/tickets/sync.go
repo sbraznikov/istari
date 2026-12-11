@@ -1481,7 +1481,7 @@ func (s *Syncer) RaiseSize(ctx context.Context, actor, refText, size string) (co
 	case to == from:
 		return tk, nil
 	case to < from:
-		return core.Ticket{}, &core.Error{Code: core.CodeInvalidTicket, Message: fmt.Sprintf("the size of %s is %s: it is raised, not lowered to %s", refText, tk.Size, size)}
+		return core.Ticket{}, &core.Error{Code: core.CodeInvalidTicket, Message: fmt.Sprintf("the size of %s is %s: choose %s or a larger size instead of %s", refText, tk.Size, tk.Size, size)}
 	}
 	if err := s.provider.SetSize(ctx, ref, size); err != nil {
 		return core.Ticket{}, err
