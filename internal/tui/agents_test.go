@@ -270,7 +270,7 @@ func TestAFailedPollIsShownUntilAPollSucceeds(t *testing.T) {
 	pollErr := errors.New("istari daemon is not running")
 	m := newModel(t, tui.Options{
 		Profile: tui.ProfileNoColor, Height: 40, Agents: oneBusyOneFree(), Clock: clock,
-		Poll: func() (tui.AgentsData, error) { return oneBusyOneFree(), pollErr },
+		Poll: func() (tui.PollData, error) { return tui.PollData{Agents: oneBusyOneFree()}, pollErr },
 	})
 	next, _ := m.Update(tui.PollMsg{})
 	if got := lines(next.(tui.Model))[1]; !strings.Contains(got, "✗ poll: istari daemon is not running") {
@@ -308,7 +308,7 @@ func TestTheLeaseBarDecreasesAndIsFullAgainAfterARenewal(t *testing.T) {
 	m := newModel(t, tui.Options{
 		Profile: tui.ProfileNoColor, Height: 40, Agents: data,
 		Clock: func() time.Time { return at },
-		Poll:  func() (tui.AgentsData, error) { return polled, nil },
+		Poll:  func() (tui.PollData, error) { return tui.PollData{Agents: polled}, nil },
 	})
 	if got, want := leaseBar(t, m), "━━━━━━━━"; got != want {
 		t.Errorf("with the full lease left the bar = %q, want %q", got, want)

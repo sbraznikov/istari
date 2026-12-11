@@ -110,7 +110,14 @@ func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (
 		Themes:    loadableThemes(dir),
 		SaveTheme: func(name string) error { return config.SetTUITheme(path, name) },
 		Agents:    agents,
-		Poll:      func() (tui.AgentsData, error) { return feed.poll(ctx) },
+		Poll: func() (tui.PollData, error) {
+			agents, err := feed.poll(ctx)
+			if err != nil {
+				return tui.PollData{}, err
+			}
+			projects, err := topStatus(ctx, c, cfg, time.Now())
+			return tui.PollData{Agents: agents, Projects: projects}, err
+		},
 		Decide: func(d tui.Decision) ([]tui.Status, error) {
 			if err := dc.decide(ctx, d); err != nil {
 				return nil, err

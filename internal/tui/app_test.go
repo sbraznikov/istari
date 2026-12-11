@@ -35,6 +35,30 @@ func TestAnUnknownSpendShowsADash(t *testing.T) {
 	}
 }
 
+func TestAPollReplacesTheHeaderTicketsAndDecisions(t *testing.T) {
+	t.Parallel()
+	st := billing()
+	st.OnHold, st.Spend = 7, &tui.Spend{Spent: 38.51}
+	st.Waiting = []tui.WaitingItem{{Kind: tui.WaitingQuestion, Ticket: "gh:acme/service#900", Text: "New daemon question"}}
+	st.Tickets = []tui.TicketRow{{Ref: "gh:acme/service#900", Title: "New daemon ticket", State: "ready"}}
+	m := newModel(t, tui.Options{Height: 30, Poll: func() (tui.PollData, error) {
+		return tui.PollData{Projects: []tui.Status{st}}, nil
+	}})
+	next, _ := m.Update(tui.PollMsg{})
+	m = next.(tui.Model)
+	for _, want := range []string{"7 on hold", "$38.51", "Decisions 1"} {
+		if got := lines(m)[0]; !strings.Contains(got, want) {
+			t.Errorf("header = %q, want %q", got, want)
+		}
+	}
+	if got := plain(press(m, "3").View()); !strings.Contains(got, "New daemon question") {
+		t.Errorf("Decisions = %s, want the new question", got)
+	}
+	if got := plain(press(m, "2").View()); !strings.Contains(got, "New daemon ticket") {
+		t.Errorf("Tickets = %s, want the new ticket", got)
+	}
+}
+
 func TestASpendWithoutADailyBudgetShowsNoBudgetAndNoMeter(t *testing.T) {
 	t.Parallel()
 	st := billing()
