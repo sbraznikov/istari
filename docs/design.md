@@ -219,7 +219,7 @@ A hold set on a ticket with a running run stops the run with a checkpoint, as a 
 |---|---|---|
 | `needs_input` | an agent asked a question and stopped; or code found at `istari pr open` that the main branch fails the full suite too (section 7.7); or the ticket's PR has no CI checks 10 minutes after istari's last push to it (section 4.3); or the plan has a spec change that the owner must approve before the code (question "spec approval", section 4.3) | human, by replying in the thread, for the spec approval also a rejection (`istari ticket answer --reject`, section 4.3); a hold without an open question: human, with the `unhold` command, and the no-CI hold also system, when checks appear on the head (section 4.3) |
 | `attempts_exhausted` | a task failed `max_attempts` times or the review rounds are exhausted | human, with the `retry` command; on exhausted review rounds it grants one more round |
-| `budget_exceeded` | the ticket budget is exceeded | human, by raising the size, then the `unhold` command (section 7.5) |
+| `budget_exceeded` | the ticket budget is exceeded | human, with `istari ticket size <ref> <size>`, then the `unhold` command (section 7.5) |
 | `paused` | a human paused the ticket | human, with the `resume` command |
 | `waiting_dependency` | a ticket in `ready`, `planning` or `in_progress` has a hard need (`Needs`, section 4.4) that is not `done`: checked whenever its needs change, also when they appear after the ticket started, e.g. in the refiner's rewrite or during the work, usually in a neighboring repository. Also a split parent with a canceled child. A soft need does not set this hold: only the merge waits for it (section 4.8) | system, when every need is `done` (a canceled child's hold: human) |
 | `waiting_zone` | the ticket's change zone overlaps with the zone of another ticket that is already in progress; a split parent does not count, because its children do the work | system, when that ticket is merged or canceled |
@@ -271,6 +271,7 @@ canceled — from any open state
 Rules:
 
 - An implement task is done only when its ticket has a tracked pull request: `istari complete` from an implementer whose ticket has none is refused and names `istari pr open`. The run then ends without a result, and the task is released, not completed, so verify never waits for a pull request that does not exist.
+- A plan task is done only when its ticket has a plan of this round: `istari complete` from a planner whose round has no plan is refused and names `istari plan submit` and `istari ask`. The run then ends without a result, and the task is released, not completed.
 - Spec approval before the code. When a ticket requires that the owner approves a spec change before the code, the approval happens in the plan stage, not in the implement stage. The planner puts the spec change into the plan (`spec_change`, section 7.6). When `istari plan submit` records a plan with a `spec_change`, code adds the question "spec approval: <spec change>" to the journal and holds the ticket `needs_input` in `planning`. The plan task is completed, and no attempt is spent. A human approves with `istari ticket answer` or the Decisions screen of the TUI (section 10.3), or a trusted comment; the answer is the approval text. A human rejects the spec change with `istari ticket answer <ref> --reject "<reason>"` or the Decisions screen of the TUI (section 10.3). The rejection is the answer to the question "spec approval", with a mark that it rejects and the reason as its text. A rejection makes the plan not accepted: code ends the open tasks of the ticket's round and starts a replan round from the plan stage on; its task IDs carry the marker `p` after the round number (`rNp`). A replan round does not count against `max_review_rounds`. Then the hold is lifted. The ticket stays in `planning` without a hold, and no implement task is handed out by the rejected plan. The brief of the next planner lists the question with the rejected spec change and the rejection with its reason (section 4.6). `--reject` is accepted only for an open question "spec approval"; for any other question it is refused with `invalid_state`. An answer without `--reject` approves. The answer to the last open question lifts the hold, and the implement task is handed out (T4). The brief of the implementer lists the question with its answer (section 4.6), so the implementer writes the code by the approved text. The code comes only after the approval, so no pull request, and thus no merge in `auto` mode, exists while the spec approval is open. A plan without `spec_change` adds no question and no hold.
 - Reviewer and implementer are always different profiles, and different models where possible. An agent does not review its own code.
 - Review comments or red CI create a new `implement` task with `needs` on the original one; the iteration counter is limited (`max_review_rounds`, 3 by default). A ticket that used them up is held `attempts_exhausted`. A human's `istari ticket retry <ref> [--reason "<text>"]` on it grants one more review round: the limit becomes `max_review_rounds` plus the rounds humans granted the ticket, the next review round opens instead of the hold being set again, and findings in that round hold the ticket again. Each grant is the event `ticket.round_granted`, with the actor, the reason (default "retry by a human") and the round it opens, and a journal note by that human ("granted review round N: <reason>"); `retry` answers with the granted round, which is the next one. Only a human grants a round (`human_only`). A ticket held because a task used up its attempts, or whose rounds are not used up, gets no round from `retry`.
@@ -324,8 +325,20 @@ The value is chosen automatically. On `istari repo add` istari looks at how the 
 |---|---|---|---|
 | a dependency with a version number in a manifest (`go.mod`, `package.json`, `pyproject.toml` and similar) | published package | `released` | the version is temporarily replaced with the component branch; before the merge the release version is restored |
 | an entry in `.gitmodules` | git submodule | `merged` | the submodule points to the component branch; before the merge, to a commit from the main branch |
-| a reference to a neighboring directory (`replace`, `file:`, `path =`) | local path | `merged` | the neighboring repository is attached on the component branch |
+| a reference to a neighboring directory (`replace`, `file:`, `path =`) | local path | `merged` | the neighboring repository is attached on the component branch; before the merge, on a commit from its main branch |
 | none of the above | link not determined | `merged` | `soft` mode is unavailable until a human describes the link |
+
+**Who changes a soft link.** Code changes the `path` and `submodule` links. For `path`, istari attaches the sibling repository on the component branch. The agent can read this checkout but cannot write to it. Only the sibling checkout changes; this switch creates no commit on the dependent branch. For `submodule`, istari points the submodule to a commit on the component branch. Code commits the submodule change on the dependent branch, so CI builds against that component commit.
+
+For `package`, the implementer agent changes the package manifest to use the component branch. The implementer commits the manifest change on the dependent branch, so CI builds against the component branch.
+
+**When a soft link changes.** istari updates the link at the start of each run of the dependent ticket. Code updates `path` and `submodule`; the implementer agent makes the required package manifest changes. While the need is open, the link uses the component branch. A later run uses the component branch as fetched for that run.
+
+After the need is `done`, istari updates the link once more before the dependent ticket merges. Code moves the `path` checkout to a commit from the component repository's main branch. This change creates no commit on the dependent branch. Code restores the submodule link to a main branch commit in a new commit on the dependent branch. The implementer agent restores the package manifest to the release version in a new commit on the dependent branch. A later run keeps the restored link while the need is `done`.
+
+**The check before a soft dependent merge.** At a checkpoint, code checks whether a package manifest still names the component branch. Code prevents the merge while such a reference remains. The implementer agent must restore the release version and save a new checkpoint before the merge can proceed. This merge check permits work against the component branch while the need is open.
+
+The merge waits for the need to be `done` and for the required link restoration. For `submodule` and `package`, the merge also waits for green CI on the new restore commit. Green CI on the earlier component branch link is not sufficient. If the dependent branch changes again, the existing rules require green CI on its current head (section 4.8).
 
 **Workspace.** An agent writes only to the repository of its ticket. The other repositories of the project are attached to the workspace read-only, so that it can see the contract and the actual usage.
 
@@ -487,6 +500,8 @@ Tickets are estimated only in T-shirt sizes. There are no hours, days or story p
 
 **Where it is stored.** In the tracker — the `size:M` label. In GitHub Issues it is a label, in Linear and Jira — an estimate field configured for the T-shirt scale.
 
+A trusted member can raise the size with `istari ticket size <ref> <size>` (section 7.5). The operation changes the tracker label and the stored size. The budget follows the new size.
+
 **What the size affects.**
 
 - **Budget.** The spending limit for a ticket is taken from the `budget_usd` table by size.
@@ -535,7 +550,11 @@ A PR that fails at least one of the other conditions waits for a human as in `af
 
 A ticket that is already `done` ignores the second sighting. A ticket that an earlier version canceled because of a human's merge (its PR merged, its issue closed by that merge) is repaired to `done` on the next sync through T11 from `canceled`, with a `ticket.transitioned` event in the log. A ticket that an earlier version canceled because a human closed its issue as completed is repaired the same way, through T16 from `canceled` (actor `system`), unless a human set its label `istari:canceled`; sync reads the close reason of a canceled ticket's issue once for this. A PR closed without a merge changes nothing; a closed issue of a ticket without a merged PR is read by its close reason (section 4.1): T16 for completed, T13 for not planned or a duplicate. Merges made outside GitHub are not seen.
 
-**A soft need.** istari does not merge the pull request of a ticket while one of its soft needs (section 4.4) is not `done`, in every merge mode. The approve stage goes on as before; the merge task waits. The journal records once per need that the merge waits for it. The merge goes on at the first reconcile after every soft need is `done`. A canceled soft need keeps the merge waiting until a human changes the needs. istari does not stop a merge by a human: GitHub lets istari block it only with a required check, and a human who merges has the last word (see "A human merges first"). In `manual` mode the same journal note tells the human that a soft need is still open.
+**A soft need.** istari does not merge a ticket's pull request while one of its soft needs is not `done`, in every merge mode (section 4.4). The approve stage goes on as before; the merge task waits. The journal records once per need that the merge waits for it.
+
+After every soft need is `done`, istari performs the link restoration specified in section 4.4. The merge still waits while a package manifest names the component branch. For a submodule or package manifest restore, the merge waits for green CI on the new restore commit. CI on the earlier component branch link does not satisfy this condition. The merge proceeds on the first reconcile after these conditions and the other merge conditions are met. A canceled soft need keeps the merge waiting until a human changes the needs.
+
+istari does not stop a merge by a human. GitHub lets istari block it only with a required check. A human who merges has the last word (see "A human merges first"). In `manual` mode, the journal tells the human which soft needs, link restorations or CI results still prevent the merge.
 
 **A pull request in conflict.** A merge into the main branch can leave the open PR of another ticket in conflict. The PR watch reads GitHub's `mergeable` and `mergeable_state` with the PR, again whenever the head or the base moved; `dirty` means conflicts. A ticket in `in_review` or `awaiting_approval` whose PR is `dirty` at istari's current head returns to `in_progress` through T10 `merge_failed`: the open tasks of its round (review, approve, merge) are canceled, and a conflict round starts from `implement`, whose run merges the main branch and resolves the conflict first (section 4.6, step 2). The journal records the conflict once per head, naming the PR and the head; GitHub does not name the files, so the implement run, whose merge finds them, records them in the journal once and its brief lists them. The review of the conflict round looks only at the conflict resolution. While GitHub has not computed `mergeable` yet (`null`), nothing changes; a reading for a head istari has already replaced is stale and ignored. A ticket in `in_progress` whose implement task is completed and whose verify waits gets the same conflict round when its PR is `dirty` at istari's current head: the verify task is canceled, a conflict round starts from `implement`, and the journal records the conflict once per head. The ticket is in `in_progress` already, so no transition fires. This check comes before verify: a conflict wins over the rule "no CI 10 minutes after the last push" (section 4.3). A ticket in `in_progress` whose implementer still works is left alone: its run merges the main branch anyway. A conflict round does not count against `max_review_rounds` (section 4.3).
 
@@ -772,7 +791,11 @@ Rules:
 - Before deleting, istari checks that the worktree has no uncommitted or unpushed changes. If there are any, the worktree is not deleted and a message goes to the `#agents-ops` channel: losing work is worse than leaving a directory behind.
 - `istari doctor` finds worktrees without a ticket and tickets in `done` whose worktree was not removed; `istari workspace prune` removes them. A worktree kept for unsaved work is reported, not removed: `prune` lists it with its path and the reason (uncommitted changes, or the count of commits not on the remote), and `doctor` shows it as a warning naming the ticket, the path and the reason, failing only on worktrees `prune` would remove.
 
-**The other repositories of the project.** An agent writes only to the repository of its ticket and reads the other repositories of the project (section 4.4). For each of them, the ticket's worktree has a checkout of its main branch next to it: `<data_dir>/workspaces/<project>/<repo>/<ticket>.repos/<owner>/<other-repo>`. The Runner makes each checkout from istari's clone of that repository, fetched just now, at the start of each run in the ticket's worktree. At a later run it moves the checkout to the main branch again and removes local changes and untracked files. The checkout holds nothing to lose: istari deletes it together with the ticket's worktree. The refiner has no ticket worktree and gets no checkouts. The brief has a section "Other repositories of the project": each repository, its path, and the rule that the agent may read it and may not write to it.
+**The other repositories of the project.** An agent writes only to the repository of its ticket. The agent can read the other repositories of the project (section 4.4). Each other repository has a checkout next to the ticket's worktree: `<data_dir>/workspaces/<project>/<repo>/<ticket>.repos/<owner>/<other-repo>`. The checkout normally uses that repository's main branch. For an open soft need with link `path`, the sibling checkout uses the component branch instead (section 4.4). After the need is `done`, code restores this checkout to a main branch commit before the dependent ticket merges.
+
+At the start of each run, the Runner fetches each other repository into istari's clone and prepares its checkout. For an open soft need with link `path`, the Runner uses the component branch. Otherwise, the Runner uses the main branch. The Runner removes local changes and untracked files from the checkout. The checkout holds nothing to lose. istari deletes it together with the ticket's worktree.
+
+The refiner has no ticket worktree and gets no checkouts. The brief has a section "Other repositories of the project". This section lists each repository and its path. It states that the agent may read each checkout but may not write to it.
 
 **Who starts agents.** Only the Runner, a part of the daemon. The human starts the daemon itself once (`istari daemon`, or as a system service via `istari daemon install`); after that agents start without their involvement. A run starts when four conditions are met: the ticket has a task in the `ready` state, there is no hold on the ticket, no other run of the ticket is running, and there is a free slot within the parallel run limit.
 
@@ -941,6 +964,10 @@ istari complete --ci-unrelated "red only in the known flaky TestX, not this chan
 The usage instructions are installed into the workspace as a skill (`.istari/skill.md`). The agent's access to GitHub goes through `istari`, not directly: the installation token stays in the daemon and is not present in the agent's environment.
 
 ### 7.5 Budgets and loop protection
+
+`istari ticket size <ref> <size>` calls the API operation `ticket.size` to raise the ticket's size label. Only a trusted human can use it. An agent is refused with `human_only`. An untrusted human, or an installation without ticket sync, is refused with `not_trusted`.
+
+The sizes are ordered `XS`, `S`, `M`, `L`, `XL`. A smaller or unknown size is refused with `invalid_ticket`; a smaller size refusal names the current size. The current size changes nothing. The operation writes the tracker label first, then the stored size. The event `ticket.sized` records the operator as actor, the old size and the new size. The operation does not lift a hold: use `istari ticket unhold <ref>` after the raise.
 
 - Per-run limits: time, tokens, cost. Per ticket: total cost (budget by size, section 4.7), number of attempts, number of review rounds.
 - Per-run limits come from `[defaults]`: `max_run_tokens` (input plus output tokens) and `max_run_cost_usd`. 0 means no own limit; the ticket's budget left still caps the run. A run that passes either limit ends as a budget stop: a stop checkpoint, the task blocked `budget_exceeded`, the ticket held `budget_exceeded`, no attempt spent. The time limit stays the run timeout (one hour).
@@ -1162,6 +1189,7 @@ istari ticket unhold <ref> [--anyway]  # lift a budget_exceeded hold, or a needs
 istari ticket answer <ref> [--question <id>] ("<text>" | --reject "<reason>")  # a human answers an open question; the last answer lifts needs_input (section 4.6); --reject rejects a spec change (section 4.3)
 istari ticket create --file plan.yaml  # a set of linked tickets in one call
 istari ticket priority <ref> <P0..P3>
+istari ticket size <ref> <XS|S|M|L|XL>  # a trusted human raises the size label and budget (section 7.5)
 istari ticket deps [ref]             # dependency graph and zone overlaps
 istari task list|show|claim|renew|release|complete|fail|block|unblock
 istari run list|show|logs [-f]|attach|stop
@@ -1185,6 +1213,8 @@ istari theme list|check              # TUI themes
 ```
 
 Conventions: `--json` on every command, stable exit codes (0 success, 1 failure or timeout, 2 usage error), `--idempotency-key` on writing commands. The CLI talks to the daemon over a unix socket locally or over HTTPS with a token remotely.
+
+The API operation `ticket.size` takes `actor`, `ref` and `size` and returns the ticket. Its authorization and size checks are those of section 7.5.
 
 **What a ticket waits for.** `istari ticket list` has the column `WAITING`. `istari ticket show` has the line "Waiting for: <value>". With `--json` both give the same value in the field `waiting`. The value comes from the tasks of the current round, the hold, the journal that istari stored, the state that the PR watch recorded at its last poll, the last `merge.auto_refused` or `merge.auto_waited` event, and the last check event of the run. The commands send no request to GitHub or to the tracker. The first row that applies gives the value:
 
@@ -1211,7 +1241,7 @@ Conventions: `--json` on every command, stable exit codes (0 success, 1 failure 
 
 The TUI is for monitoring and operator actions. It has no chat with agents. The operator answers questions, approves or rejects, and lifts holds in it (section 10.3). Slack is one more channel for the same decisions, not the only one. It connects to the daemon through the same API as the CLI, so it works both over SSH and remotely.
 
-**Common elements.** Top line: project, number of active runs, tickets on hold and ready tasks, spend for the day against the daily budget. The second line holds the tabs; the number next to Decisions shows how many items are waiting for a human. The bottom line shows the keys for the current screen. `P` switches the project, `1`–`3` switch tabs.
+**Common elements.** Top line: project, number of active runs, tickets on hold and ready tasks, spend for the day against the daily budget. The second line holds the tabs; the number next to Decisions shows how many items are waiting for a human. The bottom line shows the keys for the current screen. `P` switches the project, `1`–`3` switch tabs. When the TUI loses its connection to the daemon, the top line shows `daemon not available` and the time of the last data. The TUI tries to connect again, and after a new connection it reads all data again.
 
 **Symbols.** `●` run in progress, `○` slot free, `◐` ticket on hold, `·` task in the queue, `★` recommended option. The stage bar shows how far a ticket is in the pipeline; the lease bar shows how much of an agent's lease remains.
 
@@ -1265,6 +1295,7 @@ The default screen.
 - **Selected item** (right). A question: its text; for the spec approval also the spec change. A pull request: the ticket summary and the reason auto-merge did not merge it. A hold: its reason and the command that lifts it. The TUI shows the text of a question, of a spec change and the pull request summary with Markdown highlighting, with color roles only (section 10.5): code in backticks is `info`; a heading line (it starts with `#`) is bold; a list sign (`-`, `*`, `1.`) and a quote sign (`>`) are `text_dim`; a table separator `|` is `border`. The TUI does not remove the Markdown signs: the text, its line wrap and the characters of each line stay the same as in the ticket.
 - **Actions.** Each is the API call of its CLI command, with the operator as the actor. Question: `a` answer (`istari ticket answer`); spec approval: `a` approve, `r` reject with a reason (`--reject`). Pull request: `a` approve (`istari gate approve`), `r` reject with a reason (`istari gate reject`), `g` open the pull request in the browser. Hold: `u` unhold, `U` unhold `--anyway` for `budget_exceeded` (`istari ticket unhold`), `t` retry for `attempts_exhausted` (`istari ticket retry`), `r` resume for `paused` (`istari ticket resume`).
 - Each action that writes asks for confirmation (`y`). A text is one line in the footer area. `esc` cancels the text or the confirmation and changes nothing. When the API refuses an action, the footer shows the reason.
+- On a `budget_exceeded` hold, `b` asks for the new size, then for confirmation with `y`. It calls `ticket.size`, as `istari ticket size` does, with the operator as actor. The hold stays set.
 - Decision cards (section 4.6) get their own group when they exist.
 
 ### 10.4 Operator actions
@@ -1279,7 +1310,7 @@ The default screen.
 | `u`, `U` | lift a hold, `U` with the budget spent (`--anyway`) | Decisions |
 | `t` | restart a task after its attempts are exhausted | Tickets, Decisions |
 | `x` | cancel a ticket (with confirmation) | Tickets |
-| `b` | raise the ticket budget | Decisions |
+| `b` | raise the size label and ticket budget (`istari ticket size`) | Decisions, `budget_exceeded` holds |
 | `o`, `g` | open the ticket in the tracker, the PR in the browser | everywhere |
 | `l` | full run log | Agents, ticket |
 

@@ -108,7 +108,7 @@ func TestANewHarnessEventAppearsInTheActivityWithinOneSecond(t *testing.T) {
 		polled := data
 		m := newModel(t, tui.Options{
 			Profile: tui.ProfileNoColor, Height: 40, Agents: data, Clock: clock,
-			Poll: func() (tui.AgentsData, error) { return polled, nil },
+			Poll: func() (tui.PollData, error) { return tui.PollData{Agents: polled}, nil },
 		})
 		polled = oneBusyOneFree()
 		a, _ := tui.ParseActivity([]byte(`{"kind":"tool_call","tool":"Bash","tool_input":{"command":"istari checkpoint \"slice 3 export v2\""},"at":"2026-12-01T23:14:05Z"}`))
