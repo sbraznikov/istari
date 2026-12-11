@@ -71,6 +71,10 @@ func (e *Engine) mergeStage(ctx context.Context, tk core.Ticket, r round, fire f
 	if err != nil {
 		return err
 	}
+	softOpen, err := e.softNeedsOpen(ctx, tk)
+	if err != nil {
+		return err
+	}
 	if s.Merge.Mode == MergeManual {
 		return nil
 	}
@@ -87,8 +91,30 @@ func (e *Engine) mergeStage(ctx context.Context, tk core.Ticket, r round, fire f
 	if m, err = e.tasks.Get(ctx, m.ID); err != nil || m.State != core.TaskReady {
 		return err // the approval is not given yet
 	}
+	if softOpen {
+		return nil // the merge task waits for the soft needs (spec 4.8)
+	}
 	e.waiting[ref.Repo] = append(e.waiting[ref.Repo], queued{tk: tk, repo: ref.Repo, method: s.Merge.Method, merge: m})
 	return nil
+}
+
+// softNeedsOpen tells whether one of the ticket's soft needs is not done;
+// the journal records once per such need that the merge waits for it (spec
+// 4.8). A canceled soft need keeps the merge waiting until a human changes
+// the needs.
+func (e *Engine) softNeedsOpen(ctx context.Context, tk core.Ticket) (bool, error) {
+	open := false
+	for _, n := range tk.Soft {
+		if e.state(ctx, n) == core.TicketDone {
+			continue
+		}
+		open = true
+		note := fmt.Sprintf("the merge of this ticket waits for its soft need %s: it is not done (spec 4.8)", n)
+		if err := e.noteOnce(ctx, tk.Ref, note); err != nil {
+			return false, err
+		}
+	}
+	return open, nil
 }
 
 // queued is a ticket in the merge queue of its repository: its merge task
@@ -398,13 +424,7 @@ func (e *Engine) assumptions(ctx context.Context, refText string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	n := 0
-	for i, en := range entries {
-		if en.Kind == journal.Assumption && !journal.IsSeams(entries, i) && !journal.IsSizeChange(en) {
-			n++
-		}
-	}
-	return n, nil
+	return len(journal.Assumptions(entries)), nil
 }
 
 // entries returns the ticket's journal; none without a journal.

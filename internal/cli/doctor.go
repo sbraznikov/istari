@@ -20,8 +20,9 @@ import (
 )
 
 // newDoctorCommand returns istari doctor (spec section 9). It checks what is
-// built so far: the tracker token, when a project syncs tickets, and the
-// registered harnesses. Slack and VCS checks come with their tickets.
+// built so far: the tracker token, when a project syncs tickets, the Slack
+// tokens, scopes and channels, when the config names Slack, and the
+// registered harnesses.
 func newDoctorCommand(opts *Options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
@@ -82,6 +83,14 @@ func newDoctorCommand(opts *Options) *cobra.Command {
 					}
 				}
 				checks = append(checks, v)
+			}
+			if cfgErr == nil {
+				for _, c := range slackChecks(cmd.Context(), cfg) {
+					if !c.OK && !c.Warn {
+						failed++
+					}
+					checks = append(checks, c)
+				}
 			}
 			for _, h := range harness.All() {
 				c := check{Name: "harness " + h.Name(), OK: true}

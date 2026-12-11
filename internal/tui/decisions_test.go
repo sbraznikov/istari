@@ -23,9 +23,9 @@ func waitingItems() []tui.WaitingItem {
 	return []tui.WaitingItem{
 		{Kind: tui.WaitingQuestion, Ticket: "gh:acme/service#205", Title: "Merge through the queue", Question: "q1", Spec: true, Text: specChange, Age: 5 * time.Hour},
 		{Kind: tui.WaitingQuestion, Ticket: "gh:acme/service#209", Title: "Rate limits", Question: "q2", Text: "Rate limit key: tenant or API key?", Age: 3 * time.Hour},
-		{Kind: tui.WaitingPullRequest, Ticket: "gh:acme/service#190", Title: "Retry webhook delivery", PR: "https://github.com/acme/service/pull/482", Refusal: "the change touches migrations/", Age: 6 * time.Hour},
-		{Kind: tui.WaitingPullRequest, Ticket: "gh:acme/core#55", Title: "Drop legacy codec", PR: "https://github.com/acme/core/pull/91", Refusal: "size L is above auto_merge_max_size M", Age: 2 * time.Hour},
-		{Kind: tui.WaitingPullRequest, Ticket: "gh:acme/service#187", Title: "Paginate invoices", PR: "https://github.com/acme/service/pull/479", Refusal: "risk high", Age: time.Hour},
+		{Kind: tui.WaitingPullRequest, Ticket: "gh:acme/service#190", Title: "Retry webhook delivery", Gate: "s_0123456789_r1_approve", PR: "https://github.com/acme/service/pull/482", Refusal: "the change touches migrations/", Age: 6 * time.Hour},
+		{Kind: tui.WaitingPullRequest, Ticket: "gh:acme/core#55", Title: "Drop legacy codec", Gate: "s_1123456789_r1_approve", PR: "https://github.com/acme/core/pull/91", Refusal: "size L is above auto_merge_max_size M", Age: 2 * time.Hour},
+		{Kind: tui.WaitingPullRequest, Ticket: "gh:acme/service#187", Title: "Paginate invoices", Gate: "s_2123456789_r1_approve", PR: "https://github.com/acme/service/pull/479", Refusal: "risk high", Age: time.Hour},
 		{Kind: tui.WaitingHold, Ticket: "gh:acme/service#177", Title: "Export to CSV", Hold: "budget_exceeded", Age: 9 * time.Hour},
 	}
 }
@@ -267,6 +267,30 @@ func TestAKeyThatDoesNotFitTheItemKindDoesNothing(t *testing.T) {
 				t.Errorf("footer = %q, want the key hints %q", got, want)
 			}
 			press(m, "y")
+			if len(d.got) != 0 {
+				t.Errorf("decisions = %+v, want none", d.got)
+			}
+		})
+	}
+}
+
+func TestAPullRequestWithoutAGateIsNotDecidedAndTheFooterSaysItWaitsForTheMerge(t *testing.T) {
+	t.Parallel()
+	approved := prItem
+	approved.Gate = ""
+	cases := map[string][]string{
+		"a": {"a", "y"},
+		"r": {"r", "flaky", "enter", "y"},
+	}
+	for name, keys := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := &decided{}
+			m := press(decisionsScreen(t, []tui.WaitingItem{approved}, tui.Options{Decide: d.decide}), keys[0])
+			if got, want := footerOf(m), "✗ the pull request is approved already; it waits for the merge"; !strings.HasPrefix(got, want) {
+				t.Errorf("footer after %s = %q, want it to start with %q", name, got, want)
+			}
+			press(m, keys[1:]...)
 			if len(d.got) != 0 {
 				t.Errorf("decisions = %+v, want none", d.got)
 			}

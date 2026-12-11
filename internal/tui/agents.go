@@ -38,6 +38,7 @@ var holdLabels = map[string]string{
 	"paused":             "paused",
 	"waiting_dependency": "dependency",
 	"waiting_zone":       "zone",
+	"waiting_release":    "release",
 }
 
 // holdRole is the color of a hold: red for a limit, yellow for a wait

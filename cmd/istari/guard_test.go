@@ -88,3 +88,59 @@ func TestARunWithAResultFileMayWriteThatFileAndNoOther(t *testing.T) {
 		}
 	}
 }
+
+func TestTheGitGuardHookDeniesAWriteIntoASiblingCheckout(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	wt, sibling := root+"/7", root+"/7.repos/acme/api"
+	for path, want := range map[string]int{wt + "/src/a.go": 0, sibling + "/api.proto": 2} {
+		cmd := exec.Command(binary, "hook", "git-guard", "--harness", "claude-code")
+		cmd.Env = append(os.Environ(), "ISTARI_WORKTREE="+wt, "ISTARI_READONLY="+sibling)
+		cmd.Stdin = strings.NewReader(`{"tool_name":"Write","cwd":"` + wt + `","tool_input":{"file_path":"` + path + `","content":"x"}}`)
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		code := 0
+		if err := cmd.Run(); err != nil {
+			code = err.(*exec.ExitError).ExitCode()
+		}
+		if code != want || want == 2 && !strings.Contains(stderr.String(), "read-only") {
+			t.Errorf("writing %s: exit %d %q, want %d", path, code, stderr.String(), want)
+		}
+	}
+}
+
+func TestCodexChecksEveryPatchPathAndItsShellCommands(t *testing.T) {
+	t.Parallel()
+	wt := t.TempDir()
+	policy := `{"WriteWorktree":true,"Commands":[{"Words":"git"},{"Words":"istari"}]}`
+	for _, tc := range []struct {
+		name, input string
+		want        int
+	}{
+		{"own file", `{"tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Add File: a.go\n+x\n*** End Patch"}}`, 0},
+		{"second path", `{"tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: a.go\n@@\n-x\n+y\n*** Move to: .git/config\n*** End Patch"}}`, 2},
+		{"push", `{"tool_name":"Bash","tool_input":{"command":"git push origin HEAD"}}`, 2},
+		{"read", `{"tool_name":"Bash","tool_input":{"command":"git diff --stat"}}`, 0},
+		{"other command", `{"tool_name":"Bash","tool_input":{"command":"curl example.com"}}`, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := exec.Command(binary, "hook", "git-guard", "--harness", "codex")
+			cmd.Dir = wt
+			cmd.Env = append(os.Environ(), "ISTARI_WORKTREE="+wt, "ISTARI_CODEX_PERMISSIONS="+policy, "ISTARI_RESULT=", "ISTARI_READONLY=")
+			cmd.Stdin = strings.NewReader(tc.input)
+			output, err := cmd.CombinedOutput()
+			code := 0
+			if err != nil {
+				if exit, ok := err.(*exec.ExitError); ok {
+					code = exit.ExitCode()
+				} else {
+					t.Fatal(err)
+				}
+			}
+			if code != tc.want {
+				t.Errorf("hook exit=%d, want %d: %s", code, tc.want, output)
+			}
+		})
+	}
+}

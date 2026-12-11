@@ -55,8 +55,15 @@ func newApprovalWaitWith(t *testing.T, extra string, setup func(gh *githubtest.S
 // newApprovalWaitAgent is newApprovalWaitWith whose claude is agent.
 func newApprovalWaitAgent(t *testing.T, agent, extra string, setup func(gh *githubtest.Server)) *approvalWait {
 	t.Helper()
+	return newApprovalWaitIn(t, agent, fmt.Sprintf("[[project]]\nname = \"web\"\nrepo = %q\n", githubtest.Repo), extra, setup)
+}
+
+// newApprovalWaitIn is newApprovalWaitAgent whose config has project as its
+// project block.
+func newApprovalWaitIn(t *testing.T, agent, project, extra string, setup func(gh *githubtest.Server)) *approvalWait {
+	t.Helper()
 	w := &approvalWait{}
-	w.reviewed = recoverWith(t, agent, "awaiting_approval", "[defaults.merge]\nmethod = \"merge\"\n"+extra, func(gh *githubtest.Server, pr int) {
+	w.reviewed = recoverIn(t, agent, "awaiting_approval", project, "[defaults.merge]\nmethod = \"merge\"\n"+extra, func(gh *githubtest.Server, pr int) {
 		if setup != nil {
 			setup(gh)
 		}
@@ -172,6 +179,129 @@ func TestTheDependentStartsOnlyAfterItsHardNeedIsDoneAndItsBriefNamesTheMergeCom
 	brief := briefs[len(briefs)-1]
 	if !strings.Contains(brief, "## Done needs") || !strings.Contains(brief, "- "+w.ref.String()+" Add rate limits: merge commit merge-h1") {
 		t.Fatalf("the planner's brief does not name the done need %s with its merge commit merge-h1:\n%s", w.ref, brief)
+	}
+}
+
+// With done_when = released the merged need is done only after a release
+// that contains its merge commit, and the dependent's brief names the
+// release version (spec 4.1, T17; spec 4.4).
+func TestWithDoneWhenReleasedTheNeedIsDoneAfterItsReleaseAndTheBriefNamesTheVersion(t *testing.T) {
+	t.Parallel()
+	project := fmt.Sprintf("[[project]]\nname = \"web\"\n\n  [[project.repos]]\n  repo = %q\n  done_when = \"released\"\n", githubtest.Repo)
+	w := newApprovalWaitIn(t, plannerBriefLogger, project, "", nil)
+	need := func(when, state, hold string) {
+		t.Helper()
+		var tk struct{ State, Hold string }
+		w.d.mustCLI(t, &tk, "ticket", "show", w.ref.String())
+		if tk.State != state || tk.Hold != hold {
+			t.Fatalf("%s the need is %s, hold %q; want %s, hold %q\n%s", when, tk.State, tk.Hold, state, hold, w.d.stderr)
+		}
+	}
+	w.gh.AddReview(w.pr, "kim", "APPROVED")
+	w.d.step(t, "watch")
+	w.d.step(t, "pipeline") // istari merges the need at head h1
+	if !w.gh.Issue(w.pr).Merged {
+		t.Fatalf("the pull request is not merged\n%s", w.d.stderr)
+	}
+	need("after the merge", "awaiting_approval", "waiting_release")
+	w.d.mustCLI(t, nil, "sync")
+	w.gh.HumanClose(w.ref.Number, "kim", "completed") // as "Closes #N" of the merged pull request does
+	w.d.mustCLI(t, nil, "sync")
+	w.d.mustCLI(t, nil, "sync")
+	need("after the syncs", "awaiting_approval", "waiting_release")
+	if i := w.gh.Issue(w.ref.Number); !slices.Contains(i.Labels, "istari:hold:waiting_release") || slices.ContainsFunc(i.Comments, func(c githubtest.Comment) bool { return strings.Contains(c.Body, "istari undid") }) {
+		t.Fatalf("the issue has the labels %v and the comments %+v; want the hold label and no undo", i.Labels, i.Comments)
+	}
+	w.d.step(t, "pipeline")
+	need("before a release", "awaiting_approval", "waiting_release")
+	if st := w.state(t, w.depRef); st != "ready" {
+		t.Fatalf("before the release of its need the dependent is %s, want ready", st)
+	}
+
+	w.gh.AddRelease(githubtest.Release{Tag: "v2.0.0", Commits: []string{"merge-h1"}})
+	w.d.step(t, "pipeline") // the release has the merge commit: T17
+	need("after the release", "done", "")
+	w.d.step(t, "pipeline") // the dependent starts (T3), its planner runs
+	if st := w.state(t, w.depRef); st != "planning" {
+		t.Fatalf("after the release of its need the dependent is %s, want planning\n%s", st, w.d.stderr)
+	}
+	endedRuns(t, w.d, w.log, "planner", 1)
+	out, err := os.ReadFile(w.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	briefs := strings.Split(string(out), "BRIEF START")
+	if brief := briefs[len(briefs)-1]; !strings.Contains(brief, "- "+w.ref.String()+" Add rate limits: merge commit merge-h1, version v2.0.0") {
+		t.Fatalf("the planner's brief does not name the need %s with its merge commit and version v2.0.0:\n%s", w.ref, brief)
+	}
+}
+
+// A human finishes a ticket that waits for a release: after the merge closed
+// its issue, they reopen it and close it as completed (spec 4.1, T16).
+func TestAHumansCloseAfterAReopenFinishesATicketThatWaitsForARelease(t *testing.T) {
+	t.Parallel()
+	project := fmt.Sprintf("[[project]]\nname = \"web\"\n\n  [[project.repos]]\n  repo = %q\n  done_when = \"released\"\n", githubtest.Repo)
+	w := newApprovalWaitIn(t, plannerBriefLogger, project, "", nil)
+	need := func(when, state, hold string) {
+		t.Helper()
+		var tk struct{ State, Hold string }
+		w.d.mustCLI(t, &tk, "ticket", "show", w.ref.String())
+		if tk.State != state || tk.Hold != hold {
+			t.Fatalf("%s the ticket is %s, hold %q; want %s, hold %q\n%s", when, tk.State, tk.Hold, state, hold, w.d.stderr)
+		}
+	}
+	w.gh.SetPermission("kim", "write")
+	w.gh.AddReview(w.pr, "kim", "APPROVED")
+	w.d.step(t, "watch")
+	w.d.step(t, "pipeline") // istari merges the ticket at head h1
+	w.d.mustCLI(t, nil, "sync")
+	w.gh.HumanClose(w.ref.Number, "kim", "completed") // as "Closes #N" of the merged pull request does
+	w.d.mustCLI(t, nil, "sync")
+	need("after the close of the merge", "awaiting_approval", "waiting_release")
+	w.gh.HumanReopen(w.ref.Number, "kim")
+	w.d.mustCLI(t, nil, "sync")
+	need("after the reopen", "awaiting_approval", "waiting_release")
+	w.gh.HumanClose(w.ref.Number, "kim", "completed")
+	w.d.mustCLI(t, nil, "sync")
+	need("after the human's close", "done", "")
+	var events []struct {
+		Actor   string
+		Payload struct{ Trigger string }
+	}
+	w.d.mustCLI(t, &events, "tail", "--ticket", w.ref.String(), "--type", "ticket.transitioned")
+	if last := events[len(events)-1]; last.Actor != "human:kim" || last.Payload.Trigger != "complete" {
+		t.Fatalf("the last transition is %+v, want complete by human:kim (T16)", last)
+	}
+	if i := w.gh.Issue(w.ref.Number); i.State != "closed" || !slices.Contains(i.Labels, "istari:done") {
+		t.Fatalf("the issue is %s with the labels %v; want closed with istari:done", i.State, i.Labels)
+	}
+}
+
+func TestAHumanCancellationAfterTheMergeStaysCanceledAfterARelease(t *testing.T) {
+	t.Parallel()
+	project := fmt.Sprintf("[[project]]\nname = \"web\"\n\n  [[project.repos]]\n  repo = %q\n  done_when = \"released\"\n", githubtest.Repo)
+	w := newApprovalWaitIn(t, plannerBriefLogger, project, "", nil)
+	w.gh.SetPermission("kim", "write")
+	w.gh.AddReview(w.pr, "kim", "APPROVED")
+	w.d.step(t, "watch")
+	w.d.step(t, "pipeline")
+	w.d.mustCLI(t, nil, "sync")
+	w.gh.HumanClose(w.ref.Number, "kim", "not_planned")
+	w.d.mustCLI(t, nil, "sync")
+	w.d.step(t, "watch")
+	for range 3 {
+		w.d.mustCLI(t, nil, "sync")
+	}
+	w.gh.AddRelease(githubtest.Release{Tag: "v2.0.0", Commits: []string{"merge-h1"}})
+	w.d.step(t, "pipeline")
+	w.d.step(t, "pipeline")
+	var tk struct{ State, Hold string }
+	w.d.mustCLI(t, &tk, "ticket", "show", w.ref.String())
+	if tk.State != "canceled" || tk.Hold != "" {
+		t.Fatalf("after the release the ticket is %s/%q, want canceled without a hold", tk.State, tk.Hold)
+	}
+	if state := w.state(t, w.depRef); state != "ready" {
+		t.Fatalf("dependent state = %s, want ready", state)
 	}
 }
 

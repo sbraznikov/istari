@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -107,6 +108,56 @@ func (c *Client) UpdatePullRequest(ctx context.Context, p NewPullRequest, n int)
 		return err
 	}
 	return c.do(ctx, p.Repo, http.MethodPatch, fmt.Sprintf("/repos/%s/pulls/%d", p.Repo, n), map[string]string{"title": p.Title, "body": linked(p, ref)}, nil)
+}
+
+// SetSection sets the section "## <title>" of a pull request's body to
+// text and keeps the rest of the body. A body without the section gets it
+// before the link to the ticket.
+func (c *Client) SetSection(ctx context.Context, repo string, n int, title, text string) error {
+	var pr struct {
+		Body string `json:"body"`
+	}
+	path := fmt.Sprintf("/repos/%s/pulls/%d", repo, n)
+	if err := c.do(ctx, repo, http.MethodGet, path, nil, &pr); err != nil {
+		return err
+	}
+	return c.do(ctx, repo, http.MethodPatch, path, map[string]string{"body": WithSection(pr.Body, title, text)}, nil)
+}
+
+// WithSection is body with the section "## <title>" set to text: in its
+// place, or else before the ticket link that linked writes, or else at the
+// end of a body without the link.
+func WithSection(body, title, text string) string {
+	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+	isLink := func(l string) bool { return strings.HasPrefix(l, "Closes #") || strings.HasPrefix(l, "Ticket: ") }
+	start, end := -1, len(lines)
+	for i, l := range lines {
+		heading, ok := strings.CutPrefix(strings.TrimSpace(l), "#")
+		switch {
+		case start < 0 && ok && strings.EqualFold(strings.TrimSpace(strings.TrimLeft(heading, "#")), title):
+			start = i
+		case start >= 0 && (ok || isLink(l)):
+			end = i
+		}
+		if start >= 0 && end < len(lines) {
+			break
+		}
+	}
+	if start < 0 {
+		// No section yet: it goes before the ticket link at the body's end.
+		start = len(lines)
+		for start > 0 && (isLink(lines[start-1]) || strings.TrimSpace(lines[start-1]) == "") {
+			start--
+		}
+		end = start
+	}
+	before := strings.TrimRight(strings.Join(lines[:start], "\n"), "\n")
+	after := strings.TrimLeft(strings.Join(lines[end:], "\n"), "\n")
+	out := strings.TrimLeft(before+"\n\n## "+title+"\n\n"+strings.TrimSpace(text), "\n")
+	if after != "" {
+		out += "\n\n" + after
+	}
+	return out
 }
 
 // linked is a pull request's body with its ticket link.
@@ -368,6 +419,48 @@ func (c *Client) MergeCommit(ctx context.Context, repo string, n int) (string, e
 		return "", nil
 	}
 	return pr.Commit, nil
+}
+
+// Release is the tag of the oldest published release of the repository
+// that contains the commit sha, "" while there is none (spec section 4.4).
+// A release counts when it is not a draft and not a prerelease; its tag
+// contains sha when GitHub compares the tag with sha as identical or behind.
+func (c *Client) Release(ctx context.Context, repo, sha string) (string, error) {
+	type release struct {
+		Tag        string    `json:"tag_name"`
+		Draft      bool      `json:"draft"`
+		Prerelease bool      `json:"prerelease"`
+		Published  time.Time `json:"published_at"`
+	}
+	var published []release
+	err := c.pages(ctx, repo, "/repos/"+repo+"/releases", func(data []byte) error {
+		var page []release
+		if err := json.Unmarshal(data, &page); err != nil {
+			return err
+		}
+		for _, r := range page {
+			if !r.Draft && !r.Prerelease && !r.Published.IsZero() {
+				published = append(published, r)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	slices.SortStableFunc(published, func(a, b release) int { return a.Published.Compare(b.Published) })
+	for _, r := range published {
+		var cmp struct {
+			Status string `json:"status"`
+		}
+		if err := c.do(ctx, repo, http.MethodGet, fmt.Sprintf("/repos/%s/compare/%s...%s", repo, url.PathEscape(r.Tag), sha), nil, &cmp); err != nil {
+			return "", err
+		}
+		if cmp.Status == "identical" || cmp.Status == "behind" {
+			return r.Tag, nil
+		}
+	}
+	return "", nil
 }
 
 // UpdateBranch merges the base branch into the pull request's branch when

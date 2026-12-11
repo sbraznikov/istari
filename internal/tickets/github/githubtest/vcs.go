@@ -556,13 +556,70 @@ func (s *Server) updateBranch(w http.ResponseWriter, r *http.Request) {
 	s.write(w, http.StatusAccepted, map[string]string{"message": "Updating pull request branch.", "url": fmt.Sprintf("https://github.com/%s/pull/%d", Repo, i.Number)})
 }
 
+// Release is one release of the repository.
+type Release struct {
+	Tag string
+	// Commits are the commits its tag contains, oldest first; the last is
+	// the tag's own commit.
+	Commits           []string
+	Draft, Prerelease bool
+
+	published time.Time
+}
+
+// AddRelease adds a release, published one minute after the one added
+// before it; a draft has no publish time, as on GitHub.
+func (s *Server) AddRelease(rel Release) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !rel.Draft {
+		rel.published = s.now.Add(time.Duration(len(s.releases)+1) * time.Minute)
+	}
+	s.releases = append(s.releases, rel)
+}
+
+// listReleases lists the releases newest first, as GitHub does.
+func (s *Server) listReleases(w http.ResponseWriter, r *http.Request) {
+	var all []map[string]any
+	for k := len(s.releases) - 1; k >= 0; k-- {
+		rel := s.releases[k]
+		var published any
+		if !rel.published.IsZero() {
+			published = rel.published.UTC().Format(time.RFC3339)
+		}
+		all = append(all, map[string]any{"id": k + 1, "tag_name": rel.Tag, "draft": rel.Draft, "prerelease": rel.Prerelease, "published_at": published})
+	}
+	s.page(w, r, all)
+}
+
+// compareTag answers the comparison of a release's tag with a commit:
+// identical for the tag's own commit, behind for an older commit it
+// contains, diverged for one it does not.
+func compareTag(rel Release, head string) map[string]any {
+	status := "diverged"
+	switch {
+	case len(rel.Commits) > 0 && rel.Commits[len(rel.Commits)-1] == head:
+		status = "identical"
+	case slices.Contains(rel.Commits, head):
+		status = "behind"
+	}
+	return map[string]any{"status": status}
+}
+
 // compare answers how far the head of basehead ("<base>...<head>") is
-// behind its base: as far as the pull request with that head is.
+// behind its base: as far as the pull request with that head is. A base
+// that is a release's tag is compared with compareTag.
 func (s *Server) compare(w http.ResponseWriter, r *http.Request) {
-	_, head, ok := strings.Cut(r.PathValue("basehead"), "...")
+	base, head, ok := strings.Cut(r.PathValue("basehead"), "...")
 	if !ok {
 		s.write(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 		return
+	}
+	for _, rel := range s.releases {
+		if rel.Tag == base {
+			s.write(w, http.StatusOK, compareTag(rel, head))
+			return
+		}
 	}
 	behind := 0
 	for _, i := range s.issues {

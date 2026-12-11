@@ -19,8 +19,8 @@ The words of istari, as `docs/design.md` and the code use them. Code, tests, mes
 ## States
 
 - **Ticket state**: one of `new`, `ready`, `planning`, `in_progress`, `in_review`, `awaiting_approval`, `done`, `canceled`. Stored as the label `istari:<state>`. [4.1]
-- **Transition**: a change of a ticket's state by an event of the transition table, named T1 to T16 (T7 `changes_requested`, T8 `review_passed`, …). There are no others. [4.1]
-- **Hold**: a flag over a ticket's state that stops its tasks from being handed out: `needs_input`, `attempts_exhausted`, `budget_exceeded`, `paused`, `waiting_dependency`, `waiting_zone`. Stored as the label `istari:hold:<reason>`. [4.1]
+- **Transition**: a change of a ticket's state by an event of the transition table, named T1 to T17 (T7 `changes_requested`, T8 `review_passed`, …). There are no others. [4.1]
+- **Hold**: a flag over a ticket's state that stops its tasks from being handed out: `needs_input`, `attempts_exhausted`, `budget_exceeded`, `paused`, `waiting_dependency`, `waiting_zone`, `waiting_release`. Stored as the label `istari:hold:<reason>`. [4.1]
 - **Task state**: one of `waiting`, `ready`, `claimed`, `blocked`, `completed`, `failed`, `canceled`. [4.2]
 - **Lease**: a claimed task's time-limited ownership, renewed by its runner; when it runs out the task returns to `ready`. [4.2]
 - **Attempt**: a failed try at a task; after `max_attempts` the ticket is held `attempts_exhausted`. [4.2]
@@ -31,7 +31,8 @@ The words of istari, as `docs/design.md` and the code use them. Code, tests, mes
 - **Deviation**: one way a ticket falls short of the standard. [4.5]
 - **Admission**: a ticket that meets the standard moves to `ready`: on its own when a trusted member wrote it (unless the project's `admission` is `"label"`), when an agent created it for an admitted ticket, or when a trusted member admits it. [4.5, 12]
 - **Trusted**: the members whose tickets are admitted without a human; the project's `trusted`, or everyone with write access. [4.5, 12]
-- **Needs**: the tickets a ticket depends on (`- Needs: #12`); it starts only when they are done. [4.1, 4.5]
+- **Needs**: the tickets a ticket depends on (`- Needs: #12`, hard needs); it starts only when they are done. [4.1, 4.4, 4.5]
+- **Soft need**: a need on the line `- Soft needs: #12`; both tickets run, and only the merge of the dependent ticket waits for it. [4.4, 4.8]
 - **Size**: `XS`, `S`, `M`, `L`, `XL`; sets the budget and, above `max_size`, requires a split. [4.7]
 - **Priority**: `P0` to `P3`; the order in which ready tickets start. [4.5]
 

@@ -38,6 +38,16 @@ type github struct {
 	updates   []string          // the tickets whose branch istari updated from main, in order
 	updateErr error             // what an update of a branch behind main answers; nil updates
 	headCI    map[string]string // the CI state of a ticket's updated head; none: ci
+	// mergeCommit is the merge commit of every merged pull request.
+	mergeCommit string
+	// releases are the published releases: the commit each contains → its tag.
+	releases map[string]string
+}
+
+func (g *github) mergeCommitOf(context.Context, string) (string, error) { return g.mergeCommit, nil }
+
+func (g *github) release(_ context.Context, _, sha string) (string, error) {
+	return g.releases[sha], nil
 }
 
 func (g *github) merged(context.Context, string) (bool, error) { return g.humanMerge, nil }
@@ -97,7 +107,12 @@ type mergeFixture struct {
 	journal *journal.Journal
 }
 
-func newMergeEngine(t *testing.T, defaults config.Defaults, repoFiles files) *mergeFixture {
+// doneWhenReleased makes every repository one with done_when = released.
+func doneWhenReleased(o *pipeline.EngineOptions) {
+	o.Released = func(string) bool { return true }
+}
+
+func newMergeEngine(t *testing.T, defaults config.Defaults, repoFiles files, with ...func(*pipeline.EngineOptions)) *mergeFixture {
 	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "istari.db"))
 	if err != nil {
@@ -109,15 +124,19 @@ func newMergeEngine(t *testing.T, defaults config.Defaults, repoFiles files) *me
 		}
 	})
 	gh := &github{ci: "success", mainCI: "success", mainSHA: "m1", changes: vcs.Changes{Head: "h1", Paths: []string{"web/page.go"}, Files: 1, Lines: 20},
-		behind: map[string]bool{}, headCI: map[string]string{}}
+		behind: map[string]bool{}, headCI: map[string]string{}, releases: map[string]string{}}
 	j := journal.New(nil, s, nil)
 	f := &engineFixture{store: s, tasks: core.NewTasks(s, core.TaskOptions{}), tickets: core.NewTickets(s, core.TicketOptions{})}
-	f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{
+	opts := pipeline.EngineOptions{
 		Defaults: defaults, Files: repoFiles, Journal: j, Log: s,
 		Approval: gh.approval, Merge: gh.merge, Merged: gh.merged,
 		Checks: gh.checks, MainChecks: gh.mainChecks, Review: gh.review, Changes: gh.changesOf,
-		UpdateBranch: gh.updateBranch,
-	})
+		UpdateBranch: gh.updateBranch, MergeCommit: gh.mergeCommitOf, Release: gh.release,
+	}
+	for _, w := range with {
+		w(&opts)
+	}
+	f.engine = pipeline.NewEngine(f.tasks, f.tickets, opts)
 	return &mergeFixture{engineFixture: f, gh: gh, journal: j}
 }
 
@@ -133,6 +152,13 @@ func (f *mergeFixture) awaitingApproval(t *testing.T) {
 func (f *mergeFixture) awaitingApprovalOf(t *testing.T, ref string) {
 	t.Helper()
 	f.readyTicket(t, ref)
+	f.readyToAwaitingApproval(t, ref)
+}
+
+// readyToAwaitingApproval brings the ready ticket ref through plan,
+// implement, verify and review to awaiting_approval.
+func (f *mergeFixture) readyToAwaitingApproval(t *testing.T, ref string) {
+	t.Helper()
 	if _, err := f.tickets.SetSize(ctx, "agent:planner-1", ref, "S"); err != nil {
 		t.Fatal(err)
 	}
@@ -568,6 +594,163 @@ func TestInManualModeIstariNeitherAsksNorMergesAndAHumansMergeFinishesTheTicket(
 	}
 }
 
+// In a repository with done_when = released neither istari's merge nor a
+// human's finishes the ticket: it keeps its state, waits for a release with
+// the hold waiting_release and has no open tasks (spec 4.1, T11).
+func TestAMergeInARepositoryDoneWhenReleasedWaitsForARelease(t *testing.T) {
+	t.Parallel()
+	for name, merge := range map[string]func(f *mergeFixture){
+		"istari's merge":  func(f *mergeFixture) { f.gh.approvedBy = "kim" },
+		"a human's merge": func(f *mergeFixture) { f.gh.humanMerge = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newMergeEngine(t, merging("after_approval"), nil, doneWhenReleased)
+			f.awaitingApproval(t)
+			merge(f)
+			f.reconcile(t)
+			f.reconcile(t)
+			tk, err := f.tickets.Get(ctx, ref)
+			if err != nil || tk.State != core.TicketAwaitingApproval || tk.Hold != core.HoldWaitingRelease {
+				t.Fatalf("after the merge the ticket is %s/%q (%v), want awaiting_approval/waiting_release", tk.State, tk.Hold, err)
+			}
+			all, err := f.tasks.List(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, task := range all {
+				if task.Ticket == ref && !slices.Contains([]core.TaskState{core.TaskCompleted, core.TaskFailed, core.TaskCanceled}, task.State) {
+					t.Errorf("task %s is %s, want no open task", task.ID, task.State)
+				}
+			}
+		})
+	}
+}
+
+// notesNaming counts the journal notes of ref that contain each of says.
+func (f *mergeFixture) notesNaming(t *testing.T, ref string, says ...string) int {
+	t.Helper()
+	r, err := tickets.ParseRef(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := f.journal.Stored(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range entries {
+		if e.Kind == journal.Note && !slices.ContainsFunc(says, func(s string) bool { return !strings.Contains(e.Text, s) }) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestAnOpenSoftNeedKeepsTheMergeWaitingInEveryMergeMode(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"after_approval", "auto", "manual"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			const need = "gh:acme/web#2"
+			f := newMergeEngine(t, merging(mode), nil)
+			if _, err := f.tickets.Create(ctx, "human:alex", need, "web"); err != nil {
+				t.Fatal(err)
+			}
+			f.readyTicket(t, ref)
+			if _, err := f.tickets.SetNeeds(ctx, "system", ref, []string{need}, []string{need}); err != nil {
+				t.Fatal(err)
+			}
+			f.gh.approvedBy = "kim"
+			f.readyToAwaitingApproval(t, ref)
+			f.reconcile(t)
+			f.reconcile(t)
+			if len(f.gh.merges) != 0 || f.state(t, ref) != core.TicketAwaitingApproval {
+				t.Fatalf("with an open soft need: merges %v, ticket %s; want no merge, awaiting_approval", f.gh.merges, f.state(t, ref))
+			}
+			if mode != "manual" {
+				if m := f.stage(t, ref, pipeline.StageMerge); m.State != core.TaskReady {
+					t.Fatalf("the merge task is %s, want ready: the approve stage goes on, the merge waits", m.State)
+				}
+			}
+			if n := f.notesNaming(t, ref, "soft need", need); n != 1 {
+				t.Fatalf("%d journal notes name the soft need %s, want one", n, need)
+			}
+
+			for _, tr := range []string{"accept", "start", "plan_accepted", "pr_ready", "review_passed", "merged"} {
+				if _, err := f.tickets.Fire(ctx, "system", need, tr); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.reconcile(t)
+			if mode == "manual" {
+				if len(f.gh.merges) != 0 {
+					t.Fatalf("manual mode: merges %v, want none: a human merges", f.gh.merges)
+				}
+				return
+			}
+			if len(f.gh.merges) != 1 || f.state(t, ref) != core.TicketDone {
+				t.Fatalf("after the soft need is done: merges %v, ticket %s; want merged and done", f.gh.merges, f.state(t, ref))
+			}
+		})
+	}
+}
+
+func TestWithASoftNeedBothTicketsRunAndTheDependentMergesAfterTheNeed(t *testing.T) {
+	t.Parallel()
+	const need = "gh:acme/web#2"
+	f := newMergeEngine(t, merging("after_approval"), nil)
+	f.gh.approvedBy = "kim"
+	f.readyTicket(t, need)
+	f.readyTicket(t, ref)
+	if _, err := f.tickets.SetNeeds(ctx, "system", ref, []string{need}, []string{need}); err != nil {
+		t.Fatal(err)
+	}
+	f.reconcile(t)
+	if a, b := f.state(t, need), f.state(t, ref); a != core.TicketPlanning || b != core.TicketPlanning {
+		t.Fatalf("after one reconcile the need is %s and the dependent %s; want both planning (T3)", a, b)
+	}
+
+	f.readyToAwaitingApproval(t, ref)
+	f.reconcile(t)
+	if len(f.gh.mergedRefs) != 0 || f.state(t, ref) != core.TicketAwaitingApproval {
+		t.Fatalf("before the need is done: merged %v, dependent %s; want no merge, awaiting_approval", f.gh.mergedRefs, f.state(t, ref))
+	}
+
+	f.readyToAwaitingApproval(t, need)
+	f.reconcile(t)
+	if !slices.Equal(f.gh.mergedRefs, []string{need}) || f.state(t, need) != core.TicketDone {
+		t.Fatalf("merged %v, need %s; want the need merged first and done", f.gh.mergedRefs, f.state(t, need))
+	}
+	f.reconcile(t)
+	if !slices.Equal(f.gh.mergedRefs, []string{need, ref}) || f.state(t, ref) != core.TicketDone {
+		t.Fatalf("merged %v, dependent %s; want the dependent merged after the need and done", f.gh.mergedRefs, f.state(t, ref))
+	}
+}
+
+func TestACanceledSoftNeedKeepsTheMergeWaiting(t *testing.T) {
+	t.Parallel()
+	const need = "gh:acme/web#2"
+	f := newMergeEngine(t, merging("after_approval"), nil)
+	if _, err := f.tickets.Create(ctx, "human:alex", need, "web"); err != nil {
+		t.Fatal(err)
+	}
+	f.readyTicket(t, ref)
+	if _, err := f.tickets.SetNeeds(ctx, "system", ref, []string{need}, []string{need}); err != nil {
+		t.Fatal(err)
+	}
+	f.gh.approvedBy = "kim"
+	f.readyToAwaitingApproval(t, ref)
+	if _, err := f.tickets.Fire(ctx, "system", need, "cancel"); err != nil {
+		t.Fatal(err)
+	}
+	f.reconcile(t)
+	f.reconcile(t)
+	if len(f.gh.merges) != 0 || f.state(t, ref) != core.TicketAwaitingApproval {
+		t.Fatalf("with a canceled soft need: merges %v, ticket %s; want no merge until a human changes the needs", f.gh.merges, f.state(t, ref))
+	}
+}
+
 func TestTwoApprovedPullRequestsMergeOneAfterAnotherEachAfterAFreshCIRun(t *testing.T) {
 	t.Parallel()
 	const other = "gh:acme/web#2"
@@ -697,7 +880,7 @@ func TestTheMergeQueueOrdersATicketByThePriorityItInheritsFromATicketThatNeedsIt
 	if _, err := f.tickets.SetPriority(ctx, "human:kim", waiter, "P0"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.tickets.SetNeeds(ctx, "system", waiter, []string{ref}); err != nil {
+	if _, err := f.tickets.SetNeeds(ctx, "system", waiter, []string{ref}, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.gh.approvedBy = "kim"

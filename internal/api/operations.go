@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -107,6 +108,14 @@ type (
 		Actor   string `json:"actor"`
 		Finding int    `json:"finding"` // the finding's number in the latest review, from 1
 		Text    string `json:"text"`    // why it is not a flaw in this place
+	}
+	AskRequest struct {
+		Actor    string `json:"actor"`
+		Question string `json:"question"` // verbatim, as the agent wrote it
+	}
+	AssumeRequest struct {
+		Actor      string `json:"actor"`
+		Assumption string `json:"assumption"` // verbatim, as the agent wrote it
 	}
 	RefineSubmitRequest struct {
 		Actor  string `json:"actor"`
@@ -531,6 +540,11 @@ func (s *Server) operations() map[string]operation {
 					return nil, err
 				}
 			}
+			if run.Role == "planner" {
+				if err := s.requirePlan(ctx, run); err != nil {
+					return nil, err
+				}
+			}
 			_, err := s.runs.Complete(ctx, run.ID, r.Message)
 			return ok(err)
 		}),
@@ -572,6 +586,43 @@ func (s *Server) operations() map[string]operation {
 		// review.reply is istari review reply (spec 7.6): the implementer's
 		// answer to a finding of the latest review, in the ticket journal.
 		"review.reply": write(okAgain, func(ctx context.Context, r ReviewReplyRequest) (any, error) { return s.replyToFinding(ctx, r) }),
+		// ask is istari ask (spec 4.6): an agent's question in the ticket
+		// journal and the hold needs_input, which ends the run.
+		"ask": write(okAgain, func(ctx context.Context, r AskRequest) (any, error) {
+			run, isAgent := runOf(ctx)
+			if !isAgent {
+				return nil, &core.Error{Code: runner.CodeTokenInvalid, Message: "istari ask is for an agent: it needs the run token in ISTARI_TOKEN"}
+			}
+			q, err := s.questions.Ask(ctx, run, r.Question)
+			return s.yieldOnQuestion(ctx, run, q, err)
+		}),
+		// assume is istari assume (spec 7.1): an agent's assumption in the
+		// ticket journal, as the repository's questions mode and
+		// max_assumptions allow.
+		"assume": write(okAgain, func(ctx context.Context, r AssumeRequest) (any, error) {
+			run, isAgent := runOf(ctx)
+			if !isAgent {
+				return nil, &core.Error{Code: runner.CodeTokenInvalid, Message: "istari assume is for an agent: it needs the run token in ISTARI_TOKEN"}
+			}
+			ref, err := tickets.ParseRef(run.Ticket)
+			if err != nil {
+				return nil, err
+			}
+			settings, err := s.engine.SettingsOf(ctx, ref.Repo)
+			if err != nil {
+				return nil, err
+			}
+			e, err := s.questions.Assume(ctx, run, r.Assumption, runner.QuestionSettings{Mode: settings.Questions, MaxAssumptions: settings.MaxAssumptions})
+			if err == nil && e.Kind == journal.Assumption && s.prs != nil {
+				// The assumption is in the journal already: a failed update of
+				// the description is logged, and the next istari pr open
+				// writes the section again.
+				if perr := s.prs.UpdateAssumptions(ctx, run.Ticket); perr != nil {
+					log.Printf("istari: assumptions of the pull request of %s: %v", run.Ticket, perr)
+				}
+			}
+			return s.yieldOnQuestion(ctx, run, e, err)
+		}),
 		// refine.submit is the refiner's structured result (spec 4.5): code
 		// checks and applies it; what it rejects fails the run, unless a later
 		// result of the run is accepted.

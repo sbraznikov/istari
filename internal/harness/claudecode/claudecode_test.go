@@ -173,6 +173,34 @@ func TestAReadOnlyRunWithNoCommandsMayStillReadTheWorktree(t *testing.T) {
 	}
 }
 
+func TestAReadOnlyDirectoryIsAddedAndItsWritesAreDenied(t *testing.T) {
+	t.Parallel()
+	for _, write := range []bool{false, true} {
+		f := newFake(t)
+		spec := f.spec(t, "stream", nil)
+		spec.Permissions = harness.Permissions{WriteWorktree: write, ReadDirs: []string{"/data/7.repos/acme/api", "/data/7.repos/acme/db"}}
+		args := f.startArgs(t, spec)
+		for _, w := range [][]string{
+			{"--add-dir", "/data/7.repos/acme/api", "/data/7.repos/acme/db"},
+			{"--disallowedTools", "Edit(//data/7.repos/acme/api/**)", "Write(//data/7.repos/acme/api/**)", "Edit(//data/7.repos/acme/db/**)", "Write(//data/7.repos/acme/db/**)"},
+		} {
+			if !containsRun(args, w) {
+				t.Errorf("write the worktree %v: arguments %q lack %q", write, args, w)
+			}
+		}
+	}
+}
+
+func TestARunWithoutReadOnlyDirectoriesAddsNoneAndDeniesNothing(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	spec := f.spec(t, "stream", nil)
+	args := f.startArgs(t, spec)
+	if slices.Contains(args, "--add-dir") || slices.Contains(args, "--disallowedTools") {
+		t.Errorf("arguments %q: want no --add-dir and no --disallowedTools", args)
+	}
+}
+
 func collect(t *testing.T, s harness.Session) []harness.Event {
 	t.Helper()
 	var events []harness.Event

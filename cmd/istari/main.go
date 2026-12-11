@@ -6,6 +6,7 @@ import (
 
 	"github.com/sbraznikov/istari/internal/cli"
 	_ "github.com/sbraznikov/istari/internal/harness/claudecode" // registers the harness
+	_ "github.com/sbraznikov/istari/internal/harness/codex"      // registers the harness
 )
 
 func main() {

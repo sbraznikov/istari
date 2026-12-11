@@ -197,22 +197,23 @@ any unfinished state ──► canceled ──► new (reopen)
 | T8 | `in_review` | `review_passed` | `awaiting_approval` | system, based on reviewer findings | the accepted reviewer report contains no findings; CI is green |
 | T9 | `awaiting_approval` | `changes_requested` | `in_progress` | human via GitHub review, or `istari gate reject` (section 4.3) | — |
 | T10 | `in_review`, `awaiting_approval` | `merge_failed` | `in_progress` | system | the PR watch sees GitHub report the PR `mergeable: false` (`dirty`) at istari's head, or the merge queue meets a conflict or red CI after the branch is updated (section 4.9), or GitHub refuses istari's own merge of the PR (a conflict, a red or missing required check; section 4.8), which is not retried blindly. The round's open tasks are canceled and a conflict round starts from `implement`; a `mergeable` that is still unknown (`null`) changes nothing until GitHub answers. The journal records the conflict once. The repeat review is limited to the conflict resolution (sections 4.8, 4.9) |
-| T11 | `in_progress`, `in_review`, `awaiting_approval`, `canceled` | `merged` | `done` | system or human, depending on the merge mode (section 4.8); from `in_progress`, `in_review` and `canceled` only the system, after a human merged the PR | istari's own merge: required checks have passed and human approval, if the mode requires it. A human's merge: istari sees that the ticket's PR is merged (section 4.8). From `canceled`: a repair of a ticket canceled because the merge closed its issue. Applies while a hold is set, and clears it |
+| T11 | `in_progress`, `in_review`, `awaiting_approval`, `canceled` | `merged` | `done` | system or human, depending on the merge mode (section 4.8); from `in_progress`, `in_review` and `canceled` only the system, after a human merged the PR | istari's own merge: required checks have passed and human approval, if the mode requires it. A human's merge: istari sees that the ticket's PR is merged (section 4.8). From `canceled`: a repair of a ticket canceled because the merge closed its issue. Applies while a hold is set, and clears it. In a repository with `done_when = released` the merge does not finish the ticket: the state stays, the hold `waiting_release` is set, and the ticket's open tasks are canceled as on a transition to `done`. T17 finishes it |
 | T12 | `in_progress` | `children_done` | `done` | system | the ticket has child tickets, and all of them are in `done` |
 | T13 | any except `done` and `canceled` | `cancel` | `canceled` | human | runs are stopped, the PR is closed; the ticket's open tasks are canceled. In GitHub Issues also: the human closes the issue as not planned or as a duplicate |
 | T14 | `canceled` | `reopen` | `new` | human | a new work of the ticket starts: the tasks and the plan from before the cancel do not count for it (see below) |
 | T15 | `ready` | `edited` | `new` | system | the text of the ticket's mandatory sections has changed (compared by hash); editing labels and fixing typos outside these sections does not trigger the check |
-| T16 | any except `done` | `complete` | `done` | human, by closing the issue as completed; from `canceled` only the system | the ticket's PR is not merged (a merged one fires T11); runs are stopped, the ticket's open tasks are canceled. From `canceled`: a repair of a ticket that an earlier version canceled for that close (section 4.8). Applies while a hold is set, and clears it |
+| T16 | any except `done` | `complete` | `done` | human, by closing the issue as completed; from `canceled` only the system | the ticket's PR is not merged (a merged one fires T11), or the ticket has the hold `waiting_release` and the close is a human's close (below); runs are stopped, the ticket's open tasks are canceled. From `canceled`: a repair of a ticket that an earlier version canceled for that close (section 4.8). Applies while a hold is set, and clears it. How sync tells a human's close of a ticket with the hold `waiting_release` from the close of the merge: the merge closes the issue as completed (`Closes #n`), and sync ignores that close. When sync then sees the issue open again (a human reopened it), the next close as completed is a human's close and fires T16. The merge does not close an issue as not planned or as a duplicate, so such a close always fires T13 |
+| T17 | `in_progress`, `in_review`, `awaiting_approval`, `canceled` | `released` | `done` | system | the ticket has the hold `waiting_release`, and a published release of its repository contains the merge commit of its PR (section 4.4). Clears the hold |
 
 `done` is not reopened: a regression is filed as a new ticket with a link to the original one.
 
-**A finished ticket has no open tasks.** The transition to `done` (T11, T12, T16) or `canceled` (T13) cancels every task of the ticket that is `waiting`, `ready`, `claimed` or `blocked`, in the same transaction as the transition; a claimed task loses its lease. A run of such a task is stopped with a checkpoint, as a pause stops it, and its task stays `canceled`: no attempt is spent.
+**A finished ticket has no open tasks.** The transition to `done` (T11, T12, T16, T17) or `canceled` (T13) cancels every task of the ticket that is `waiting`, `ready`, `claimed` or `blocked`, in the same transaction as the transition; a claimed task loses its lease. A run of such a task is stopped with a checkpoint, as a pause stops it, and its task stays `canceled`: no attempt is spent.
 
 **A reopen starts a new work.** After a reopen (T14), the tasks of the ticket from before the cancel do not count for the ticket. They set no hold, such as `attempts_exhausted`. They do not count against `max_attempts`, the refine limit or `max_review_rounds`. The rounds of the new work start again at the first round, and the rounds that humans granted before the cancel are not kept. The plan stage of the new work needs a plan that is submitted after the reopen: a plan recorded before the cancel does not satisfy T4. The journal of the ticket and the event log keep the old entries as history. The tasks of the new work get new IDs, so they do not collide with the old tasks.
 
-**Hold (`hold`).** This is not a state but a flag on top of any unfinished state. While it is set, the ticket's tasks are not handed out to workers, and the state does not change. After it is cleared, the ticket continues from the same place, so the board shows at which stage it got stuck. Three transitions apply while a hold is set and clear it, whatever its reason: a cancel (T13), a merged pull request (T11) and a human's close of the issue as completed (T16), because each is the end of the ticket. A finished ticket carries no hold; the `ticket.transitioned` event records the cleared reason as `hold_cleared`.
+**Hold (`hold`).** This is not a state but a flag on top of any unfinished state. While it is set, the ticket's tasks are not handed out to workers, and the state does not change. After it is cleared, the ticket continues from the same place, so the board shows at which stage it got stuck. Four transitions apply while a hold is set and clear it, whatever its reason: a cancel (T13), a merged pull request (T11), a human's close of the issue as completed (T16) and a published release (T17), because each is the end of the ticket. A finished ticket carries no hold; the `ticket.transitioned` event records the cleared reason as `hold_cleared`.
 
-A hold set on a ticket with a running run stops the run with a checkpoint, as a pause does, and releases its task. `waiting_dependency` is not set on a ticket in `in_review` or later: its pull request is open, so istari does not stop it; the journal records once that the ticket got open needs after its pull request was opened, and a human decides.
+A hold set on a ticket with a running run stops the run with a checkpoint, as a pause does, and releases its task. `waiting_dependency` is not set on a ticket in `in_review` or later: its pull request is open, so istari does not stop it; the journal records once that the ticket got open hard needs after its pull request was opened, and a human decides.
 
 | Reason | When it is set | Who clears it |
 |---|---|---|
@@ -220,8 +221,9 @@ A hold set on a ticket with a running run stops the run with a checkpoint, as a 
 | `attempts_exhausted` | a task failed `max_attempts` times or the review rounds are exhausted | human, with the `retry` command; on exhausted review rounds it grants one more round |
 | `budget_exceeded` | the ticket budget is exceeded | human, by raising the size, then the `unhold` command (section 7.5) |
 | `paused` | a human paused the ticket | human, with the `resume` command |
-| `waiting_dependency` | a ticket in `ready`, `planning` or `in_progress` has a need (`Needs`) that is not `done`: checked whenever its needs change, also when they appear after the ticket started, e.g. in the refiner's rewrite or during the work, usually in a neighboring repository. Also a split parent with a canceled child | system, when every need is `done` (a canceled child's hold: human) |
+| `waiting_dependency` | a ticket in `ready`, `planning` or `in_progress` has a hard need (`Needs`, section 4.4) that is not `done`: checked whenever its needs change, also when they appear after the ticket started, e.g. in the refiner's rewrite or during the work, usually in a neighboring repository. Also a split parent with a canceled child. A soft need does not set this hold: only the merge waits for it (section 4.8) | system, when every need is `done` (a canceled child's hold: human) |
 | `waiting_zone` | the ticket's change zone overlaps with the zone of another ticket that is already in progress; a split parent does not count, because its children do the work | system, when that ticket is merged or canceled |
+| `waiting_release` | the ticket's PR is merged in a repository with `done_when = released` (section 4.4) | system, with T17 when a release that contains the merge commit is published; human, by reopening the issue that the merge closed and closing it as completed (T16) |
 
 **State machine rules.**
 
@@ -269,6 +271,7 @@ canceled — from any open state
 Rules:
 
 - An implement task is done only when its ticket has a tracked pull request: `istari complete` from an implementer whose ticket has none is refused and names `istari pr open`. The run then ends without a result, and the task is released, not completed, so verify never waits for a pull request that does not exist.
+- A plan task is done only when its ticket has a plan of this round: `istari complete` from a planner whose round has no plan is refused and names `istari plan submit` and `istari ask`. The run then ends without a result, and the task is released, not completed.
 - Spec approval before the code. When a ticket requires that the owner approves a spec change before the code, the approval happens in the plan stage, not in the implement stage. The planner puts the spec change into the plan (`spec_change`, section 7.6). When `istari plan submit` records a plan with a `spec_change`, code adds the question "spec approval: <spec change>" to the journal and holds the ticket `needs_input` in `planning`. The plan task is completed, and no attempt is spent. A human approves with `istari ticket answer` or the Decisions screen of the TUI (section 10.3), or a trusted comment; the answer is the approval text. A human rejects the spec change with `istari ticket answer <ref> --reject "<reason>"` or the Decisions screen of the TUI (section 10.3). The rejection is the answer to the question "spec approval", with a mark that it rejects and the reason as its text. A rejection makes the plan not accepted: code ends the open tasks of the ticket's round and starts a replan round from the plan stage on; its task IDs carry the marker `p` after the round number (`rNp`). A replan round does not count against `max_review_rounds`. Then the hold is lifted. The ticket stays in `planning` without a hold, and no implement task is handed out by the rejected plan. The brief of the next planner lists the question with the rejected spec change and the rejection with its reason (section 4.6). `--reject` is accepted only for an open question "spec approval"; for any other question it is refused with `invalid_state`. An answer without `--reject` approves. The answer to the last open question lifts the hold, and the implement task is handed out (T4). The brief of the implementer lists the question with its answer (section 4.6), so the implementer writes the code by the approved text. The code comes only after the approval, so no pull request, and thus no merge in `auto` mode, exists while the spec approval is open. A plan without `spec_change` adds no question and no hold.
 - Reviewer and implementer are always different profiles, and different models where possible. An agent does not review its own code.
 - Review comments or red CI create a new `implement` task with `needs` on the original one; the iteration counter is limited (`max_review_rounds`, 3 by default). A ticket that used them up is held `attempts_exhausted`. A human's `istari ticket retry <ref> [--reason "<text>"]` on it grants one more review round: the limit becomes `max_review_rounds` plus the rounds humans granted the ticket, the next review round opens instead of the hold being set again, and findings in that round hold the ticket again. Each grant is the event `ticket.round_granted`, with the actor, the reason (default "retry by a human") and the round it opens, and a journal note by that human ("granted review round N: <reason>"); `retry` answers with the granted round, which is the next one. Only a human grants a round (`human_only`). A ticket held because a task used up its attempts, or whose rounds are not used up, gets no round from `retry`.
@@ -308,7 +311,13 @@ gh:acme/service#210  "Support the new report format"          parent, main repos
 | `hard` (default) | The dependent ticket starts (T3) only after the dependency is completed. Its brief includes the dependency's result: a commit or a version | The service consumes the component as a published version |
 | `soft` | Both tickets proceed in parallel, the service is built against the component branch. The service merge (T11) additionally waits for the dependency to be completed | The contract is agreed in advance, speed is needed |
 
+**How a ticket names a soft need.** A hard need goes on the line `- Needs:` under Dependencies (section 4.5). A soft need goes on a line of its own, `- Soft needs: gh:acme/component#57`, with the same forms of reference. A ticket on both lines is a hard need. istari stores the kind of each need. A soft need does not set the hold `waiting_dependency` (section 4.1): the dependent ticket starts and works while the need is open. Only its merge waits for the need (section 4.8).
+
+**A soft need needs a link.** A soft need on a ticket of another repository is allowed only when one of the two repositories is the primary one of the project and the `link` of the other one is `package`, `submodule` or `path`. With `none`, without `link`, or between two repositories of which none is primary, the structural check refuses the ticket (section 4.5), and the ticket stays in `new` until a human describes the link or changes the need. A soft need on a ticket of the same repository needs no link.
+
 **What counts as completion of the component.** Configured per repository: `done_when = "merged"` or `"released"`. In the second case the component ticket moves to `done` only after the release is published, and the dependent ticket receives the version number.
+
+How istari finds the release. The reconcile reads the releases of each repository that has a ticket with the hold `waiting_release`. A release counts when it is published: not a draft and not a prerelease. It contains the merge commit when GitHub compares its tag with the commit as identical or behind. The oldest such release is the ticket's release; its tag is the version. istari records the version in the journal and fires T17. The brief of a dependent ticket gives the version with the merge commit.
 
 The value is chosen automatically. On `istari repo add` istari looks at how the repositories are linked and proposes a setting, which a human confirms:
 
@@ -333,7 +342,7 @@ Creating a ticket and working on it are separated. For istari it does not matter
 
 | Part | What is checked | By whom |
 |---|---|---|
-| Structure | mandatory sections ("Context", "What needs to be done", "Acceptance criteria", "Out of scope"), ticket type, T-shirt size, priority, repository, links to dependencies; the dependency graph has no cycles and no links to nonexistent tickets; the file paths mentioned exist in the repository | by code |
+| Structure | mandatory sections ("Context", "What needs to be done", "Acceptance criteria", "Out of scope"), ticket type, T-shirt size, priority, repository, links to dependencies (the lines `- Needs:` and `- Soft needs:`, section 4.4); the dependency graph has no cycles and no links to nonexistent tickets; a soft need on another repository has a link that is not `none`; the file paths mentioned exist in the repository | by code |
 | Quality | the acceptance criteria are verifiable; there are no contradictions or ambiguities; the size matches the scope and does not exceed the allowed one; the modules and APIs mentioned exist in the code; the ticket does not duplicate or contradict tickets from the candidate list selected by code; the ticket links the documents its behaviour is defined in (spec sections, ADRs and so on) and does not contradict them; a ticket that changes documented behaviour says so, and the document change is part of its work and its acceptance criteria | by the refiner agent |
 
 **Documents a ticket rests on.** A ticket's behaviour is defined in the repository's documents: the sources of truth its instructions file (`AGENTS.md` or the harness's equivalent) names, such as a spec, ADRs or a glossary. The list stays in the instructions file, not in istari's config, and the role instructions name no document of a repository. The ticket links the documents and sections it follows. A ticket that changes documented behaviour says so: the document change is part of its work and of its acceptance criteria. The refiner reports a ticket without the links, or one that changes documented behaviour without saying so, as a deviation.
@@ -442,7 +451,7 @@ If the agent is not taking part in the discussion (only humans are talking in th
 
 Directly, without confirmation, the agent records only assumptions (`istari assume`): they are marked as its own and are visible during review.
 
-**Summary.** In the ticket body istari maintains a "Work state" block: stage, branch, PR, last checkpoint, open questions, next step. Code assembles the block from the fields of journal entries, without retelling by the model, and updates it on every entry. From it a human understands in a minute where the ticket is; an agent starts from it.
+**Summary.** In the ticket body istari maintains a "Work state" block: stage, branch, PR, last checkpoint, open questions, assumptions, next step. The assumptions row lists the agents' assumptions (`istari assume`); the seams entry and a size change are not assumptions and are not in it. Code assembles the block from the fields of journal entries, without retelling by the model, and updates it on every entry. From it a human understands in a minute where the ticket is; an agent starts from it.
 
 **Rules.**
 
@@ -523,9 +532,11 @@ A PR that fails at least one of the other conditions waits for a human as in `af
 **A human merges first.** In every mode a human may merge the ticket's PR before istari does, also while the ticket is still in `in_progress` or `in_review`. When istari sees that the PR is merged, the ticket moves to `done` (T11, actor `system`), whoever merged it; istari's own review and approval steps that had not run yet are skipped, because the human who merged had the last word. istari sees the merge in two places, whichever comes first:
 
 - the PR watch records `vcs.closed` with `merged: true`;
-- sync finds the ticket's issue closed (GitHub closes it through `Closes #n`). Before reading a closed issue as a human's close (T13 or T16), sync asks whether the ticket's PR is merged; if it is, it fires T11 instead, and the issue stays closed as completed with the label `istari:done`.
+- sync finds the ticket's issue closed (GitHub closes it through `Closes #n`). Before reading a closed issue as a human's close (T13 or T16), sync asks whether the ticket's PR is merged; if it is, it fires T11 instead, and the issue stays closed as completed with the label `istari:done`. A ticket with the hold `waiting_release` has a merged PR already: section 4.1, T16, tells how sync reads the closes of its issue.
 
 A ticket that is already `done` ignores the second sighting. A ticket that an earlier version canceled because of a human's merge (its PR merged, its issue closed by that merge) is repaired to `done` on the next sync through T11 from `canceled`, with a `ticket.transitioned` event in the log. A ticket that an earlier version canceled because a human closed its issue as completed is repaired the same way, through T16 from `canceled` (actor `system`), unless a human set its label `istari:canceled`; sync reads the close reason of a canceled ticket's issue once for this. A PR closed without a merge changes nothing; a closed issue of a ticket without a merged PR is read by its close reason (section 4.1): T16 for completed, T13 for not planned or a duplicate. Merges made outside GitHub are not seen.
+
+**A soft need.** istari does not merge the pull request of a ticket while one of its soft needs (section 4.4) is not `done`, in every merge mode. The approve stage goes on as before; the merge task waits. The journal records once per need that the merge waits for it. The merge goes on at the first reconcile after every soft need is `done`. A canceled soft need keeps the merge waiting until a human changes the needs. istari does not stop a merge by a human: GitHub lets istari block it only with a required check, and a human who merges has the last word (see "A human merges first"). In `manual` mode the same journal note tells the human that a soft need is still open.
 
 **A pull request in conflict.** A merge into the main branch can leave the open PR of another ticket in conflict. The PR watch reads GitHub's `mergeable` and `mergeable_state` with the PR, again whenever the head or the base moved; `dirty` means conflicts. A ticket in `in_review` or `awaiting_approval` whose PR is `dirty` at istari's current head returns to `in_progress` through T10 `merge_failed`: the open tasks of its round (review, approve, merge) are canceled, and a conflict round starts from `implement`, whose run merges the main branch and resolves the conflict first (section 4.6, step 2). The journal records the conflict once per head, naming the PR and the head; GitHub does not name the files, so the implement run, whose merge finds them, records them in the journal once and its brief lists them. The review of the conflict round looks only at the conflict resolution. While GitHub has not computed `mergeable` yet (`null`), nothing changes; a reading for a head istari has already replaced is stale and ignored. A ticket in `in_progress` whose implement task is completed and whose verify waits gets the same conflict round when its PR is `dirty` at istari's current head: the verify task is canceled, a conflict round starts from `implement`, and the journal records the conflict once per head. The ticket is in `in_progress` already, so no transition fires. This check comes before verify: a conflict wins over the rule "no CI 10 minutes after the last push" (section 4.3). A ticket in `in_progress` whose implementer still works is left alone: its run merges the main branch anyway. A conflict round does not count against `max_review_rounds` (section 4.3).
 
@@ -762,6 +773,8 @@ Rules:
 - Before deleting, istari checks that the worktree has no uncommitted or unpushed changes. If there are any, the worktree is not deleted and a message goes to the `#agents-ops` channel: losing work is worse than leaving a directory behind.
 - `istari doctor` finds worktrees without a ticket and tickets in `done` whose worktree was not removed; `istari workspace prune` removes them. A worktree kept for unsaved work is reported, not removed: `prune` lists it with its path and the reason (uncommitted changes, or the count of commits not on the remote), and `doctor` shows it as a warning naming the ticket, the path and the reason, failing only on worktrees `prune` would remove.
 
+**The other repositories of the project.** An agent writes only to the repository of its ticket and reads the other repositories of the project (section 4.4). For each of them, the ticket's worktree has a checkout of its main branch next to it: `<data_dir>/workspaces/<project>/<repo>/<ticket>.repos/<owner>/<other-repo>`. The Runner makes each checkout from istari's clone of that repository, fetched just now, at the start of each run in the ticket's worktree. At a later run it moves the checkout to the main branch again and removes local changes and untracked files. The checkout holds nothing to lose: istari deletes it together with the ticket's worktree. The refiner has no ticket worktree and gets no checkouts. The brief has a section "Other repositories of the project": each repository, its path, and the rule that the agent may read it and may not write to it.
+
 **Who starts agents.** Only the Runner, a part of the daemon. The human starts the daemon itself once (`istari daemon`, or as a system service via `istari daemon install`); after that agents start without their involvement. A run starts when four conditions are met: the ticket has a task in the `ready` state, there is no hold on the ticket, no other run of the ticket is running, and there is a free slot within the parallel run limit.
 
 This is the same "claim, not get assigned" model as in Board: nobody decides that a task will go to `implementer-2`; the first free slot takes it. The task is claimed by the Runner slot itself in ordinary code, not by the model inside the harness: it takes the ready task of its role with the highest priority (the oldest one on a tie), obtains a lease on it and only then starts the harness. The model starts working with a task already in hand and cannot take someone else's.
@@ -800,13 +813,14 @@ type Session interface {
 
 The first adapter is Claude Code in headless mode, followed by Codex and others. The requirements for a harness are minimal: start without a TTY, be able to execute shell commands, and run istari's git guard as a hook before each shell command and file write of the agent (section 7.7). A harness that cannot run the guard gets no Runner slots, and the Runner starts no run on it. The daemon log and `istari doctor` name the harness and the reason. Container isolation (section 7.2) can later be a second way to enforce the prohibitions; it is not one now.
 
-**What "starting the harness" means.** A harness is an ordinary command-line program. The Runner starts it as a child process of the operating system, the same way a human would start it in a terminal, only without a window and without keyboard input. The start directory is the worktree of the ticket, so the agent sees only the worktree of its own ticket. The environment variables give the agent's identity and the token for `istari` commands. The brief arrives as the first message, the role instruction as the system prompt, and the process exits when the agent is done. The harness prints every message and tool call as a stream; the Runner reads this stream, writes it to the event log and shows it in the TUI. Section "Claude Code mapping" below shows the command of the first adapter.
+**What "starting the harness" means.** A harness is an ordinary command-line program. The Runner starts it as a child process of the operating system, the same way a human would start it in a terminal, only without a window and without keyboard input. The start directory is the worktree of the ticket. Besides it, the agent sees only the directories that its permission set lets it read. The environment variables give the agent's identity and the token for `istari` commands. The brief arrives as the first message, the role instruction as the system prompt, and the process exits when the agent is done. The harness prints every message and tool call as a stream; the Runner reads this stream, writes it to the event log and shows it in the TUI. Section "Claude Code mapping" below shows the command of the first adapter.
 
 **The permission set of a run.** There is nobody to ask, so the Runner tells the harness before the start what the agent may do. It gives the permission set in `RunSpec`, in a form that does not depend on a harness:
 
 | Item | Who gets it |
 |---|---|
 | read the worktree | every role |
+| read a directory and not write to it: the checkouts of the other repositories of the project (section 7.2) | every role that works in the ticket's worktree |
 | write the worktree | the implementer only |
 | write one named file | the refiner, the planner and the reviewer: the run's result file |
 | run a command whose words start with a given prefix (`istari`, `git log`), with any arguments after it | every role, from its profile |
@@ -821,6 +835,8 @@ The implementer also gets a prefix command for each command in `[checks]`, read 
 The read-only roles (refiner, planner, reviewer) may run `git log`, `git diff`, `git show` and `istari`; the reviewer may also run `git fetch origin main`, so it can see what the main branch has.
 
 **The permission sets of the roles.** The refiner, the planner and the reviewer change nothing in the repository: they may read the worktree, run `istari` and git's reading commands, and, as their one write, write the run's result file. The Runner gives each of their runs the path `ISTARI_RESULT` (`<data_dir>/runs/<run>/result.yaml`, inside the run's own directory) and adds this path to the permission set as the one named file. The guard hook refuses a file tool of these roles on any other path, so a settings file in the repository cannot widen it. The implementer keeps its permission set and gets no result file.
+
+The Runner gives each run the read-only directories in the variable `ISTARI_READONLY`, separated as in `PATH`. The guard hook refuses a file tool of any role on a path in one of them. It also refuses a git command there, as in every directory outside the worktree.
 
 The result file exists because a heredoc does not carry a long result: a harness can refuse a long shell command. Section "Claude Code mapping" gives the measured limit of Claude Code.
 
@@ -858,7 +874,7 @@ claude --print "$(cat brief.md)" \
 
 | Part of the command | Purpose |
 |---|---|
-| start directory | the agent sees only the worktree of its own ticket |
+| start directory | the agent works in the worktree of its own ticket |
 | environment variables | the agent's identity and the token for `istari` commands |
 | `--print` with the brief | mode without a terminal: the brief arrives as the first message, and the process exits when the agent is done |
 | `--append-system-prompt` | the role instruction |
@@ -875,6 +891,7 @@ The adapter translates the permission set of the run in this way, in this order:
 | a prefix command (`go test`) | `Bash(go test *)` |
 | an exact command (`git fetch origin main`) | `Bash(git fetch origin main)` |
 | one named file `<path>` | `Write(/<path>)`, `Edit(/<path>)`: an absolute path gives the rule `//<path>` |
+| read a directory `<dir>` and not write to it | `--add-dir <dir>`, and `--disallowedTools` with `Edit(/<dir>/**)` and `Write(/<dir>/**)`: a deny rule ranks above an allow rule and above `acceptEdits` |
 
 **How Claude Code refuses.** In a mode where nobody is asked (`dontAsk`), a command that no rule allows is denied, and a compound command (`a; b | c`) is denied whole when one of its parts is. So the adapter's text after the list in the brief section "Commands you may run" says:
 
@@ -882,6 +899,28 @@ The adapter translates the permission set of the run in this way, in this order:
 - a denied command denies only that command: the others, and the `istari` commands that submit the result (`istari review submit`, …) and `istari complete` above all, still work.
 
 **The limit of a long command.** Claude Code's shell parser gives up on a long command ("Parser aborted (timeout, resource limit, or over-length)"), and then `Bash(istari *)` is not matched and the command is refused. Measured on 2026-11-25: a heredoc `istari` command of 9,014 and of 9,335 characters was allowed; one of 9,999, 10,000, 10,125 and 13,842 characters was refused, whatever the lines and characters in it.
+
+#### Codex mapping
+
+The Codex adapter requires Codex CLI 0.177.0 or later. Set `harness = "codex"` in each role table. Its default model is `gpt-6.1-sol`. Its default reasoning effort is `medium`. The installation can set `reasoning_effort` for each role.
+
+The adapter starts `codex exec --json` without a terminal. The brief arrives on stdin. The role instruction arrives as `developer_instructions`. The adapter passes the model and `model_reasoning_effort` as command-line settings. Runs do not resume earlier sessions.
+
+Each run has a temporary Codex home. It links the existing `auth.json` for the login. It does not load the user's config. The project is untrusted, so project config cannot add tools or change hooks. Apps, plugins, web search and agent delegation are disabled. The run gets the provider environment and its own identity variables.
+
+Tracker and Slack credentials stay with the daemon.
+
+The adapter installs a `PreToolUse` hook for all local tools. The hook runs `istari hook git-guard --harness codex`. The command-line hook-trust flag trusts these generated hooks for this run. Shell commands and patch writes pass the shared git guard. A patch checks each source and destination path. The permission set also limits each patch to the worktree or a named result file.
+
+It refuses writes into read-only directories.
+
+Codex uses shell commands for file reads. The adapter permits `cat`, `ls`, `pwd` and `rg` as read tools. It refuses `rg` options that execute a program. Other commands must match a prefix or exact command in the permission set. Shell arguments must be literal. The adapter refuses assignments, expansions, redirects, background commands and other shell syntax.
+
+The agent uses `apply_patch` for file writes. The hook also permits `update_plan` and `view_image`. It refuses other local tools. Codex runs without its OS sandbox because git operations need access to the worktree's shared git directory. The hooks and run token enforce the boundaries, as for the first adapter.
+
+The adapter reads messages, tool calls, errors and final token counts from JSONL. A `PostModelRequest` hook writes token counts after each model request. The adapter reads those counts during the run, so the Runner can enforce budgets. It estimates cost from the published model rates. A model absent from the table uses the highest known rates (section 7.5). Codex reports no final dollar cost, so the estimate counts against the ticket budget.
+
+Usage-limit errors pause the harness under the existing rule. Without a reset time, the existing backoff applies. Stop and cancellation terminate the process group.
 
 ### 7.4 How the agent talks to istari
 
@@ -1223,7 +1262,7 @@ The default screen.
 
 ![Decisions](tui/decisions.png)
 
-- **Waiting for you** (left). Everything that waits for a human, in groups with a count and the age of each item: Questions (the spec approval is marked "spec"), Pull requests (in `awaiting_approval`), Holds (the holds that a human lifts). The number on the tab is the sum across the groups.
+- **Waiting for you** (left). Everything that waits for a human, in groups with a count and the age of each item: Questions (the spec approval is marked "spec"), Pull requests (in `awaiting_approval` with an open approve task: a pull request whose approval is done waits for the merge, not for a human), Holds (the holds that a human lifts). The number on the tab is the sum across the groups.
 - **Selected item** (right). A question: its text; for the spec approval also the spec change. A pull request: the ticket summary and the reason auto-merge did not merge it. A hold: its reason and the command that lifts it. The TUI shows the text of a question, of a spec change and the pull request summary with Markdown highlighting, with color roles only (section 10.5): code in backticks is `info`; a heading line (it starts with `#`) is bold; a list sign (`-`, `*`, `1.`) and a quote sign (`>`) are `text_dim`; a table separator `|` is `border`. The TUI does not remove the Markdown signs: the text, its line wrap and the characters of each line stay the same as in the ticket.
 - **Actions.** Each is the API call of its CLI command, with the operator as the actor. Question: `a` answer (`istari ticket answer`); spec approval: `a` approve, `r` reject with a reason (`--reject`). Pull request: `a` approve (`istari gate approve`), `r` reject with a reason (`istari gate reject`), `g` open the pull request in the browser. Hold: `u` unhold, `U` unhold `--anyway` for `budget_exceeded` (`istari ticket unhold`), `t` retry for `attempts_exhausted` (`istari ticket retry`), `r` resume for `paused` (`istari ticket resume`).
 - Each action that writes asks for confirmation (`y`). A text is one line in the footer area. `esc` cancels the text or the confirmation and changes nothing. When the API refuses an action, the footer shows the reason.
@@ -1350,6 +1389,7 @@ L  = 30
 [roles.reviewer]                      # how a role runs; absent — the adapter's default
 harness = "claude-code"               # a registered harness; another stops the daemon start
 model   = "claude-opus-5-5"           # absent — the harness's default model for the role
+# reasoning_effort = "medium"          # Codex only; absent — the adapter's default
 
 [github_app]                          # VCS (section 3.1): pushes, pull requests, checks and reviews; absent — the gh CLI's token (section 11)
 app_id      = 123456
@@ -1476,7 +1516,7 @@ internal/tickets/      TicketProvider + github/
 internal/vcs/          GitHub App: branches, PRs, checks
 internal/slack/        Socket Mode, Block Kit, thread sync
 internal/runner/       environments, run lifecycle
-internal/harness/      Harness + claudecode/
+internal/harness/      Harness + claudecode/ + codex/
 internal/api/          daemon lifecycle, gRPC/HTTP, SSE
 internal/cli/          commands
 internal/tui/          Bubble Tea

@@ -71,7 +71,7 @@ func newDaemonCommand(opts *Options) *cobra.Command {
 					log.Printf("istari: ticket sync is off: %v", err)
 				} else {
 					daemonOpts.Tracker = tracker
-					daemonOpts.Standards = standard.ForTracker{Tracker: tracker, DefaultPriority: cfg.Defaults.Priority}
+					daemonOpts.Standards = standard.ForTracker{Tracker: tracker, DefaultPriority: cfg.Defaults.Priority, Projects: cfg.Projects}
 				}
 			}
 			if len(daemonOpts.Repos) > 0 {
@@ -121,7 +121,8 @@ func syncRepos(cfg *config.Config) []tickets.SyncRepo {
 			continue
 		}
 		for _, r := range p.RepoList() {
-			repos = append(repos, tickets.SyncRepo{Repo: r.Repo, Project: p.Name, Trusted: p.Trusted, LabelOnly: p.Admission.OrDefault() == config.AdmissionLabel})
+			repos = append(repos, tickets.SyncRepo{Repo: r.Repo, Project: p.Name, Trusted: p.Trusted, LabelOnly: p.Admission.OrDefault() == config.AdmissionLabel,
+				Released: r.DoneWhen == "released"})
 		}
 	}
 	return repos
@@ -131,7 +132,7 @@ func syncRepos(cfg *config.Config) []tickets.SyncRepo {
 func roleSettings(cfg *config.Config) map[string]harness.RoleSetting {
 	settings := make(map[string]harness.RoleSetting, len(cfg.Roles))
 	for role, r := range cfg.Roles {
-		settings[role] = harness.RoleSetting{Harness: r.Harness, Model: r.Model}
+		settings[role] = harness.RoleSetting{Harness: r.Harness, Model: r.Model, ReasoningEffort: r.ReasoningEffort}
 	}
 	return settings
 }

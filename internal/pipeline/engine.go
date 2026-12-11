@@ -103,6 +103,17 @@ type EngineOptions struct {
 	// oldest first. With Changes, it tells the tickets in work whose change
 	// zone the merge touched (spec 4.9). nil: no ticket is told.
 	MergedCommits func(ctx context.Context, ref string) ([]vcs.Commit, error)
+	// Released tells whether a repository has done_when = released (spec
+	// 4.4): there a merge does not finish the ticket, it waits for a release
+	// with the hold waiting_release (spec 4.1, T11). nil: no repository has.
+	Released func(repo string) bool
+	// MergeCommit tells the merge commit of the ticket's merged pull request,
+	// "" when it is unknown. Release tells the tag of the oldest published
+	// release of the repository that contains the commit sha, "" while there
+	// is none. With both, a ticket that waits for a release is finished
+	// (spec 4.1, T17; spec 4.4). nil: no ticket is.
+	MergeCommit func(ctx context.Context, ref string) (string, error)
+	Release     func(ctx context.Context, repo, sha string) (string, error)
 	// Log is where the engine records the events of its decisions that are
 	// no transition: a pull request auto mode leaves to a human. nil: none.
 	Log store.Store
@@ -398,7 +409,7 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		// for them says so with the hold waiting_dependency, which goes when
 		// they are done; a need that never will be (canceled) leaves the hold
 		// for a human to change the needs.
-		waiting := e.needOpen(ctx, tk)
+		waiting := e.hardNeedOpen(ctx, tk)
 		switch {
 		case waiting && tk.Hold == "":
 			_, err := e.tickets.SetHold(ctx, e.opts.Actor, tk.Ref, waitingDependency)
@@ -414,7 +425,7 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 			tk.Hold = ""
 		}
 	}
-	if (tk.State == core.TicketInReview || tk.State == core.TicketAwaitingApproval) && e.needOpen(ctx, tk) {
+	if (tk.State == core.TicketInReview || tk.State == core.TicketAwaitingApproval) && e.hardNeedOpen(ctx, tk) {
 		// Its pull request is open: istari does not stop it, a human decides.
 		if err := e.noteOnce(ctx, tk.Ref, lateNeeds); err != nil {
 			return err
@@ -442,6 +453,9 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 			return err
 		}
 		tk.Hold = ""
+	}
+	if tk.Hold == core.HoldWaitingRelease {
+		return e.released(ctx, tk)
 	}
 	if tk.Hold != "" {
 		return nil
@@ -599,13 +613,17 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 
 const waitingDependency = "waiting_dependency"
 
-// lateNeeds is the journal note on a ticket that got open needs after its
-// pull request was opened.
+// lateNeeds is the journal note on a ticket that got open hard needs after
+// its pull request was opened. Its text stays as older journals have it, so
+// that noteOnce finds it there.
 const lateNeeds = "this ticket got open needs after its pull request was opened; it is not held waiting_dependency (spec 4.1): a human decides whether it waits"
 
-// needOpen tells whether one of the ticket's needs is not done.
-func (e *Engine) needOpen(ctx context.Context, tk core.Ticket) bool {
-	return slices.ContainsFunc(tk.Needs, func(n string) bool { return e.state(ctx, n) != core.TicketDone })
+// hardNeedOpen tells whether one of the ticket's hard needs is not done. A
+// soft need does not count: only the merge waits for it (spec 4.4).
+func (e *Engine) hardNeedOpen(ctx context.Context, tk core.Ticket) bool {
+	return slices.ContainsFunc(tk.Needs, func(n string) bool {
+		return !slices.Contains(tk.Soft, n) && e.state(ctx, n) != core.TicketDone
+	})
 }
 
 // PRConflict is the PR watch's reading of a ticket's pull request that

@@ -53,12 +53,24 @@ func newHookCommand() *cobra.Command {
 					cwd, _ = os.Getwd()
 				}
 				err = runner.GitGuard(call.Command, worktree, cwd)
-			case call.Path != "":
-				path := call.Path
-				if !filepath.IsAbs(path) {
-					path = filepath.Join(call.Cwd, path)
+			case call.Path != "" || len(call.Paths) > 0:
+				paths := call.Paths
+				if call.Path != "" {
+					paths = append(paths, call.Path)
 				}
-				err = runner.FileGuard(path, os.Getenv("ISTARI_RESULT"))
+				for _, path := range paths {
+					if !filepath.IsAbs(path) {
+						cwd := call.Cwd
+						if cwd == "" {
+							cwd, _ = os.Getwd()
+						}
+						path = filepath.Join(cwd, path)
+					}
+					err = runner.FileGuard(path, os.Getenv("ISTARI_RESULT"), filepath.SplitList(os.Getenv("ISTARI_READONLY")))
+					if err != nil {
+						break
+					}
+				}
 			}
 			if err != nil {
 				return denied{err}

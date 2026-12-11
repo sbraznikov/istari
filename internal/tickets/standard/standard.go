@@ -17,6 +17,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/sbraznikov/istari/internal/config"
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/tickets"
 )
@@ -94,6 +95,24 @@ func Needs(body, repo string) []string {
 	return out
 }
 
+// softWord names the line of a ticket's soft needs ("- Soft needs: …", spec
+// 4.4).
+const softWord = "Soft needs"
+
+// SoftNeeds returns the tickets a ticket's text names on its "- Soft needs:"
+// line, resolved against repo. A ticket also on the Needs line is a hard need
+// and is left out (spec 4.4).
+func SoftNeeds(body, repo string) []string {
+	hard := Needs(body, repo)
+	var out []string
+	for _, r := range needsRefs(parse(body).prose, softWord, repo) {
+		if r.full != "" && !slices.ContainsFunc(hard, func(h string) bool { return strings.EqualFold(h, r.full) }) {
+			out = append(out, r.full)
+		}
+	}
+	return out
+}
+
 // Parent returns the ticket a ticket's text names as its parent ("- Parent:
 // #n", written when a plan splits a ticket), resolved against repo; "" if
 // none.
@@ -130,6 +149,9 @@ type Result struct {
 	Priority   string      `json:"priority,omitempty"`
 	Repository string      `json:"repository,omitempty"`
 	Needs      []string    `json:"needs,omitempty"`
+	// SoftNeeds are the tickets on the "- Soft needs:" line that are not on
+	// the Needs line too (spec 4.4).
+	SoftNeeds []string `json:"soft_needs,omitempty"`
 	// TablePriority is the priority the ticket's table states, "" when it
 	// states none or one the standard does not allow.
 	TablePriority string `json:"table_priority,omitempty"`
@@ -145,6 +167,9 @@ type Checker struct {
 	Root            string           // the repository's checkout, for paths; "" skips the path check
 	Repo            string           // owner/repo that #n refers to
 	DefaultPriority string           // [defaults] priority
+	// Projects are the configured projects, for the link a soft need on
+	// another repository needs (spec 4.4); nil skips that check.
+	Projects []config.Project
 }
 
 // Check checks a draft. It reads but never writes.
@@ -250,6 +275,64 @@ func (c Checker) Check(ctx context.Context, d Draft) (Result, error) {
 	return res, nil
 }
 
+// checkLinks fails each soft need on another repository that the project's
+// repositories do not link (spec 4.4): one of the two repositories must be
+// the primary one and the link of the other package, submodule or path.
+func (c Checker) checkLinks(repo string, res *Result, fail func(string, string, ...any)) {
+	var others []tickets.Ref
+	for _, s := range res.SoftNeeds {
+		if ref, err := tickets.ParseRef(s); err == nil && !strings.EqualFold(ref.Repo, repo) {
+			others = append(others, ref)
+		}
+	}
+	if len(others) == 0 {
+		return
+	}
+	if c.Projects == nil {
+		res.Notes = append(res.Notes, "soft needs: the link is not checked, there are no project repositories here")
+		return
+	}
+	var repos []config.ProjectRepo
+	for _, p := range c.Projects {
+		if slices.ContainsFunc(p.RepoList(), func(r config.ProjectRepo) bool { return strings.EqualFold(r.Repo, repo) }) {
+			repos = p.RepoList()
+			break
+		}
+	}
+	find := func(name string) (config.ProjectRepo, bool) {
+		i := slices.IndexFunc(repos, func(r config.ProjectRepo) bool { return strings.EqualFold(r.Repo, name) })
+		if i < 0 {
+			return config.ProjectRepo{}, false
+		}
+		return repos[i], true
+	}
+	from, _ := find(repo)
+	for _, ref := range others {
+		to, ok := find(ref.Repo)
+		if !ok {
+			fail("dependency", "the soft need %s needs a link, but %s is not a repository of the project of %s: make the need hard", ref, ref.Repo, repo)
+			continue
+		}
+		var linked config.ProjectRepo
+		switch {
+		case from.Primary:
+			linked = to
+		case to.Primary:
+			linked = from
+		default:
+			fail("dependency", "the soft need %s needs a link, but neither %s nor %s is the primary repository: make the need hard", ref, repo, ref.Repo)
+			continue
+		}
+		switch linked.Link {
+		case "package", "submodule", "path":
+		case "":
+			fail("dependency", "the soft need %s needs a link, but %s has no link: describe it (package, submodule or path) or make the need hard", ref, linked.Repo)
+		default:
+			fail("dependency", "the soft need %s needs a link, but the link of %s is %s: describe it (package, submodule or path) or make the need hard", ref, linked.Repo, linked.Link)
+		}
+	}
+}
+
 // maxGraph bounds how many tickets the cycle search reads.
 const maxGraph = 500
 
@@ -259,24 +342,36 @@ func (c Checker) checkDependencies(ctx context.Context, d Draft, b body, repo st
 	if c.Standard.Dependencies == "" {
 		return nil
 	}
+	key := func(r tickets.Ref) string { return strings.ToLower(r.String()) }
 	var needs []tickets.Ref
-	for _, r := range needsRefs(b.prose, c.Standard.Dependencies, repo) {
-		if r.full == "" {
-			fail("dependency", "%s cannot be resolved: the ticket's repository is unknown", r.written)
-			continue
+	hard := map[string]bool{}
+	read := func(word string, into *[]string) {
+		for _, r := range needsRefs(b.prose, word, repo) {
+			if r.full == "" {
+				fail("dependency", "%s cannot be resolved: the ticket's repository is unknown", r.written)
+				continue
+			}
+			ref, err := tickets.ParseRef(r.full)
+			if err != nil {
+				fail("dependency", "%s is not a ticket reference", r.written)
+				continue
+			}
+			if hard[key(ref)] {
+				continue // on both lines: a hard need (spec 4.4)
+			}
+			needs = append(needs, ref)
+			*into = append(*into, ref.String())
 		}
-		ref, err := tickets.ParseRef(r.full)
-		if err != nil {
-			fail("dependency", "%s is not a ticket reference", r.written)
-			continue
-		}
-		needs = append(needs, ref)
-		res.Needs = append(res.Needs, ref.String())
 	}
+	read(c.Standard.Dependencies, &res.Needs)
+	for _, n := range needs {
+		hard[key(n)] = true
+	}
+	read(softWord, &res.SoftNeeds)
+	c.checkLinks(repo, res, fail)
 	if c.Tracker == nil {
 		return nil
 	}
-	key := func(r tickets.Ref) string { return strings.ToLower(r.String()) }
 	self := "this ticket"
 	if d.Ref != nil {
 		self = key(*d.Ref)
@@ -354,7 +449,9 @@ func (c Checker) checkDependencies(ctx context.Context, d Draft, b body, repo st
 			if !found {
 				continue
 			}
-			if err := visit(k, refsOf(needsRefs(parse(t.Body).prose, c.Standard.Dependencies, e.Repo))); err != nil {
+			prose := parse(t.Body).prose
+			edges := append(needsRefs(prose, c.Standard.Dependencies, e.Repo), needsRefs(prose, softWord, e.Repo)...)
+			if err := visit(k, refsOf(edges)); err != nil {
 				return err
 			}
 		}
