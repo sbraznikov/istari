@@ -52,10 +52,16 @@ const meterCells = 10
 func (m Model) header() string {
 	st := m.status()
 	middle := m.tabs(st)
-	if m.pollFailure != "" {
-		middle = m.st.fg(RoleErr).Render("daemon not available · last data " + m.lastData.UTC().Format("15:04:05"))
-	}
 	counters, meter := m.counters(st)
+	if m.pollFailure != "" {
+		warning := m.st.fg(RoleErr).Render("daemon not available · last data " + m.lastData.UTC().Format("15:04:05"))
+		if lipgloss.Width(warning)+lipgloss.Width(middle)+lipgloss.Width(counters)+4 <= m.opts.Width {
+			middle = warning + m.st.space(2) + middle
+		} else {
+			// The connection failure has priority in a narrow terminal.
+			middle = warning
+		}
+	}
 	room := m.opts.Width - lipgloss.Width(middle) - lipgloss.Width(counters) - 2
 	right := counters
 	if lipgloss.Width(meter) <= room {

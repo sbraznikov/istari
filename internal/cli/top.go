@@ -111,11 +111,15 @@ func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (
 		SaveTheme: func(name string) error { return config.SetTUITheme(path, name) },
 		Agents:    agents,
 		Poll: func() (tui.PollData, error) {
-			agents, err := feed.poll(ctx)
+			// The next tick and this limit keep connection failures below
+			// 10 seconds, also when the daemon cannot answer (spec section 10).
+			pollCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			agents, err := feed.poll(pollCtx)
 			if err != nil {
 				return tui.PollData{}, err
 			}
-			projects, err := topStatus(ctx, c, cfg, time.Now())
+			projects, err := topStatus(pollCtx, c, cfg, time.Now())
 			return tui.PollData{Agents: agents, Projects: projects}, err
 		},
 		Decide: func(d tui.Decision) ([]tui.Status, error) {
