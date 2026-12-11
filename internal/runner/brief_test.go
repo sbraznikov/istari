@@ -500,6 +500,23 @@ func TestTheBriefNamesTheMergeCommitOfEachDoneNeed(t *testing.T) {
 	}
 }
 
+// With done_when = released the brief gives the release version of a need
+// next to its merge commit (spec 4.4).
+func TestTheBriefNamesTheReleaseVersionOfAReleasedNeed(t *testing.T) {
+	t.Parallel()
+	in := briefInput()
+	in.Needs = []runner.Need{
+		{Ref: "gh:acme/web#5", Title: "Add limits", Commit: "abc123", Version: "v1.4.0"},
+		{Ref: "gh:acme/web#6", Title: "Add quotas", Commit: "def456"},
+	}
+	b := runner.Brief(in)
+	for _, want := range []string{"- gh:acme/web#5 Add limits: merge commit abc123, version v1.4.0\n", "- gh:acme/web#6 Add quotas: merge commit def456\n"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("the brief does not have the line %q:\n%s", want, b)
+		}
+	}
+}
+
 func TestTheBriefNamesTheReadOnlyCheckoutOfEachOtherRepositoryOfTheProject(t *testing.T) {
 	t.Parallel()
 	in := briefInput()

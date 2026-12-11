@@ -148,8 +148,21 @@ func TestARoleWithoutADefaultProfileOfItsHarnessIsRefused(t *testing.T) {
 }
 
 func profileEqual(a, b harness.Profile) bool {
-	return a.Harness == b.Harness && a.Model == b.Model &&
+	return a.Harness == b.Harness && a.Model == b.Model && a.ReasoningEffort == b.ReasoningEffort &&
 		a.Permissions.WriteWorktree == b.Permissions.WriteWorktree &&
 		slices.Equal(a.Permissions.Files, b.Permissions.Files) &&
 		slices.Equal(a.Permissions.Commands, b.Permissions.Commands)
+}
+
+func TestAConfiguredReasoningEffortReachesTheRun(t *testing.T) {
+	t.Parallel()
+	r := harness.NewRegistry()
+	r.RegisterDefaults("alpha", map[string]harness.Profile{"planner": {Harness: "alpha", Model: "model"}})
+	profiles, err := r.Profiles(map[string]harness.RoleSetting{"planner": {ReasoningEffort: "medium"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := profiles["planner"].Apply(harness.RunSpec{}).ReasoningEffort; got != "medium" {
+		t.Errorf("reasoning effort = %q, want medium", got)
+	}
 }

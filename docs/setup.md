@@ -306,12 +306,40 @@ The file also lists the stages. Its `plan` stage carries `gate = false`, which o
 
 ## 8. The harness and `istari doctor`
 
-The only harness is Claude Code. istari needs `claude` on the daemon's `PATH` and runs `claude --version` to check it. Agents run with these models and tools:
+The default harness is Claude Code. istari needs `claude` on the daemon's `PATH` and runs `claude --version` to check it. Its roles use these models and tools:
 
 | Role | Model | Permission mode |
 |---|---|---|
 | refiner, planner, reviewer | `claude-opus-5-5` | `dontAsk`, read-only tools and `istari` |
 | implementer | `claude-opus-5-5` | `acceptEdits`, edits, `git` and `istari` |
+
+To use Codex, install Codex CLI 0.177.0 or later on the daemon's `PATH`. Run `codex login` with the daemon's user account. The adapter uses that account's login. Set all four role tables in `~/.config/istari/config.toml`:
+
+```toml
+[roles.refiner]
+harness = "codex"
+model = "gpt-6.1-sol"
+reasoning_effort = "medium"
+
+[roles.planner]
+harness = "codex"
+model = "gpt-6.1-sol"
+reasoning_effort = "medium"
+
+[roles.implementer]
+harness = "codex"
+model = "gpt-6.1-sol"
+reasoning_effort = "medium"
+
+[roles.reviewer]
+harness = "codex"
+model = "gpt-6.1-sol"
+reasoning_effort = "medium"
+```
+
+Restart the daemon after the change. Codex runs use generated hooks and a separate temporary home. They do not load user or project settings. Use `apply_patch` for writes. Shell commands must have literal arguments and no redirects. The adapter reports an estimate of cost from token usage.
+
+See [the Codex mapping](design.md#codex-mapping) for permissions and budget details. The mapping follows the [Codex hooks contract](https://learn.chatgpt.com/docs/hooks). The price table uses the [GPT-6.1 Sol rates](https://developers.openai.com/api/docs/models/gpt-6.1-sol).
 
 Run doctor in the repository's checkout:
 

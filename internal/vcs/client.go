@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -418,6 +419,48 @@ func (c *Client) MergeCommit(ctx context.Context, repo string, n int) (string, e
 		return "", nil
 	}
 	return pr.Commit, nil
+}
+
+// Release is the tag of the oldest published release of the repository
+// that contains the commit sha, "" while there is none (spec section 4.4).
+// A release counts when it is not a draft and not a prerelease; its tag
+// contains sha when GitHub compares the tag with sha as identical or behind.
+func (c *Client) Release(ctx context.Context, repo, sha string) (string, error) {
+	type release struct {
+		Tag        string    `json:"tag_name"`
+		Draft      bool      `json:"draft"`
+		Prerelease bool      `json:"prerelease"`
+		Published  time.Time `json:"published_at"`
+	}
+	var published []release
+	err := c.pages(ctx, repo, "/repos/"+repo+"/releases", func(data []byte) error {
+		var page []release
+		if err := json.Unmarshal(data, &page); err != nil {
+			return err
+		}
+		for _, r := range page {
+			if !r.Draft && !r.Prerelease && !r.Published.IsZero() {
+				published = append(published, r)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	slices.SortStableFunc(published, func(a, b release) int { return a.Published.Compare(b.Published) })
+	for _, r := range published {
+		var cmp struct {
+			Status string `json:"status"`
+		}
+		if err := c.do(ctx, repo, http.MethodGet, fmt.Sprintf("/repos/%s/compare/%s...%s", repo, url.PathEscape(r.Tag), sha), nil, &cmp); err != nil {
+			return "", err
+		}
+		if cmp.Status == "identical" || cmp.Status == "behind" {
+			return r.Tag, nil
+		}
+	}
+	return "", nil
 }
 
 // UpdateBranch merges the base branch into the pull request's branch when
