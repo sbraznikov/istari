@@ -363,3 +363,18 @@ func TestDataDirExpandsTheHomeDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestARoleLoadsItsReasoningEffort(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[roles.planner]\nharness = \"codex\"\nmodel = \"gpt-6.1-sol\"\nreasoning_effort = \"medium\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Roles["planner"].ReasoningEffort; got != "medium" {
+		t.Errorf("reasoning_effort=%q, want medium", got)
+	}
+}

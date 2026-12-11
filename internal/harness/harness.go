@@ -18,13 +18,14 @@ import (
 
 // RunSpec is everything a harness needs to start one run.
 type RunSpec struct {
-	Workdir      string            // the ticket's worktree; the run starts there
-	Brief        string            // the first message
-	Instructions string            // the role instruction (system prompt)
-	Env          map[string]string // the agent's own variables (ISTARI_*); nothing else of the daemon's environment is passed
-	Model        string
-	Permissions  Permissions
-	MaxBudgetUSD float64 // the harness-side spending cap; 0 means none
+	Workdir         string            // the ticket's worktree; the run starts there
+	Brief           string            // the first message
+	Instructions    string            // the role instruction (system prompt)
+	Env             map[string]string // the agent's own variables (ISTARI_*); nothing else of the daemon's environment is passed
+	Model           string
+	ReasoningEffort string
+	Permissions     Permissions
+	MaxBudgetUSD    float64 // the harness-side spending cap; 0 means none
 	// Guard is a command the harness runs before every shell command of the
 	// agent, with the harness's hook input on stdin; exit status 2 denies
 	// the command and its stderr tells the agent why (spec section 7.7:
@@ -117,9 +118,10 @@ type Harness interface {
 // HookCall is what a guard hook is asked about: a shell command, or the file
 // a file tool writes; both empty for any other tool.
 type HookCall struct {
-	Command string // the shell command line
-	Path    string // the file a file tool writes
-	Cwd     string // where the agent works
+	Command string   // the shell command line
+	Path    string   // the file a file tool writes
+	Paths   []string // all source and destination paths of a patch
+	Cwd     string   // where the agent works
 }
 
 // HookReader is a harness that reads its own hook input for RunSpec.Guard.
@@ -213,14 +215,16 @@ type RefusalNoter interface {
 
 // Profile is how one role runs: which harness, model and permissions.
 type Profile struct {
-	Harness     string
-	Model       string
-	Permissions Permissions
+	Harness         string
+	Model           string
+	ReasoningEffort string
+	Permissions     Permissions
 }
 
 // Apply fills the profile's settings into a run spec.
 func (p Profile) Apply(spec RunSpec) RunSpec {
 	spec.Model = p.Model
+	spec.ReasoningEffort = p.ReasoningEffort
 	spec.Permissions = p.Permissions.Clone()
 	return spec
 }
@@ -266,8 +270,9 @@ func (r *Registry) Defaults() map[string]Profile {
 // RoleSetting is how the installation config sets a role to run (spec
 // section 12, [roles.<role>]). "": the default profile's value.
 type RoleSetting struct {
-	Harness string
-	Model   string
+	Harness         string
+	Model           string
+	ReasoningEffort string
 }
 
 // Profiles returns the profile of each role (spec section 7.2): the default
@@ -289,6 +294,9 @@ func (r *Registry) Profiles(settings map[string]RoleSetting) (map[string]Profile
 		}
 		if set.Model != "" {
 			p.Model = set.Model
+		}
+		if set.ReasoningEffort != "" {
+			p.ReasoningEffort = set.ReasoningEffort
 		}
 		profiles[role] = p
 	}
