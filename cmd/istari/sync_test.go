@@ -253,6 +253,42 @@ func TestTicketSizeRaisesTheSizeLabelForATrustedMember(t *testing.T) {
 	}
 }
 
+func TestTicketSizeRefusalsAndTheCurrentSizeChangeNothing(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, actor, size, reason string
+		code                     int
+	}{
+		{"agent", "agent:implementer-1", "M", "human_only", 1},
+		{"untrusted", "human:carol", "M", "not_trusted", 1},
+		{"smaller", "human:alex", "XS", "is S", 1},
+		{"invalid", "human:alex", "XXL", "invalid_ticket", 1},
+		{"equal", "human:alex", "S", "", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			d, gh, n, ref := sizedDaemon(t)
+			before := ticketEvents(t, d, ref)
+			labels := gh.Issue(n).Labels
+			_, stderr, code := d.cli(t, "ticket", "size", ref, c.size, "--actor", c.actor)
+			if code != c.code || !strings.Contains(stderr, c.reason) {
+				t.Fatalf("ticket size = exit %d %q, want exit %d mentioning %q", code, stderr, c.code, c.reason)
+			}
+			if got := gh.Issue(n).Labels; !slices.Equal(got, labels) {
+				t.Errorf("labels = %v, want %v", got, labels)
+			}
+			var tk struct{ Size string }
+			d.mustCLI(t, &tk, "ticket", "show", ref)
+			if tk.Size != "S" {
+				t.Errorf("size = %q, want S", tk.Size)
+			}
+			if got := ticketEvents(t, d, ref); !slices.Equal(got, before) {
+				t.Errorf("events = %v, want %v", got, before)
+			}
+		})
+	}
+}
+
 func TestARawTicketOfAnOutsiderIsRefinedOnlyAfterATrustedReady(t *testing.T) {
 	t.Parallel()
 	gh := githubtest.New(t)

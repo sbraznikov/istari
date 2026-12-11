@@ -153,6 +153,11 @@ func TestADecisionOnTheDecisionsScreenGivesTheEventsOfItsCLICommand(t *testing.T
 		n := newNeededTicket(t)
 		return n.d, n.needRef
 	}
+	sizedHold := func(t *testing.T) (*daemon, string) {
+		d, _, _, ref := sizedDaemon(t)
+		d.call(t, "ticket.hold", map[string]any{"actor": "system", "ref": ref, "reason": "budget_exceeded"}, nil)
+		return d, ref
+	}
 	cases := []struct {
 		name     string
 		operator string
@@ -162,6 +167,9 @@ func TestADecisionOnTheDecisionsScreenGivesTheEventsOfItsCLICommand(t *testing.T
 		command func(t *testing.T, d *daemon, ref string) []string
 		keys    []string
 	}{
+		{"a size raise", "human:alex", sizedHold,
+			func(_ *testing.T, _ *daemon, ref string) []string { return []string{"ticket", "size", ref, "M"} },
+			[]string{"b", "M", "enter", "y"}},
 		{"an answer", "human:alex", askedTicket,
 			func(_ *testing.T, _ *daemon, ref string) []string { return []string{"ticket", "answer", ref, "tenant"} },
 			[]string{"a", "tenant", "enter", "y"}},
@@ -240,5 +248,20 @@ func TestARefusedDecisionOnTheDecisionsScreenShowsTheReasonAndChangesNothing(t *
 	}
 	if got := ticketEvents(t, n.d, n.needRef); !slices.Equal(got, before) {
 		t.Errorf("the events after the refusal =\n%v\nwant them unchanged\n%v", got, before)
+	}
+	d, gh, issue, ref := sizedDaemon(t)
+	d.call(t, "ticket.hold", map[string]any{"actor": "system", "ref": ref, "reason": "budget_exceeded"}, nil)
+	m = operatorTop(t, d, "human:carol", ref)
+	before = ticketEvents(t, d, ref)
+	labels := gh.Issue(issue).Labels
+	m = pressKeys(m, "b", "M", "enter", "y")
+	if footer := footerLine(m); !strings.HasPrefix(footer, "✗ ") || !strings.Contains(footer, "not_trusted") {
+		t.Errorf("footer = %q, want the trust refusal", footer)
+	}
+	if got := ticketEvents(t, d, ref); !slices.Equal(got, before) {
+		t.Errorf("events after the refusal = %v, want %v", got, before)
+	}
+	if got := gh.Issue(issue).Labels; !slices.Equal(got, labels) {
+		t.Errorf("labels after the refusal = %v, want %v", got, labels)
 	}
 }
