@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -56,6 +57,39 @@ func TestAPollReplacesTheHeaderTicketsAndDecisions(t *testing.T) {
 	}
 	if got := plain(press(m, "2").View()); !strings.Contains(got, "New daemon ticket") {
 		t.Errorf("Tickets = %s, want the new ticket", got)
+	}
+}
+
+func TestALostConnectionShowsTheLastDataTimeUntilAPollSucceeds(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 11, 15, 40, 12, 0, time.UTC)
+	st := billing()
+	var failure error
+	m := newModel(t, tui.Options{
+		Clock: func() time.Time { return now },
+		Poll: func() (tui.PollData, error) {
+			return tui.PollData{Projects: []tui.Status{st}}, failure
+		},
+	})
+	next, _ := m.Update(tui.PollMsg{})
+	m = next.(tui.Model)
+	now = now.Add(time.Hour)
+	failure = errors.New("connection refused")
+	for range 2 {
+		next, _ = m.Update(tui.PollMsg{})
+		m = next.(tui.Model)
+		for _, want := range []string{"daemon not available", "15:40:12", "$18.40", "2 on hold"} {
+			if got := lines(m)[0]; !strings.Contains(got, want) {
+				t.Errorf("header = %q, want %q", got, want)
+			}
+		}
+	}
+	failure = nil
+	st.Spend, st.OnHold = &tui.Spend{Spent: 38.51}, 21
+	next, _ = m.Update(tui.PollMsg{})
+	m = next.(tui.Model)
+	if got := lines(m)[0]; strings.Contains(got, "daemon not available") || !strings.Contains(got, "$38.51") || !strings.Contains(got, "21 on hold") {
+		t.Errorf("header after connection = %q, want new data and no connection failure", got)
 	}
 }
 
