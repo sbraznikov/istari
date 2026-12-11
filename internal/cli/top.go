@@ -67,6 +67,10 @@ func newTopCommand(opts *Options) *cobra.Command {
 // config of opts. It uses the theme named theme ("": [tui] theme of the
 // config) and the colors that out supports.
 func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (tui.Model, error) {
+	return topModel(ctx, opts, theme, out, time.Now)
+}
+
+func topModel(ctx context.Context, opts *Options, theme string, out io.Writer, clock func() time.Time) (tui.Model, error) {
 	cfg, err := loadConfig(opts.Config)
 	if err != nil {
 		return tui.Model{}, err
@@ -91,7 +95,7 @@ func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (
 	if err != nil {
 		return tui.Model{}, err
 	}
-	projects, err := topStatus(ctx, c, cfg, time.Now())
+	projects, err := topStatus(ctx, c, cfg, clock())
 	if err != nil {
 		return tui.Model{}, err
 	}
@@ -104,18 +108,30 @@ func TopModel(ctx context.Context, opts *Options, theme string, out io.Writer) (
 	// without a tracker login.
 	dc := decider{c: c, actor: func(ctx context.Context) (string, error) { return opts.actorOf(ctx, opts.Actor != "") }}
 	return tui.New(tui.Options{
+		Clock:     clock,
 		Theme:     th,
 		Profile:   colorProfile(out),
 		Projects:  projects,
 		Themes:    loadableThemes(dir),
 		SaveTheme: func(name string) error { return config.SetTUITheme(path, name) },
 		Agents:    agents,
-		Poll:      func() (tui.AgentsData, error) { return feed.poll(ctx) },
+		Poll: func() (tui.PollData, error) {
+			// The next tick and this limit keep connection failures below
+			// 10 seconds, also when the daemon cannot answer (spec section 10).
+			pollCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			agents, err := feed.poll(pollCtx)
+			if err != nil {
+				return tui.PollData{}, err
+			}
+			projects, err := topStatus(pollCtx, c, cfg, clock())
+			return tui.PollData{Agents: agents, Projects: projects}, err
+		},
 		Decide: func(d tui.Decision) ([]tui.Status, error) {
 			if err := dc.decide(ctx, d); err != nil {
 				return nil, err
 			}
-			statuses, err := topStatus(ctx, c, cfg, time.Now())
+			statuses, err := topStatus(ctx, c, cfg, clock())
 			if err != nil {
 				return nil, fmt.Errorf("the decision is done, but the screen did not read the daemon again: %v", err)
 			}

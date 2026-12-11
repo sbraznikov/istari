@@ -1241,7 +1241,7 @@ The API operation `ticket.size` takes `actor`, `ref` and `size` and returns the 
 
 The TUI is for monitoring and operator actions. It has no chat with agents. The operator answers questions, approves or rejects, and lifts holds in it (section 10.3). Slack is one more channel for the same decisions, not the only one. It connects to the daemon through the same API as the CLI, so it works both over SSH and remotely.
 
-**Common elements.** Top line: project, number of active runs, tickets on hold and ready tasks, spend for the day against the daily budget. The second line holds the tabs; the number next to Decisions shows how many items are waiting for a human. The bottom line shows the keys for the current screen. `P` switches the project, `1`–`3` switch tabs.
+**Common elements.** Top line: project, number of active runs, tickets on hold and ready tasks, spend for the day against the daily budget. The second line holds the tabs; the number next to Decisions shows how many items are waiting for a human. The bottom line shows the keys for the current screen. `P` switches the project, `1`–`3` switch tabs. When the TUI loses its connection to the daemon, the top line shows `daemon not available` and the time of the last data. The TUI tries to connect again, and after a new connection it reads all data again.
 
 **Symbols.** `●` run in progress, `○` slot free, `◐` ticket on hold, `·` task in the queue, `★` recommended option. The stage bar shows how far a ticket is in the pipeline; the lease bar shows how much of an agent's lease remains.
 
