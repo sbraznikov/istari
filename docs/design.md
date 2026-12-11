@@ -219,7 +219,7 @@ A hold set on a ticket with a running run stops the run with a checkpoint, as a 
 |---|---|---|
 | `needs_input` | an agent asked a question and stopped; or code found at `istari pr open` that the main branch fails the full suite too (section 7.7); or the ticket's PR has no CI checks 10 minutes after istari's last push to it (section 4.3); or the plan has a spec change that the owner must approve before the code (question "spec approval", section 4.3) | human, by replying in the thread, for the spec approval also a rejection (`istari ticket answer --reject`, section 4.3); a hold without an open question: human, with the `unhold` command, and the no-CI hold also system, when checks appear on the head (section 4.3) |
 | `attempts_exhausted` | a task failed `max_attempts` times or the review rounds are exhausted | human, with the `retry` command; on exhausted review rounds it grants one more round |
-| `budget_exceeded` | the ticket budget is exceeded | human, by raising the size, then the `unhold` command (section 7.5) |
+| `budget_exceeded` | the ticket budget is exceeded | human, with `istari ticket size <ref> <size>`, then the `unhold` command (section 7.5) |
 | `paused` | a human paused the ticket | human, with the `resume` command |
 | `waiting_dependency` | a ticket in `ready`, `planning` or `in_progress` has a hard need (`Needs`, section 4.4) that is not `done`: checked whenever its needs change, also when they appear after the ticket started, e.g. in the refiner's rewrite or during the work, usually in a neighboring repository. Also a split parent with a canceled child. A soft need does not set this hold: only the merge waits for it (section 4.8) | system, when every need is `done` (a canceled child's hold: human) |
 | `waiting_zone` | the ticket's change zone overlaps with the zone of another ticket that is already in progress; a split parent does not count, because its children do the work | system, when that ticket is merged or canceled |
@@ -487,6 +487,8 @@ Tickets are estimated only in T-shirt sizes. There are no hours, days or story p
 **Who estimates.** The size is set by the refiner when checking the ticket; it is a mandatory field of the ticket standard. If the author specified the size, the refiner checks it and, if it differs, corrects it with an explanation in a comment. The planner can change the estimate after studying the code; the implementer can report that the size turned out to be larger. Every change is recorded in the ticket journal: a change of the refiner or the planner is a size change entry (section 4.6), with the old size, the new size and the reason. A ticket that is admitted without a refiner run and has no size gets the size of its table at admission (section 4.5); the refiner and the planner can change it later.
 
 **Where it is stored.** In the tracker — the `size:M` label. In GitHub Issues it is a label, in Linear and Jira — an estimate field configured for the T-shirt scale.
+
+A trusted member can raise the size with `istari ticket size <ref> <size>` (section 7.5). The operation changes the tracker label and the stored size. The budget follows the new size.
 
 **What the size affects.**
 
@@ -943,6 +945,10 @@ The usage instructions are installed into the workspace as a skill (`.istari/ski
 
 ### 7.5 Budgets and loop protection
 
+`istari ticket size <ref> <size>` calls the API operation `ticket.size` to raise the ticket's size label. Only a trusted human can use it. An agent is refused with `human_only`. An untrusted human, or an installation without ticket sync, is refused with `not_trusted`.
+
+The sizes are ordered `XS`, `S`, `M`, `L`, `XL`. A smaller or unknown size is refused with `invalid_ticket`; a smaller size refusal names the current size. The current size changes nothing. The operation writes the tracker label first, then the stored size. The event `ticket.sized` records the operator as actor, the old size and the new size. The operation does not lift a hold: use `istari ticket unhold <ref>` after the raise.
+
 - Per-run limits: time, tokens, cost. Per ticket: total cost (budget by size, section 4.7), number of attempts, number of review rounds.
 - Per-run limits come from `[defaults]`: `max_run_tokens` (input plus output tokens) and `max_run_cost_usd`. 0 means no own limit; the ticket's budget left still caps the run. A run that passes either limit ends as a budget stop: a stop checkpoint, the task blocked `budget_exceeded`, the ticket held `budget_exceeded`, no attempt spent. The time limit stays the run timeout (one hour).
 - The daily budget: `daily_budget_usd` in `[daemon]` caps what all runs of the installation spend in one day of the daemon's local time. The day's spend is the cost of the runs that started that day. When the spend reaches the cap, no new run starts: a claimed task goes back to `ready`, and no attempt is spent. Running runs finish. istari records the event `budget.daily_exhausted` once a day, and Slack sends it to the ops channel (section 5). On the next day, runs start again without a human. 0 or absent means no daily cap.
@@ -1163,6 +1169,7 @@ istari ticket unhold <ref> [--anyway]  # lift a budget_exceeded hold, or a needs
 istari ticket answer <ref> [--question <id>] ("<text>" | --reject "<reason>")  # a human answers an open question; the last answer lifts needs_input (section 4.6); --reject rejects a spec change (section 4.3)
 istari ticket create --file plan.yaml  # a set of linked tickets in one call
 istari ticket priority <ref> <P0..P3>
+istari ticket size <ref> <XS|S|M|L|XL>  # a trusted human raises the size label and budget (section 7.5)
 istari ticket deps [ref]             # dependency graph and zone overlaps
 istari task list|show|claim|renew|release|complete|fail|block|unblock
 istari run list|show|logs [-f]|attach|stop
@@ -1186,6 +1193,8 @@ istari theme list|check              # TUI themes
 ```
 
 Conventions: `--json` on every command, stable exit codes (0 success, 1 failure or timeout, 2 usage error), `--idempotency-key` on writing commands. The CLI talks to the daemon over a unix socket locally or over HTTPS with a token remotely.
+
+The API operation `ticket.size` takes `actor`, `ref` and `size` and returns the ticket. Its authorization and size checks are those of section 7.5.
 
 **What a ticket waits for.** `istari ticket list` has the column `WAITING`. `istari ticket show` has the line "Waiting for: <value>". With `--json` both give the same value in the field `waiting`. The value comes from the tasks of the current round, the hold, the journal that istari stored, the state that the PR watch recorded at its last poll, the last `merge.auto_refused` or `merge.auto_waited` event, and the last check event of the run. The commands send no request to GitHub or to the tracker. The first row that applies gives the value:
 
@@ -1266,6 +1275,7 @@ The default screen.
 - **Selected item** (right). A question: its text; for the spec approval also the spec change. A pull request: the ticket summary and the reason auto-merge did not merge it. A hold: its reason and the command that lifts it. The TUI shows the text of a question, of a spec change and the pull request summary with Markdown highlighting, with color roles only (section 10.5): code in backticks is `info`; a heading line (it starts with `#`) is bold; a list sign (`-`, `*`, `1.`) and a quote sign (`>`) are `text_dim`; a table separator `|` is `border`. The TUI does not remove the Markdown signs: the text, its line wrap and the characters of each line stay the same as in the ticket.
 - **Actions.** Each is the API call of its CLI command, with the operator as the actor. Question: `a` answer (`istari ticket answer`); spec approval: `a` approve, `r` reject with a reason (`--reject`). Pull request: `a` approve (`istari gate approve`), `r` reject with a reason (`istari gate reject`), `g` open the pull request in the browser. Hold: `u` unhold, `U` unhold `--anyway` for `budget_exceeded` (`istari ticket unhold`), `t` retry for `attempts_exhausted` (`istari ticket retry`), `r` resume for `paused` (`istari ticket resume`).
 - Each action that writes asks for confirmation (`y`). A text is one line in the footer area. `esc` cancels the text or the confirmation and changes nothing. When the API refuses an action, the footer shows the reason.
+- On a `budget_exceeded` hold, `b` asks for the new size, then for confirmation with `y`. It calls `ticket.size`, as `istari ticket size` does, with the operator as actor. The hold stays set.
 - Decision cards (section 4.6) get their own group when they exist.
 
 ### 10.4 Operator actions
@@ -1280,7 +1290,7 @@ The default screen.
 | `u`, `U` | lift a hold, `U` with the budget spent (`--anyway`) | Decisions |
 | `t` | restart a task after its attempts are exhausted | Tickets, Decisions |
 | `x` | cancel a ticket (with confirmation) | Tickets |
-| `b` | raise the ticket budget | Decisions |
+| `b` | raise the size label and ticket budget (`istari ticket size`) | Decisions, `budget_exceeded` holds |
 | `o`, `g` | open the ticket in the tracker, the PR in the browser | everywhere |
 | `l` | full run log | Agents, ticket |
 

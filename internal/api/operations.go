@@ -181,6 +181,12 @@ type (
 		Ref      string `json:"ref"`
 		Priority string `json:"priority"`
 	}
+	// TicketSizeRequest raises a ticket's size label for a trusted human.
+	TicketSizeRequest struct {
+		Actor string `json:"actor"`
+		Ref   string `json:"ref"`
+		Size  string `json:"size"`
+	}
 	Empty struct{}
 )
 
@@ -411,6 +417,17 @@ func (s *Server) operations() map[string]operation {
 				return s.syncer.SetPriority(ctx, r.Actor, r.Ref, r.Priority)
 			}
 			return k.SetPriority(ctx, r.Actor, r.Ref, r.Priority)
+		}),
+		// ticket.size raises a synced ticket's size label for a trusted
+		// member; the budget follows the size (spec 4.7 and 7.5).
+		"ticket.size": write(ticketAgain, func(ctx context.Context, r TicketSizeRequest) (any, error) {
+			if err := requireHuman(r.Actor, "the size of a ticket is raised"); err != nil {
+				return nil, err
+			}
+			if s.syncer == nil {
+				return nil, &core.Error{Code: tickets.CodeNotTrusted, Message: "no project has a ticket tracker: nobody is trusted to raise the size of " + r.Ref}
+			}
+			return s.syncer.RaiseSize(ctx, r.Actor, r.Ref, r.Size)
 		}),
 		// Gates: the tasks a human performs (spec section 9), and the approve
 		// task where istari gate approve stands in for a GitHub review (4.3).

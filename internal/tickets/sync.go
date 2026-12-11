@@ -1454,6 +1454,41 @@ func (s *Syncer) SetPriority(ctx context.Context, actor, refText, priority strin
 	return s.tickets.Get(ctx, refText)
 }
 
+// RaiseSize raises the size of a synced ticket for actor, a trusted member
+// (spec 4.7 and 7.5). It writes the size label in the tracker first: a sync
+// takes a size label that differs from the stored size as the new size, so
+// the raise is not lost. A smaller size is refused; the same size changes
+// nothing.
+func (s *Syncer) RaiseSize(ctx context.Context, actor, refText, size string) (core.Ticket, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ref, err := ParseRef(refText)
+	if err != nil {
+		return core.Ticket{}, err
+	}
+	if err := s.RequireTrusted(ctx, ref, strings.TrimPrefix(actor, "human:")); err != nil {
+		return core.Ticket{}, err
+	}
+	tk, err := s.tickets.Get(ctx, refText)
+	if err != nil {
+		return core.Ticket{}, err
+	}
+	to := slices.Index(core.Sizes(), size)
+	if to < 0 {
+		return core.Ticket{}, &core.Error{Code: core.CodeInvalidTicket, Message: fmt.Sprintf("size %q is not one of %s", size, strings.Join(core.Sizes(), ", "))}
+	}
+	switch from := slices.Index(core.Sizes(), tk.Size); {
+	case to == from:
+		return tk, nil
+	case to < from:
+		return core.Ticket{}, &core.Error{Code: core.CodeInvalidTicket, Message: fmt.Sprintf("the size of %s is %s: choose %s or a larger size instead of %s", refText, tk.Size, tk.Size, size)}
+	}
+	if err := s.provider.SetSize(ctx, ref, size); err != nil {
+		return core.Ticket{}, err
+	}
+	return s.tickets.SetSize(ctx, actor, refText, size)
+}
+
 // Created mirrors tickets istari just created in the tracker for actor, who
 // is the actor of their create transition whatever login the tracker shows as
 // their author. With budgetOf, an admitted ticket an agent was working on,

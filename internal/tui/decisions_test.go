@@ -198,6 +198,27 @@ func TestAnAnswerIsALineInTheFooterThatYConfirms(t *testing.T) {
 	}
 }
 
+func TestRaisingTheSizeNeedsTextAndConfirmation(t *testing.T) {
+	t.Parallel()
+	d := &decided{}
+	m := decisionsScreen(t, []tui.WaitingItem{budgetHold}, tui.Options{Decide: d.decide})
+	m = press(m, "b", "M")
+	if got := footerOf(m); !strings.HasPrefix(got, "new size of service#177: M") {
+		t.Fatalf("footer = %q, want the new size input", got)
+	}
+	m = press(m, "enter")
+	if got := footerOf(m); !strings.HasPrefix(got, "raise the size of service#177 to M?") {
+		t.Fatalf("footer = %q, want the size confirmation", got)
+	}
+	if len(d.got) != 0 {
+		t.Fatalf("decisions before y = %v, want none", d.got)
+	}
+	press(m, "y")
+	if len(d.got) != 1 || d.got[0] != (tui.Decision{Action: tui.DecisionRaiseSize, Text: "M", Item: budgetHold}) {
+		t.Fatalf("decisions = %v, want size M for the budget hold", d.got)
+	}
+}
+
 // The items of one kind each, as the actions use them.
 var (
 	specItem     = waitingItems()[0]
@@ -255,6 +276,8 @@ func TestAKeyThatDoesNotFitTheItemKindDoesNothing(t *testing.T) {
 		{"r on a question", questionItem, "r"},
 		{"u on a pull request", prItem, "u"},
 		{"t on a budget hold", budgetHold, "t"},
+		{"b on a paused hold", pausedHold, "b"},
+		{"b on an attempts hold", attemptsHold, "b"},
 		{"U on a paused hold", pausedHold, "U"},
 		{"r on attempts_exhausted", attemptsHold, "r"},
 	}
@@ -373,8 +396,10 @@ func TestOOpensTheTicketOfTheItemInTheTracker(t *testing.T) {
 func TestEscInTheTextOrInTheConfirmationChangesNothing(t *testing.T) {
 	t.Parallel()
 	cases := map[string][]string{
-		"in the text":         {"j", "a", "API key", "esc"},
-		"in the confirmation": {"j", "a", "API key", "enter", "esc"},
+		"in the text":              {"j", "a", "API key", "esc"},
+		"in the confirmation":      {"j", "a", "API key", "enter", "esc"},
+		"in the size":              {"j", "j", "j", "j", "j", "b", "M", "esc"},
+		"in the size confirmation": {"j", "j", "j", "j", "j", "b", "M", "enter", "esc"},
 	}
 	for name, keys := range cases {
 		t.Run(name, func(t *testing.T) {
