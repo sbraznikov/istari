@@ -34,6 +34,7 @@ type Server struct {
 	tickets  int             // Socket Mode addresses given
 	unused   map[string]bool // Socket Mode tickets given and not used yet
 	down     bool            // Slack is unavailable
+
 	identities map[string]string // client message id to timestamp
 
 	// failPosts is the number of the next chat.postMessage calls that get HTTP 503.

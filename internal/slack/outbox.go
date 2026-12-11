@@ -22,6 +22,8 @@ const (
 	kindThread          = "slack_thread"
 )
 
+const eventMessageSendStarted = "slack.message_send_started"
+
 // Message is a message that istari posts with chat.postMessage or edits with
 // chat.update.
 type Message struct {
@@ -96,12 +98,6 @@ func (o *Outbox) enqueue(ctx context.Context, msgs []Message, more ...store.Chan
 	defer o.mu.Unlock()
 	data := make([][]byte, len(msgs))
 	for i, m := range msgs {
-		id := [16]byte{}
-		if _, err := rand.Read(id[:]); err != nil {
-			return fmt.Errorf("slack: message identity: %v", err)
-		}
-		id[6], id[8] = (id[6]&15)|64, (id[8]&63)|128
-		m.ClientID = fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 		var err error
 		if data[i], err = json.Marshal(queued{Message: m}); err != nil {
 			return fmt.Errorf("slack: enqueue: %v", err)
@@ -232,12 +228,23 @@ func (o *Outbox) send(ctx context.Context, r store.Record, q queued, root thread
 			}
 		}
 		if !q.Attempted {
+			// Assign identities here so that messages queued before this version
+			// also get an identity before their first send.
+			if m.ClientID == "" {
+				id := [16]byte{}
+				if _, err := rand.Read(id[:]); err != nil {
+					return fmt.Errorf("slack: message identity: %v", err)
+				}
+				id[6], id[8] = (id[6]&15)|64, (id[8]&63)|128
+				m.ClientID = fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
+				q.ClientID = m.ClientID
+			}
 			q.Attempted = true
 			data, err := json.Marshal(q)
 			if err != nil {
 				return fmt.Errorf("slack: prepare send: %v", err)
 			}
-			if _, err := o.opts.Store.Append(ctx, store.Event{Type: "slack.message_sending", Payload: idPayload(r.ID, "")},
+			if _, err := o.opts.Store.Append(ctx, store.Event{Type: eventMessageSendStarted, Payload: idPayload(r.ID, "")},
 				store.Change{Kind: kindMessage, ID: r.ID, IfVersion: r.Version, Data: data}); err != nil {
 				return fmt.Errorf("slack: prepare send: %w", err)
 			}
