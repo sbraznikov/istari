@@ -3,6 +3,8 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -92,13 +94,10 @@ type toolInput struct {
 // toolArgument is what the stream shows of a tool's input: the file, the
 // command or the pattern, and the changed lines of an edit ("+31 −4").
 func toolArgument(tool string, raw json.RawMessage) (text, detail string) {
-	var in toolInput
-	if json.Unmarshal(raw, &in) != nil {
-		return string(raw), ""
-	}
+	in := activityInput(raw, 0)
 	switch {
 	case in.Command != "":
-		text, _, _ = strings.Cut(in.Command, "\n")
+		text, _, _ = strings.Cut(strings.TrimSpace(in.Command), "\n")
 	case in.FilePath != "":
 		text = in.FilePath
 	case in.Pattern != "":
@@ -106,8 +105,9 @@ func toolArgument(tool string, raw json.RawMessage) (text, detail string) {
 	case in.Path != "":
 		text = in.Path
 	default:
-		text = string(raw)
+		text = "see full log"
 	}
+	text = strings.Join(strings.Fields(text), " ")
 	switch tool {
 	case "Edit":
 		detail = changed(lineCount(in.NewString), lineCount(in.OldString))
@@ -115,6 +115,36 @@ func toolArgument(tool string, raw json.RawMessage) (text, detail string) {
 		detail = changed(lineCount(in.Content), 0)
 	}
 	return text, detail
+}
+
+// activityInput finds useful arguments in an input or its nested objects.
+// This also reads old transcripts that stored an event envelope as input.
+func activityInput(raw json.RawMessage, depth int) toolInput {
+	if depth > 8 {
+		return toolInput{}
+	}
+	var in toolInput
+	if json.Unmarshal(raw, &in) == nil && (in.Command != "" || in.FilePath != "" || in.Path != "" || in.Pattern != "") {
+		return in
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(raw, &object) == nil {
+		for _, key := range slices.Sorted(maps.Keys(object)) {
+			if nested := activityInput(object[key], depth+1); nested != (toolInput{}) {
+				return nested
+			}
+		}
+		return toolInput{}
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) == nil {
+		for _, item := range items {
+			if nested := activityInput(item, depth+1); nested != (toolInput{}) {
+				return nested
+			}
+		}
+	}
+	return toolInput{}
 }
 
 // lineCount is the number of lines of s: 0 for "".
@@ -188,7 +218,11 @@ func (m Model) activityLine(a Activity, width int) string {
 	head := dim.Render(when) + s.space(1)
 	switch a.Kind {
 	case ActivityTool:
-		line := head + s.fg(toolRole(a.Tool)).Render(fmt.Sprintf("%-5s", a.Tool)) + s.space(1) + s.fg(RoleText).Render(a.Text)
+		name := a.Tool
+		if lipgloss.Width(name) > 8 {
+			name = "tool"
+		}
+		line := head + s.fg(toolRole(a.Tool)).Render(fmt.Sprintf("%-5s", name)) + s.space(1) + s.fg(RoleText).Render(a.Text)
 		if a.Detail != "" {
 			line += s.space(1) + dim.Render(a.Detail)
 		}

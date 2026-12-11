@@ -38,6 +38,12 @@ type Spend struct {
 	Spent, Budget float64
 }
 
+// PollData is the data of all TUI screens from one poll of the daemon.
+type PollData struct {
+	Agents   AgentsData
+	Projects []Status
+}
+
 // Options configures the TUI.
 type Options struct {
 	// Theme is the theme at the start.
@@ -56,9 +62,9 @@ type Options struct {
 	SaveTheme func(name string) error
 	// Agents is the content of the Agents screen.
 	Agents AgentsData
-	// Poll gives the content of the Agents screen again on each PollMsg;
-	// nil: the content stays as in Agents.
-	Poll func() (AgentsData, error)
+	// Poll gives the data of all screens on each PollMsg;
+	// nil: the data stays as in Agents and Projects.
+	Poll func() (PollData, error)
 	// Clock is the clock of the TUI: run times, ages and leases use it;
 	// nil: time.Now.
 	Clock func() time.Time
@@ -104,6 +110,8 @@ type Model struct {
 	fullPreview bool
 	// pollFailure is why the last poll failed, or "" when it succeeded.
 	pollFailure string
+	// lastData is when the model last read all data (spec section 10).
+	lastData time.Time
 	// frame is the frame of the indicator of a working agent.
 	frame int
 	// sel is the index of the selected run among the busy slots.
@@ -133,7 +141,7 @@ func New(o Options) Model {
 	if o.Clock == nil {
 		o.Clock = time.Now
 	}
-	return Model{opts: o, st: newStyles(o.Theme, o.Profile)}
+	return Model{opts: o, st: newStyles(o.Theme, o.Profile), lastData: o.Clock()}
 }
 
 // now is the time of the clock.
@@ -222,7 +230,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// poll takes the content of the Agents screen from Options.Poll. When it
+// poll takes the data of all screens from Options.Poll. When it
 // fails, the screen keeps the content it has and shows the failure.
 func (m Model) poll() Model {
 	if m.opts.Poll == nil {
@@ -233,7 +241,12 @@ func (m Model) poll() Model {
 		m.pollFailure = fmt.Sprintf("poll: %v", err)
 		return m
 	}
-	m.opts.Agents, m.pollFailure = data, ""
+	m.opts.Agents, m.opts.Projects, m.pollFailure = data.Agents, data.Projects, ""
+	m.lastData = m.now()
+	m.project = min(m.project, max(len(m.opts.Projects)-1, 0))
+	m.sel = min(m.sel, max(m.busy()-1, 0))
+	m.row = min(m.row, max(len(m.entries())-1, 0))
+	m.item = min(m.item, max(len(m.waiting())-1, 0))
 	return m
 }
 

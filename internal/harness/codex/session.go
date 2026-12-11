@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -221,7 +222,14 @@ func (s *session) readOutput(model string) {
 			}
 		case "item.started":
 			if line.Item.Type != "agent_message" && line.Item.Type != "reasoning" {
-				s.pending <- harness.Event{Kind: harness.EventToolCall, Tool: line.Item.Type, ToolInput: json.RawMessage(sc.Bytes())}
+				tool := line.Item.Type
+				switch tool {
+				case "command_execution":
+					tool = "Bash"
+				case "file_change":
+					tool = "Edit"
+				}
+				s.pending <- harness.Event{Kind: harness.EventToolCall, Tool: tool, ToolInput: slices.Clone(json.RawMessage(sc.Bytes()))}
 			}
 		case "turn.completed":
 			if line.Usage != nil {

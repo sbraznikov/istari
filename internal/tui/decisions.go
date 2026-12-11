@@ -220,6 +220,8 @@ const (
 	DecisionPause
 	// DecisionCancel cancels a ticket (istari ticket cancel).
 	DecisionCancel
+	// DecisionRaiseSize raises the size label (istari ticket size).
+	DecisionRaiseSize
 )
 
 // pausePrompt is the prompt of p on the ticket of it with the hold hold:
@@ -239,7 +241,7 @@ type Decision struct {
 	Item   WaitingItem
 	// Run is the id of the run to stop; "": the action is not a stop.
 	Run string
-	// Text is the answer or the reason of a rejection; "": none.
+	// Text is the answer, rejection reason or new size; "": none.
 	Text string
 }
 
@@ -356,6 +358,9 @@ func actionPrompt(it WaitingItem, key string) *prompt {
 			return text(DecisionReject, "reason to return "+ref+" for rework", "return "+pr+" for rework:")
 		}
 	case WaitingHold:
+		if key == "b" && it.Hold == holdBudget {
+			return text(DecisionRaiseSize, "new size of "+ref, "raise the size of "+ref+" to")
+		}
 		if key == "u" {
 			return ask(DecisionUnhold, "lift the hold "+it.Hold+" of "+ref)
 		}
@@ -432,7 +437,11 @@ func (m Model) actionFooter(hints string) string {
 	case p != nil:
 		q := p.question
 		if p.d.Text != "" {
-			q += " " + strconv.Quote(p.d.Text)
+			if p.d.Action == DecisionRaiseSize {
+				q += " " + p.d.Text
+			} else {
+				q += " " + strconv.Quote(p.d.Text)
+			}
 		}
 		keys := s.space(2) + m.hint(hint{"y", "yes"}) + s.space(2) + m.hint(hint{"esc", "cancel"})
 		return text.Bold(true).Render(shorten(q+"?", room-lipgloss.Width(keys))) + keys

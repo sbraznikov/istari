@@ -108,7 +108,7 @@ func TestANewHarnessEventAppearsInTheActivityWithinOneSecond(t *testing.T) {
 		polled := data
 		m := newModel(t, tui.Options{
 			Profile: tui.ProfileNoColor, Height: 40, Agents: data, Clock: clock,
-			Poll: func() (tui.AgentsData, error) { return polled, nil },
+			Poll: func() (tui.PollData, error) { return tui.PollData{Agents: polled}, nil },
 		})
 		polled = oneBusyOneFree()
 		a, _ := tui.ParseActivity([]byte(`{"kind":"tool_call","tool":"Bash","tool_input":{"command":"istari checkpoint \"slice 3 export v2\""},"at":"2026-12-01T23:14:05Z"}`))
@@ -188,5 +188,37 @@ func TestToolsAreColoredByKindAndTestResultsByOutcome(t *testing.T) {
 		if !re.MatchString(view) {
 			t.Errorf("%q is not in the color %s", text, color)
 		}
+	}
+}
+
+func TestActivityShowsTheCommandInsideAnEventEnvelope(t *testing.T) {
+	t.Parallel()
+	a, ok := tui.ParseActivity([]byte(`{"kind":"tool_call","tool":"command_execution","tool_input":{"type":"item.started","item":{"id":"item_8","type":"command_execution","command":"go test ./...\necho done"}}}`))
+	if !ok || a.Text != "go test ./..." {
+		t.Fatalf("activity = %+v, %v, want the first command line", a, ok)
+	}
+	data := oneBusyOneFree()
+	data.Slots[0].Run.Activity = []tui.Activity{a}
+	view := strings.Join(lines(agentsModel(t, tui.ProfileNoColor, data)), "\n")
+	if !strings.Contains(view, "go test ./...") || strings.Contains(view, "item.started") || strings.Contains(view, "item_8") || strings.Contains(view, "command_execution") {
+		t.Errorf("Activity contains event metadata or lacks its command:\n%s", view)
+	}
+}
+
+func TestActivityShowsFilePathsAndKeepsUnknownInputOutOfThePanel(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, input, want string }{
+		{"file changes", `{"item":{"changes":[{"path":"internal/tui/activity.go","kind":"update"}]}}`, "internal/tui/activity.go"},
+		{"unknown", `{"item":{"id":"item_9","payload":"large diagnostic dump"}}`, "see full log"},
+		{"malformed arguments", `"not an argument object"`, "see full log"},
+		{"path with whitespace", `{"file_path":"file\nname\t.go"}`, "file name .go"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, ok := tui.ParseActivity([]byte(`{"kind":"tool_call","tool":"file_change","tool_input":` + tc.input + `}`))
+			if !ok || a.Text != tc.want {
+				t.Errorf("activity=%+v, %v, want text %q", a, ok, tc.want)
+			}
+		})
 	}
 }
