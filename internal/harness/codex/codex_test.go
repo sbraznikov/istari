@@ -35,7 +35,7 @@ cat > "$ISTARI_CAPTURE/brief"
 cat "$CODEX_HOME/hooks.json" > "$ISTARI_CAPTURE/hooks"
 printf '%s' "$ISTARI_ROLE" > "$ISTARI_CAPTURE/role"
 printf '%s' "${GH_TOKEN-unset}" > "$ISTARI_CAPTURE/secret"
-printf '%s\n' '{"type":"thread.started","thread_id":"session-1"}' '{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"done"}}' '{"type":"item.started","item":{"id":"t1","type":"command_execution","command":"git diff"}}' '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":20,"output_tokens":10}}'
+printf '%s\n' '{"type":"thread.started","thread_id":"session-1"}' '{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"done"}}' '{"type":"item.started","item":{"id":"t1","type":"command_execution","command":"git diff"}}' '{"type":"item.started","item":{"id":"f1","type":"file_change","changes":[{"path":"a.go","kind":"update"}]}}' '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":20,"output_tokens":10}}'
 `)
 	h := codex.New(codex.Options{AuthDir: t.TempDir(), Binary: binary})
 	spec := harness.RunSpec{Workdir: dir, Brief: "the ticket", Instructions: "the role", Model: "gpt-6.1-sol", ReasoningEffort: "medium", Guard: "istari hook git-guard", Env: map[string]string{"ISTARI_CAPTURE": dir, "ISTARI_ROLE": "planner"}}
@@ -60,9 +60,25 @@ printf '%s\n' '{"type":"thread.started","thread_id":"session-1"}' '{"type":"item
 	if result.Usage.CostUSD != .000262 {
 		t.Errorf("cost = %v, want 0.000262", result.Usage.CostUSD)
 	}
-	if len(events) != 3 || events[0].Text != "done" || events[1].Tool != "command_execution" || events[2].Kind != harness.EventUsage {
+	if len(events) != 4 || events[0].Text != "done" || events[1].Tool != "Bash" || events[2].Tool != "Edit" || events[3].Kind != harness.EventUsage {
 		t.Errorf("events = %+v", events)
 	}
+	var input struct {
+		Item struct {
+			Type    string `json:"type"`
+			Command string `json:"command"`
+		} `json:"item"`
+	}
+	if len(events) < 2 {
+		t.Fatal("no tool event")
+	}
+	if err := json.Unmarshal(events[1].ToolInput, &input); err != nil {
+		t.Fatal(err)
+	}
+	if input.Item.Type != "command_execution" || input.Item.Command != "git diff" {
+		t.Errorf("raw tool input = %+v, want the original event", input)
+	}
+
 	read := func(name string) string {
 		t.Helper()
 		b, err := os.ReadFile(filepath.Join(dir, name))
