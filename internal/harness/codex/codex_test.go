@@ -25,7 +25,10 @@ func script(t *testing.T, body string) string {
 
 func TestARunPassesItsSettingsAndReportsEvents(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), ".local", "worktree")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	binary := script(t, `printf '%s\n' "$@" > "$ISTARI_CAPTURE/args"
 cat > "$ISTARI_CAPTURE/brief"
 cat "$CODEX_HOME/hooks.json" > "$ISTARI_CAPTURE/hooks"
@@ -68,6 +71,9 @@ printf '%s\n' '{"type":"thread.started","thread_id":"session-1"}' '{"type":"item
 		return string(b)
 	}
 	args := strings.Split(read("args"), "\n")
+	if !slices.Contains(args, `projects={"`+dir+`"={trust_level="untrusted"}}`) {
+		t.Errorf("arguments lack a projects table with the complete path: %q", args)
+	}
 	for _, value := range []string{"exec", "--json", "--ignore-user-config", "--dangerously-bypass-hook-trust", "gpt-6.1-sol", `model_reasoning_effort="medium"`} {
 		if !slices.Contains(args, value) {
 			t.Errorf("arguments lack %q: %q", value, args)
@@ -83,7 +89,8 @@ printf '%s\n' '{"type":"thread.started","thread_id":"session-1"}' '{"type":"item
 
 func TestAUsageLimitIsReportedWithoutASuccess(t *testing.T) {
 	t.Parallel()
-	h := codex.New(codex.Options{AuthDir: t.TempDir(), Binary: script(t, `echo '{"type":"turn.failed","error":{"message":"You have hit your usage limit. Try again later."}}'
+	h := codex.New(codex.Options{AuthDir: t.TempDir(), Binary: script(t, `echo '{"type":"thread.started","thread_id":"limited"}'
+echo '{"type":"turn.failed","error":{"message":"You have hit your usage limit. Try again later."}}'
 exit 1
 `)})
 	s, err := h.Start(t.Context(), harness.RunSpec{Workdir: t.TempDir()})
@@ -171,7 +178,8 @@ func TestHookPermissionsRefuseUnlistedCommandsAndTools(t *testing.T) {
 
 func TestAUsageHookReportsCostBeforeTheRunEnds(t *testing.T) {
 	t.Parallel()
-	h := codex.New(codex.Options{AuthDir: t.TempDir(), Binary: script(t, `printf '%s\n' '{"token_usage":{"input_tokens":100,"cached_input_tokens":20,"output_tokens":10}}' >> "$ISTARI_CODEX_USAGE"
+	h := codex.New(codex.Options{AuthDir: t.TempDir(), Binary: script(t, `echo '{"type":"thread.started","thread_id":"usage"}'
+printf '%s\n' '{"token_usage":{"input_tokens":100,"cached_input_tokens":20,"output_tokens":10}}' >> "$ISTARI_CODEX_USAGE"
 sleep 60
 `)})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -211,5 +219,22 @@ func TestPatchPermissionsRefusePathsOutsideTheWorktree(t *testing.T) {
 		if _, err := h.ReadHook(raw); err == nil {
 			t.Errorf("patch of %q was allowed", path)
 		}
+	}
+}
+
+func TestAnExitBeforeTheSessionStartsIsAStartError(t *testing.T) {
+	t.Parallel()
+	h := codex.New(codex.Options{AuthDir: t.TempDir(), Binary: script(t, "echo 'Error: invalid configuration' >&2\nexit 1\n")})
+	s, err := h.Start(t.Context(), harness.RunSpec{Workdir: t.TempDir()})
+	if err == nil {
+		for range s.Events() {
+		}
+		if _, waitErr := s.Wait(); waitErr != nil {
+			t.Fatal(waitErr)
+		}
+		t.Fatal("Start succeeded, want a start error")
+	}
+	if !strings.Contains(err.Error(), "invalid configuration") {
+		t.Errorf("error=%v, want the CLI diagnostic", err)
 	}
 }

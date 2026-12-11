@@ -33,6 +33,7 @@ type session struct {
 	exited    chan struct{}
 	done      chan struct{}
 	usageRead chan struct{}
+	started   chan struct{}
 	mu        sync.Mutex // serializes the result and events from the usage hook
 	result    harness.Result
 	err       error
@@ -58,7 +59,7 @@ func startSession(ctx context.Context, binary string, args []string, spec harnes
 		return nil, fmt.Errorf("codex: start: %w", err)
 	}
 	w.Close() //nolint:errcheck // the child owns the other write handle
-	s := &session{cmd: cmd, out: r, events: make(chan harness.Event), pending: make(chan harness.Event), exited: make(chan struct{}), done: make(chan struct{}), usageRead: make(chan struct{})}
+	s := &session{cmd: cmd, out: r, events: make(chan harness.Event), pending: make(chan harness.Event), exited: make(chan struct{}), done: make(chan struct{}), usageRead: make(chan struct{}), started: make(chan struct{})}
 	var workers sync.WaitGroup
 	workers.Go(s.deliver)
 	workers.Go(func() {
@@ -99,7 +100,35 @@ func startSession(ctx context.Context, binary string, args []string, spec harnes
 		close(s.done)
 		workers.Wait()
 	}()
-	return s, nil
+	timer := time.NewTimer(30 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-s.started:
+		return s, nil
+	case <-s.done:
+		if s.ID() != "" {
+			return s, nil
+		}
+	case <-ctx.Done():
+		if err := s.Stop(time.Second); err != nil {
+			return nil, err
+		}
+	case <-timer.C:
+		if err := s.Stop(time.Second); err != nil {
+			return nil, err
+		}
+	}
+	var diagnostic string
+	for e := range s.Events() {
+		if e.Kind == harness.EventMessage {
+			diagnostic = e.Text
+		}
+	}
+	result, err := s.Wait()
+	if err != nil {
+		return nil, fmt.Errorf("codex: session did not start: %w", err)
+	}
+	return nil, fmt.Errorf("codex: session did not start (exit %d): %s; check the Codex configuration and login", result.ExitCode, diagnostic)
 }
 
 func (s *session) ID() string                   { s.mu.Lock(); defer s.mu.Unlock(); return s.result.SessionID }
@@ -181,6 +210,9 @@ func (s *session) readOutput(model string) {
 		switch line.Type {
 		case "thread.started":
 			s.mu.Lock()
+			if s.result.SessionID == "" && line.ID != "" {
+				close(s.started)
+			}
 			s.result.SessionID = line.ID
 			s.mu.Unlock()
 		case "item.completed":

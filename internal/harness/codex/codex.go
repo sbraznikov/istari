@@ -134,7 +134,7 @@ func (h *Harness) Start(ctx context.Context, spec harness.RunSpec) (harness.Sess
 	}
 	a := []string{"exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--json", "--dangerously-bypass-hook-trust", "--sandbox", "danger-full-access", "-c", `approval_policy="never"`, "-c", `features.hooks=true`, "-c", `features.apps=false`, "-c", `features.remote_plugin=false`, "-c", `features.code_mode=false`, "-c", `features.enable_fanout=false`, "-c", `web_search="disabled"`, "-c", `mcp_servers={}`, "-c", `plugins={}`}
 	// The untrusted project layer cannot install tools, hooks or instructions.
-	a = append(a, "-c", "projects."+strconv.Quote(spec.Workdir)+`.trust_level="untrusted"`)
+	a = append(a, "-c", "projects={"+strconv.Quote(spec.Workdir)+`={trust_level="untrusted"}}`)
 	if spec.Model != "" {
 		a = append(a, "--model", spec.Model)
 	}
