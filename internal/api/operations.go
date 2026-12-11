@@ -524,6 +524,11 @@ func (s *Server) operations() map[string]operation {
 					return nil, err
 				}
 			}
+			if run.Role == "planner" {
+				if err := s.requirePlan(ctx, run); err != nil {
+					return nil, err
+				}
+			}
 			_, err := s.runs.Complete(ctx, run.ID, r.Message)
 			return ok(err)
 		}),

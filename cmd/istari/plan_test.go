@@ -317,6 +317,7 @@ if [ "$ISTARI_ROLE" = planner ]; then
     : > "$log.refused"
     "$istari" complete "no plan" >> "$log" 2>&1
   else
+    while [ ! -e "$log.continue" ]; do sleep 0.01; done
     "$istari" plan submit --file - >> "$log" 2>&1 <<'PLAN'
 summary: Write the feature file
 slices: [the feature file]
@@ -350,6 +351,24 @@ func TestAPlannersCompleteWithoutAPlanIsRefusedAndItsTaskReleased(t *testing.T) 
 	t.Parallel()
 	d, _, n, log := pipelineDaemon(t, planImplementPipeline, func(log string) string { return fmt.Sprintf(latePlanner, binary, log) })
 	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	first := endedRuns(t, d, log, "planner", 1)[0]
+	if task := showTask(t, d, first.Task); task.State == "completed" || task.Attempts != 0 {
+		t.Fatalf("the refused plan task is %+v, want not completed with no failed attempt", task)
+	}
+	if got := d.eventTypes(t, ref, "task.completed"); len(got) != 0 {
+		t.Fatalf("task.completed events = %v, want none before a plan is submitted", got)
+	}
+	d.step(t, "pipeline")
+	var all []agentRun
+	d.mustCLI(t, &all, "run", "list")
+	for _, r := range all {
+		if r.Role == "implementer" {
+			t.Fatalf("implementer run = %+v, want none before a plan is submitted", r)
+		}
+	}
+	if err := os.WriteFile(log+".continue", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	runs := endedRuns(t, d, log, "planner", 2)
 	out, _ := os.ReadFile(log)
 	if !strings.Contains(string(out), "istari plan submit") || !strings.Contains(string(out), "istari ask") {
