@@ -38,6 +38,32 @@ func restartSplitDaemon(t *testing.T, d *daemon) *daemon {
 	return startSteppedDaemon(t, d.dataDir, d.config, d.cmd.Env...)
 }
 
+func TestAReopenedTicketStartsPlanningAfterAnUnansweredSplit(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log := pipelineDaemon(t, planImplementPipeline, splitSpecAgent)
+	plan := endedRuns(t, d, log, "planner", 1)[0]
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	d.waitForEvents(t, ref, "task.completed", 1)
+	d.mustCLI(t, nil, "ticket", "cancel", ref)
+	d.mustCLI(t, nil, "ticket", "reopen", ref)
+	d.step(t, "sync")
+	d.step(t, "pipeline")
+	d.step(t, "pipeline")
+	var parent struct{ State, Hold string }
+	d.mustCLI(t, &parent, "ticket", "show", ref)
+	var tasks []struct{ ID, Ticket, Role, State string }
+	d.mustCLI(t, &tasks, "task", "list")
+	planners := 0
+	for _, task := range tasks {
+		if task.Ticket == ref && task.Role == "planner" && task.ID != plan.Task {
+			planners++
+		}
+	}
+	if parent.State != "planning" || planners != 1 || gh.IssueCount() != 1 {
+		t.Fatalf("parent = %+v, new planners = %d, tracker tickets = %d, want planning with one new planner and no children", parent, planners, gh.IssueCount())
+	}
+}
+
 func TestARestartFinishesAnApprovedSplitWithoutRepeatingItsChildren(t *testing.T) {
 	t.Parallel()
 	d, gh, n, log := pipelineDaemon(t, planImplementPipeline, splitSpecAgent)

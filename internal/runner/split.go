@@ -23,6 +23,10 @@ func (p *Plans) ResolveSplit(ctx context.Context, ref tickets.Ref) error {
 	if pending == nil {
 		return nil
 	}
+	tk, err := p.tickets.Get(ctx, ref.String())
+	if err != nil || pending.At.Before(tk.ReopenedAt) {
+		return err
+	}
 	plan := pending.Plan
 	for _, answer := range entries {
 		if answer.Kind != journal.Answer || answer.ID != plan.ApprovalQuestion {
@@ -31,10 +35,6 @@ func (p *Plans) ResolveSplit(ctx context.Context, ref tickets.Ref) error {
 		if !answer.Rejected {
 			if len(journal.Summarize(entries).OpenQuestions) > 0 {
 				return nil
-			}
-			tk, err := p.tickets.Get(ctx, ref.String())
-			if err != nil {
-				return err
 			}
 			if tk.Hold != "" && tk.Hold != "needs_input" {
 				return nil
@@ -90,12 +90,16 @@ func (p *Plans) RestoreSplit(ctx context.Context, ref tickets.Ref) error {
 	if err != nil {
 		return err
 	}
+	tk, err := p.tickets.Get(ctx, ref.String())
+	if err != nil {
+		return err
+	}
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
 		if e.Kind != journal.Plan {
 			continue
 		}
-		if e.Plan == nil || e.Plan.Split == nil || !e.Plan.SplitDone || len(e.Plan.SplitRefs) == 0 {
+		if e.At.Before(tk.ReopenedAt) || e.Plan == nil || e.Plan.Split == nil || !e.Plan.SplitDone || len(e.Plan.SplitRefs) == 0 {
 			return nil
 		}
 		var children []string

@@ -32,8 +32,13 @@ func (s *Server) resolveSplit(ctx context.Context, refText string) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	if journal.PendingSplit(entries) == nil {
+	pending := journal.PendingSplit(entries)
+	if pending == nil {
 		return s.resumeRejectedSplit(ctx, refText, entries)
+	}
+	tk, err := s.tickets.Get(ctx, refText)
+	if err != nil || pending.At.Before(tk.ReopenedAt) {
+		return false, err
 	}
 	return true, s.plans.ResolveSplit(withoutKey(ctx), ref)
 }
@@ -42,12 +47,16 @@ func (s *Server) resolveSplit(ctx context.Context, refText string) (bool, error)
 // creating its replan tasks. A later planner task already belongs to that
 // replan; it must not start another round (spec sections 4.3 and 4.6).
 func (s *Server) resumeRejectedSplit(ctx context.Context, ref string, entries []journal.Entry) (bool, error) {
+	tk, err := s.tickets.Get(ctx, ref)
+	if err != nil || tk.State != core.TicketPlanning {
+		return false, err
+	}
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
 		if e.Kind != journal.Plan {
 			continue
 		}
-		if e.Plan == nil || e.Plan.Split == nil || !e.Plan.SplitDone {
+		if e.At.Before(tk.ReopenedAt) || e.Plan == nil || e.Plan.Split == nil || !e.Plan.SplitDone {
 			return false, nil
 		}
 		rejected := slices.ContainsFunc(entries, func(answer journal.Entry) bool {
@@ -55,10 +64,6 @@ func (s *Server) resumeRejectedSplit(ctx context.Context, ref string, entries []
 		})
 		if !rejected {
 			return false, nil
-		}
-		tk, err := s.tickets.Get(ctx, ref)
-		if err != nil || tk.State != core.TicketPlanning {
-			return false, err
 		}
 		tasks, err := s.tasks.List(ctx)
 		if err != nil {
