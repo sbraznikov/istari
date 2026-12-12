@@ -112,6 +112,51 @@ func TestRecoverResumesAfterAChildExistsBeforeItsLinkWasWritten(t *testing.T) {
 	assertRecoveredSplit(t, again, gh)
 }
 
+func TestCancelStopsAnInterruptedSplitBeforeTrackerSync(t *testing.T) {
+	t.Parallel()
+	gh := checkedSplitTracker(t)
+	target, err := url.Parse(gh.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var fail atomic.Bool
+	fail.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sub_issues") {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	f := recoverSplit(t, gh, server.URL)
+	if err := f.call("ticket.answer", "approve", api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "approved"}); err == nil {
+		t.Fatal("approval = success, want tracker link failure")
+	}
+	if gh.IssueCount() != 2 {
+		t.Fatalf("tracker tickets = %d, want parent and first child", gh.IssueCount())
+	}
+	f.do(t, "ticket.fire", "cancel", api.TicketFireRequest{Actor: human, Ref: ticketRef, Trigger: "cancel"})
+	fail.Store(false)
+	for range 2 {
+		var response map[string]any
+		if err := f.callHTTP("step", "", map[string]string{"loop": "pipeline"}, &response); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if gh.IssueCount() != 2 || len(gh.SubIssues(1)) != 0 {
+		t.Fatalf("tracker tickets = %d, links = %v, want two tickets and no links", gh.IssueCount(), gh.SubIssues(1))
+	}
+	parent, err := f.tickets.Get(context.Background(), ticketRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parent.State != core.TicketCanceled || parent.Hold != "" {
+		t.Fatalf("parent = %+v, want canceled without a hold", parent)
+	}
+}
+
 func assertRecoveredSplit(t *testing.T, f keyedFixture, gh *githubtest.Server) {
 	t.Helper()
 	if gh.IssueCount() != 3 || len(gh.SubIssues(1)) != 2 {

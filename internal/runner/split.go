@@ -24,7 +24,7 @@ func (p *Plans) ResolveSplit(ctx context.Context, ref tickets.Ref) error {
 		return nil
 	}
 	tk, err := p.tickets.Get(ctx, ref.String())
-	if err != nil || pending.At.Before(tk.ReopenedAt) {
+	if err != nil || tk.State.Finished() || pending.At.Before(tk.ReopenedAt) {
 		return err
 	}
 	plan := pending.Plan
@@ -91,7 +91,7 @@ func (p *Plans) RestoreSplit(ctx context.Context, ref tickets.Ref) error {
 		return err
 	}
 	tk, err := p.tickets.Get(ctx, ref.String())
-	if err != nil {
+	if err != nil || tk.State.Finished() {
 		return err
 	}
 	for i := len(entries) - 1; i >= 0; i-- {

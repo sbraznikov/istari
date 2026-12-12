@@ -37,7 +37,7 @@ func (s *Server) resolveSplit(ctx context.Context, refText string) (bool, error)
 		return s.resumeRejectedSplit(ctx, refText, entries)
 	}
 	tk, err := s.tickets.Get(ctx, refText)
-	if err != nil || pending.At.Before(tk.ReopenedAt) {
+	if err != nil || tk.State.Finished() || pending.At.Before(tk.ReopenedAt) {
 		return false, err
 	}
 	return true, s.plans.ResolveSplit(withoutKey(ctx), ref)
