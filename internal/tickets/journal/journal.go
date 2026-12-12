@@ -112,6 +112,12 @@ type PlanEntry struct {
 	// SpecChange is the spec change the owner approves before the code
 	// (spec 4.3).
 	SpecChange string `json:"spec_change,omitempty"`
+	// Split is the checked split held for spec approval. Nil means that the
+	// entry has no pending split, including entries written before this field.
+	Split            *tickets.Plan `json:"split,omitempty"`
+	ApprovalQuestion string        `json:"approval_question,omitempty"`
+	PlannerRun       string        `json:"planner_run,omitempty"`
+	PlannerTask      string        `json:"planner_task,omitempty"`
 }
 
 // CheckpointEntry is a meaningful step of work: what the agent says is done

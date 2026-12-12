@@ -54,6 +54,13 @@ func ParsePlan(data []byte) (Plan, error) {
 
 var planKey = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
+// CheckPlan validates keys, references and the dependency graph without
+// creating tickets (spec sections 4.3 and 7.7).
+func CheckPlan(ctx context.Context, t Creator, p Plan) error {
+	_, err := validatePlan(ctx, t, p)
+	return err
+}
+
 // Creator is what creating a plan needs of a tracker.
 type Creator interface {
 	Get(ctx context.Context, ref Ref) (Ticket, error)

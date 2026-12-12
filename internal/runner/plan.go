@@ -158,6 +158,7 @@ func (p *Plans) Check(ctx context.Context, run Run, res PlanResult, s PlanSettin
 	}
 	if res.Split != nil {
 		split := *res.Split
+		split.Repo = ref.Repo
 		split.Tickets = slices.Clone(split.Tickets)
 		priority := tk.Priority
 		if priority == "" {
@@ -171,6 +172,9 @@ func (p *Plans) Check(ctx context.Context, run Run, res PlanResult, s PlanSettin
 			return PlanResult{}, err
 		}
 		for i, pt := range split.Tickets {
+			if pt.Parent == "" {
+				split.Tickets[i].Parent = run.Ticket
+			}
 			repo := ref.Repo
 			if pt.Repo != "" {
 				repo = pt.Repo
@@ -183,6 +187,12 @@ func (p *Plans) Check(ctx context.Context, run Run, res PlanResult, s PlanSettin
 			if err := checkChild(ctx, standard.Checker{Standard: std, Repo: repo, Root: root}, split.Tickets[i]); err != nil {
 				return PlanResult{}, err
 			}
+		}
+		if p.creator == nil {
+			return PlanResult{}, fmt.Errorf("plan: splitting needs the ticket tracker")
+		}
+		if err := tickets.CheckPlan(ctx, p.creator, split); err != nil {
+			return PlanResult{}, err
 		}
 		res.Split = &split
 	}
@@ -244,6 +254,12 @@ func (p *Plans) Record(ctx context.Context, run Run, res PlanResult, s PlanSetti
 		seams = append(seams, fmt.Sprintf("%s — catches %s; misses %s", sm.Name, sm.Catches, sm.Misses))
 	}
 	plan := journal.Entry{Kind: journal.Plan, Actor: run.Agent(), Plan: &journal.PlanEntry{Summary: res.Summary, Slices: res.Slices, Seams: seams, Zone: res.Zone, SpecChange: res.SpecChange}}
+	if res.SpecChange != "" && res.Split != nil && len(res.Split.Tickets) > 0 {
+		plan.Plan.Split = res.Split
+		plan.Plan.ApprovalQuestion = run.ID + "-spec"
+		plan.Plan.PlannerRun = run.ID
+		plan.Plan.PlannerTask = run.Task
+	}
 	if err := p.journal.Append(ctx, ref, plan); err != nil {
 		return err
 	}

@@ -206,8 +206,10 @@ func (s *Server) applyPlan(ctx context.Context, run runner.Run, raw string) (Pla
 			return PlanAnswer{}, err
 		}
 		// The split goes first: if it fails, the journal has no plan for it.
-		if answer.Children, err = s.plans.Split(withoutKey(ctx), run, *res.Split); err != nil {
-			return PlanAnswer{}, err
+		if res.SpecChange == "" {
+			if answer.Children, err = s.plans.Split(withoutKey(ctx), run, *res.Split); err != nil {
+				return PlanAnswer{}, err
+			}
 		}
 	}
 	if err := s.plans.Record(ctx, run, res, ps); err != nil {
