@@ -33,9 +33,46 @@ func (s *Server) resolveSplit(ctx context.Context, refText string) (bool, error)
 		return false, err
 	}
 	if journal.PendingSplit(entries) == nil {
-		return false, nil
+		return s.resumeRejectedSplit(ctx, refText, entries)
 	}
 	return true, s.plans.ResolveSplit(withoutKey(ctx), ref)
+}
+
+// resumeRejectedSplit repairs a stop between recording rejection and
+// creating its replan tasks. A later planner task already belongs to that
+// replan; it must not start another round (spec sections 4.3 and 4.6).
+func (s *Server) resumeRejectedSplit(ctx context.Context, ref string, entries []journal.Entry) (bool, error) {
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
+		if e.Kind != journal.Plan {
+			continue
+		}
+		if e.Plan == nil || e.Plan.Split == nil || !e.Plan.SplitDone {
+			return false, nil
+		}
+		rejected := slices.ContainsFunc(entries, func(answer journal.Entry) bool {
+			return answer.Kind == journal.Answer && answer.ID == e.Plan.ApprovalQuestion && answer.Rejected
+		})
+		if !rejected {
+			return false, nil
+		}
+		tk, err := s.tickets.Get(ctx, ref)
+		if err != nil || tk.State != core.TicketPlanning {
+			return false, err
+		}
+		tasks, err := s.tasks.List(ctx)
+		if err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(tasks, func(task core.Task) bool {
+			return task.Ticket == ref && task.Role == "planner" && task.ID != e.Plan.PlannerTask && !task.CreatedAt.Before(e.At)
+		}) {
+			return false, nil
+		}
+		_, err = s.replan(ctx, e.Actor, ref)
+		return true, err
+	}
+	return false, nil
 }
 
 // withoutKey drops the request's idempotency key from ctx: the writes of a
@@ -223,6 +260,9 @@ func (s *Server) applyPlan(ctx context.Context, run runner.Run, raw string) (Pla
 		split.Repo = ref.Repo
 		if err := s.synced(split); err != nil {
 			return PlanAnswer{}, err
+		}
+		if s.tracker == nil {
+			return PlanAnswer{}, fmt.Errorf("plan: splitting needs the ticket tracker")
 		}
 		if err := tickets.CheckPlan(ctx, s.tracker, split); err != nil {
 			return PlanAnswer{}, err

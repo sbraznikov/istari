@@ -156,3 +156,64 @@ func TestRecoverRetainsAnAwaitingSplitAndRepeatedRecoveryCreatesNoChildren(t *te
 	again.do(t, "recover", "", api.ActorRequest{Actor: human})
 	assertRecoveredSplit(t, again, gh)
 }
+
+func TestATrustedApprovalWaitsForOtherQuestionsAndUnholdFinishesTheSplit(t *testing.T) {
+	t.Parallel()
+	gh := checkedSplitTracker(t)
+	f := recoverSplit(t, gh, gh.URL)
+	if err := f.journal.Append(context.Background(), f.ref, journal.Entry{Kind: journal.Question, Actor: "agent:planner-original", ID: "release", Text: "Which release?"}); err != nil {
+		t.Fatal(err)
+	}
+	gh.HumanComment(1, "alex", "original-spec approved")
+	var report tickets.SyncReport
+	if err := f.callHTTP("sync.run", "", api.Empty{}, &report); err != nil {
+		t.Fatal(err)
+	}
+	if gh.IssueCount() != 1 || f.hold(t) != "needs_input" {
+		t.Fatalf("tickets = %d, hold = %s, want only the held parent", gh.IssueCount(), f.hold(t))
+	}
+	gh.FailComments(`"split_refs"`, 4, http.StatusBadGateway)
+	if err := f.call("ticket.answer", "release-answer", api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Question: "release", Text: "December"}); err == nil {
+		t.Fatal("answer = success, want interrupted progress write")
+	}
+	gh.FailComments(`"split_refs"`, 0, http.StatusBadGateway)
+	f.do(t, "ticket.unhold_budget", "unhold", api.TicketUnholdBudgetRequest{Actor: human, Ref: ticketRef})
+	assertRecoveredSplit(t, f, gh)
+}
+
+func TestRecoverFinishesARejectionBeforeItsReplanTasksExisted(t *testing.T) {
+	t.Parallel()
+	gh := checkedSplitTracker(t)
+	f := recoverSplit(t, gh, gh.URL)
+	entries, err := f.journal.Stored(context.Background(), f.ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.journal.Append(context.Background(), f.ref, journal.Entry{Kind: journal.Answer, Actor: human, ID: "original-spec", Rejected: true, Text: "Keep the old rule"}); err != nil {
+		t.Fatal(err)
+	}
+	entry := entries[0]
+	entry.At = time.Time{}
+	entry.Plan.SplitDone = true
+	if err := f.journal.Append(context.Background(), f.ref, entry); err != nil {
+		t.Fatal(err)
+	}
+	again := recoverSplit(t, gh, gh.URL)
+	var response map[string]any
+	if err := again.callHTTP("step", "", map[string]string{"loop": "pipeline"}, &response); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := again.tasks.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	planners := 0
+	for _, task := range tasks {
+		if task.Role == "planner" && task.State == core.TaskReady {
+			planners++
+		}
+	}
+	if planners != 1 || again.hold(t) != "" || gh.IssueCount() != 1 {
+		t.Fatalf("planners = %d, hold = %s, tracker tickets = %d, want one replan without children or hold", planners, again.hold(t), gh.IssueCount())
+	}
+}

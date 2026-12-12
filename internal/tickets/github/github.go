@@ -691,6 +691,23 @@ func (p *Provider) Link(ctx context.Context, ref tickets.Ref, l tickets.Link) er
 		if child.PullRequest != nil {
 			return fmt.Errorf("github: link child %s: it is a pull request, not an issue", l.Child)
 		}
+		// A split can resume after the link succeeded but its progress write
+		// failed. Read the parent before repeating the write (spec section 4.6).
+		var parent issue
+		err := p.do(ctx, http.MethodGet, issuePath(l.Child, "/parent"), nil, &parent)
+		if err == nil {
+			at, err := url.Parse(parent.HTMLURL)
+			if err != nil {
+				return fmt.Errorf("github: read child parent: %w", err)
+			}
+			if at.Path == "/"+ref.Repo+"/issues/"+strconv.Itoa(ref.Number) {
+				return nil
+			}
+			return fmt.Errorf("github: child %s already has another parent; ask a human to resolve its parent", l.Child)
+		}
+		if !isStatus(err, http.StatusNotFound) {
+			return err
+		}
 		if err := p.do(ctx, http.MethodPost, issuePath(ref, "/sub_issues"), map[string]any{"sub_issue_id": child.ID}, nil); err != nil {
 			return fmt.Errorf("github: link child %s to %s: %w", l.Child, ref, err)
 		}

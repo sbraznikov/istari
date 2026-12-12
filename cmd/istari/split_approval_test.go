@@ -58,7 +58,7 @@ func TestARestartFinishesAnApprovedSplitWithoutRepeatingItsChildren(t *testing.T
 	d.mustCLI(t, nil, "ticket", "answer", ref, "approved", "--idempotency-key", "approve-split")
 	d.step(t, "pipeline")
 	d.step(t, "pipeline")
-	if gh.IssueCount() != 3 {
+	if gh.IssueCount() != 3 || len(gh.SubIssues(n)) != 2 {
 		t.Fatalf("tracker tickets after restart = %d, want the same three", gh.IssueCount())
 	}
 	var recorded *journal.PlanEntry
@@ -245,5 +245,35 @@ func TestRejectingASplitEndsItsPendingPlanAndStartsAReplan(t *testing.T) {
 	}
 	if !strings.Contains(string(output), "Keep the existing feature file rule") || !strings.Contains(string(output), "SPEC-TEXT") {
 		t.Fatalf("planner brief = %s, want rejected text and reason", output)
+	}
+}
+
+func TestPlansWithOneFeatureRetainTheirSubmissionBehavior(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, state, hold string
+		children          int
+		agent             func(string) string
+	}{
+		{"split only", "in_progress", "", 2, func(log string) string {
+			return strings.Replace(splitSpecAgent(log), "spec_change: |\n  SPEC-TEXT: 4.3 says a feature file exists.\n", "", 1)
+		}},
+		{"blank spec change", "in_progress", "", 2, func(log string) string {
+			return strings.Replace(splitSpecAgent(log), "spec_change: |\n  SPEC-TEXT: 4.3 says a feature file exists.\n", "spec_change: '  '\n", 1)
+		}},
+		{"spec change only", "planning", "needs_input", 0, func(log string) string { return fmt.Sprintf(specPlanner, binary, log) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d, gh, n, log := pipelineDaemon(t, planImplementPipeline, tc.agent)
+			endedRuns(t, d, log, "planner", 1)
+			ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+			d.waitForEvents(t, ref, "task.completed", 1)
+			var parent struct{ State, Hold string }
+			d.mustCLI(t, &parent, "ticket", "show", ref)
+			if parent.State != tc.state || parent.Hold != tc.hold || len(gh.SubIssues(n)) != tc.children {
+				t.Fatalf("parent = %+v, children = %v, want %s/%s and %d children", parent, gh.SubIssues(n), tc.state, tc.hold, tc.children)
+			}
+		})
 	}
 }

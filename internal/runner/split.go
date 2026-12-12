@@ -95,7 +95,7 @@ func (p *Plans) RestoreSplit(ctx context.Context, ref tickets.Ref) error {
 		if e.Kind != journal.Plan {
 			continue
 		}
-		if e.Plan == nil || !e.Plan.SplitDone || len(e.Plan.SplitRefs) == 0 {
+		if e.Plan == nil || e.Plan.Split == nil || !e.Plan.SplitDone || len(e.Plan.SplitRefs) == 0 {
 			return nil
 		}
 		var children []string

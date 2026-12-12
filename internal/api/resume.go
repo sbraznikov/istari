@@ -107,6 +107,13 @@ func (s *Server) clearUnasked(ctx context.Context, actor, refText string) ([]str
 	if open := journal.Summarize(entries).OpenQuestions; len(open) > 0 {
 		return open, core.Ticket{}, nil
 	}
+	if handled, err := s.resolveSplit(ctx, refText); handled || err != nil {
+		if err != nil {
+			return nil, core.Ticket{}, err
+		}
+		tk, err := s.tickets.Get(ctx, refText)
+		return nil, tk, err
+	}
 	tk, err := s.tickets.ClearHold(ctx, actor, refText, "needs_input")
 	return nil, tk, err
 }
@@ -180,18 +187,23 @@ func (s *Server) replan(ctx context.Context, actor, refText string) (core.Ticket
 // rejection the repeat starts the replan round first, as the first call did,
 // so a hold lifted by a repeat never hands out the rejected plan (spec 4.3).
 func (s *Server) answerAgain(ctx context.Context, done requestRecord) (any, error) {
+	tk, err := s.tickets.Get(ctx, done.Ticket)
+	if err != nil {
+		return tk, err
+	}
+	if tk.Hold == "needs_input" {
+		if later, err := s.holdChangedSince(ctx, done); err != nil || later {
+			return tk, err
+		}
+	}
 	if handled, err := s.resolveSplit(ctx, done.Ticket); handled || err != nil {
 		if err != nil {
 			return nil, err
 		}
 		return s.tickets.Get(ctx, done.Ticket)
 	}
-	tk, err := s.tickets.Get(ctx, done.Ticket)
-	if err != nil || tk.Hold != "needs_input" {
-		return tk, err
-	}
-	if later, err := s.holdChangedSince(ctx, done); err != nil || later {
-		return tk, err
+	if tk.Hold != "needs_input" {
+		return tk, nil
 	}
 	rejected, err := s.lastAnswerRejects(ctx, done.Ticket)
 	if err != nil {
