@@ -17,17 +17,22 @@ func (p *Plans) ResolveSplit(ctx context.Context, ref tickets.Ref) error {
 		return err
 	}
 	pending := journal.PendingSplit(entries)
-	if pending == nil || len(journal.Summarize(entries).OpenQuestions) > 0 {
+	if pending == nil {
 		return nil
 	}
 	plan := pending.Plan
 	for _, answer := range entries {
-		if answer.Kind != journal.Answer || answer.ID != plan.ApprovalQuestion || answer.Rejected {
+		if answer.Kind != journal.Answer || answer.ID != plan.ApprovalQuestion {
 			continue
 		}
-		run := Run{ID: plan.PlannerRun, Task: plan.PlannerTask, Ticket: ref.String(), Role: "planner", Profile: strings.TrimPrefix(pending.Actor, "agent:")}
-		if _, err := p.split(ctx, run, *plan.Split, true); err != nil {
-			return err
+		if !answer.Rejected {
+			if len(journal.Summarize(entries).OpenQuestions) > 0 {
+				return nil
+			}
+			run := Run{ID: plan.PlannerRun, Task: plan.PlannerTask, Ticket: ref.String(), Role: "planner", Profile: strings.TrimPrefix(pending.Actor, "agent:")}
+			if _, err := p.split(ctx, run, *plan.Split, true); err != nil {
+				return err
+			}
 		}
 		plan.SplitDone = true
 		pending.At = time.Time{}

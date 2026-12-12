@@ -143,3 +143,57 @@ func TestApprovingASplitCreatesItsChildrenAndEndsParentTasks(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectingASplitEndsItsPendingPlanAndStartsAReplan(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log := pipelineDaemon(t, planImplementPipeline, splitSpecAgent)
+	plan := endedRuns(t, d, log, "planner", 1)[0]
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	d.waitForEvents(t, ref, "task.completed", 1)
+	if err := os.WriteFile(log+".no-plan", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.mustCLI(t, nil, "ticket", "answer", ref, "--reject", "Keep the existing feature file rule")
+	var recorded *journal.PlanEntry
+	for _, comment := range gh.Issue(n).Comments {
+		entry, ok, err := journal.Parse(comment.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok && entry.Kind == journal.Plan {
+			recorded = entry.Plan
+		}
+	}
+	if recorded == nil || !recorded.SplitDone {
+		t.Fatalf("rejected plan = %+v, want the pending split ended", recorded)
+	}
+	var parent struct{ State, Hold string }
+	d.mustCLI(t, &parent, "ticket", "show", ref)
+	if parent.State != "planning" || parent.Hold != "" {
+		t.Fatalf("parent = %+v, want planning without a hold", parent)
+	}
+	d.step(t, "pipeline")
+	runs := endedRuns(t, d, log, "planner", 2)
+	var replanned bool
+	for _, run := range runs {
+		if strings.HasSuffix(run.Task, "_r2p_plan") {
+			replanned = true
+			if task := showTask(t, d, run.Task); task.Attempts != 0 {
+				t.Errorf("replan task = %+v, want zero attempts", task)
+			}
+		}
+	}
+	if !replanned || gh.IssueCount() != 1 {
+		t.Fatalf("replan = %v, tracker tickets = %d, want replan and only the parent", replanned, gh.IssueCount())
+	}
+	if task := showTask(t, d, plan.Task); task.State != "completed" || task.Attempts != 0 {
+		t.Errorf("original plan task = %+v, want completed without attempts", task)
+	}
+	output, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(output), "Keep the existing feature file rule") || !strings.Contains(string(output), "SPEC-TEXT") {
+		t.Fatalf("planner brief = %s, want rejected text and reason", output)
+	}
+}
