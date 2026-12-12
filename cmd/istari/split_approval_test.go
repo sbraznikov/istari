@@ -46,11 +46,11 @@ func TestARestartFinishesAnApprovedSplitWithoutRepeatingItsChildren(t *testing.T
 	d.waitForEvents(t, ref, "task.completed", 1)
 	d = restartSplitDaemon(t, d)
 	// The answer and children exist, but the final plan journal write fails.
-	gh.FailComments("**Plan**", 4, http.StatusBadGateway)
+	gh.FailComments(`"split_done":true`, 4, http.StatusBadGateway)
 	if _, _, code := d.cli(t, "ticket", "answer", ref, "approved", "--idempotency-key", "approve-split"); code == 0 {
 		t.Fatal("approval exit = success, want tracker failure")
 	}
-	gh.FailComments("**Plan**", 0, http.StatusBadGateway)
+	gh.FailComments(`"split_done":true`, 0, http.StatusBadGateway)
 	if gh.IssueCount() != 3 {
 		t.Fatalf("tracker tickets = %d, want parent and two children", gh.IssueCount())
 	}

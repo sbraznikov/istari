@@ -353,31 +353,40 @@ func (p *Plans) split(ctx context.Context, run Run, plan tickets.Plan, approved 
 		children = append(children, refs[pt.Key].String())
 		list = append(list, refs[pt.Key])
 	}
+	return children, p.finishSplit(ctx, run, children, list, approved)
+}
+
+func (p *Plans) finishSplit(ctx context.Context, run Run, children []string, list []tickets.Ref, approved bool) error {
 	if err := p.created(ctx, run.Agent(), list, run.Ticket); err != nil {
-		return nil, err
+		return err
 	}
 	if _, err := p.tickets.SetChildren(ctx, run.Agent(), run.Ticket, children); err != nil {
-		return nil, err
+		return err
 	}
 	all, err := p.tasks.List(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, t := range all {
 		if t.Ticket != run.Ticket || t.ID == run.Task || t.State == core.TaskCompleted || t.State == core.TaskFailed || t.State == core.TaskCanceled {
 			continue
 		}
 		if err := p.tasks.Cancel(ctx, run.Agent(), t.ID); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	if approved {
+	tk, err := p.tickets.Get(ctx, run.Ticket)
+	if err != nil {
+		return err
+	}
+	if approved && tk.Hold == "needs_input" {
 		if _, err := p.tickets.ClearHold(ctx, run.Agent(), run.Ticket, "needs_input"); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	if _, err := p.tickets.Fire(ctx, run.Agent(), run.Ticket, "split"); err != nil {
-		return nil, err
+	if tk.State == core.TicketPlanning {
+		_, err = p.tickets.Fire(ctx, run.Agent(), run.Ticket, "split")
+		return err
 	}
-	return children, nil
+	return nil
 }

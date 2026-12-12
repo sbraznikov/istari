@@ -119,6 +119,8 @@ type PlanEntry struct {
 	PlannerRun       string        `json:"planner_run,omitempty"`
 	PlannerTask      string        `json:"planner_task,omitempty"`
 	SplitDone        bool          `json:"split_done,omitempty"`
+
+	SplitRefs map[string]string `json:"split_refs,omitempty"`
 }
 
 // PendingSplit returns the latest plan when its split awaits resolution.

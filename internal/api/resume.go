@@ -281,7 +281,7 @@ func (s *Server) recoverTickets(ctx context.Context, actor string) (tickets.Sync
 		return tickets.SyncReport{}, &core.Error{Code: CodeSyncDisabled, Message: "the ticket tracker keeps no journal"}
 	}
 	j := journal.New(jt, s.store, s.clock)
-	return s.syncer.Recover(ctx, func(ctx context.Context, ref tickets.Ref) error {
+	report, err := s.syncer.Recover(ctx, func(ctx context.Context, ref tickets.Ref) error {
 		if err := j.Restore(ctx, ref); err != nil {
 			return err
 		}
@@ -304,6 +304,23 @@ func (s *Server) recoverTickets(ctx context.Context, actor string) (tickets.Sync
 		}
 		return s.watch.Track(ctx, ref.String(), ref.Repo, pr)
 	})
+	if err != nil || s.plans == nil {
+		return report, err
+	}
+	all, err := s.tickets.List(ctx)
+	if err != nil {
+		return report, err
+	}
+	for _, tk := range all {
+		ref, err := tickets.ParseRef(tk.Ref)
+		if err != nil {
+			return report, err
+		}
+		if err := s.plans.RestoreSplit(withoutKey(ctx), ref); err != nil {
+			return report, err
+		}
+	}
+	return report, nil
 }
 
 // requireHuman refuses an action of anyone but a human.
