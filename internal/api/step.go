@@ -14,6 +14,7 @@ const (
 	LoopPipeline  = "pipeline"  // the pipeline engine, then the worktrees
 	LoopSync      = "sync"      // the ticket sync
 	LoopWatch     = "watch"     // the PR watch
+	LoopSlack     = "slack"     // the ticket threads in Slack, then the send queue
 )
 
 // passes maps each loop name to its one pass: the one place that names the
@@ -23,6 +24,7 @@ var passes = map[string]func(*Server, context.Context) error{
 	LoopPipeline:  (*Server).stepPipeline,
 	LoopSync:      (*Server).stepSync,
 	LoopWatch:     (*Server).stepWatch,
+	LoopSlack:     (*Server).stepSlack,
 }
 
 type stepRequest struct {
@@ -33,7 +35,7 @@ func (r stepRequest) validate() error {
 	if _, ok := passes[r.Loop]; ok {
 		return nil
 	}
-	return fmt.Errorf("loop %q is not %s, %s, %s or %s", r.Loop, LoopScheduler, LoopPipeline, LoopSync, LoopWatch)
+	return fmt.Errorf("loop %q is not %s, %s, %s, %s or %s", r.Loop, LoopScheduler, LoopPipeline, LoopSync, LoopWatch, LoopSlack)
 }
 
 // Step runs one pass of loop and returns when it has finished. Steps run one

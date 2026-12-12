@@ -27,11 +27,16 @@ type Server struct {
 	mu       sync.Mutex // serializes the requests and the test's calls
 	channels []Channel
 	messages []Message
-	pageSize int             // channels per conversations.list page
+	users    []User
+	requests int             // Web API requests served
+	pageSize int             // channels per conversations.list and users per users.list page
 	scopes   []string        // the bot scopes Slack granted, in X-OAuth-Scopes
 	tickets  int             // Socket Mode addresses given
 	unused   map[string]bool // Socket Mode tickets given and not used yet
 	down     bool            // Slack is unavailable
+
+	identities map[string]string // client message id to timestamp
+
 	// failPosts is the number of the next chat.postMessage calls that get HTTP 503.
 	failPosts int
 	// refuseSocket makes the next Socket Mode handshake fail.
@@ -44,12 +49,13 @@ type Server struct {
 func New(t testing.TB) *Server {
 	t.Helper()
 	s := &Server{
-		BotToken: "xoxb-test-bot-token",
-		AppToken: "xapp-test-app-token",
-		pageSize: 100,
-		scopes:   slack.BotScopes(),
-		unused:   map[string]bool{},
-		sockets:  make(chan *Socket, 16),
+		BotToken:   "xoxb-test-bot-token",
+		AppToken:   "xapp-test-app-token",
+		pageSize:   100,
+		scopes:     slack.BotScopes(),
+		unused:     map[string]bool{},
+		identities: map[string]string{},
+		sockets:    make(chan *Socket, 16),
 	}
 	srv := httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(srv.Close)
@@ -68,6 +74,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.requests++
 	method := strings.TrimPrefix(r.URL.Path, "/")
 	if r.Method != http.MethodPost {
 		reply(w, map[string]any{"ok": false, "error": "method_not_allowed"})
@@ -98,8 +105,32 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.withToken(w, token, s.BotToken, func() { s.postMessage(w, r) })
-	case "conversations.create", "conversations.list", "conversations.join":
+	case "chat.update":
+		s.withToken(w, token, s.BotToken, func() { s.updateMessage(w, r) })
+	case "chat.getPermalink":
+		s.withToken(w, token, s.BotToken, func() { s.permalink(w, r) })
+	case "conversations.history":
+		s.withToken(w, token, s.BotToken, func() {
+			if _, ok := s.memberOf(w, r.PostForm.Get("channel")); !ok {
+				return
+			}
+			var messages []map[string]string
+			for _, m := range s.messages {
+				if m.Channel != r.PostForm.Get("channel") || m.ThreadTS != r.PostForm.Get("ts") {
+					continue
+				}
+				for id, ts := range s.identities {
+					if ts == m.TS {
+						messages = append(messages, map[string]string{"ts": ts, "client_msg_id": id})
+					}
+				}
+			}
+			reply(w, map[string]any{"ok": true, "messages": messages})
+		})
+	case "conversations.create", "conversations.list", "conversations.join", "conversations.setPurpose", "conversations.invite":
 		s.withToken(w, token, s.BotToken, func() { s.conversations(w, r, method) })
+	case "users.list":
+		s.withToken(w, token, s.BotToken, func() { s.usersList(w, r) })
 	default:
 		reply(w, map[string]any{"ok": false, "error": "unknown_method"})
 	}
@@ -163,29 +194,150 @@ func (s *Server) conversations(w http.ResponseWriter, r *http.Request, method st
 			s.channels[i].Member = true
 			reply(w, map[string]any{"ok": true, "channel": s.channels[i].json()})
 		}
+	case "conversations.setPurpose":
+		i, ok := s.memberOf(w, r.PostForm.Get("channel"))
+		if !ok {
+			return
+		}
+		s.channels[i].Purpose = r.PostForm.Get("purpose")
+		reply(w, map[string]any{"ok": true, "purpose": s.channels[i].Purpose})
+	case "conversations.invite":
+		i, ok := s.memberOf(w, r.PostForm.Get("channel"))
+		if !ok {
+			return
+		}
+		for id := range strings.SplitSeq(r.PostForm.Get("users"), ",") {
+			if !slices.ContainsFunc(s.users, func(u User) bool { return u.ID == id }) {
+				reply(w, map[string]any{"ok": false, "error": "user_not_found"})
+				return
+			}
+			if slices.Contains(s.channels[i].Invited, id) {
+				reply(w, map[string]any{"ok": false, "error": "already_in_channel"})
+				return
+			}
+			s.channels[i].Invited = append(s.channels[i].Invited, id)
+		}
+		reply(w, map[string]any{"ok": true, "channel": s.channels[i].json()})
 	}
 }
 
-// Message is a message that the app posted.
-type Message struct {
-	Channel string // channel id
-	Text    string
-}
-
-// postMessage serves chat.postMessage: the app can post only to a channel it
-// is a member of.
-func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
-	m := Message{Channel: r.PostForm.Get("channel"), Text: r.PostForm.Get("text")}
-	i := slices.IndexFunc(s.channels, func(c Channel) bool { return c.ID == m.Channel })
+// memberOf returns the index of the channel id when the app is a member of
+// it; else it answers with Slack's error and ok is false.
+func (s *Server) memberOf(w http.ResponseWriter, id string) (i int, ok bool) {
+	i = slices.IndexFunc(s.channels, func(c Channel) bool { return c.ID == id })
 	switch {
 	case i < 0 || (s.channels[i].Private && !s.channels[i].Member):
 		reply(w, map[string]any{"ok": false, "error": "channel_not_found"})
 	case !s.channels[i].Member:
 		reply(w, map[string]any{"ok": false, "error": "not_in_channel"})
 	default:
-		s.messages = append(s.messages, m)
-		reply(w, map[string]any{"ok": true, "channel": m.Channel, "ts": fmt.Sprintf("1700000000.%06d", len(s.messages))})
+		return i, true
 	}
+	return -1, false
+}
+
+// User is a user of the Slack workspace.
+type User struct {
+	ID          string // set by AddUser
+	Name        string // the user name, without "@"
+	DisplayName string // the display name of the profile
+}
+
+// AddUser adds a user to the Slack workspace and returns it with its id.
+func (s *Server) AddUser(u User) User {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u.ID = fmt.Sprintf("U%04d", len(s.users)+100)
+	s.users = append(s.users, u)
+	return u
+}
+
+// usersList serves users.list, page by page as conversations.list.
+func (s *Server) usersList(w http.ResponseWriter, r *http.Request) {
+	start, err := strconv.Atoi(cmp.Or(r.PostForm.Get("cursor"), "0"))
+	if err != nil || start > len(s.users) {
+		reply(w, map[string]any{"ok": false, "error": "invalid_cursor"})
+		return
+	}
+	end := min(start+s.pageSize, len(s.users))
+	page := []map[string]any{}
+	for _, u := range s.users[start:end] {
+		page = append(page, map[string]any{"id": u.ID, "name": u.Name, "profile": map[string]any{"display_name": u.DisplayName}})
+	}
+	next := ""
+	if end < len(s.users) {
+		next = strconv.Itoa(end)
+	}
+	reply(w, map[string]any{"ok": true, "members": page, "response_metadata": map[string]any{"next_cursor": next}})
+}
+
+// Message is a message that the app posted, with its text after the last edit.
+type Message struct {
+	Channel  string // channel id
+	TS       string // the ts Slack gave the message
+	ThreadTS string // the root of its thread; "": a top-level message
+	Username string // the author name the app gave; "": the app's name
+	Text     string
+	Edits    int // the chat.update calls on the message
+}
+
+// postMessage serves chat.postMessage: the app can post only to a channel it
+// is a member of, and a reply only under a message of that channel.
+func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
+	m := Message{
+		Channel:  r.PostForm.Get("channel"),
+		ThreadTS: r.PostForm.Get("thread_ts"),
+		Username: r.PostForm.Get("username"),
+		Text:     r.PostForm.Get("text"),
+	}
+	i := slices.IndexFunc(s.channels, func(c Channel) bool { return c.ID == m.Channel })
+	switch {
+	case i < 0 || (s.channels[i].Private && !s.channels[i].Member):
+		reply(w, map[string]any{"ok": false, "error": "channel_not_found"})
+	case !s.channels[i].Member:
+		reply(w, map[string]any{"ok": false, "error": "not_in_channel"})
+	case m.ThreadTS != "" && s.message(m.Channel, m.ThreadTS) < 0:
+		reply(w, map[string]any{"ok": false, "error": "thread_not_found"})
+	default:
+		if ts := s.identities[r.PostForm.Get("client_msg_id")]; ts != "" {
+			reply(w, map[string]any{"ok": false, "error": "duplicate_message"})
+			return
+		}
+		m.TS = fmt.Sprintf("1700000000.%06d", len(s.messages)+1)
+		s.messages = append(s.messages, m)
+		if id := r.PostForm.Get("client_msg_id"); id != "" {
+			s.identities[id] = m.TS
+		}
+		reply(w, map[string]any{"ok": true, "channel": m.Channel, "ts": m.TS})
+	}
+}
+
+// updateMessage serves chat.update: it replaces the text of a message the app posted.
+func (s *Server) updateMessage(w http.ResponseWriter, r *http.Request) {
+	channel, ts := r.PostForm.Get("channel"), r.PostForm.Get("ts")
+	i := s.message(channel, ts)
+	if i < 0 {
+		reply(w, map[string]any{"ok": false, "error": "message_not_found"})
+		return
+	}
+	s.messages[i].Text = r.PostForm.Get("text")
+	s.messages[i].Edits++
+	reply(w, map[string]any{"ok": true, "channel": channel, "ts": ts})
+}
+
+// permalink serves chat.getPermalink for a message the app posted.
+func (s *Server) permalink(w http.ResponseWriter, r *http.Request) {
+	channel, ts := r.PostForm.Get("channel"), r.PostForm.Get("message_ts")
+	if s.message(channel, ts) < 0 {
+		reply(w, map[string]any{"ok": false, "error": "message_not_found"})
+		return
+	}
+	reply(w, map[string]any{"ok": true, "channel": channel, "permalink": "https://acme.slack.com/archives/" + channel + "/p" + strings.ReplaceAll(ts, ".", "")})
+}
+
+// message returns the index of the message ts in channel, or -1.
+func (s *Server) message(channel, ts string) int {
+	return slices.IndexFunc(s.messages, func(m Message) bool { return m.Channel == channel && m.TS == ts })
 }
 
 // Messages returns the messages that the app posted, in the order Slack got them.
@@ -195,12 +347,22 @@ func (s *Server) Messages() []Message {
 	return slices.Clone(s.messages)
 }
 
+// Requests returns the number of Web API requests the fake got while Slack
+// was available.
+func (s *Server) Requests() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.requests
+}
+
 // Channel is a channel of the Slack workspace.
 type Channel struct {
 	ID      string // set by AddChannel
 	Name    string // without "#"
 	Private bool
-	Member  bool // whether the app is a member
+	Member  bool     // whether the app is a member
+	Purpose string   // the description, from conversations.setPurpose
+	Invited []string // the ids of the users the app invited
 }
 
 func (c Channel) json() map[string]any {

@@ -26,6 +26,7 @@ import (
 	"github.com/sbraznikov/istari/internal/github/ratelimit"
 	"github.com/sbraznikov/istari/internal/harness"
 	"github.com/sbraznikov/istari/internal/runner"
+	"github.com/sbraznikov/istari/internal/slack"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/github"
 	"github.com/sbraznikov/istari/internal/tickets/standard"
@@ -91,6 +92,7 @@ func newDaemonCommand(opts *Options) *cobra.Command {
 			daemonOpts.Retention = &cfg.Retention
 			daemonOpts.DailyBudgetUSD = cfg.Daemon.DailyBudgetUSD
 			daemonOpts.Stepped = stepped
+			daemonOpts.Slack = slackOf(ctx, cfg)
 			if paused {
 				actor, err := opts.actor(cmd)
 				if err != nil {
@@ -110,6 +112,32 @@ func newDaemonCommand(opts *Options) *cobra.Command {
 	_ = cmd.Flags().MarkHidden("stepped")
 	cmd.AddCommand(newDaemonInstallCommand(opts))
 	return cmd
+}
+
+// slackOf returns the ticket threads' options of the config (spec section 6):
+// the bot token and the channels of each project with a work channel. The
+// address of the Slack Web API comes from SLACK_API_URL, as for istari slack
+// setup. Without a work channel or a bot token Slack is off, and the log says
+// why when the config names anything of Slack.
+func slackOf(ctx context.Context, cfg *config.Config) *api.SlackOptions {
+	projects := map[string]slack.ProjectChannels{}
+	for _, p := range cfg.Projects {
+		if p.Slack.Work != "" {
+			projects[p.Name] = slack.ProjectChannels{Project: p.Name, Work: p.Slack.Work, Decisions: p.Slack.Decisions, Owner: p.Slack.Owner}
+		}
+	}
+	if len(projects) == 0 {
+		if cfg.Slack.BotToken != "" || len(slackChannels(cfg)) > 0 {
+			log.Printf("istari: slack: off: no project names a work channel")
+		}
+		return nil
+	}
+	token, err := slack.Token(ctx, cfg.Slack.BotToken, slack.AccountBotToken, slack.Keychain{})
+	if err != nil {
+		log.Printf("istari: slack: off: %v", err)
+		return nil
+	}
+	return &api.SlackOptions{Client: slack.New(slack.Options{BaseURL: os.Getenv("SLACK_API_URL")}), BotToken: token, Projects: projects}
 }
 
 // syncRepos lists the repositories of the projects whose tracker is GitHub

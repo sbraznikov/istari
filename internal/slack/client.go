@@ -93,10 +93,74 @@ func (c *Client) ConnectionsOpen(ctx context.Context, appToken string) (string, 
 	return out.URL, nil
 }
 
-// PostMessage posts m with chat.postMessage.
-func (c *Client) PostMessage(ctx context.Context, token string, m Message) error {
+// PostMessage posts m with chat.postMessage and returns the ts Slack gave it.
+// A set m.ThreadTS makes it a reply in that thread; a set m.Username posts it
+// under that name (chat:write.customize, spec section 6). m.TS is not used.
+func (c *Client) PostMessage(ctx context.Context, token string, m Message) (string, error) {
+	form := url.Values{"channel": {m.Channel}, "text": {m.Text}}
+	if m.ClientID != "" {
+		form.Set("client_msg_id", m.ClientID)
+	}
+	if m.ThreadTS != "" {
+		form.Set("thread_ts", m.ThreadTS)
+	}
+	if m.Username != "" {
+		form.Set("username", m.Username)
+	}
+	var out struct {
+		TS string `json:"ts"`
+	}
+	if err := c.call(ctx, token, "chat.postMessage", form, &out); err != nil {
+		return "", err
+	}
+	return out.TS, nil
+}
+
+// FindMessage recovers the timestamp of a post with m.ClientID after an
+// uncertain send. It reads all pages; an unavailable history stops the send.
+func (c *Client) FindMessage(ctx context.Context, token string, m Message) (string, error) {
+	form := url.Values{"channel": {m.Channel}, "limit": {"100"}}
+	for {
+		var out struct {
+			Messages []struct {
+				ClientID string `json:"client_msg_id"`
+				TS       string `json:"ts"`
+			} `json:"messages"`
+			Meta struct {
+				Next string `json:"next_cursor"`
+			} `json:"response_metadata"`
+		}
+		if err := c.call(ctx, token, "conversations.history", form, &out); err != nil {
+			return "", err
+		}
+		for _, posted := range out.Messages {
+			if posted.ClientID == m.ClientID {
+				return posted.TS, nil
+			}
+		}
+		if out.Meta.Next == "" {
+			return "", nil
+		}
+		form.Set("cursor", out.Meta.Next)
+	}
+}
+
+// UpdateMessage replaces the text of the message m.TS in m.Channel with
+// chat.update: istari edits a ticket card in place (spec section 6).
+func (c *Client) UpdateMessage(ctx context.Context, token string, m Message) error {
 	var out struct{}
-	return c.call(ctx, token, "chat.postMessage", url.Values{"channel": {m.Channel}, "text": {m.Text}}, &out)
+	return c.call(ctx, token, "chat.update", url.Values{"channel": {m.Channel}, "ts": {m.TS}, "text": {m.Text}}, &out)
+}
+
+// Permalink returns the link to the message ts in channel, from chat.getPermalink.
+func (c *Client) Permalink(ctx context.Context, token, channel, ts string) (string, error) {
+	var out struct {
+		Permalink string `json:"permalink"`
+	}
+	if err := c.call(ctx, token, "chat.getPermalink", url.Values{"channel": {channel}, "message_ts": {ts}}, &out); err != nil {
+		return "", err
+	}
+	return out.Permalink, nil
 }
 
 // EnsureChannel makes the bot a member of the public channel name: it creates
@@ -167,6 +231,61 @@ func (c *Client) Channel(ctx context.Context, token, name string) (ch Channel, f
 		}
 		if page.Meta.NextCursor == "" {
 			return Channel{}, false, nil
+		}
+		cursor = page.Meta.NextCursor
+	}
+}
+
+// SetPurpose sets the description of the channel id with conversations.setPurpose.
+func (c *Client) SetPurpose(ctx context.Context, token, id, purpose string) error {
+	var out struct{}
+	return c.call(ctx, token, "conversations.setPurpose", url.Values{"channel": {id}, "purpose": {purpose}}, &out)
+}
+
+// Invite invites the user userID to the channel id with conversations.invite.
+// A user who is in the channel already is not an error.
+func (c *Client) Invite(ctx context.Context, token, id, userID string) error {
+	var out struct{}
+	err := c.call(ctx, token, "conversations.invite", url.Values{"channel": {id}, "users": {userID}}, &out)
+	if se := (*Error)(nil); errors.As(err, &se) && se.Code == "already_in_channel" {
+		return nil
+	}
+	return err
+}
+
+// UserID looks for the user handle among the users of the Slack workspace,
+// page by page with users.list; a leading "@" is dropped. The handle matches
+// the user name or the display name. found is false when no user has it.
+func (c *Client) UserID(ctx context.Context, token, handle string) (id string, found bool, err error) {
+	handle = strings.TrimPrefix(handle, "@")
+	cursor := ""
+	for {
+		var page struct {
+			Members []struct {
+				ID      string `json:"id"`
+				Name    string `json:"name"`
+				Profile struct {
+					DisplayName string `json:"display_name"`
+				} `json:"profile"`
+			} `json:"members"`
+			Meta struct {
+				NextCursor string `json:"next_cursor"`
+			} `json:"response_metadata"`
+		}
+		form := url.Values{"limit": {"200"}}
+		if cursor != "" {
+			form.Set("cursor", cursor)
+		}
+		if err := c.call(ctx, token, "users.list", form, &page); err != nil {
+			return "", false, err
+		}
+		for _, m := range page.Members {
+			if m.Name == handle || m.Profile.DisplayName == handle {
+				return m.ID, true, nil
+			}
+		}
+		if page.Meta.NextCursor == "" {
+			return "", false, nil
 		}
 		cursor = page.Meta.NextCursor
 	}
