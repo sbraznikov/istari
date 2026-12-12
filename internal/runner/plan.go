@@ -188,12 +188,6 @@ func (p *Plans) Check(ctx context.Context, run Run, res PlanResult, s PlanSettin
 				return PlanResult{}, err
 			}
 		}
-		if p.creator == nil {
-			return PlanResult{}, fmt.Errorf("plan: splitting needs the ticket tracker")
-		}
-		if err := tickets.CheckPlan(ctx, p.creator, split); err != nil {
-			return PlanResult{}, err
-		}
 		res.Split = &split
 	}
 	return res, nil
@@ -331,6 +325,10 @@ func (p *Plans) WithSplit(tasks *core.Tasks, creator tickets.Creator, created fu
 // by inheritance, recorded as its children; the parent moves to in_progress
 // and its own open tasks end, as a parent has none.
 func (p *Plans) Split(ctx context.Context, run Run, plan tickets.Plan) ([]string, error) {
+	return p.split(ctx, run, plan, false)
+}
+
+func (p *Plans) split(ctx context.Context, run Run, plan tickets.Plan, approved bool) ([]string, error) {
 	if p.creator == nil || p.created == nil || p.tasks == nil {
 		return nil, fmt.Errorf("plan: splitting needs the ticket tracker")
 	}
@@ -359,9 +357,6 @@ func (p *Plans) Split(ctx context.Context, run Run, plan tickets.Plan) ([]string
 	if _, err := p.tickets.SetChildren(ctx, run.Agent(), run.Ticket, children); err != nil {
 		return nil, err
 	}
-	if _, err := p.tickets.Fire(ctx, run.Agent(), run.Ticket, "split"); err != nil {
-		return nil, err
-	}
 	all, err := p.tasks.List(ctx)
 	if err != nil {
 		return nil, err
@@ -373,6 +368,14 @@ func (p *Plans) Split(ctx context.Context, run Run, plan tickets.Plan) ([]string
 		if err := p.tasks.Cancel(ctx, run.Agent(), t.ID); err != nil {
 			return nil, err
 		}
+	}
+	if approved {
+		if _, err := p.tickets.ClearHold(ctx, run.Agent(), run.Ticket, "needs_input"); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := p.tickets.Fire(ctx, run.Agent(), run.Ticket, "split"); err != nil {
+		return nil, err
 	}
 	return children, nil
 }

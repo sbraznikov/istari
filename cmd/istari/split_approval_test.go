@@ -91,3 +91,55 @@ func TestASplitWithASpecChangeWaitsForApprovalBeforeCreatingChildren(t *testing.
 		t.Fatalf("runs = %+v, want only the parent planner", runs)
 	}
 }
+
+func TestApprovingASplitCreatesItsChildrenAndEndsParentTasks(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log := pipelineDaemon(t, planImplementPipeline, splitSpecAgent)
+	plan := endedRuns(t, d, log, "planner", 1)[0]
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	d.waitForEvents(t, ref, "task.completed", 1)
+	d.mustCLI(t, nil, "ticket", "answer", ref, "approved")
+	children := gh.SubIssues(n)
+	if len(children) != 2 {
+		t.Fatalf("children = %v, want two after approval", children)
+	}
+	var parent struct {
+		State, Hold string
+		Children    []string
+	}
+	d.mustCLI(t, &parent, "ticket", "show", ref)
+	if parent.State != "in_progress" || parent.Hold != "" {
+		t.Fatalf("parent = %+v, want in_progress without a hold", parent)
+	}
+	if len(parent.Children) != 2 {
+		t.Fatalf("parent children = %v, want two", parent.Children)
+	}
+	for i, child := range parent.Children {
+		body := gh.Issue(i + 2).Body
+		if !strings.Contains(body, "| feature | S | P1 | `acme/web` |") || !strings.Contains(body, fmt.Sprintf("- Parent: #%d", n)) {
+			t.Errorf("child %s body = %s, want inherited metadata and parent", child, body)
+		}
+		if i == 1 && !strings.Contains(body, "- Needs: #2") {
+			t.Errorf("child needs in %s, want #2", body)
+		}
+	}
+	d.step(t, "pipeline")
+	d.step(t, "pipeline")
+	var tasks []struct{ ID, Ticket, State string }
+	d.mustCLI(t, &tasks, "task", "list")
+	for _, task := range tasks {
+		if task.Ticket == ref && task.State != "completed" && task.State != "canceled" {
+			t.Errorf("parent task = %+v, want ended", task)
+		}
+	}
+	if task := showTask(t, d, plan.Task); task.State != "completed" || task.Attempts != 0 {
+		t.Errorf("plan task = %+v, want completed without attempts", task)
+	}
+	var runs []agentRun
+	d.mustCLI(t, &runs, "run", "list")
+	for _, run := range runs {
+		if run.Role == "implementer" && strings.HasPrefix(run.Task, strings.TrimSuffix(plan.Task, "plan")) {
+			t.Errorf("parent implementer = %+v, want none", run)
+		}
+	}
+}

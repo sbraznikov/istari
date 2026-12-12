@@ -205,7 +205,11 @@ func (s *Server) applyPlan(ctx context.Context, run runner.Run, raw string) (Pla
 		if err := s.synced(split); err != nil {
 			return PlanAnswer{}, err
 		}
-		// The split goes first: if it fails, the journal has no plan for it.
+		if err := tickets.CheckPlan(ctx, s.tracker, split); err != nil {
+			return PlanAnswer{}, err
+		}
+		// Spec approval holds the checked split before any child exists
+		// (spec section 4.3). Other splits keep the immediate T5 path.
 		if res.SpecChange == "" {
 			if answer.Children, err = s.plans.Split(withoutKey(ctx), run, *res.Split); err != nil {
 				return PlanAnswer{}, err

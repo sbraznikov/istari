@@ -147,6 +147,11 @@ func (s *Server) answer(ctx context.Context, r TicketAnswerRequest) (core.Ticket
 	if rejected {
 		return s.replan(ctx, r.Actor, r.Ref)
 	}
+	if s.plans != nil {
+		if err := s.plans.ResolveSplit(withoutKey(ctx), ref); err != nil {
+			return core.Ticket{}, err
+		}
+	}
 	return s.tickets.Get(ctx, r.Ref)
 }
 
