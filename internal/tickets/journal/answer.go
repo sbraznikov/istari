@@ -72,8 +72,17 @@ func (j *Journal) Answer(ctx context.Context, holds *core.Tickets, ref tickets.R
 	if err := j.append(ctx, ref, e); err != nil {
 		return Entry{}, err
 	}
-	if len(all) > 1 || r.Rejected || PendingSplit(entries) != nil {
+	if len(all) > 1 || r.Rejected {
 		return e, nil
+	}
+	if pending := PendingSplit(entries); pending != nil {
+		tk, err := holds.Get(ctx, ref.String())
+		if err != nil {
+			return e, err
+		}
+		if !pending.At.Before(tk.ReopenedAt) {
+			return e, nil
+		}
 	}
 	return e, liftNeedsInput(ctx, holds, r.Actor, ref.String())
 }

@@ -40,10 +40,18 @@ func restartSplitDaemon(t *testing.T, d *daemon) *daemon {
 
 func TestAReopenedTicketStartsPlanningAfterAnUnansweredSplit(t *testing.T) {
 	t.Parallel()
-	d, gh, n, log := pipelineDaemon(t, planImplementPipeline, splitSpecAgent)
+	d, gh, n, log := pipelineDaemon(t, planImplementPipeline, func(log string) string {
+		return strings.Replace(splitSpecAgent(log), `"$istari" complete "no new plan"`, `case "$*" in
+    *December*) "$istari" complete "no new plan" ;;
+    *) "$istari" ask "Which release?" ;;
+    esac`, 1)
+	})
 	plan := endedRuns(t, d, log, "planner", 1)[0]
 	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
 	d.waitForEvents(t, ref, "task.completed", 1)
+	if err := os.WriteFile(log+".no-plan", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	d.mustCLI(t, nil, "ticket", "cancel", ref)
 	d.mustCLI(t, nil, "ticket", "reopen", ref)
 	d.step(t, "sync")
@@ -61,6 +69,20 @@ func TestAReopenedTicketStartsPlanningAfterAnUnansweredSplit(t *testing.T) {
 	}
 	if parent.State != "planning" || planners != 1 || gh.IssueCount() != 1 {
 		t.Fatalf("parent = %+v, new planners = %d, tracker tickets = %d, want planning with one new planner and no children", parent, planners, gh.IssueCount())
+	}
+	endedRuns(t, d, log, "planner", 2)
+	d.mustCLI(t, &parent, "ticket", "show", ref)
+	if parent.Hold != "needs_input" {
+		t.Fatalf("parent hold = %q, want needs_input for the new question", parent.Hold)
+	}
+	d.mustCLI(t, nil, "ticket", "answer", ref, "approved")
+	d.mustCLI(t, nil, "ticket", "answer", ref, "December")
+	d.step(t, "pipeline")
+	d.step(t, "pipeline")
+	parent.Hold = ""
+	d.mustCLI(t, &parent, "ticket", "show", ref)
+	if parent.State != "planning" || parent.Hold != "" || gh.IssueCount() != 1 {
+		t.Fatalf("parent = %+v, tracker tickets = %d, want planning without a hold or children", parent, gh.IssueCount())
 	}
 }
 
