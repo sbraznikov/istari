@@ -73,15 +73,14 @@ func recoverSplit(t *testing.T, gh *githubtest.Server, baseURL string) keyedFixt
 	return f
 }
 
-func TestRecoverResumesAfterAChildExistsBeforeItsLinkWasWritten(t *testing.T) {
-	t.Parallel()
-	gh := checkedSplitTracker(t)
-	target, err := url.Parse(gh.URL)
+func failChildLinks(t *testing.T, trackerURL string) (string, *atomic.Bool) {
+	t.Helper()
+	target, err := url.Parse(trackerURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
-	var fail atomic.Bool
+	fail := new(atomic.Bool)
 	fail.Store(true)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if fail.Load() && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sub_issues") {
@@ -91,7 +90,14 @@ func TestRecoverResumesAfterAChildExistsBeforeItsLinkWasWritten(t *testing.T) {
 		proxy.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
-	f := recoverSplit(t, gh, server.URL)
+	return server.URL, fail
+}
+
+func TestRecoverResumesAfterAChildExistsBeforeItsLinkWasWritten(t *testing.T) {
+	t.Parallel()
+	gh := checkedSplitTracker(t)
+	trackerURL, fail := failChildLinks(t, gh.URL)
+	f := recoverSplit(t, gh, trackerURL)
 	if err := f.call("ticket.answer", "approve", api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "approved"}); err == nil {
 		t.Fatal("approval = success, want tracker link failure")
 	}
@@ -99,7 +105,7 @@ func TestRecoverResumesAfterAChildExistsBeforeItsLinkWasWritten(t *testing.T) {
 		t.Fatalf("tracker tickets = %d, first child state = %s, want one retained child", gh.IssueCount(), gh.Issue(2).State)
 	}
 	fail.Store(false)
-	again := recoverSplit(t, gh, server.URL)
+	again := recoverSplit(t, gh, trackerURL)
 	var response map[string]any
 	if err := again.callHTTP("step", "", map[string]string{"loop": "pipeline"}, &response); err != nil {
 		t.Fatal(err)
@@ -115,22 +121,8 @@ func TestRecoverResumesAfterAChildExistsBeforeItsLinkWasWritten(t *testing.T) {
 func TestCancelStopsAnInterruptedSplitBeforeTrackerSync(t *testing.T) {
 	t.Parallel()
 	gh := checkedSplitTracker(t)
-	target, err := url.Parse(gh.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	var fail atomic.Bool
-	fail.Store(true)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if fail.Load() && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sub_issues") {
-			w.WriteHeader(http.StatusBadGateway)
-			return
-		}
-		proxy.ServeHTTP(w, r)
-	}))
-	t.Cleanup(server.Close)
-	f := recoverSplit(t, gh, server.URL)
+	trackerURL, fail := failChildLinks(t, gh.URL)
+	f := recoverSplit(t, gh, trackerURL)
 	if err := f.call("ticket.answer", "approve", api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Text: "approved"}); err == nil {
 		t.Fatal("approval = success, want tracker link failure")
 	}
