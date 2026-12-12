@@ -180,6 +180,12 @@ func (s *Server) replan(ctx context.Context, actor, refText string) (core.Ticket
 // rejection the repeat starts the replan round first, as the first call did,
 // so a hold lifted by a repeat never hands out the rejected plan (spec 4.3).
 func (s *Server) answerAgain(ctx context.Context, done requestRecord) (any, error) {
+	if handled, err := s.resolveSplit(ctx, done.Ticket); handled || err != nil {
+		if err != nil {
+			return nil, err
+		}
+		return s.tickets.Get(ctx, done.Ticket)
+	}
 	tk, err := s.tickets.Get(ctx, done.Ticket)
 	if err != nil || tk.Hold != "needs_input" {
 		return tk, err

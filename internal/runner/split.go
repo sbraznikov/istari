@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
@@ -12,6 +13,8 @@ import (
 // ResolveSplit carries out the checked split after its specific approval
 // question and every other question have answers (spec sections 4.3 and 4.6).
 func (p *Plans) ResolveSplit(ctx context.Context, ref tickets.Ref) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	entries, err := p.journal.Stored(ctx, ref)
 	if err != nil {
 		return err
@@ -29,9 +32,18 @@ func (p *Plans) ResolveSplit(ctx context.Context, ref tickets.Ref) error {
 			if len(journal.Summarize(entries).OpenQuestions) > 0 {
 				return nil
 			}
-			run := Run{ID: plan.PlannerRun, Task: plan.PlannerTask, Ticket: ref.String(), Role: "planner", Profile: strings.TrimPrefix(pending.Actor, "agent:")}
-			if _, err := p.split(ctx, run, *plan.Split, true); err != nil {
+			tk, err := p.tickets.Get(ctx, ref.String())
+			if err != nil {
 				return err
+			}
+			if tk.Hold != "" && tk.Hold != "needs_input" {
+				return nil
+			}
+			run := Run{ID: plan.PlannerRun, Task: plan.PlannerTask, Ticket: ref.String(), Role: "planner", Profile: strings.TrimPrefix(pending.Actor, "agent:")}
+			if tk.State != core.TicketInProgress || len(tk.Children) == 0 {
+				if _, err := p.split(ctx, run, *plan.Split, true); err != nil {
+					return err
+				}
 			}
 		}
 		plan.SplitDone = true

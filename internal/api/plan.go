@@ -19,6 +19,25 @@ import (
 // EventPlanCreated records the tickets a plan created, by key.
 const EventPlanCreated = "ticket.plan_created"
 
+// resolveSplit repairs a pending split before T4 can advance the parent.
+func (s *Server) resolveSplit(ctx context.Context, refText string) (bool, error) {
+	if s.plans == nil {
+		return false, nil
+	}
+	ref, err := tickets.ParseRef(refText)
+	if err != nil {
+		return false, err
+	}
+	entries, err := s.journal.Stored(ctx, ref)
+	if err != nil {
+		return false, err
+	}
+	if journal.PendingSplit(entries) == nil {
+		return false, nil
+	}
+	return true, s.plans.ResolveSplit(withoutKey(ctx), ref)
+}
+
 // withoutKey drops the request's idempotency key from ctx: the writes of a
 // plan are many, and only its last one records the request.
 func withoutKey(ctx context.Context) context.Context {

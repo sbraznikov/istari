@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -24,6 +25,55 @@ func splitSpecAgent(log string) string {
 	}
 	agent := fmt.Sprintf(specPlanner, binary, log)
 	return strings.Replace(agent, "\nPLAN\n", "\n"+split+"PLAN\n", 1)
+}
+
+func restartSplitDaemon(t *testing.T, d *daemon) *daemon {
+	t.Helper()
+	if err := d.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.wait(); err == nil {
+		t.Fatal("daemon exit = success, want killed")
+	}
+	return startSteppedDaemon(t, d.dataDir, d.config, d.cmd.Env...)
+}
+
+func TestARestartFinishesAnApprovedSplitWithoutRepeatingItsChildren(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log := pipelineDaemon(t, planImplementPipeline, splitSpecAgent)
+	endedRuns(t, d, log, "planner", 1)
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	d.waitForEvents(t, ref, "task.completed", 1)
+	d = restartSplitDaemon(t, d)
+	// The answer and children exist, but the final plan journal write fails.
+	gh.FailComments("**Plan**", 4, http.StatusBadGateway)
+	if _, _, code := d.cli(t, "ticket", "answer", ref, "approved", "--idempotency-key", "approve-split"); code == 0 {
+		t.Fatal("approval exit = success, want tracker failure")
+	}
+	gh.FailComments("**Plan**", 0, http.StatusBadGateway)
+	if gh.IssueCount() != 3 {
+		t.Fatalf("tracker tickets = %d, want parent and two children", gh.IssueCount())
+	}
+	d = restartSplitDaemon(t, d)
+	d.mustCLI(t, nil, "ticket", "answer", ref, "approved", "--idempotency-key", "approve-split")
+	d.step(t, "pipeline")
+	d.step(t, "pipeline")
+	if gh.IssueCount() != 3 {
+		t.Fatalf("tracker tickets after restart = %d, want the same three", gh.IssueCount())
+	}
+	var recorded *journal.PlanEntry
+	for _, comment := range gh.Issue(n).Comments {
+		entry, ok, err := journal.Parse(comment.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok && entry.Kind == journal.Plan {
+			recorded = entry.Plan
+		}
+	}
+	if recorded == nil || !recorded.SplitDone {
+		t.Fatalf("restored plan = %+v, want the split completed", recorded)
+	}
 }
 
 func TestASplitWithASpecChangeWaitsForApprovalBeforeCreatingChildren(t *testing.T) {

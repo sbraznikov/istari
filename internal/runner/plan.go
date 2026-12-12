@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -89,6 +90,7 @@ type PlanSettings struct {
 
 // Plans checks and records plans; code, not the planner, does the writing.
 type Plans struct {
+	mu      sync.Mutex // serializes pending split resolution
 	ws      *Workspaces
 	journal *journal.Journal
 	tickets *core.Tickets
