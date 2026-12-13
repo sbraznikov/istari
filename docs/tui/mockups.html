@@ -67,7 +67,7 @@ h2{font:700 14px/20px 'JetBrains Mono',ui-monospace,Menlo,monospace;color:#8b93a
 
   <div style="flex:1;min-height:0;display:flex;gap:16px">
     <div style="width:410px;display:flex;flex-direction:column;gap:18px">
-      <div class="pan f" style="gap:4px">
+      <div class="pan f" style="gap:4px;flex:1">
         <span class="pt">Agents</span><span class="pc">3 of 5 busy</span>
         <div class="card sel">
           <div class="row"><span class="g">⣾</span><span class="b">implementer-1</span><span class="sp"></span><span class="acc">service#211</span><span class="dim"> 12m</span></div>
@@ -85,19 +85,10 @@ h2{font:700 14px/20px 'JetBrains Mono',ui-monospace,Menlo,monospace;color:#8b93a
         <div class="card"><div class="row dim"><span>○</span><span>refiner-1</span><span class="sp"></span><span>idle</span></div></div>
       </div>
 
-      <div class="pan" style="flex:1">
-        <span class="pt">Queue</span><span class="pc">3 ready · 2 on hold</span>
-        <div class="row"><span class="dim">·</span><span class="acc">service#214</span><span class="sp"></span><span>plan</span></div>
-        <div class="row"><span class="dim">·</span><span class="acc">service#215</span><span class="sp"></span><span>refine</span></div>
-        <div class="row"><span class="dim">·</span><span class="acc">core#58</span><span class="sp"></span><span>implement</span></div>
-        <div class="row"><span class="y">◐</span><span class="acc">service#209</span><span class="sp"></span><span class="y">decision</span><span class="dim"> 3h</span></div>
-        <div class="row"><span class="y">◐</span><span class="acc">service#205</span><span class="sp"></span><span class="y">decision</span><span class="dim"> 5h</span></div>
-        <div class="row"><span class="r">◐</span><span class="acc">service#177</span><span class="sp"></span><span class="r">budget</span><span class="dim"> 9h</span></div>
-      </div>
     </div>
 
     <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:18px">
-      <div class="pan" style="gap:6px">
+      <div class="pan" style="gap:6px;flex:1">
         <span class="pt">service#211</span><span class="pc">P1 · size M · attempt 1 of 3</span>
         <div class="row"><span class="b" style="font-size:15px">Use new report format</span><span class="sp"></span><span class="pill" style="background:#8ab4ff">in_progress</span></div>
         <div class="row"><span class="g">✓ refine</span><span class="dim">──</span><span class="g">✓ plan</span><span class="dim">──</span><span class="acc b">● implement</span><span class="dim">── ○ review ── ○ approval ── ○ done</span></div>
@@ -109,24 +100,6 @@ h2{font:700 14px/20px 'JetBrains Mono',ui-monospace,Menlo,monospace;color:#8b93a
         </div>
       </div>
 
-      <div class="pan" style="flex:1">
-        <span class="pt">Activity</span><span class="pc"><span class="g">●</span> live</span>
-        <div class="row"><span class="dim">23:10:02</span><span class="c">Read </span><span>src/report/format.go</span></div>
-        <div class="row"><span class="dim">23:10:19</span><span class="y">Edit </span><span>src/report/format_test.go</span><span class="dim">+18</span></div>
-        <div class="row"><span class="dim">23:10:41</span><span class="p">Bash </span><span>go test ./report -run TestMapFields</span></div>
-        <div class="row"><span class="dim">        </span><span class="g">✓    </span><span class="g">green</span><span class="dim">4 passed · 0.8s</span></div>
-        <div class="rule"><span>checkpoint · slice 2 green · a41c9e2</span></div>
-        <div class="row"><span class="dim">23:12:11</span><span class="c">Read </span><span>src/report/export.go</span></div>
-        <div class="row"><span class="dim">23:12:14</span><span class="y">Edit </span><span>src/report/export_test.go</span><span class="dim">+24</span></div>
-        <div class="row"><span class="dim">23:12:31</span><span class="p">Bash </span><span>go test ./report -run TestExportV2</span></div>
-        <div class="row"><span class="dim">        </span><span class="r">✗    </span><span class="r">red</span><span class="dim">TestExportV2: unknown format "v2"</span></div>
-        <div class="row"><span class="dim">23:13:20</span><span class="y">Edit </span><span>src/report/export.go</span><span class="dim">+31 −4</span></div>
-        <div class="row"><span class="dim">23:13:41</span><span class="p">Bash </span><span>go test ./report -run TestExportV2</span></div>
-        <div class="row"><span class="dim">        </span><span class="g">✓    </span><span class="g">green</span><span class="dim">5 passed · 0.9s</span></div>
-        <div class="row"><span class="dim">23:13:55</span><span class="acc">say  </span><span>Slice 3 is green. Writing the checkpoint.</span></div>
-        <div class="row"><span class="dim">23:14:02</span><span class="dim">lease</span><span class="dim">renewed +5m</span></div>
-        <div class="row"><span class="dim">23:14:05</span><span class="p">Bash </span><span>istari checkpoint "slice 3 export v2"</span><span class="acc">▍</span></div>
-      </div>
     </div>
   </div>
 
