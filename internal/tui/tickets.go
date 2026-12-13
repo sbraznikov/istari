@@ -64,7 +64,7 @@ type entry struct {
 
 // entries are the lines of the table: each ticket that is no child of
 // another one in the list, sorted, each with its children under it in the
-// order of the split. A ticket shows once, also when two tickets name it.
+// selected order. A ticket shows once, also when two tickets name it.
 func (m Model) entries() []entry {
 	rows := m.status().Tickets
 	byRef := map[string]TicketRow{}
@@ -88,6 +88,7 @@ func (m Model) entries() []entry {
 	var walk func(level []TicketRow, depth int, parent string)
 	walk = func(level []TicketRow, depth int, parent string) {
 		level = slices.DeleteFunc(level, func(r TicketRow) bool { return seen[r.Ref] })
+		slices.SortFunc(level, m.compare)
 		for _, r := range level {
 			seen[r.Ref] = true
 		}
@@ -102,7 +103,6 @@ func (m Model) entries() []entry {
 			walk(children, depth+1, r.Ref)
 		}
 	}
-	slices.SortFunc(roots, m.compare)
 	walk(roots, 0, "")
 	return slices.DeleteFunc(out, func(e entry) bool { return !m.matches(e.row) })
 }
