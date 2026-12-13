@@ -150,8 +150,7 @@ func New(o Options) Model {
 // now is the time of the clock.
 func (m Model) now() time.Time { return m.opts.Clock() }
 
-// pollEvery is the time between two polls: a new harness event shows
-// within a second (spec section 10.1).
+// pollEvery is the time between polls of the daemon state (spec section 10).
 const pollEvery = 500 * time.Millisecond
 
 // tick sends a PollMsg after pollEvery.

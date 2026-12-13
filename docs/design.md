@@ -1275,10 +1275,10 @@ The default screen.
 
 ![Agents](tui/agents.png)
 
-- **Agents** (top left). A card per slot: activity indicator, name, ticket, run time; the second line shows the stage and the remaining lease as a bar. Free slots are dimmed.
-- **Queue** (bottom left). Ready tasks with their stage, and tickets on hold with the reason and age.
-- **Ticket of the selected run** (top right). Title, state, stage stepper, branch, dependencies, spend, last checkpoint.
-- **Activity** (bottom right). Live stream of harness events. Tools are colored by kind, test results are shown on a separate line (red or green), checkpoints as a separator. A check that code runs at a checkpoint or at `istari pr open` has a line of its own: `check`, the check name, and `running` with the time since its start, for example `check  flaky  running 3m12s`; the time goes on while the check runs. When the check ends, the same line shows the result, green or red, and the time the check took.
+- **Agents** (left). A card per slot: activity indicator, name, ticket, run time; the second line shows the stage and the remaining lease as a bar. Free slots are dimmed.
+- **Ticket of the selected run** (right). Title, state, stage stepper, branch, dependencies, spend, last checkpoint.
+
+Both panels use the full body height. The screen has no Activity or Queue panel. Use `l` to open the full run log on demand.
 
 ### 10.2 Tickets
 

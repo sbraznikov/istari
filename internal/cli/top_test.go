@@ -230,7 +230,7 @@ func serveRun(t *testing.T) time.Time {
 	return started
 }
 
-func TestTopShowsTheAgentsScreenWithTheRunItsQueueAndItsActivity(t *testing.T) {
+func TestTopShowsAgentCardsAndTheSelectedTicket(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	serveRun(t)
 	t.Setenv("NO_COLOR", "1")
@@ -243,9 +243,6 @@ func TestTopShowsTheAgentsScreenWithTheRunItsQueueAndItsActivity(t *testing.T) {
 		// max_review_rounds is 3 by default.
 		regexp.MustCompile(`│   review · round 2 of 3 +lease ━{8} │`),
 		regexp.MustCompile(`│ ○ planner-1 +idle │`),
-		regexp.MustCompile(`╭─ Queue ─+ 1 ready · 1 on hold ─╮`),
-		regexp.MustCompile(`│ · service#214 +plan │`),
-		regexp.MustCompile(`│ ◐ service#2 +decision  \d+s │`),
 		regexp.MustCompile(`╭─ service#211 ─+ P2 · size — · attempt 1 of \d+ ─╮`),
 		regexp.MustCompile(`│ ✓ refine ── ✓ plan ── ● implement ── ○ review`),
 	} {
@@ -253,53 +250,57 @@ func TestTopShowsTheAgentsScreenWithTheRunItsQueueAndItsActivity(t *testing.T) {
 			t.Errorf("the frame has no line that matches %q:\n%s", want, frame)
 		}
 	}
-}
-
-func TestTopShowsTheTimeOfEachTranscriptLineOfARunningRun(t *testing.T) {
-	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
-	started := serveRun(t)
-	t.Setenv("NO_COLOR", "1")
-	frame := sgrRe.ReplaceAllString(top(t, "--config", themeInstall(t, billingConfig, nil)), "")
-	inOrder(t, frame,
-		`╭─ Activity `,
-		`│ {10}say   Reading the report format\. +│`,
-		`│ `+started.Add(time.Minute).Format("15:04:05")+` Read  src/report/format\.go +│`,
-		`│ `+started.Add(3*time.Minute).Format("15:04:05")+` say   Writing the format test\. ▍ +│`,
-	)
-}
-
-func TestTopPutsACheckpointAndALeaseRenewalBeforeTheFirstPollInTimeOrder(t *testing.T) {
-	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
-	started := serveRun(t)
-	t.Setenv("NO_COLOR", "1")
-	frame := sgrRe.ReplaceAllString(top(t, "--config", themeInstall(t, billingConfig, nil)), "")
-	inOrder(t, frame,
-		`╭─ Activity `,
-		`│ `+started.Add(time.Minute).Format("15:04:05")+` Read  src/report/format\.go +│`,
-		`│ {10}✓ +green unit +│`,
-		`│ ─+ checkpoint · slice 1 green · a41c9e2 ─+ │`,
-		`│ `+started.Add(2*time.Minute+30*time.Second).Format("15:04:05")+` lease renewed \+\S+ +│`,
-		`│ `+started.Add(3*time.Minute).Format("15:04:05")+` say   Writing the format test\. ▍ +│`,
-	)
-	if strings.Contains(frame, "slice of an earlier run") {
-		t.Errorf("the activity has the checkpoint of an earlier run:\n%s", frame)
+	for _, hidden := range []string{"╭─ Queue ", "╭─ Activity ", "Reading the report format."} {
+		if strings.Contains(frame, hidden) {
+			t.Errorf("Agents still shows %q", hidden)
+		}
 	}
 }
 
-func TestTopShowsACheckThatRunsWithItsTimeAndAnEndedCheckOnItsOwnLineWithTheResult(t *testing.T) {
+func TestTopReadsTheTranscriptOnlyWhenTheOperatorOpensTheLog(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
-	started := serveRun(t)
+	path := filepath.Join(t.TempDir(), "loop")
+	if err := os.Symlink("loop", path); err != nil {
+		t.Fatal(err)
+	}
+	serveDaemonWith(t, api.ServerOptions{}, runner.Run{ID: "r_1", Project: "billing", Ticket: "gh:acme/service#211", Role: "implementer", Profile: "implementer-1", State: runner.RunRunning, Transcript: path, Started: time.Now().UTC()})
 	t.Setenv("NO_COLOR", "1")
-	frame := sgrRe.ReplaceAllString(top(t, "--config", themeInstall(t, billingConfig, nil)), "")
-	// flaky started about 9m40s ago; the run time of the test adds seconds.
-	inOrder(t, frame,
-		`╭─ Activity `,
-		`│ `+started.Add(2*time.Minute+40*time.Second).Format("15:04:05")+` check typecheck green 4s +│`,
-		`│ `+started.Add(2*time.Minute+50*time.Second).Format("15:04:05")+` check flaky running 9m\d+s +│`,
-		`│ `+started.Add(3*time.Minute).Format("15:04:05")+` say   Writing the format test\. ▍ +│`,
-	)
-	if n := strings.Count(frame, "typecheck"); n != 1 {
-		t.Errorf("the frame has %d lines of typecheck, want one, updated at its end:\n%s", n, frame)
+	m, err := cli.TopModel(context.Background(), &cli.Options{Config: themeInstall(t, billingConfig, nil)}, "", io.Discard)
+	if err != nil {
+		t.Fatalf("Agents read the transcript before l: %v", err)
+	}
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 31})
+	next, _ = next.Update(tui.PollMsg{})
+	before := sgrRe.ReplaceAllString(next.(tui.Model).View(), "")
+	if strings.Contains(before, "daemon not available") {
+		t.Errorf("Agents poll read the transcript: %s", before)
+	}
+	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})
+	after := sgrRe.ReplaceAllString(next.(tui.Model).View(), "")
+	if after == before || strings.Contains(after, "Log r_1") {
+		t.Errorf("l did not show the transcript read error: %s", after)
+	}
+}
+
+func TestTopOpensTheFullRunLogOnDemand(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	serveRun(t)
+	t.Setenv("NO_COLOR", "1")
+	m, err := cli.TopModel(context.Background(), &cli.Options{Config: themeInstall(t, billingConfig, nil)}, "", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 31})
+	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})
+	view := sgrRe.ReplaceAllString(next.(tui.Model).View(), "")
+	for _, want := range []string{"Log r_1", "Reading the report format.", "Writing the format test."} {
+		if !strings.Contains(view, want) {
+			t.Errorf("full log lacks %q: %s", want, view)
+		}
+	}
+	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if view := sgrRe.ReplaceAllString(next.(tui.Model).View(), ""); !strings.Contains(view, "╭─ Agents ") {
+		t.Errorf("esc did not return to Agents: %s", view)
 	}
 }
 
