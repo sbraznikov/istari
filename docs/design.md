@@ -1287,6 +1287,8 @@ The default screen.
 - **Tickets** (left). Counters by state and a table of unfinished tickets sorted by priority; the priority itself is shown in the ticket panel on the right. The table shows: stage bar, state, hold, age in state, spend. Child tickets are shown under their parent, including those from a neighboring repository. Next to `in_review` is the review round number.
 - **Selected ticket** (right). Links, branch, the "Work state" summary and the journal as a timeline: checkpoints, assumptions, decisions, questions with answers, plan, transitions. This is the same content that is written in the ticket itself in the tracker (section 4.6). There is no separate ticket screen.
 
+  Journal text wraps to the panel width and keeps line breaks. Long words also wrap. Use `ctrl+d` and `ctrl+u` to scroll the preview by half a page. Use `pgdown` and `pgup` to scroll by a page. In the full-screen preview, `j` and `k` scroll one line.
+
 ### 10.3 Decisions
 
 ![Decisions](tui/decisions.png)
@@ -1313,8 +1315,10 @@ The default screen.
 | `b` | raise the size label and ticket budget (`istari ticket size`) | Decisions, `budget_exceeded` holds |
 | `o`, `g` | open the ticket in the tracker, the PR in the browser | everywhere |
 | `l` | full run log | Agents, ticket |
+| `ctrl+d`, `ctrl+u` | scroll the ticket preview by half a page | Tickets |
+| `pgdown`, `pgup` | scroll the ticket preview by a page | Tickets |
 
-Every action is an ordinary API call and goes into the log with the operator's name.
+Each action that changes daemon state uses an ordinary API call and goes into the log with the operator's name.
 
 ### 10.5 Themes
 
