@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/tui"
 )
@@ -632,5 +635,114 @@ func TestSortingAppliesToEveryLevelOfTheTicketTree(t *testing.T) {
 			t.Errorf("table order = %v, want %v", got, want)
 		}
 		m = press(m, "s")
+	}
+}
+
+func TestTheTicketJournalWrapsLongWordsAndKeepsLineBreaks(t *testing.T) {
+	t.Parallel()
+	word := strings.Repeat("長слово🙂", 12)
+	m := ticketsScreen(t, tui.TicketRow{Ref: "gh:acme/service#1", Title: "Journal", State: "ready", Journal: []journal.Entry{{Kind: journal.Comment, Text: "First paragraph\nSecond paragraph " + word + " journal end"}}})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 80})
+	view := strings.Join(previewOf(next.(tui.Model)), "\n")
+	if strings.Contains(view, "…") {
+		t.Errorf("journal contains truncated text: %s", view)
+	}
+	var content strings.Builder
+	for _, line := range strings.Split(view, "\n") {
+		content.WriteString(strings.Join(strings.Fields(strings.Trim(line, "│ ")), ""))
+	}
+	if !strings.Contains(content.String(), "FirstparagraphSecondparagraph"+word+"journalend") {
+		t.Errorf("journal lost text: %s", view)
+	}
+	for _, line := range lines(next.(tui.Model))[1:79] {
+		if got := lipgloss.Width(line); got != 160 {
+			t.Errorf("body width = %d, want 160", got)
+		}
+	}
+	ls := strings.Split(view, "\n")
+	if lineWith(ls, "First paragraph") == lineWith(ls, "Second paragraph") {
+		t.Errorf("journal lost the line break: %s", view)
+	}
+}
+
+func TestTheTicketPreviewScrollsWithoutChangingTheSelectedTicket(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{160, 90} {
+		t.Run(strconv.Itoa(width), func(t *testing.T) {
+			t.Parallel()
+			var text []string
+			for i := range 40 {
+				text = append(text, "Journal line "+strconv.Itoa(i))
+			}
+			st := billing()
+			st.Tickets = []tui.TicketRow{
+				{Ref: "gh:acme/service#1", Title: "First ticket", State: "ready", Journal: []journal.Entry{{Kind: journal.Comment, Text: strings.Join(text, "\n")}}},
+				{Ref: "gh:acme/service#2", Title: "Second ticket", State: "ready"},
+			}
+			m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Width: width, Height: 20}), "2", "enter")
+			for range 20 {
+				m = press(m, "ctrl+d")
+			}
+			if view := plain(m.View()); !strings.Contains(view, "Journal line 39") || !strings.Contains(view, "service#1") {
+				t.Fatalf("scroll did not reach the journal end: %s", view)
+			}
+			next, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 80})
+			if view := plain(next.(tui.Model).View()); !strings.Contains(view, "WORK STATE") || !strings.Contains(view, "Journal line 39") {
+				t.Errorf("resize did not clamp the preview: %s", view)
+			}
+			next, _ = next.Update(tea.WindowSizeMsg{Width: width, Height: 20})
+			m = next.(tui.Model)
+			for range 20 {
+				m = press(m, "ctrl+u")
+			}
+			if view := plain(m.View()); !strings.Contains(view, "WORK STATE") {
+				t.Errorf("scroll did not return to the start: %s", view)
+			}
+			m = press(m, "pgdown")
+			if view := plain(m.View()); strings.Contains(view, "WORK STATE") {
+				t.Errorf("page down did not scroll: %s", view)
+			}
+			m = press(m, "pgup")
+			if view := plain(m.View()); !strings.Contains(view, "WORK STATE") {
+				t.Errorf("page up did not return to the start: %s", view)
+			}
+			m = press(m, "ctrl+d", "ctrl+d")
+			if width < 100 {
+				m = press(m, "j", "k", "esc")
+			}
+			m = press(m, "j", "enter")
+			if view := plain(m.View()); !strings.Contains(view, "Second ticket") || !strings.Contains(view, "WORK STATE") {
+				t.Errorf("ticket change did not reset the preview: %s", view)
+			}
+		})
+	}
+}
+
+func TestTheTicketJournalWrapsAnswersAndDecisionChoices(t *testing.T) {
+	t.Parallel()
+	answer, option := strings.Repeat("answer ", 20)+"answer end", strings.Repeat("option ", 20)+"option end"
+	m := ticketsScreen(t, tui.TicketRow{Ref: "gh:acme/service#1", Title: "Journal", State: "ready", Journal: []journal.Entry{
+		{Kind: journal.Question, ID: "q1", Text: "Question?"},
+		{Kind: journal.Answer, ID: "q1", Actor: "human:alex", Text: answer},
+		{Kind: journal.Decision, Decision: &journal.DecisionEntry{Problem: "Choice", Chosen: "A", Options: []journal.Option{{Letter: "A", Gist: option}}}},
+	}})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 80})
+	view := strings.Join(previewOf(next.(tui.Model)), "\n")
+	for _, end := range []string{"answer end", "option end"} {
+		if !strings.Contains(view, end) {
+			t.Errorf("journal lost %q: %s", end, view)
+		}
+	}
+}
+
+func TestAResizeFromTheFullScreenPreviewRestoresTableNavigation(t *testing.T) {
+	t.Parallel()
+	st := billing()
+	st.Tickets = []tui.TicketRow{{Ref: "gh:acme/service#1", Title: "First ticket", State: "ready"}, {Ref: "gh:acme/service#2", Title: "Second ticket", State: "ready"}}
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Width: 90, Height: 20}), "2", "enter")
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 20})
+	view := strings.Join(previewOf(press(next.(tui.Model), "j")), "\n")
+	if !strings.Contains(view, "Second ticket") {
+		t.Errorf("wide table navigation did not select the next ticket: %s", view)
 	}
 }

@@ -99,6 +99,9 @@ type Model struct {
 	failure string
 	// row is the selected line of the Tickets table.
 	row int
+	// previewTop is the first preview line for previewRef.
+	previewTop int
+	previewRef string
 	// filter is the text that the Tickets rows must contain; filtering
 	// reports whether its line takes the keys.
 	filter    string
@@ -205,7 +208,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "P":
 			if len(m.opts.Projects) > 0 {
 				m.project = (m.project + 1) % len(m.opts.Projects)
-				m.sel, m.row, m.item = 0, 0, 0
+				m.sel, m.row, m.item, m.previewTop = 0, 0, 0, 0
 			}
 		case "?":
 			m.help, m.helpTop = !m.help, 0

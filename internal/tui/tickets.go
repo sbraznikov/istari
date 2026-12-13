@@ -446,27 +446,49 @@ func (m Model) ticketsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 		case tea.KeyRunes, tea.KeySpace:
 			m.filter += string(msg.Runes)
 		}
-		m.row = 0
+		m.row, m.previewTop = 0, 0
 		return m, true
 	}
-	if m.fullPreview {
-		if msg.Type != tea.KeyEsc {
-			return m, false
+	if m.opts.Width >= narrowWidth || m.fullPreview {
+		page := max(m.bodyHeight()-len(m.failureLines())-2, 1)
+		step := max(page/2, 1)
+		switch msg.String() {
+		case "ctrl+d":
+			return m.scrollPreview(step), true
+		case "ctrl+u":
+			return m.scrollPreview(-step), true
+		case "pgdown":
+			return m.scrollPreview(page), true
+		case "pgup":
+			return m.scrollPreview(-page), true
 		}
-		m.fullPreview = false
-		return m, true
+	}
+	if m.fullPreview && m.opts.Width < narrowWidth {
+		switch msg.String() {
+		case "esc":
+			m.fullPreview = false
+			return m, true
+		case "j", "down":
+			return m.scrollPreview(1), true
+		case "k", "up":
+			return m.scrollPreview(-1), true
+		}
+		return m, false
 	}
 	switch msg.String() {
 	case "enter":
 		m.fullPreview = m.opts.Width < narrowWidth
 	case "j", "down":
 		m.row = max(min(m.row+1, len(m.entries())-1), 0)
+		m.previewTop = 0
 	case "k", "up":
 		m.row = max(m.row-1, 0)
+		m.previewTop = 0
 	case "/":
 		m.filtering = true
 	case "s":
 		m.sortBy = (m.sortBy + 1) % len(sortNames)
+		m.previewTop = 0
 	default:
 		return m.ticketAction(msg.String())
 	}
@@ -569,6 +591,37 @@ const workStateLabel = 17
 // preview is the panel of the selected ticket (spec section 10.2): its
 // links, branch, work state and journal, the newest entry first.
 func (m Model) preview(e entry, w, h int) []string {
+	body, note := m.previewContent(e, w)
+	top := 0
+	if m.previewRef == e.row.Ref {
+		top = min(m.previewTop, max(len(body)-max(h-2, 0), 0))
+	}
+	return m.panel(ticketRef(e.row.Ref), note, body[top:], w, h, false, fillRange{})
+}
+
+// scrollPreview moves within the selected ticket without moving the table row.
+func (m Model) scrollPreview(delta int) Model {
+	entries := m.entries()
+	sel := m.selectedRow(entries)
+	if sel < 0 {
+		return m
+	}
+	e := entries[sel]
+	if m.previewRef != e.row.Ref {
+		m.previewRef, m.previewTop = e.row.Ref, 0
+	}
+	w := m.opts.Width * 5 / 16
+	if m.opts.Width < narrowWidth {
+		w = m.opts.Width - 4
+	}
+	body, _ := m.previewContent(e, w)
+	bottom := max(len(body)-max(m.bodyHeight()-len(m.failureLines())-2, 0), 0)
+	m.previewTop = min(max(min(m.previewTop, bottom)+delta, 0), bottom)
+	return m
+}
+
+// previewContent is the complete content of the ticket preview before scrolling.
+func (m Model) previewContent(e entry, w int) ([]string, string) {
 	s := m.st
 	r := e.row
 	inner := w - 4
@@ -616,7 +669,7 @@ func (m Model) preview(e entry, w, h int) []string {
 
 	body = append(body, "", dim.Bold(true).Render("JOURNAL"))
 	body = append(body, m.timeline(r.Journal, inner)...)
-	return m.panel(ticketRef(r.Ref), note, body, w, h, false, fillRange{})
+	return body, note
 }
 
 // timeline is the journal as the preview shows it, the newest entry first:
@@ -645,7 +698,7 @@ func (m Model) timeline(entries []journal.Entry, w int) []string {
 		if label != "" {
 			line = append(line, seg{s.fg(RoleText).Bold(true), label + " "})
 		}
-		out = append(out, fit(w, append(line, seg{s.fg(RoleText), text})...))
+		out = append(out, m.wrapSegments(w, append(line, seg{s.fg(RoleText), text})...)...)
 		under := ""
 		if a, ok := answers[e.ID]; ok && e.Kind == journal.Question {
 			under = "answer: " + a.Text + " · " + actorName(a.Actor)
@@ -654,10 +707,19 @@ func (m Model) timeline(entries []journal.Entry, w int) []string {
 			under = choice(*e.Decision)
 		}
 		if under != "" {
-			out = append(out, fit(w, seg{dim, "      │ " + under}))
+			out = append(out, m.wrapSegments(w, seg{dim, "      │ " + under})...)
 		}
 	}
 	return out
+}
+
+// wrapSegments keeps the styles and line breaks while wrapping to the panel width.
+func (m Model) wrapSegments(w int, parts ...seg) []string {
+	var text strings.Builder
+	for _, p := range parts {
+		text.WriteString(p.style.Render(p.text))
+	}
+	return strings.Split(m.st.r.NewStyle().Width(max(w, 1)).Render(text.String()), "\n")
 }
 
 // shortCommit is the first 7 characters of a commit, as git shows it.
