@@ -60,7 +60,7 @@ func TestTheDecisionsScreenShowsTheGroupsWithCountsAndAges(t *testing.T) {
 		"  │ service#205 spec                              5h │",
 		"  │ Merge through the queue                          │",
 		"  │ service#209                                   3h │",
-		"  │ Rate limit key: tenant or API key?               │",
+		"  │ Rate limits                                      │",
 		"  │                                                  │",
 		"  │ ◆ PULL REQUESTS                                3 │",
 		"  │ service#190 PR #482                           6h │",
@@ -72,7 +72,7 @@ func TestTheDecisionsScreenShowsTheGroupsWithCountsAndAges(t *testing.T) {
 		"  │                                                  │",
 		"  │ ◆ HOLDS                                        1 │",
 		"  │ service#177                                   9h │",
-		"  │ budget_exceeded                                  │",
+		"  │ Export to CSV                                    │",
 	}
 	got := left(m)
 	for i, w := range want {
