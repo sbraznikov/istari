@@ -112,6 +112,30 @@ type PlanEntry struct {
 	// SpecChange is the spec change the owner approves before the code
 	// (spec 4.3).
 	SpecChange string `json:"spec_change,omitempty"`
+	// Split is the checked split held for spec approval. Nil means that the
+	// entry has no pending split, including entries written before this field.
+	Split            *tickets.Plan `json:"split,omitempty"`
+	ApprovalQuestion string        `json:"approval_question,omitempty"`
+	PlannerRun       string        `json:"planner_run,omitempty"`
+	PlannerTask      string        `json:"planner_task,omitempty"`
+	SplitDone        bool          `json:"split_done,omitempty"`
+
+	SplitRefs map[string]string `json:"split_refs,omitempty"`
+}
+
+// PendingSplit returns the latest plan when its split awaits resolution.
+// Entries without split fields have no pending split.
+func PendingSplit(entries []Entry) *Entry {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Kind == Plan {
+			p := entries[i].Plan
+			if p != nil && p.Split != nil && !p.SplitDone {
+				return &entries[i]
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 // CheckpointEntry is a meaningful step of work: what the agent says is done

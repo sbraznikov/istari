@@ -54,6 +54,13 @@ func ParsePlan(data []byte) (Plan, error) {
 
 var planKey = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
+// CheckPlan validates keys, references and the dependency graph without
+// creating tickets (spec sections 4.3 and 7.7).
+func CheckPlan(ctx context.Context, t Creator, p Plan) error {
+	_, err := validatePlan(ctx, t, p)
+	return err
+}
+
 // Creator is what creating a plan needs of a tracker.
 type Creator interface {
 	Get(ctx context.Context, ref Ref) (Ticket, error)
@@ -71,6 +78,48 @@ type Creator interface {
 // 7.6); a ticket is named once, in its first form. If a write fails, the
 // tickets already created are canceled: all or nothing.
 func CreatePlan(ctx context.Context, t Creator, p Plan, defaultRepo string) (map[string]Ref, error) {
+	return createPlan(ctx, t, p, defaultRepo, "", nil, nil)
+}
+
+// ResumePlan resumes a checked split without canceling created children on
+// failure. The identity and child key persist in each body so recovery can
+// find a creation whose reference was not yet saved (spec section 4.6).
+// save records the references before linking or creating the next child.
+func ResumePlan(ctx context.Context, t Provider, p Plan, identity string, known map[string]Ref, save func(map[string]Ref) error) (map[string]Ref, error) {
+	if known == nil {
+		known = map[string]Ref{}
+	}
+	repos := []string{p.Repo}
+	for _, pt := range p.Tickets {
+		if pt.Repo != "" && !slices.Contains(repos, pt.Repo) {
+			repos = append(repos, pt.Repo)
+		}
+	}
+	for _, repo := range repos {
+		all, err := t.List(ctx, Query{Repo: repo, Closed: true})
+		if err != nil {
+			return nil, err
+		}
+		for _, tk := range all {
+			for _, pt := range p.Tickets {
+				if !strings.Contains(tk.Body, splitMarker(identity, pt.Key)) {
+					continue
+				}
+				if prior, ok := known[pt.Key]; ok && prior != tk.Ref {
+					return nil, fmt.Errorf("plan: child %s has two tracker references; ask a human to resolve them", pt.Key)
+				}
+				known[pt.Key] = tk.Ref
+			}
+		}
+	}
+	return createPlan(ctx, t, p, p.Repo, identity, known, save)
+}
+
+func splitMarker(identity, key string) string {
+	return "<!-- istari:split:" + identity + ":" + key + " -->"
+}
+
+func createPlan(ctx context.Context, t Creator, p Plan, defaultRepo, identity string, refs map[string]Ref, save func(map[string]Ref) error) (map[string]Ref, error) {
 	repo := p.Repo
 	if repo == "" {
 		repo = defaultRepo
@@ -79,9 +128,14 @@ func CreatePlan(ctx context.Context, t Creator, p Plan, defaultRepo string) (map
 	if err != nil {
 		return nil, err
 	}
-	refs := map[string]Ref{}
+	if refs == nil {
+		refs = map[string]Ref{}
+	}
 	var created []Ref
 	undo := func(cause error) error {
+		if identity != "" {
+			return cause // the durable split resumes these children
+		}
 		errs := []error{cause}
 		for _, r := range created {
 			if err := t.SetState(context.WithoutCancel(ctx), r, State{State: core.TicketCanceled}); err != nil {
@@ -139,17 +193,29 @@ func CreatePlan(ctx context.Context, t Creator, p Plan, defaultRepo string) (map
 		if len(deps) > 0 {
 			body = withDependencies(body, deps)
 		}
-		tk, err := t.Create(ctx, Draft{Repo: in, Title: pt.Title, Body: body, Labels: pt.Labels})
-		if err != nil {
-			return nil, undo(err)
+		child, exists := refs[pt.Key]
+		if !exists {
+			if identity != "" {
+				body += "\n" + splitMarker(identity, pt.Key) + "\n"
+			}
+			tk, err := t.Create(ctx, Draft{Repo: in, Title: pt.Title, Body: body, Labels: pt.Labels})
+			if err != nil {
+				return nil, undo(err)
+			}
+			child = tk.Ref
+			refs[pt.Key], created = child, append(created, child)
 		}
-		refs[pt.Key], created = tk.Ref, append(created, tk.Ref)
+		if save != nil {
+			if err := save(refs); err != nil {
+				return nil, err
+			}
+		}
 		if pt.Parent != "" {
 			parent := refs[pt.Parent]
 			if parent.Provider == "" {
 				parent, _ = ParseRef(pt.Parent)
 			}
-			if err := t.Link(ctx, parent, Link{Kind: LinkChild, Child: tk.Ref}); err != nil {
+			if err := t.Link(ctx, parent, Link{Kind: LinkChild, Child: child}); err != nil {
 				return nil, undo(err)
 			}
 		}

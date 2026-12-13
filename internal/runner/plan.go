@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -89,6 +90,7 @@ type PlanSettings struct {
 
 // Plans checks and records plans; code, not the planner, does the writing.
 type Plans struct {
+	mu      sync.Mutex // serializes pending split resolution
 	ws      *Workspaces
 	journal *journal.Journal
 	tickets *core.Tickets
@@ -158,6 +160,7 @@ func (p *Plans) Check(ctx context.Context, run Run, res PlanResult, s PlanSettin
 	}
 	if res.Split != nil {
 		split := *res.Split
+		split.Repo = ref.Repo
 		split.Tickets = slices.Clone(split.Tickets)
 		priority := tk.Priority
 		if priority == "" {
@@ -171,6 +174,9 @@ func (p *Plans) Check(ctx context.Context, run Run, res PlanResult, s PlanSettin
 			return PlanResult{}, err
 		}
 		for i, pt := range split.Tickets {
+			if pt.Parent == "" {
+				split.Tickets[i].Parent = run.Ticket
+			}
 			repo := ref.Repo
 			if pt.Repo != "" {
 				repo = pt.Repo
@@ -244,6 +250,12 @@ func (p *Plans) Record(ctx context.Context, run Run, res PlanResult, s PlanSetti
 		seams = append(seams, fmt.Sprintf("%s — catches %s; misses %s", sm.Name, sm.Catches, sm.Misses))
 	}
 	plan := journal.Entry{Kind: journal.Plan, Actor: run.Agent(), Plan: &journal.PlanEntry{Summary: res.Summary, Slices: res.Slices, Seams: seams, Zone: res.Zone, SpecChange: res.SpecChange}}
+	if res.SpecChange != "" && res.Split != nil && len(res.Split.Tickets) > 0 {
+		plan.Plan.Split = res.Split
+		plan.Plan.ApprovalQuestion = run.ID + "-spec"
+		plan.Plan.PlannerRun = run.ID
+		plan.Plan.PlannerTask = run.Task
+	}
 	if err := p.journal.Append(ctx, ref, plan); err != nil {
 		return err
 	}
@@ -315,6 +327,10 @@ func (p *Plans) WithSplit(tasks *core.Tasks, creator tickets.Creator, created fu
 // by inheritance, recorded as its children; the parent moves to in_progress
 // and its own open tasks end, as a parent has none.
 func (p *Plans) Split(ctx context.Context, run Run, plan tickets.Plan) ([]string, error) {
+	return p.split(ctx, run, plan, false)
+}
+
+func (p *Plans) split(ctx context.Context, run Run, plan tickets.Plan, approved bool) ([]string, error) {
 	if p.creator == nil || p.created == nil || p.tasks == nil {
 		return nil, fmt.Errorf("plan: splitting needs the ticket tracker")
 	}
@@ -337,26 +353,40 @@ func (p *Plans) Split(ctx context.Context, run Run, plan tickets.Plan) ([]string
 		children = append(children, refs[pt.Key].String())
 		list = append(list, refs[pt.Key])
 	}
+	return children, p.finishSplit(ctx, run, children, list, approved)
+}
+
+func (p *Plans) finishSplit(ctx context.Context, run Run, children []string, list []tickets.Ref, approved bool) error {
 	if err := p.created(ctx, run.Agent(), list, run.Ticket); err != nil {
-		return nil, err
+		return err
 	}
 	if _, err := p.tickets.SetChildren(ctx, run.Agent(), run.Ticket, children); err != nil {
-		return nil, err
-	}
-	if _, err := p.tickets.Fire(ctx, run.Agent(), run.Ticket, "split"); err != nil {
-		return nil, err
+		return err
 	}
 	all, err := p.tasks.List(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, t := range all {
 		if t.Ticket != run.Ticket || t.ID == run.Task || t.State == core.TaskCompleted || t.State == core.TaskFailed || t.State == core.TaskCanceled {
 			continue
 		}
 		if err := p.tasks.Cancel(ctx, run.Agent(), t.ID); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return children, nil
+	tk, err := p.tickets.Get(ctx, run.Ticket)
+	if err != nil {
+		return err
+	}
+	if approved && tk.Hold == "needs_input" {
+		if _, err := p.tickets.ClearHold(ctx, run.Agent(), run.Ticket, "needs_input"); err != nil {
+			return err
+		}
+	}
+	if tk.State == core.TicketPlanning {
+		_, err = p.tickets.Fire(ctx, run.Agent(), run.Ticket, "split")
+		return err
+	}
+	return nil
 }

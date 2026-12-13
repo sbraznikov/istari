@@ -75,6 +75,15 @@ func (j *Journal) Answer(ctx context.Context, holds *core.Tickets, ref tickets.R
 	if len(all) > 1 || r.Rejected {
 		return e, nil
 	}
+	if pending := PendingSplit(entries); pending != nil {
+		tk, err := holds.Get(ctx, ref.String())
+		if err != nil {
+			return e, err
+		}
+		if !pending.At.Before(tk.ReopenedAt) {
+			return e, nil
+		}
+	}
 	return e, liftNeedsInput(ctx, holds, r.Actor, ref.String())
 }
 

@@ -107,6 +107,13 @@ func (s *Server) clearUnasked(ctx context.Context, actor, refText string) ([]str
 	if open := journal.Summarize(entries).OpenQuestions; len(open) > 0 {
 		return open, core.Ticket{}, nil
 	}
+	if handled, err := s.resolveSplit(ctx, refText); handled || err != nil {
+		if err != nil {
+			return nil, core.Ticket{}, err
+		}
+		tk, err := s.tickets.Get(ctx, refText)
+		return nil, tk, err
+	}
 	tk, err := s.tickets.ClearHold(ctx, actor, refText, "needs_input")
 	return nil, tk, err
 }
@@ -144,6 +151,11 @@ func (s *Server) answer(ctx context.Context, r TicketAnswerRequest) (core.Ticket
 	if err != nil {
 		return core.Ticket{}, err
 	}
+	if s.plans != nil {
+		if err := s.plans.ResolveSplit(withoutKey(ctx), ref); err != nil {
+			return core.Ticket{}, err
+		}
+	}
 	if rejected {
 		return s.replan(ctx, r.Actor, r.Ref)
 	}
@@ -176,11 +188,22 @@ func (s *Server) replan(ctx context.Context, actor, refText string) (core.Ticket
 // so a hold lifted by a repeat never hands out the rejected plan (spec 4.3).
 func (s *Server) answerAgain(ctx context.Context, done requestRecord) (any, error) {
 	tk, err := s.tickets.Get(ctx, done.Ticket)
-	if err != nil || tk.Hold != "needs_input" {
+	if err != nil {
 		return tk, err
 	}
-	if later, err := s.holdChangedSince(ctx, done); err != nil || later {
-		return tk, err
+	if tk.Hold == "needs_input" {
+		if later, err := s.holdChangedSince(ctx, done); err != nil || later {
+			return tk, err
+		}
+	}
+	if handled, err := s.resolveSplit(ctx, done.Ticket); handled || err != nil {
+		if err != nil {
+			return nil, err
+		}
+		return s.tickets.Get(ctx, done.Ticket)
+	}
+	if tk.Hold != "needs_input" {
+		return tk, nil
 	}
 	rejected, err := s.lastAnswerRejects(ctx, done.Ticket)
 	if err != nil {
@@ -270,7 +293,7 @@ func (s *Server) recoverTickets(ctx context.Context, actor string) (tickets.Sync
 		return tickets.SyncReport{}, &core.Error{Code: CodeSyncDisabled, Message: "the ticket tracker keeps no journal"}
 	}
 	j := journal.New(jt, s.store, s.clock)
-	return s.syncer.Recover(ctx, func(ctx context.Context, ref tickets.Ref) error {
+	report, err := s.syncer.Recover(ctx, func(ctx context.Context, ref tickets.Ref) error {
 		if err := j.Restore(ctx, ref); err != nil {
 			return err
 		}
@@ -293,6 +316,23 @@ func (s *Server) recoverTickets(ctx context.Context, actor string) (tickets.Sync
 		}
 		return s.watch.Track(ctx, ref.String(), ref.Repo, pr)
 	})
+	if err != nil || s.plans == nil {
+		return report, err
+	}
+	all, err := s.tickets.List(ctx)
+	if err != nil {
+		return report, err
+	}
+	for _, tk := range all {
+		ref, err := tickets.ParseRef(tk.Ref)
+		if err != nil {
+			return report, err
+		}
+		if err := s.plans.RestoreSplit(withoutKey(ctx), ref); err != nil {
+			return report, err
+		}
+	}
+	return report, nil
 }
 
 // requireHuman refuses an action of anyone but a human.
