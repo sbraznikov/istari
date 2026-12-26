@@ -143,27 +143,25 @@ func implementerRuns(t *testing.T, log string) []string {
 	return tasks
 }
 
-func TestAnImplementersCompleteWithoutAPullRequestIsRefusedAndItsTaskReleased(t *testing.T) {
+func TestAnImplementerCanContinueAfterCompleteWithoutAPullRequest(t *testing.T) {
 	t.Parallel()
-	skipped := filepath.Join(t.TempDir(), "skipped")
-	// The first run ends with istari complete and no pull request; the next
-	// opens it.
-	implementer := "  if [ ! -e " + skipped + " ]; then touch " + skipped + "; echo x > feature.txt; \"$istari\" checkpoint \"The feature file; next the pull request\" >> \"$log\" 2>&1\n  else\n" + implementerOpens + "\n  fi"
+	implementer := `  "$istari" complete "not finished" >> "$log" 2>&1 || true
+` + implementerOpens
 	d, gh, n, log := implementFixture(t, "test -f feature.txt", implementer)
-	waitFor(t, d, log, "pull request", func() bool { return findPull(gh) > 0 })
+	waitFor(t, d, log, "pull request in the same run", func() bool { return findPull(gh) > 0 })
 	out, err := os.ReadFile(log)
 	if err != nil {
-		t.Fatalf("reading the agent log: %v", err)
+		t.Fatal(err)
 	}
 	if !strings.Contains(string(out), "no pull request") || !strings.Contains(string(out), "istari pr open") {
-		t.Fatalf("the complete without a pull request was not refused naming istari pr open:\n%s", out)
+		t.Fatalf("completion refusal lacks the next action: %s", out)
 	}
-	if runs := implementerRuns(t, log); len(runs) < 2 || runs[0] != runs[1] {
-		t.Fatalf("implementer runs of tasks %v, want the refused run's task run again", runs)
+	if runs := implementerRuns(t, log); len(runs) != 1 {
+		t.Fatalf("implementer runs = %v, want one", runs)
 	}
 	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
-	if got := d.eventTypes(t, ref, "run.yielded"); len(got) != 1 {
-		t.Fatalf("run.yielded events = %v, want the refused run's", got)
+	if got := d.eventTypes(t, ref, "run.yielded"); len(got) != 0 {
+		t.Fatalf("run.yielded = %v, want none", got)
 	}
 }
 
