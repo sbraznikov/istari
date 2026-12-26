@@ -573,15 +573,11 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		}
 		if r.done("review") && e.opts.Review != nil {
 			findings, submitted, err := e.opts.Review(ctx, tk.Ref, r.tasks["review"].ID)
-			if err != nil {
+			if err != nil && !errors.Is(err, ErrReviewHeadChanged) {
 				return err
 			}
-			if submitted && findings > 0 {
-				err := e.RequestChanges(ctx, tk.Ref, e.opts.Actor)
-				if ce := (*core.Error)(nil); errors.As(err, &ce) && ce.Code == core.CodeLimitReached {
-					return nil // the ticket is held for a human
-				}
-				return err
+			if (submitted && findings > 0) || errors.Is(err, ErrReviewHeadChanged) {
+				return e.reviewRework(ctx, tk, fire)
 			}
 		}
 		// A dirty pull request gets no CI run: the conflict comes before
@@ -938,6 +934,9 @@ func (e *Engine) verify(ctx context.Context, tk core.Ticket, r round, state stri
 	return nil
 }
 
+// ErrReviewHeadChanged reports that the saved report belongs to an obsolete head.
+var ErrReviewHeadChanged = errors.New("pipeline: review head changed")
+
 // verdict computes the review's verdict from the accepted report (spec
 // sections 4.1 and 7.6): any accepted finding returns the ticket for rework
 // (T7) while rounds are left, else it is held; none passes it once CI is
@@ -946,19 +945,12 @@ func (e *Engine) verify(ctx context.Context, tk core.Ticket, r round, state stri
 func (e *Engine) verdict(ctx context.Context, tk core.Ticket, r round, fire func(string) error) error {
 	findings, submitted, err := e.opts.Review(ctx, tk.Ref, r.tasks["review"].ID)
 	switch {
-	case err != nil:
+	case err != nil && !errors.Is(err, ErrReviewHeadChanged):
 		return err
-	case !submitted:
+	case !submitted && !errors.Is(err, ErrReviewHeadChanged):
 		return nil
-	case findings > 0:
-		err := e.RequestChanges(ctx, tk.Ref, e.opts.Actor)
-		if ce := (*core.Error)(nil); errors.As(err, &ce) && ce.Code == core.CodeLimitReached {
-			return nil // the ticket is held for a human
-		}
-		if err != nil {
-			return err
-		}
-		return fire("changes_requested") // T7
+	case findings > 0 || errors.Is(err, ErrReviewHeadChanged):
+		return e.reviewRework(ctx, tk, fire)
 	}
 	ref, err := tickets.ParseRef(tk.Ref)
 	if err != nil {
@@ -974,6 +966,24 @@ func (e *Engine) verdict(ctx context.Context, tk core.Ticket, r round, fire func
 		}
 	}
 	return fire("review_passed") // T8
+}
+
+// reviewRework starts one round for findings or an obsolete report (spec 4.2).
+func (e *Engine) reviewRework(ctx context.Context, tk core.Ticket, fire func(string) error) error {
+	if err := e.RequestChanges(ctx, tk.Ref, e.opts.Actor); err != nil {
+		if ce := (*core.Error)(nil); errors.As(err, &ce) && ce.Code == core.CodeLimitReached {
+			return nil // the ticket is held for a human
+		}
+		return err
+	}
+	switch tk.State {
+	case core.TicketInReview:
+		return fire("changes_requested") // T7
+	case core.TicketAwaitingApproval:
+		return fire("merge_failed") // T10
+	default:
+		return nil // early review already runs in in_progress
+	}
 }
 
 // tooLarge tells whether a ticket is larger than its pipeline's max_size.

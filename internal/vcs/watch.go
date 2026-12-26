@@ -234,7 +234,7 @@ func (w *Watcher) Pushed(ctx context.Context, ticket, head string) error {
 		if err != nil {
 			return err
 		}
-		if old := cmp.Or(t.SHA, t.MergeHead); old != "" {
+		if old := cmp.Or(t.SHA, t.MergeHead, t.ObservedHead); old != "" {
 			t.Replaced = old
 		}
 		t.Head, t.Checks, t.SHA, t.Pushed = head, "", "", w.clock().UTC()

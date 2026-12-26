@@ -218,9 +218,8 @@ func (s *Server) reviewOf(ctx context.Context, ticket, task string) (int, bool, 
 				if err != nil {
 					return 0, false, err
 				}
-				if e.Review.Head == "" || (pr.ObservedHead != "" && e.Review.Head != pr.ObservedHead) || (pr.Head != "" && e.Review.Head != pr.Head) {
-					// An obsolete report requires a new round, as findings do (spec 4.2).
-					return 1, true, nil
+				if e.Review.Head == "" || (pr.ObservedHead != "" && pr.ObservedHead != pr.Replaced && e.Review.Head != pr.ObservedHead) || (pr.Head != "" && e.Review.Head != pr.Head) {
+					return 0, false, pipeline.ErrReviewHeadChanged
 				}
 			}
 			return len(e.Review.Findings), true, nil

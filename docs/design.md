@@ -241,6 +241,7 @@ A hold set on a ticket with a running run stops the run with a checkpoint, as a 
 An explicit reviewer dependency on implement alone permits a report in `in_progress` after implementation completes and a tracked PR exists.
 The report binds to the reviewed head and the task's round. A report for an old head or round remains history.
 It cannot advance the current work. Code checks the tracked PR head before acceptance and consumption, also after a daemon restart.
+A changed head starts a new round. In `awaiting_approval`, T10 returns the ticket to `in_progress` before the new review.
 
 As in Board, plus an attempt limit:
 
@@ -1432,6 +1433,7 @@ max_run_tokens    = 0                 # per run; 0: no own limit
 max_run_cost_usd  = 0                 # per run; 0: the ticket's budget left only
 
 [defaults.merge]
+require_ci    = true                  # false: CI does not block verification or merge in istari
 mode          = "after_approval"      # "manual" | "after_approval" | "auto"
 auto_max_size = "S"                   # in auto mode: tickets no larger than this size are merged without a human
 method        = "squash"              # "squash" | "merge" | "rebase"

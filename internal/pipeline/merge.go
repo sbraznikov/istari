@@ -78,6 +78,15 @@ func (e *Engine) mergeStage(ctx context.Context, tk core.Ticket, r round, fire f
 	if s.Merge.Mode == MergeManual {
 		return nil
 	}
+	if r.done("review") && e.opts.Review != nil {
+		_, submitted, err := e.opts.Review(ctx, tk.Ref, r.tasks["review"].ID)
+		if errors.Is(err, ErrReviewHeadChanged) {
+			return e.reviewRework(ctx, tk, fire)
+		}
+		if err != nil || !submitted {
+			return err
+		}
+	}
 	if a, ok := approveTask(r); ok && a.State == core.TaskReady {
 		approved, err := e.approve(ctx, tk, r, s.Merge, a)
 		if err != nil || !approved {

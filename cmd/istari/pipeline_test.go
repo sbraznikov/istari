@@ -139,6 +139,25 @@ func TestOptionalCIAcceptsACleanReviewWithoutGreenChecks(t *testing.T) {
 	}
 }
 
+func TestOptionalCIClearsARecoveredNoCIHold(t *testing.T) {
+	t.Parallel()
+	r := recoverWith(t, cleanReviewer, "in_progress", "", func(gh *githubtest.Server, pr int) {
+		gh.SetFile(".istari/pipeline.toml", "[merge]\nrequire_ci = false\n")
+	})
+	r.d.step(t, "pipeline")
+	var lease struct{ Task, Owner, Token string }
+	r.d.mustCLI(t, &lease, "task", "claim", "--ready", "--role", "implementer", "--actor", "agent:implementer-1")
+	r.d.mustCLI(t, nil, "task", "complete", lease.Task, "--actor", lease.Owner, "--token", lease.Token)
+	r.gh.HumanAddLabel(r.ref.Number, "alex", "istari:hold:needs_input")
+	r.d.mustCLI(t, nil, "sync")
+	r.d.step(t, "pipeline")
+	var tk struct{ State, Hold string }
+	r.d.mustCLI(t, &tk, "ticket", "show", r.ref.String())
+	if tk.Hold != "" || tk.State != "in_review" {
+		t.Fatalf("state = %s, hold = %q, want in_review without a hold", tk.State, tk.Hold)
+	}
+}
+
 func TestOptionalCIVerifiesARecoveredPullRequest(t *testing.T) {
 	t.Parallel()
 	for _, status := range []string{"absent", "pending", "failure"} {

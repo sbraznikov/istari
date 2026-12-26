@@ -509,6 +509,14 @@ func TestAnEarlyCleanReportSurvivesRestartAndGreenCI(t *testing.T) {
 	d = startSteppedDaemon(t, d.dataDir, d.config, d.cmd.Env...)
 	head := reports[0].Payload.Review.Head
 	gh.SetHeadSHA(gh.IssueCount(), head)
+	gh.SetChecks(head, githubtest.Check{Name: "test", Status: "in_progress"})
+	d.step(t, "watch")
+	d.step(t, "pipeline")
+	var pending struct{ State string }
+	d.mustCLI(t, &pending, "ticket", "show", ref)
+	if pending.State != "in_progress" {
+		t.Fatalf("pending CI state = %s, want in_progress", pending.State)
+	}
 	gh.SetChecks(head, githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
 	d.step(t, "watch")
 	d.step(t, "pipeline")
@@ -534,6 +542,31 @@ func TestAnEarlyReportForAnUnpushedHeadIsRefused(t *testing.T) {
 	runs := endedReviews(t, d, log, 1)
 	if runs[0].Reason == "" || !strings.Contains(runs[0].Reason, "head") {
 		t.Fatalf("review reason = %q, want a head refusal", runs[0].Reason)
+	}
+}
+
+func TestANewHeadAfterReviewCannotMerge(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log := earlyReview(t, validReport)
+	endedReviews(t, d, log, 1)
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	var reports []struct{ Payload struct{ Review struct{ Head string } } }
+	d.mustCLI(t, &reports, "tail", "--ticket", ref, "--type", "journal.review")
+	if len(reports) != 1 {
+		t.Fatalf("reports = %d, want 1", len(reports))
+	}
+	pr := gh.IssueCount()
+	gh.SetHeadSHA(pr, reports[0].Payload.Review.Head)
+	gh.SetChecks(reports[0].Payload.Review.Head, githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+	d.step(t, "watch")
+	d.step(t, "pipeline")
+	d.step(t, "pipeline")
+	gh.SetHeadSHA(pr, "new-head")
+	gh.SetChecks("new-head", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+	d.step(t, "watch")
+	d.step(t, "pipeline")
+	if gh.Issue(pr).Merged {
+		t.Fatal("an obsolete report authorized merge")
 	}
 }
 
