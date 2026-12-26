@@ -111,22 +111,32 @@ func TestAHumanApprovesThePlanGate(t *testing.T) {
 	}
 }
 
-func TestOptionalPendingCIVerifiesARecoveredPullRequest(t *testing.T) {
+func TestOptionalCIVerifiesARecoveredPullRequest(t *testing.T) {
 	t.Parallel()
-	r := recoverWith(t, cleanReviewer, "in_progress", "", func(gh *githubtest.Server, pr int) {
-		gh.SetFile(".istari/pipeline.toml", "[merge]\nrequire_ci = false\n")
-		gh.SetHeadSHA(pr, "h1")
-		gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "in_progress"})
-	})
-	r.d.step(t, "watch")
-	r.d.step(t, "pipeline")
-	var lease struct{ Task, Owner, Token string }
-	r.d.mustCLI(t, &lease, "task", "claim", "--ready", "--role", "implementer", "--actor", "agent:implementer-1")
-	r.d.mustCLI(t, nil, "task", "complete", lease.Task, "--actor", lease.Owner, "--token", lease.Token)
-	r.d.step(t, "pipeline")
-	var tk struct{ State, Hold string }
-	r.d.mustCLI(t, &tk, "ticket", "show", r.ref.String())
-	if tk.State != "in_review" || tk.Hold != "" {
-		t.Fatalf("optional pending CI: state %s, hold %q, want in_review without a hold", tk.State, tk.Hold)
+	for _, status := range []string{"absent", "pending", "failure"} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			r := recoverWith(t, cleanReviewer, "in_progress", "", func(gh *githubtest.Server, pr int) {
+				gh.SetFile(".istari/pipeline.toml", "[merge]\nrequire_ci = false\n")
+				gh.SetHeadSHA(pr, "h1")
+				switch status {
+				case "pending":
+					gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "in_progress"})
+				case "failure":
+					gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure"})
+				}
+			})
+			r.d.step(t, "watch")
+			r.d.step(t, "pipeline")
+			var lease struct{ Task, Owner, Token string }
+			r.d.mustCLI(t, &lease, "task", "claim", "--ready", "--role", "implementer", "--actor", "agent:implementer-1")
+			r.d.mustCLI(t, nil, "task", "complete", lease.Task, "--actor", lease.Owner, "--token", lease.Token)
+			r.d.step(t, "pipeline")
+			var tk struct{ State, Hold string }
+			r.d.mustCLI(t, &tk, "ticket", "show", r.ref.String())
+			if tk.State != "in_review" || tk.Hold != "" {
+				t.Fatalf("optional CI: state %s, hold %q, want in_review without a hold", tk.State, tk.Hold)
+			}
+		})
 	}
 }

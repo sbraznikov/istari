@@ -579,7 +579,16 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 			}
 		}
 		if e.opts.Checks != nil && len(tk.Children) == 0 {
-			if state, ok := e.opts.Checks(ctx, tk.Ref); ok {
+			state, ok := e.opts.Checks(ctx, tk.Ref)
+			ref, err := tickets.ParseRef(tk.Ref)
+			if err != nil {
+				return err
+			}
+			s, err := e.SettingsOf(ctx, ref.Repo)
+			if err != nil {
+				return err
+			}
+			if ok || !s.Merge.RequireCI {
 				return e.verify(ctx, tk, r, state)
 			}
 		}
