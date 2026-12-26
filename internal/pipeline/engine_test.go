@@ -119,6 +119,28 @@ func (f *engineFixture) finish(t *testing.T, ref, stage, actor string) {
 
 const ref = "gh:acme/web#1"
 
+func TestLoadRefusesInvalidDeliverySettings(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, body, key string }{
+		{"unknown mode", "mode = 'other'", "mode"},
+		{"missing target", "mode = 'direct'", "target_branch"},
+		{"revision expression", "mode = 'direct'\ntarget_branch = 'main~1'", "target_branch"},
+		{"wrong mode type", "mode = true", "mode"},
+		{"wrong target type", "target_branch = 1", "target_branch"},
+		{"malformed timeout", "target_ci_timeout = 'soon'", "target_ci_timeout"},
+		{"zero timeout", "target_ci_timeout = '0s'", "target_ci_timeout"},
+		{"negative timeout", "target_ci_timeout = '-1m'", "target_ci_timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newEngine(t, config.Defaults{}, files{"acme/web": "[delivery]\n" + tc.body})
+			if _, err := f.engine.Load(ctx, "acme/web"); err == nil || !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("Load error = %v, want %s error", err, tc.key)
+			}
+		})
+	}
+}
+
 func TestAReadyTicketStartsAndGetsTheTasksOfItsPipeline(t *testing.T) {
 	t.Parallel()
 	f := newEngine(t, config.Defaults{}, nil)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -232,6 +233,11 @@ func (e *Engine) read(ctx context.Context, repo string) (Pipeline, error) {
 	}
 	if err := p.Validate(); err != nil {
 		return Pipeline{}, fmt.Errorf("%s: %w", repo, err)
+	}
+	if p.Delivery.TargetBranch != "" {
+		if err := exec.CommandContext(ctx, "git", "check-ref-format", "refs/heads/"+p.Delivery.TargetBranch).Run(); err != nil {
+			return Pipeline{}, fmt.Errorf("%s: delivery.target_branch %q is not a valid branch name: %w", repo, p.Delivery.TargetBranch, err)
+		}
 	}
 	return p, nil
 }

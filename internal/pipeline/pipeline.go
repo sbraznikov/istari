@@ -224,6 +224,18 @@ func (p Pipeline) Warnings() []string {
 // And it checks the [merge] keys the merge stage reads: a mistyped
 // irreversible_paths would let auto mode merge what it protects (spec 4.8).
 func (p Pipeline) Validate() error {
+	if p.Delivery.Mode != "" && p.Delivery.Mode != "pull_request" && p.Delivery.Mode != "direct" {
+		return fmt.Errorf("%s: delivery.mode must be pull_request or direct", Path)
+	}
+	if p.Delivery.Mode == "direct" && p.Delivery.TargetBranch == "" {
+		return fmt.Errorf("%s: delivery.target_branch is required for direct mode", Path)
+	}
+	if p.Delivery.TargetCITimeout != "" {
+		d, err := time.ParseDuration(p.Delivery.TargetCITimeout)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("%s: delivery.target_ci_timeout must be a positive duration", Path)
+		}
+	}
 	if err := p.validateLimits(); err != nil {
 		return err
 	}

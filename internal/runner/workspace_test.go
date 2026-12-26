@@ -69,6 +69,11 @@ func TestDirectDeliveryStartsAtMainWhileRemoteHeadNamesDev(t *testing.T) {
 	assertDeliveryTarget(t, "main", "dev")
 }
 
+func TestOmittedDeliveryModeUsesPullRequestAndTheRemoteDefault(t *testing.T) {
+	t.Parallel()
+	assertDeliveryTarget(t, "", "dev")
+}
+
 func assertDeliveryTarget(t *testing.T, target, remoteHead string) {
 	t.Helper()
 	f := newWorkspaces(t)
@@ -76,7 +81,7 @@ func assertDeliveryTarget(t *testing.T, target, remoteHead string) {
 	want := strings.TrimSpace(gitIn(t, seed, "rev-parse", "HEAD"))
 	gitIn(t, seed, "checkout", "-b", "dev")
 	gitIn(t, seed, "commit", "--allow-empty", "-m", "dev base")
-	if target == "dev" {
+	if target == "dev" || target == "" {
 		want = strings.TrimSpace(gitIn(t, seed, "rev-parse", "HEAD"))
 	}
 	gitIn(t, seed, "push", "origin", "dev")
@@ -85,9 +90,11 @@ func assertDeliveryTarget(t *testing.T, target, remoteHead string) {
 	if _, err := f.tickets.Fire(ctx, "system", tk.Ref, "accept"); err != nil {
 		t.Fatal(err)
 	}
-	e := pipeline.NewEngine(core.NewTasks(f.store, core.TaskOptions{}), f.tickets, pipeline.EngineOptions{
-		Files: deliveryFile("[delivery]\nmode = 'direct'\ntarget_branch = '" + target + "'\n"),
-	})
+	file := deliveryFile("[delivery]\nmode = 'direct'\ntarget_branch = '" + target + "'\n")
+	if target == "" {
+		file = ""
+	}
+	e := pipeline.NewEngine(core.NewTasks(f.store, core.TaskOptions{}), f.tickets, pipeline.EngineOptions{Files: file})
 	if _, err := e.Load(ctx, "acme/web"); err != nil {
 		t.Fatal(err)
 	}
@@ -101,6 +108,13 @@ func assertDeliveryTarget(t *testing.T, target, remoteHead string) {
 	tk, err = f.tickets.Get(ctx, tk.Ref)
 	if err != nil {
 		t.Fatal(err)
+	}
+	mode := "direct"
+	if target == "" {
+		mode = "pull_request"
+	}
+	if tk.Delivery.Mode != mode || tk.Delivery.TargetCITimeout != 30*time.Minute {
+		t.Fatalf("delivery = %+v, want %s and 30m", tk.Delivery, mode)
 	}
 	ws, err := f.ws.Ensure(ctx, tk)
 	if err != nil {
