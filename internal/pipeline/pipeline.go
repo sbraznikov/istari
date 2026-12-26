@@ -293,6 +293,7 @@ type Settings struct {
 // installation's [defaults.merge], overridden by the pipeline's [merge].
 type MergeSettings struct {
 	RequireCI bool // CI must pass before verification and merge.
+
 	Mode   string // manual, after_approval (the default) or auto
 	Method string // squash (the default), merge or rebase
 	// AutoMaxSize, AutoMaxLines, AutoMaxFiles and IrreversiblePaths bound
