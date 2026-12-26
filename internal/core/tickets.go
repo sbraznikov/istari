@@ -117,6 +117,7 @@ const ticketKind = "ticket"
 
 // Ticket is the projection of one ticket.
 type Ticket struct {
+	Delivery DeliverySettings `json:"delivery,omitzero"`
 	Ref     string      `json:"ref"` // e.g. gh:acme/web#123
 	Project string      `json:"project,omitempty"`
 	Title   string      `json:"title,omitempty"`
@@ -158,6 +159,28 @@ type Ticket struct {
 	Updated    time.Time `json:"updated"`
 
 	version int64
+}
+
+// DeliverySettings records the repository delivery selection at ticket start.
+type DeliverySettings struct {
+	Mode string `json:"mode" toml:"mode"`
+	TargetBranch string `json:"target_branch,omitempty" toml:"target_branch"`
+	TargetCITimeout time.Duration `json:"target_ci_timeout" toml:"-"`
+}
+
+// SelectDelivery records a selection without replacing an existing selection.
+func (m *Tickets) SelectDelivery(ctx context.Context, actor, ref string, settings DeliverySettings) (Ticket, error) {
+	var tk Ticket
+	err := retry(func() error {
+		var err error
+		tk, err = m.Get(ctx, ref)
+		if err != nil { return err }
+		if tk.Delivery.Mode != "" { return nil }
+		tk.Delivery = settings
+		tk.Updated = m.opts.Clock()
+		return m.commit(ctx, actor, "ticket.delivery_selected", tk, map[string]any{"delivery": settings})
+	})
+	return tk, err
 }
 
 // transition is one row of the table in spec section 4.1.

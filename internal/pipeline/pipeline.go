@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
@@ -65,6 +66,11 @@ type Limits struct {
 
 // Pipeline is a repository's pipeline.
 type Pipeline struct {
+	Delivery struct {
+		Mode string `toml:"mode"`
+		TargetBranch string `toml:"target_branch"`
+		TargetCITimeout string `toml:"target_ci_timeout"`
+	} `toml:"delivery"`
 	Limits Limits         `toml:"limits"`
 	Checks Checks         `toml:"-"`
 	Merge  map[string]any `toml:"merge"`
@@ -279,6 +285,7 @@ func (p Pipeline) Validate() error {
 // Settings are the values that decide how a ticket goes through the
 // pipeline: the repository's, else the installation's defaults.
 type Settings struct {
+	Delivery core.DeliverySettings
 	MaxSize         string // tickets larger than this are split before T4; "L" by default
 	SelfReview      bool   // the implementer reviews its own work before the pull request; true by default
 	PlanGate        bool
@@ -315,6 +322,9 @@ const (
 // Settings resolves the pipeline's values over the installation's defaults.
 func (p Pipeline) Settings(global config.Defaults) Settings {
 	s := Settings{MaxSize: "L", SelfReview: p.Limits.SelfReview == nil || *p.Limits.SelfReview, PlanGate: global.PlanGate, MaxReviewRounds: global.MaxReviewRounds, MaxAttempts: global.MaxAttempts}
+	s.Delivery = core.DeliverySettings{Mode: "pull_request", TargetBranch: p.Delivery.TargetBranch, TargetCITimeout: 30*time.Minute}
+	if p.Delivery.Mode != "" { s.Delivery.Mode = p.Delivery.Mode }
+	if p.Delivery.TargetCITimeout != "" { s.Delivery.TargetCITimeout, _ = time.ParseDuration(p.Delivery.TargetCITimeout) }
 	if p.Limits.MaxSize != "" {
 		s.MaxSize = p.Limits.MaxSize
 	}

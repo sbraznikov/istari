@@ -11,11 +11,56 @@ import (
 	"time"
 
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 )
 
 var ctx = context.Background()
+
+type deliveryFile string
+
+func (f deliveryFile) ReadFile(context.Context, string, string) ([]byte, error) {
+	return []byte(f), nil
+}
+
+func TestDirectDeliveryStartsAtDevWhileRemoteHeadNamesMain(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	seed := filepath.Join(f.root, "seed")
+	gitIn(t, seed, "checkout", "-b", "dev")
+	gitIn(t, seed, "commit", "--allow-empty", "-m", "dev base")
+	want := strings.TrimSpace(gitIn(t, seed, "rev-parse", "HEAD"))
+	gitIn(t, seed, "push", "origin", "dev")
+	tk := f.ticket(t, 527, "Direct delivery")
+	if _, err := f.tickets.Fire(ctx, "system", tk.Ref, "accept"); err != nil {
+		t.Fatal(err)
+	}
+	e := pipeline.NewEngine(core.NewTasks(f.store, core.TaskOptions{}), f.tickets, pipeline.EngineOptions{
+		Files: deliveryFile("[delivery]\nmode = 'direct'\ntarget_branch = 'dev'\n"),
+	})
+	if _, err := e.Load(ctx, "acme/web"); err != nil {
+		t.Fatal(err)
+	}
+	all, err := f.tickets.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Reconcile(ctx, all); err != nil {
+		t.Fatal(err)
+	}
+	tk, err = f.tickets.Get(ctx, tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := f.ws.Ensure(ctx, tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(gitIn(t, ws.Dir, "rev-parse", "HEAD")); got != want {
+		t.Fatalf("HEAD = %s, want dev commit %s", got, want)
+	}
+}
 
 type wsFixture struct {
 	root     string // holds the remotes

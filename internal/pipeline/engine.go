@@ -542,6 +542,10 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		if _, err := e.Load(ctx, ref.Repo); err != nil {
 			return err
 		}
+		settings, err := e.SettingsOf(ctx, ref.Repo)
+		if err != nil { return err }
+		tk, err = e.tickets.SelectDelivery(ctx, e.opts.Actor, tk.Ref, settings.Delivery)
+		if err != nil { return err }
 		if err := fire("start"); err != nil {
 			return err
 		}

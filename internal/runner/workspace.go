@@ -198,6 +198,9 @@ func (w *Workspaces) ensure(ctx context.Context, tk core.Ticket) (Workspace, err
 		_, err = gitOut(ctx, clone, "worktree", "add", "-b", ws.Branch, ws.Dir, from)
 	default:
 		main, merr := mainBranch(ctx, clone)
+		if tk.Delivery.Mode == "direct" {
+			main, merr = tk.Delivery.TargetBranch, nil
+		}
 		if merr != nil {
 			return Workspace{}, merr
 		}
