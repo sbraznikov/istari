@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/sbraznikov/istari/internal/core"
@@ -161,11 +162,14 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 	if err != nil {
 		return vcs.Opened{}, err
 	}
+	if last := lastCheckpoint(entries, anyCheckpoint); last != nil && last.Commit == commit && last.Red && last.Done != fullRed {
+		return vcs.Opened{}, fmt.Errorf("pr: failed checkpoint checks: %s. Fix the failure and make another checkpoint before istari pr open", failedChecks(last))
+	}
 	// The same code fails the same way: running the checks again only costs
 	// time (spec 7.7, a red full suite). A red that main failed too was not
 	// the code's: after the hold is lifted, the checks run again.
 	if last := lastCheckpoint(entries, anyCheckpoint); last != nil && last.Done == fullRed && last.Commit == commit && !mainRed(last) {
-		return vcs.Opened{}, fmt.Errorf("pr: the full checks already failed on %s, and the branch has not changed since: change the code, or merge origin/%s, make a checkpoint, then open the pull request", commit, main)
+		return vcs.Opened{}, fmt.Errorf("pr: the full checks already failed on %s (%s), and the branch has not changed since: change the code, or merge origin/%s, make a checkpoint, then open the pull request", commit, failedChecks(last), main)
 	}
 	// Only the result of a run by code goes into the journal (spec 7.7).
 	entry := &journal.CheckpointEntry{Branch: ws.Branch, Commit: commit, Checks: map[string]string{}}
@@ -340,4 +344,47 @@ func (p *PullRequests) onMain(ctx context.Context, ticket string, ws Workspace, 
 		m.Output = output
 	}
 	return m, nil
+}
+
+// RequirePublished keeps the implementer in its run until the current
+// commit passes pr open. A checkpoint alone also pushes the branch.
+func (p *PullRequests) RequirePublished(ctx context.Context, run Run, pr vcs.Tracked) error {
+	head, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	ref, err := tickets.ParseRef(run.Ticket)
+	if err != nil {
+		return err
+	}
+	entries, err := p.cp.journal.Stored(ctx, ref)
+	if err != nil {
+		return err
+	}
+	last := lastCheckpoint(entries, anyCheckpoint)
+	if last != nil && last.Red && last.Commit == shortCommit(head) {
+		return &core.Error{Code: core.CodeInvalidState, Message: "failed checks: " + failedChecks(last) + ". Fix the failure, checkpoint and run istari pr open"}
+	}
+	// A recovered PR can predate vcs.pushed. Its last PR entry still
+	// permits a CI rerun until another checkpoint supersedes it.
+	published := pr.Head == head
+	if pr.Head == "" && last != nil && last.PR != "" {
+		published = last.Commit == "" || last.Commit == shortCommit(head)
+	}
+	if pr.Done || !published {
+		return &core.Error{Code: core.CodeInvalidState, Message: "the current commit needs a pull request update. Continue in this run. Run istari pr open before istari complete"}
+	}
+	return nil
+}
+
+// failedChecks lists the red checks in a stable order.
+func failedChecks(cp *journal.CheckpointEntry) string {
+	var names []string
+	for name, result := range cp.Checks {
+		if result == "red" {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(names, ", ")
 }

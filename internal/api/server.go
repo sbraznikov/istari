@@ -132,7 +132,6 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	ns := notifyingStore{Store: s, n: n, clock: opts.Clock}
 	srv := &Server{
 		store:    ns,
-		tasks:    core.NewTasks(ns, core.TaskOptions{Clock: opts.Clock, Limits: opts.Limits, DefaultPriority: opts.Priority}),
 		tickets:  core.NewTickets(ns, core.TicketOptions{Clock: opts.Clock}),
 		changed:  n,
 		clock:    opts.Clock,
@@ -141,6 +140,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		closing:  make(chan struct{}),
 		mux:      http.NewServeMux(),
 	}
+	srv.tasks = core.NewTasks(ns, core.TaskOptions{Clock: opts.Clock, Limits: opts.Limits, DefaultPriority: opts.Priority, Unpublished: srv.unpublished})
 	schedOpts := scheduler.Options{Clock: opts.Clock, Tick: opts.Tick, Prepare: srv.Prepare}
 	if opts.Retention != nil {
 		repos := make([]string, len(opts.Repos))
@@ -309,7 +309,7 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 		}
 	}
 	// The engine's notes go to the ticket when the tracker takes comments.
-	eo := pipeline.EngineOptions{Defaults: opts.Defaults, Files: files, Clock: opts.Clock, NeedsRefine: needsRefine, HasPlan: hasPlan, Checks: checks, MainChecks: mainChecks, Rerun: rerun, Spent: spent, Ready: ready, Review: srv.reviewOf, Merged: merged, Conflict: conflict, Journal: j, Log: ns}
+	eo := pipeline.EngineOptions{Defaults: opts.Defaults, Files: files, Clock: opts.Clock, NeedsRefine: needsRefine, HasPlan: hasPlan, Checks: checks, MainChecks: mainChecks, Rerun: rerun, Spent: spent, Ready: ready, Review: srv.reviewOf, Unpublished: srv.unpublished, Merged: merged, Conflict: conflict, Journal: j, Log: ns}
 	eo.ResolvePlan = srv.resolveSplit
 	eo.Released = func(repo string) bool {
 		return slices.ContainsFunc(opts.Repos, func(r tickets.SyncRepo) bool { return r.Released && strings.EqualFold(r.Repo, repo) })
