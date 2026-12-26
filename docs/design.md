@@ -161,6 +161,10 @@ The "any harness and any provider" requirement is met only by the first way, so 
 
 ### 4.1 Ticket states
 
+**Delivery modes.** PR-specific state and task rules, including section 4.2, apply to `pull_request` mode. Direct mode uses the candidate contract below. Common holds, cancellation, permissions, budgets, cleanup safety and release rules still apply.
+In direct mode, T6 requires candidate verification. T8 requires a clean report for the current base, candidate and round. T7 and T9 retain their rework rules. T10 also covers integration conflicts and failed candidate checks. T11 requires confirmed publication, required target CI and all normal completion conditions (section 4.8).
+Direct implement completion requires a submitted candidate instead of a tracked PR. A refusal leaves the implementer in the same run to finish submission.
+
 An opted-in early review can run while the ticket is `in_progress` (section 4.3).
 Accepted findings start rework in this state without T7. T7 still returns tickets from `in_review`.
 A clean report waits for verification before T6 and T8.
@@ -267,6 +271,20 @@ canceled — from any open state
 - A task is `canceled` when its ticket ends, `done` or `canceled` (section 4.1). The scheduler never hands out a task of a finished ticket, even one that a store from before this rule still has open; at start the daemon cancels, once, the open tasks of every finished ticket.
 
 ### 4.3 Default pipeline
+
+**Delivery configuration.** Repository-only `[delivery]` in `.istari/pipeline.toml` selects `mode = "pull_request"` by default, or `mode = "direct"`.
+Direct mode requires `target_branch`: a valid existing remote branch name. Code never infers it from the remote default. `main` and `dev` have identical semantics.
+`target_ci_timeout` is a positive duration with default `"30m"`. Existing `[merge] require_ci` applies to target CI and defaults to true.
+Existing `merge.mode` controls approval. Both `after_approval` and direct `manual` require a trusted human gate. Daemon code still publishes in direct `manual` mode.
+Direct `auto` retains all size, path, line, file and assumption restrictions of section 4.8. `merge.method` applies only to PRs.
+No installation or project configuration migration is required. Invalid direct settings stop admission with a useful configuration error.
+Existing active PR tickets retain PR mode. Code records direct settings at ticket start. An active settings change requires an explicit human decision and a new candidate. Code must not silently redirect queued work.
+
+**Direct submission.** `istari delivery submit` is available to the implementer of the current ticket. Code saves a checkpoint and creates an immutable integration candidate in a separate scratch worktree.
+The candidate is one squash commit. Its sole parent is the fetched target base. Its tree integrates the ticket branch into that base. Code preserves the ticket trailer.
+Code records mode, target, base SHA, source branch, source head, candidate SHA and round. The daemon pushes a candidate ref for recovery. It never uses a shared checkout.
+Direct mode creates or registers no PR. The direct merge task performs delivery under section 4.8.
+The tracked-PR, PR CI watch and PR-opening rules below apply to `pull_request` mode. Direct verification uses candidate checks and the base/target CI policy in section 4.8.
 
 The default review stage needs both `implement` and `verify`.
 A repository can opt into early review with `needs = ["implement"]` on its reviewer stage.
@@ -419,6 +437,10 @@ The project key `admission` (section 12) says whether the first condition applie
 
 ### 4.6 The ticket as a journal and resuming work
 
+**Direct evidence.** The journal records complete accepted findings, discarded findings with reasons, stable finding IDs, replies, axis summaries and verdict. Every report records base, candidate and round.
+It also records the delivery intent and publication evidence of section 4.8. Recovery reconstructs delivery from this journal and remote refs.
+Work state and journal show delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict.
+
 Work on a ticket can be interrupted at any moment and for any reason. Another agent, in another harness, on another machine and after any amount of time must be able to continue it. So everything needed to continue is kept in three durable places, and the rest is considered expendable.
 
 | Durable | What it stores |
@@ -529,6 +551,38 @@ A trusted member can raise the size with `istari ticket size <ref> <size>` (sect
 - **Decision cards.** The cost of each option is given as a size, not as time.
 
 ### 4.8 Merging PRs
+
+**Direct publication.** The PR rules below apply to `pull_request` mode. Direct mode uses this publication contract and the unchanged auto restrictions below.
+The daemon serializes delivery by remote repository and target ref. Immediately before publication, it rechecks holds, dependencies, restored component links, budgets, approval policy and current candidate evidence.
+Required CI also requires green checks and statuses for the recorded base before publication. Absent or pending base CI uses `target_ci_timeout` and holds `needs_input` on timeout. Red base CI holds publication until a human repairs the base and CI is green.
+
+The daemon fetches the remote target again. If it differs from the base, code rebuilds the squash candidate against the new target.
+A rebuild invalidates checks, review and human approval. Code repeats all local final checks and agent review, then approval if required.
+A rebuild conflict records affected files and returns the ticket for rework in its own worktree. The remote stays unchanged.
+Conflict rounds retain existing budget and attempt rules. Rebuilds never spend another ticket's budget. Each rebuilt candidate requires review of its entire diff.
+
+Only daemon code uses remote credentials. The agent token cannot publish target or candidate refs.
+The daemon publishes the exact accepted candidate with a normal fast-forward push. It never force pushes the target.
+A concurrent remote change causes refusal and rebuild. Branch protection remains authoritative.
+A protection refusal holds `needs_input`, names the remote error and preserves the candidate for retry.
+
+**Intent and reconciliation.** Before the push, code journals a delivery intent with a stable operation ID, target, base, candidate and all gate/check/review evidence.
+After the push, code reads the remote. It confirms the candidate is the target tip or an ancestor before recording published SHA and delivery success.
+An unknown push outcome enters reconciliation, not another unconditional publication. On restart or `recover`, code reconstructs from the ticket journal and remote refs.
+An already published candidate is never published again. If remote history cannot prove the outcome, code holds `needs_input` and preserves work.
+Code preserves candidate refs until completion and safe cleanup. An issue close, local SHA or successful push exit alone does not prove publication.
+
+**Published target CI.** With `require_ci = true`, code polls checks and statuses for the exact published SHA. The target delivery queue stays blocked until these are green.
+Red or cancelled CI, or absent or pending CI at `target_ci_timeout`, holds `needs_input` and prevents `done`.
+Code durably records output links, failure details and the timeout deadline. Recovery retains the deadline. The same durable timeout policy applies to required base CI.
+A trusted human can rerun CI. Green CI on the same SHA resumes completion.
+Failed published work is not automatically reverted or republished. A human can authorize a separate repair ticket and its delivery while this target is blocked.
+With `require_ci = false`, code reports actual CI but does not wait. Local checks and agent review remain mandatory in both cases.
+
+**Direct completion.** T11 requires confirmed publication, required target CI and all normal completion conditions.
+For `done_when = released`, retain `waiting_release` until a release contains the published commit. Do not release dependents before the normal done condition.
+Human issue closure cannot mark unconfirmed direct delivery successful. Record closure separately and reconcile publication; the PR-specific T16 shortcut does not apply.
+Cleanup safety, cancellation, permissions, budgets and release rules remain. The direct merge task performs delivery.
 
 CI is required by default. A repository can set `[merge] require_ci = false` to make CI optional in istari.
 In this mode, absent, pending and failed CI do not block verification, approval or merge. Code does not set the no-CI hold.
@@ -786,6 +840,9 @@ For istari this session is an ordinary ticket author with no special role or per
 
 ### 7.2 Runner and workspace
 
+Direct mode retains an isolated branch and worktree for each ticket. Code creates them from the configured target instead of `main`.
+Candidate integration uses a separate scratch worktree (section 4.3). The agent works only in its ticket worktree.
+
 For each task the Runner:
 
 1. claims a task by role (`claim --ready --role implementer`);
@@ -1009,6 +1066,12 @@ The sizes are ordered `XS`, `S`, `M`, `L`, `XL`. A smaller or unknown size is re
 
 ### 7.6 How the implementer and the reviewer work
 
+**Direct review.** The reviewer reads `git diff base..candidate`, without a PR number or GitHub review API. Both review axes and source/line validation remain mandatory.
+Repository sources come from the recorded base. Existing `istari review submit` and `istari review reply` commands apply.
+A reply is review evidence, not permission to publish. Accepted findings prevent publication until a later clean report.
+Stale reports remain history and cannot authorize publication. Review each rebuilt candidate's entire diff. Conflict-only review cannot authorize direct publication.
+PR-specific steps below apply to `pull_request`; direct implementers checkpoint and use `istari delivery submit` instead of opening a PR.
+
 The working rules of these two roles are written in istari's built-in instructions (`.istari/roles/implementer.md`, `.istari/roles/reviewer.md`). The reference for them is Matt Pocock's skills `implement`, `tdd`, `pr` and `code-review` (`github.com/mattpocock/skills`): the skills themselves are not installed into istari and are not a dependency, but the agents' behavior follows them as closely as possible.
 
 **Every role: the sources of truth.** The refiner, the planner, the implementer and the reviewer work by the sources of truth that the repository's instructions file names, plus the documents the ticket links to (section 4.5). The role instructions name no document of a repository. The refiner and the planner read the linked documents and check the ticket against them; each slice of the plan names the sections of the documents it follows. An ADR is not broken: a decision is replaced by a new ADR. Every role instruction says what to do when a document is wrong or in conflict: ask with `istari ask`, stop on `needs_input`, and file a document-fix ticket the current one needs when the fix stands on its own (section 4.5).
@@ -1101,6 +1164,14 @@ Any finding returns the ticket for rework. For a code smell the implementer eith
 **Customization.** The role instructions are ordinary files in the repository. They can be edited for the project; the built-in versions serve as a starting point.
 
 ### 7.7 The boundary between the model and code
+
+**Direct final checks.** Code runs full checks and checks configured at `pr` on the immutable candidate at submission.
+`delivery` is an additional moment for direct final checks. Code runs the union of `pr` and `delivery` sets once per check.
+The full-to-test fallback remains. Checkpoint and red-first checks remain unchanged. A failing local check prevents publication.
+The baseline failure diagnosis below also applies to direct submission, using the recorded target base instead of `main`.
+Code validates review against the recorded base, candidate and round, both at acceptance and before use. Section 7.6 defines direct sources and diff validation.
+The PR-specific early-review and tracked-head rules below apply to `pull_request` mode.
+Direct state checks use the configured target and recorded candidate base instead of `main`. Repository review sources come from that base.
 
 Early review uses the same identity, lease, schema, diff and evidence checks as default review.
 Code permits early submission only for the current opted-in task, after its implement dependency completes, with a tracked PR.
@@ -1205,6 +1276,11 @@ Event families: `ticket.*`, `task.*` (created, ready, claimed, renewed, released
 
 ## 9. CLI
 
+`istari delivery submit` submits the current direct ticket's candidate (section 4.3). CLI ticket output shows delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict.
+Direct approval uses `istari gate approve` or `istari gate reject` with a trusted human actor. Direct tickets hide PR-only actions.
+`istari doctor` checks target existence, settings and credential capability. It shows protection refusal when observed; it does not promise that protection permits publication.
+CLI errors show recoverable failures and next actions, including candidate retry, reconciliation and required CI waits.
+
 ```
 istari init                          # create a project from a repository, create .istari/
 istari repo add|remove|list          # project repositories
@@ -1271,6 +1347,10 @@ The API operation `ticket.size` takes `actor`, `ref` and `size` and returns the 
 ---
 
 ## 10. TUI (`istari top`)
+
+Direct ticket panels show delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict, as Work state and journal do.
+Direct approval appears as **Delivery** in Decisions. A trusted human uses gate approve/reject through the normal confirmation flow.
+Hide PR-only actions for direct tickets, including opening a PR in the browser. Show recoverable errors and next actions.
 
 The TUI is for monitoring and operator actions. It has no chat with agents. The operator answers questions, approves or rejects, and lifts holds in it (section 10.3). Slack is one more channel for the same decisions, not the only one. It connects to the daemon through the same API as the CLI, so it works both over SSH and remotely.
 
@@ -1409,6 +1489,10 @@ A role color can also be `default`: the TUI sets no color for the role, and the 
 
 ## 12. Configuration
 
+`[delivery]` is repository-only configuration in `.istari/pipeline.toml`, with the contract in section 4.3.
+Its defaults are `mode = "pull_request"` and `target_ci_timeout = "30m"`. Direct mode requires an explicit existing remote `target_branch`.
+The timeout must be positive. `[merge] require_ci` defaults to true and covers direct target CI. `merge.method` remains PR-only.
+
 The repository's `.istari/pipeline.toml` can set `[merge] require_ci = false`. The default is `true`.
 An omitted value preserves required CI. Optional CI does not change the reported CI status or override GitHub protection.
 To start review before verification, set the reviewer stage's `needs = ["implement"]`.
@@ -1518,10 +1602,10 @@ The delete of `events` keeps some kinds of events at all ages, because istari re
 `.istari/pipeline.toml` — in the repository, versioned together with the code. Its `[checks]` (section 7.7) are read from the main branch:
 
 - **Named checks.** Each key of `[checks]` other than `test_files` and `verify_red` is a check: a name and a command, run through `sh -c`, so any language and tool works. `typecheck` and `test` run at every checkpoint, `full` before `istari pr open`; a project without `full` gets `test` there. A check of any other name, such as a format, lint or dependency check, runs at every checkpoint and before `istari pr open`, and a red one fails both the same way a red `test` does.
-- **When a check runs.** A check given as a table, `{ run = "…", at = [...] }`, says when it runs: `at` lists `"checkpoint"`, `"pr"` or both. A string is the same as a table without `at`, which keeps the defaults above.
+- **When a check runs.** A check given as a table, `{ run = "…", at = [...] }`, says when it runs: `at` lists `"checkpoint"`, `"pr"`, `"delivery"` or a combination. Direct final checks use the union of `pr` and `delivery`, once per check (section 7.7). A string keeps the defaults above.
 - **Test files.** `test_files` lists glob patterns of the project's test files, matched against the whole path from the repository root; `**` matches any number of directories, so `"**/*.check.ts"` is every `.check.ts` file. Without `test_files` the usual conventions apply: a name with `_test.`, `test_`, `.test.`, `.spec.` or `_spec.`, or a directory named `test`, `tests`, `__tests__` or `spec`. It decides everything that asks "is this a test?": the slice's change to tests, `verify_red` and the note "no test change in this slice".
 - **The slice's tests.** A command may carry `{files}`, the test files the slice changed, and `{dirs}`, their directories, each as `./<dir>`; both are shell-quoted. At a checkpoint and in `verify_red` they are filled in, so a checkpoint runs the slice's tests, not the whole suite: `go test -short {dirs}`, `pytest -q {files}`. At a checkpoint whose slice has no test change, such a check does not run and the entry says why. Before `istari pr open` such a check does not run either: the whole suite there is `full`. A command without them runs as it is.
-- **Refusal.** A check table with a key other than `run` and `at`, or without `run`, an `at` value other than `checkpoint` and `pr`, a check that is neither a string nor a table, a `verify_red` that is not true or false, or a `test_files` that is not a list of patterns, is refused when the pipeline loads, with the file and the line.
+- **Refusal.** A check table with a key other than `run` and `at`, or without `run`, an `at` value other than `checkpoint`, `pr` and `delivery`, a check that is neither a string nor a table, a `verify_red` that is not true or false, or a `test_files` that is not a list of patterns, is refused when the pipeline loads, with the file and the line.
 
 A stage key `harness` is refused when the pipeline loads: a slot belongs to one harness, and the installation config sets it per role (`[roles]`).
 
