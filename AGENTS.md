@@ -2,7 +2,7 @@
 
 These are the rules for coding agents that work in this repository.
 
-istari controls the development lifecycle for coding agents. It moves a ticket through a pipeline of agent stages to a merged pull request. The spec is complete. We write the code in Go, one ticket at a time.
+istari controls the development lifecycle for coding agents. It moves a ticket through agent stages to delivery. Pull request mode delivers a merged PR. Direct mode uses the daemon publication contract in `docs/design.md` sections 4.3 and 4.8. The spec is complete. We write the code in Go, one ticket at a time.
 
 ## Sources of truth
 
@@ -15,7 +15,7 @@ istari controls the development lifecycle for coding agents. It moves a ticket t
 ## Hard rules
 
 1. **Do work only for a ticket.** Each change is part of one issue. If you find work that is not in your ticket, write a new issue for it (format: spec section 4.5). Do not put that work in your change.
-2. **One ticket, one pull request.** Do not combine tickets. Do not add cleanups that are not related to the ticket. Do not do work from "Out of scope".
+2. **One ticket, one branch and worktree.** In `pull_request` mode, use one PR per ticket. Direct tickets use one submitted candidate at a time. Do not combine tickets. Do not add unrelated cleanups. Do not do work from "Out of scope".
 3. **Do not start a ticket while one of its `Needs` is open.**
 4. **Do not change the spec without a statement.** If the spec is incorrect or not complete, stop and tell the user.
 5. **Report checks exactly.** Run a check before you say that the work is correct.
@@ -45,9 +45,12 @@ This rule applies to all text that you write: documents, code comments, commit m
 
 ## Git and pull requests
 
-- Make the branch `istari/<issue-number>/<slug>` from `main`. Do not push to `main`.
+- In `pull_request` mode, make `istari/<issue-number>/<slug>` from `main`. Direct mode creates the isolated ticket branch from the configured target.
+- Do not push to the target. Direct implementers checkpoint and use `istari delivery submit` before `istari complete`. Code creates the immutable squash candidate in a scratch worktree.
+- Only the daemon publishes candidate refs and the accepted candidate to the target. Follow the checks, review, approval, fast-forward publication and recovery contract in design sections 4.3, 4.8 and 7.7.
+- Existing PR configuration, commands, reviews, verification and completion retain their behavior in `pull_request` mode. Its implementers open a PR before `istari complete`.
 - Put `Ticket: gh:sbraznikov/istari#<issue-number>` at the end of each commit message.
-- Pull request description: start with `Closes #<issue-number>`. Then write three sections and no introduction:
+- In `pull_request` mode, start the PR description with `Closes #<issue-number>`. Then write three sections and no introduction:
   - **Summary:** the smallest view that shows the change clearly.
   - **Evidence:** the state before and after the change.
   - **Merge Danger:** a one-way door or a two-way door, and the blast radius in one word.

@@ -284,6 +284,7 @@ Existing active PR tickets retain PR mode. Code records direct settings at ticke
 The candidate is one squash commit. Its sole parent is the fetched target base. Its tree integrates the ticket branch into that base. Code preserves the ticket trailer.
 Code records mode, target, base SHA, source branch, source head, candidate SHA and round. The daemon pushes a candidate ref for recovery. It never uses a shared checkout.
 Direct mode creates or registers no PR. The direct merge task performs delivery under section 4.8.
+The tracked-PR, PR CI watch and PR-opening rules below apply to `pull_request` mode. Direct verification uses candidate checks and the base/target CI policy in section 4.8.
 
 The default review stage needs both `implement` and `verify`.
 A repository can opt into early review with `needs = ["implement"]` on its reviewer stage.
@@ -438,6 +439,7 @@ The project key `admission` (section 12) says whether the first condition applie
 
 **Direct evidence.** The journal records complete accepted findings, discarded findings with reasons, stable finding IDs, replies, axis summaries and verdict. Every report records base, candidate and round.
 It also records the delivery intent and publication evidence of section 4.8. Recovery reconstructs delivery from this journal and remote refs.
+Work state and journal show delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict.
 
 Work on a ticket can be interrupted at any moment and for any reason. Another agent, in another harness, on another machine and after any amount of time must be able to continue it. So everything needed to continue is kept in three durable places, and the rest is considered expendable.
 
@@ -1169,6 +1171,8 @@ The full-to-test fallback remains. Checkpoint and red-first checks remain unchan
 The baseline failure diagnosis below also applies to direct submission, using the recorded target base instead of `main`.
 Code validates review against the recorded base, candidate and round, both at acceptance and before use. Section 7.6 defines direct sources and diff validation.
 The PR-specific early-review and tracked-head rules below apply to `pull_request` mode.
+Direct state checks use the configured target and recorded candidate base instead of `main`. Repository review sources come from that base.
+
 Early review uses the same identity, lease, schema, diff and evidence checks as default review.
 Code permits early submission only for the current opted-in task, after its implement dependency completes, with a tracked PR.
 Code persists the reviewed head with the task that identifies its round. A legacy report without head metadata cannot authorize early approval.
@@ -1272,6 +1276,11 @@ Event families: `ticket.*`, `task.*` (created, ready, claimed, renewed, released
 
 ## 9. CLI
 
+`istari delivery submit` submits the current direct ticket's candidate (section 4.3). CLI ticket output shows delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict.
+Direct approval uses `istari gate approve` or `istari gate reject` with a trusted human actor. Direct tickets hide PR-only actions.
+`istari doctor` checks target existence, settings and credential capability. It shows protection refusal when observed; it does not promise that protection permits publication.
+CLI errors show recoverable failures and next actions, including candidate retry, reconciliation and required CI waits.
+
 ```
 istari init                          # create a project from a repository, create .istari/
 istari repo add|remove|list          # project repositories
@@ -1338,6 +1347,10 @@ The API operation `ticket.size` takes `actor`, `ref` and `size` and returns the 
 ---
 
 ## 10. TUI (`istari top`)
+
+Direct ticket panels show delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict, as Work state and journal do.
+Direct approval appears as **Delivery** in Decisions. A trusted human uses gate approve/reject through the normal confirmation flow.
+Hide PR-only actions for direct tickets, including opening a PR in the browser. Show recoverable errors and next actions.
 
 The TUI is for monitoring and operator actions. It has no chat with agents. The operator answers questions, approves or rejects, and lifts holds in it (section 10.3). Slack is one more channel for the same decisions, not the only one. It connects to the daemon through the same API as the CLI, so it works both over SSH and remotely.
 
