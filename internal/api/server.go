@@ -559,7 +559,7 @@ func (s *Server) updateBranch(ctx context.Context, ref string) (current bool, er
 	if err != nil || updated {
 		return false, err
 	}
-	return head == pr.SHA, nil
+	return head == pr.ObservedHead, nil
 }
 
 // MergeRules is a repository's merge mode and the review rules of its main

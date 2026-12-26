@@ -579,6 +579,15 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		if held, err := e.zoneStop(ctx, tk, all); err != nil || held {
 			return err
 		}
+		if r.done("review") && e.opts.Review != nil {
+			findings, submitted, err := e.opts.Review(ctx, tk.Ref, r.tasks["review"].ID)
+			if err != nil && !errors.Is(err, ErrReviewHeadChanged) {
+				return err
+			}
+			if (submitted && findings > 0) || errors.Is(err, ErrReviewHeadChanged) {
+				return e.reviewRework(ctx, tk, fire)
+			}
+		}
 		// A dirty pull request gets no CI run: the conflict comes before
 		// verify's "no CI" hold (spec 4.3, 4.8).
 		if v, ok := r.tasks[StageVerify]; ok && v.State == core.TaskReady && len(tk.Children) == 0 {
@@ -587,7 +596,16 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 			}
 		}
 		if e.opts.Checks != nil && len(tk.Children) == 0 {
-			if state, ok := e.opts.Checks(ctx, tk.Ref); ok {
+			state, ok := e.opts.Checks(ctx, tk.Ref)
+			ref, err := tickets.ParseRef(tk.Ref)
+			if err != nil {
+				return err
+			}
+			s, err := e.SettingsOf(ctx, ref.Repo)
+			if err != nil {
+				return err
+			}
+			if ok || !s.Merge.RequireCI {
 				return e.verify(ctx, tk, r, state)
 			}
 		}
@@ -862,6 +880,18 @@ func (e *Engine) verify(ctx context.Context, tk core.Ticket, r round, state stri
 	if !ok || v.State != core.TaskReady { // the implementer is not done, or it was handled
 		return nil
 	}
+	ref, err := tickets.ParseRef(tk.Ref)
+	if err != nil {
+		return err
+	}
+	s, err := e.SettingsOf(ctx, ref.Repo)
+	if err != nil {
+		return err
+	}
+	if !s.Merge.RequireCI {
+		// Optional CI completes verification without changing the watched status (spec 4.8).
+		state = "success"
+	}
 	switch state {
 	case "success":
 		if e.opts.Ready != nil {
@@ -912,6 +942,9 @@ func (e *Engine) verify(ctx context.Context, tk core.Ticket, r round, state stri
 	return nil
 }
 
+// ErrReviewHeadChanged reports that the saved report belongs to an obsolete head.
+var ErrReviewHeadChanged = errors.New("pipeline: review head changed")
+
 // verdict computes the review's verdict from the accepted report (spec
 // sections 4.1 and 7.6): any accepted finding returns the ticket for rework
 // (T7) while rounds are left, else it is held; none passes it once CI is
@@ -920,26 +953,45 @@ func (e *Engine) verify(ctx context.Context, tk core.Ticket, r round, state stri
 func (e *Engine) verdict(ctx context.Context, tk core.Ticket, r round, fire func(string) error) error {
 	findings, submitted, err := e.opts.Review(ctx, tk.Ref, r.tasks["review"].ID)
 	switch {
-	case err != nil:
+	case err != nil && !errors.Is(err, ErrReviewHeadChanged):
 		return err
-	case !submitted:
+	case !submitted && !errors.Is(err, ErrReviewHeadChanged):
 		return nil
-	case findings > 0:
-		err := e.RequestChanges(ctx, tk.Ref, e.opts.Actor)
-		if ce := (*core.Error)(nil); errors.As(err, &ce) && ce.Code == core.CodeLimitReached {
-			return nil // the ticket is held for a human
-		}
-		if err != nil {
-			return err
-		}
-		return fire("changes_requested") // T7
+	case findings > 0 || errors.Is(err, ErrReviewHeadChanged):
+		return e.reviewRework(ctx, tk, fire)
 	}
-	if e.opts.Checks != nil {
+	ref, err := tickets.ParseRef(tk.Ref)
+	if err != nil {
+		return err
+	}
+	s, err := e.SettingsOf(ctx, ref.Repo)
+	if err != nil {
+		return err
+	}
+	if s.Merge.RequireCI && e.opts.Checks != nil {
 		if state, ok := e.opts.Checks(ctx, tk.Ref); !ok || state != "success" {
 			return nil
 		}
 	}
 	return fire("review_passed") // T8
+}
+
+// reviewRework starts one round for findings or an obsolete report (spec 4.2).
+func (e *Engine) reviewRework(ctx context.Context, tk core.Ticket, fire func(string) error) error {
+	if err := e.RequestChanges(ctx, tk.Ref, e.opts.Actor); err != nil {
+		if ce := (*core.Error)(nil); errors.As(err, &ce) && ce.Code == core.CodeLimitReached {
+			return nil // the ticket is held for a human
+		}
+		return err
+	}
+	switch tk.State {
+	case core.TicketInReview:
+		return fire("changes_requested") // T7
+	case core.TicketAwaitingApproval:
+		return fire("merge_failed") // T10
+	default:
+		return nil // early review already runs in in_progress
+	}
 }
 
 // tooLarge tells whether a ticket is larger than its pipeline's max_size.

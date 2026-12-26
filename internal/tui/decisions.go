@@ -154,7 +154,7 @@ func (m Model) waitingPanel(items []WaitingItem, sel, w, h int) []string {
 }
 
 // waitingLines are the two lines of an item: the ticket, its mark and its
-// age, then what it is about. The lines of the selected item are filled.
+// age, then its ticket title. The lines of the selected item are filled.
 func (m Model) waitingLines(it WaitingItem, w int, selected bool) []string {
 	s := m.st
 	if selected {
@@ -173,15 +173,11 @@ func (m Model) waitingLines(it WaitingItem, w int, selected bool) []string {
 	case WaitingQuestion:
 		if it.Spec {
 			first += s.space(1) + s.fg(RoleWarn).Render("spec")
-		} else {
-			second, _, _ = strings.Cut(it.Text, "\n")
 		}
 	case WaitingPullRequest:
 		if it.PR != "" {
 			first += s.space(1) + dim.Render(prName(it))
 		}
-	case WaitingHold:
-		second = it.Hold
 	}
 	return []string{
 		s.spread(first, dim.Render(age(it.Age)), w),

@@ -212,16 +212,11 @@ func loadableThemes(dir string) []tui.Theme {
 	return out
 }
 
-// agentsFeed reads the content of the Agents screen from the daemon (spec
-// section 10.1). Between polls it keeps its place in each run's transcript
-// and in the event log, so that a poll reads only what is new.
+// agentsFeed reads the Agents screen and keeps its checkpoint event cursor.
 type agentsFeed struct {
-	c    *client
-	cfg  *config.Config
-	pos  map[string]runner.TranscriptPos
-	acts map[string][]tui.Activity
-	// after is the cursor of the last event read of each type prefix.
-	after map[string]store.Cursor
+	c     *client
+	cfg   *config.Config
+	after store.Cursor
 	// checkpoints are the checkpoints of each ticket, the last one last.
 	checkpoints map[string][]checkpointEvent
 }
@@ -234,14 +229,11 @@ type checkpointEvent struct {
 
 func newAgentsFeed(c *client, cfg *config.Config) *agentsFeed {
 	return &agentsFeed{
-		c: c, cfg: cfg,
-		pos: map[string]runner.TranscriptPos{}, acts: map[string][]tui.Activity{},
-		after: map[string]store.Cursor{}, checkpoints: map[string][]checkpointEvent{},
+		c: c, cfg: cfg, checkpoints: map[string][]checkpointEvent{},
 	}
 }
 
-// poll reads the runs, tasks and tickets of the daemon, the new lines of
-// each running run's transcript and the new checkpoint and lease events.
+// poll reads runs, tasks, tickets and new checkpoint events.
 func (f *agentsFeed) poll(ctx context.Context) (tui.AgentsData, error) {
 	var runs []runner.Run
 	if err := f.c.call(ctx, "run.list", "", api.Empty{}, &runs); err != nil {
@@ -272,20 +264,7 @@ func (f *agentsFeed) poll(ctx context.Context) (tui.AgentsData, error) {
 		}
 	}
 	slices.SortFunc(running, func(a, b runner.Run) int { return strings.Compare(a.Profile, b.Profile) })
-	// The activity of an ended run is not shown again: forget it.
-	for id := range f.acts {
-		if !slices.ContainsFunc(running, func(r runner.Run) bool { return r.ID == id }) {
-			delete(f.acts, id)
-			delete(f.pos, id)
-		}
-	}
-
-	for _, r := range running {
-		if err := f.readTranscript(ctx, r); err != nil {
-			return tui.AgentsData{}, err
-		}
-	}
-	if err := f.readEvents(ctx, running); err != nil {
+	if err := f.readCheckpoints(ctx); err != nil {
 		return tui.AgentsData{}, err
 	}
 
@@ -300,26 +279,16 @@ func (f *agentsFeed) poll(ctx context.Context) (tui.AgentsData, error) {
 			data.Slots = append(data.Slots, tui.Slot{Profile: p})
 		}
 	}
-	for _, tk := range tasks {
-		if tk.State == core.TaskReady {
-			data.Queue = append(data.Queue, tui.QueueItem{Ticket: shortRef(tk.Ticket), Stage: stageOf(tk)})
-		}
-	}
-	for _, tk := range tickets {
-		if tk.Hold != "" && tk.State != core.TicketDone && tk.State != core.TicketCanceled {
-			data.Queue = append(data.Queue, tui.QueueItem{Ticket: shortRef(tk.Ref), Hold: tk.Hold, Since: tk.Updated})
-		}
-	}
 	return data, nil
 }
 
-// slotRun is the card, the ticket and the activity of a running run.
+// slotRun is the card and the ticket of a running run.
 func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]api.TicketView, spent map[string]float64) *tui.SlotRun {
 	tk := ticketOf[r.Ticket]
 	sr := &tui.SlotRun{
 		ID: r.ID, Ticket: shortRef(r.Ticket), Ref: r.Ticket, Hold: tk.Hold, URL: tk.URL,
 		Stage: stageOf(task), Started: r.Started,
-		Lease: core.DefaultLease, LeaseUntil: task.LeaseUntil, Activity: f.acts[r.ID],
+		Lease: core.DefaultLease, LeaseUntil: task.LeaseUntil,
 	}
 	cps := f.checkpoints[r.Ticket]
 	for _, cp := range cps {
@@ -353,110 +322,25 @@ func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]a
 	return sr
 }
 
-// readTranscript adds the new lines of the run's transcript to its
-// activity, each at the time the runner wrote it.
-func (f *agentsFeed) readTranscript(ctx context.Context, r runner.Run) error {
-	var logs api.RunLogs
-	if err := f.c.call(ctx, "run.logs", "", api.RunLogsRequest{ID: r.ID, After: f.pos[r.ID]}, &logs); err != nil {
-		return err
-	}
-	f.pos[r.ID] = logs.Next
-	for _, line := range logs.Lines {
-		if a, ok := tui.ParseActivity(line); ok {
-			f.acts[r.ID] = append(f.acts[r.ID], a)
+// readCheckpoints reads new checkpoint events for the ticket cards.
+func (f *agentsFeed) readCheckpoints(ctx context.Context) error {
+	for {
+		page, err := f.c.events(ctx, f.after, store.Filter{TypePrefix: journal.EventPrefix + string(journal.Checkpoint)})
+		if err != nil {
+			return err
 		}
-	}
-	return nil
-}
-
-// readEvents reads the new checkpoints, lease renewals and check events. A
-// checkpoint counts for the slice of its ticket; all add to the activity of
-// the running run of their ticket, task or run, if they came after its
-// start.
-func (f *agentsFeed) readEvents(ctx context.Context, running []runner.Run) error {
-	for _, prefix := range []string{journal.EventPrefix + string(journal.Checkpoint), "task.renewed", "check."} {
-		for {
-			page, err := f.c.events(ctx, f.after[prefix], store.Filter{TypePrefix: prefix})
-			if err != nil {
-				return err
+		if len(page) == 0 {
+			return nil
+		}
+		f.after = page[len(page)-1].Cursor
+		for _, e := range page {
+			var cp checkpointEvent
+			if json.Unmarshal(e.Payload, &cp) != nil || cp.Checkpoint == nil {
+				continue
 			}
-			if len(page) == 0 {
-				break
-			}
-			f.after[prefix] = page[len(page)-1].Cursor
-			for _, e := range page {
-				f.addEvent(e, running)
-			}
+			f.checkpoints[e.Ticket] = append(f.checkpoints[e.Ticket], cp)
 		}
 	}
-	return nil
-}
-
-// addEvent records a checkpoint, a lease renewal or a check event.
-func (f *agentsFeed) addEvent(e store.Event, running []runner.Run) {
-	if e.Type == runner.EventCheckStarted || e.Type == runner.EventCheckEnded {
-		if slices.ContainsFunc(running, func(r runner.Run) bool { return r.ID == e.Run }) {
-			f.addCheck(e)
-		}
-		return
-	}
-	if e.Type == "task.renewed" {
-		for _, r := range running {
-			if r.Task == e.Task && !e.At.Before(r.Started) {
-				f.insert(r.ID, tui.Activity{At: e.At, Kind: tui.ActivityLease, Renewed: core.DefaultLease})
-			}
-		}
-		return
-	}
-	var cp checkpointEvent
-	if json.Unmarshal(e.Payload, &cp) != nil || cp.Checkpoint == nil {
-		return
-	}
-	f.checkpoints[e.Ticket] = append(f.checkpoints[e.Ticket], cp)
-	for _, r := range running {
-		if r.Ticket != e.Ticket || e.At.Before(r.Started) {
-			continue
-		}
-		c := cp.Checkpoint
-		checks := slices.Sorted(maps.Keys(c.Checks))
-		f.insert(r.ID, tui.Activity{At: e.At, Kind: tui.ActivityTest, Text: strings.Join(checks, ", "), Red: c.Red})
-		f.insert(r.ID, tui.Activity{At: e.At, Kind: tui.ActivityCheckpoint, Text: strings.Join(slices.DeleteFunc([]string{c.Done, shortCommit(c.Commit)}, func(s string) bool { return s == "" }), " · ")})
-	}
-}
-
-// addCheck adds the line of a started check to the activity of its run, or
-// shows the result and the time on the line of the check that ended.
-func (f *agentsFeed) addCheck(e store.Event) {
-	var p runner.CheckEvent
-	if json.Unmarshal(e.Payload, &p) != nil {
-		return
-	}
-	if e.Type == runner.EventCheckStarted {
-		f.insert(e.Run, tui.Activity{At: e.At, Kind: tui.ActivityCheck, Text: p.Check})
-		return
-	}
-	acts := f.acts[e.Run]
-	for i := len(acts) - 1; i >= 0; i-- {
-		if a := &acts[i]; a.Kind == tui.ActivityCheck && a.Text == p.Check && !a.Ended {
-			a.Ended, a.Red = true, p.Result != "green"
-			if p.Took != nil {
-				a.Took = time.Duration(*p.Took * float64(time.Second))
-			}
-			return
-		}
-	}
-}
-
-// insert puts a into the activity of the run after the last line whose
-// time is at or before a's time. A line without a time (a transcript of
-// the old format) keeps its place: a goes after it.
-func (f *agentsFeed) insert(run string, a tui.Activity) {
-	acts := f.acts[run]
-	i := len(acts)
-	for i > 0 && !acts[i-1].At.IsZero() && acts[i-1].At.After(a.At) {
-		i--
-	}
-	f.acts[run] = slices.Insert(acts, i, a)
 }
 
 // profiles are the slots of the config: role-1, role-2… for each role of
@@ -487,9 +371,6 @@ func shortRef(ref string) string {
 	}
 	return ref
 }
-
-// shortCommit is the first 7 characters of a commit.
-func shortCommit(c string) string { return c[:min(len(c), 7)] }
 
 // topStatus is the header status and the open tickets of each project of
 // the config, from the tickets, runs and tasks of the daemon at now. The

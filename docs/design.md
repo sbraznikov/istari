@@ -161,6 +161,10 @@ The "any harness and any provider" requirement is met only by the first way, so 
 
 ### 4.1 Ticket states
 
+An opted-in early review can run while the ticket is `in_progress` (section 4.3).
+Accepted findings start rework in this state without T7. T7 still returns tickets from `in_review`.
+A clean report waits for verification before T6 and T8.
+
 A ticket is a state machine with eight states and an independent hold flag.
 
 ```
@@ -192,9 +196,9 @@ any unfinished state ──► canceled ──► new (reopen)
 | T3 | `ready` | `start` | `planning` | system | there is a free slot, there is no hold, the tickets in `needs` are completed; among the ready tickets the one with the highest priority is taken |
 | T4 | `planning` | `plan_accepted` | `in_progress` | system; a human, if the plan gate is enabled | the plan is published in the ticket; the change zone does not overlap with tickets in progress, otherwise hold `waiting_zone`. A split parent (T5) has no change zone: its children declare their zones |
 | T5 | `planning` | `split` | `in_progress` | planner | child tickets are created; the parent has no tasks of its own. Mandatory if the ticket size is larger than `max_size` |
-| T6 | `in_progress` | `pr_ready` | `in_review` | system | the PR is open, CI is green, and the PR is marked ready for review (no longer a draft); while marking fails, T6 does not fire and is retried |
+| T6 | `in_progress` | `pr_ready` | `in_review` | system | the PR is open, verification is complete under the repository CI policy (section 4.8), and the PR is marked ready for review; while marking fails, T6 does not fire and is retried |
 | T7 | `in_review` | `changes_requested` | `in_progress` | system, based on reviewer findings | the accepted reviewer report contains findings; there have been fewer than `max_review_rounds` rounds plus the rounds humans granted (section 4.3), otherwise hold |
-| T8 | `in_review` | `review_passed` | `awaiting_approval` | system, based on reviewer findings | the accepted reviewer report contains no findings; CI is green |
+| T8 | `in_review` | `review_passed` | `awaiting_approval` | system, based on reviewer findings | the accepted report contains no findings and matches the current head and round; verification is complete under the repository CI policy |
 | T9 | `awaiting_approval` | `changes_requested` | `in_progress` | human via GitHub review, or `istari gate reject` (section 4.3) | — |
 | T10 | `in_review`, `awaiting_approval` | `merge_failed` | `in_progress` | system | the PR watch sees GitHub report the PR `mergeable: false` (`dirty`) at istari's head, or the merge queue meets a conflict or red CI after the branch is updated (section 4.9), or GitHub refuses istari's own merge of the PR (a conflict, a red or missing required check; section 4.8), which is not retried blindly. The round's open tasks are canceled and a conflict round starts from `implement`; a `mergeable` that is still unknown (`null`) changes nothing until GitHub answers. The journal records the conflict once. The repeat review is limited to the conflict resolution (sections 4.8, 4.9) |
 | T11 | `in_progress`, `in_review`, `awaiting_approval`, `canceled` | `merged` | `done` | system or human, depending on the merge mode (section 4.8); from `in_progress`, `in_review` and `canceled` only the system, after a human merged the PR | istari's own merge: required checks have passed and human approval, if the mode requires it. A human's merge: istari sees that the ticket's PR is merged (section 4.8). From `canceled`: a repair of a ticket canceled because the merge closed its issue. Applies while a hold is set, and clears it. In a repository with `done_when = released` the merge does not finish the ticket: the state stays, the hold `waiting_release` is set, and the ticket's open tasks are canceled as on a transition to `done`. T17 finishes it |
@@ -234,6 +238,11 @@ A hold set on a ticket with a running run stops the run with a checkpoint, as a 
 
 ### 4.2 Task states
 
+An explicit reviewer dependency on implement alone permits a report in `in_progress` after implementation completes and a tracked PR exists.
+The report binds to the reviewed head and the task's round. A report for an old head or round remains history.
+It cannot advance the current work. Code checks the tracked PR head before acceptance and consumption, also after a daemon restart.
+A changed head starts a new round. In `awaiting_approval`, T10 returns the ticket to `in_progress` before the new review.
+
 As in Board, plus an attempt limit:
 
 ```
@@ -248,6 +257,7 @@ canceled — from any open state
 - The lease is 5 minutes by default; Runner renews it at every third of the term.
 - After expiry the task returns to `ready`, with the event `task.expired`. Any action by the old owner is rejected with `claim_lost`.
 - A run that stops (pause, timeout, a budget cap) keeps its lease until its stop checkpoint (section 4.6) and its end are recorded: Runner renews it as while the agent runs, so the task is not handed out while the checkpoint still commits, checks and pushes in the worktree. The stop checkpoint has a time limit of its own, `[daemon] stop_checkpoint_timeout` (15 minutes by default), on its commit, its checks and its push. When the limit is reached during the push, Runner asks the remote: a push the remote took makes the checkpoint, and its journal entry is recorded. Otherwise the checkpoint is abandoned: the commit it made is undone, the work stays uncommitted in the worktree, and the journal says so in a note naming the limit (and, when the remote did not answer, that whether it took the push is unknown). The next push leases on a push cut short that the remote took, so it is not refused. The run then ends as it would have (release on pause, fail on timeout, block on a budget cap), and the next run finds the work in the worktree.
+- An implementer that calls `istari complete` without a tracked PR receives a refusal and continues in the same run. The refusal does not yield the run, release the lease or spend an attempt. The agent finishes the ticket and checkpoint checks, opens the PR, then calls `istari complete`.
 - `max_attempts` is 3 by default. Once they are exhausted, the ticket gets the hold `attempts_exhausted`, and istari reports this in Slack.
 - An attempt is a run that fails its task. When code refuses what an agent submits, the refusal counts as an attempt only when it is about the submission itself: a result outside its schema, a YAML error, a finding outside the diff. A refusal about the ticket's state, such as a review submitted while the ticket is not yet `in_review`, is not the agent's fault: the run ends without a result, the task is released to `ready`, and no attempt is spent. The journal records once per task, in a note, that it was handed out before its ticket was in the state it belongs to, with the ticket's state.
 - A tracker or code host that is unavailable costs no attempt either. When code accepts what an agent submits and the tracker write in the same call (a journal entry, the issue's body, a label, a review) still fails after its retries with a server error (5xx), a rate limit or a network error (section 5), the submit is not refused as the agent's fault: the run ends without being rejected, and the task is released to `ready` with its attempts unchanged. Nothing of the result is written later; the next run does the work again. A result takes several writes (a refine's comment, its assumptions, questions and decision card; a review on the pull request and its journal entry), and only the write that met the outage is not made: what was written before it stays, so a rare outage in the middle of a result can leave a second journal entry or a second review on the pull request for one round. That duplicate is accepted (decision 2026-11-26): it is harmless, and making the writes of a result atomic is not worth its cost. The answer tells the agent to end its run without `istari complete`. A reviewer's report is published on the pull request before it is recorded, so a review the code host cannot take is redone as well. Any other 4xx answer is the submission's refusal, as before.
@@ -258,13 +268,22 @@ canceled — from any open state
 
 ### 4.3 Default pipeline
 
+The default review stage needs both `implement` and `verify`.
+A repository can opt into early review with `needs = ["implement"]` on its reviewer stage.
+The reviewer can submit a validated report on the tracked draft PR while CI is pending or absent.
+Accepted findings start the next implement round immediately. A clean report alone does not permit approval or merge.
+Code reconciles review and verification in either order. Duplicate events do not publish another report or start another round.
+The ten-minute no-CI hold still applies when CI is required. An accepted report survives the hold.
+The hold stops a running reviewer with a checkpoint and releases its task, as for other running tasks.
+When checks appear on the current head, code clears only the no-CI hold and resumes verification.
+
 | # | Stage | Worker | Ticket state | Result | Gate |
 |---|---|---|---|---|---|
 | 0 | refine | refiner | `new` | a ticket refined to the standard | check and admission (section 4.5) |
 | 1 | plan | planner | `planning` | a plan in a ticket comment, including seams for tests (section 7.6) | plan approval: off by default, enabled in the config (`plan_gate`) |
 | 2 | implement | implementer | `in_progress` | branch, commits, draft PR | — |
-| 3 | verify | (no agent) | `in_progress` | CI status; on green CI the PR is marked ready for review, which ends the draft | CI is green |
-| 4 | review | reviewer | `in_review` | a review with comments, or an approval | — |
+| 3 | verify | (no agent) | `in_progress` | CI status; when verification completes, the PR is marked ready for review, which ends the draft | CI is green, or CI is optional (section 4.8) |
+| 4 | review | reviewer | `in_review`, or `in_progress` with early review | a validated report bound to the reviewed head and round | — |
 | 5 | approve | human; skipped in `auto` mode | `awaiting_approval` | GitHub review; `istari gate approve` or the Decisions screen of the TUI (section 10.3) only when GitHub refuses the author's own review; `istari gate reject` or the Decisions screen of the TUI (section 10.3) returns the ticket for rework (rules below) | depending on the merge mode (section 4.8) |
 | 6 | merge | (no agent) | `awaiting_approval` → `done` | merge, closing the ticket, removing the worktree | — |
 
@@ -510,6 +529,13 @@ A trusted member can raise the size with `istari ticket size <ref> <size>` (sect
 - **Decision cards.** The cost of each option is given as a size, not as time.
 
 ### 4.8 Merging PRs
+
+CI is required by default. A repository can set `[merge] require_ci = false` to make CI optional in istari.
+In this mode, absent, pending and failed CI do not block verification, approval or merge. Code does not set the no-CI hold.
+This policy also applies after recovery and to the CI of the main branch in auto mode. The actual CI status remains visible.
+Review, approval, head and round checks still apply. GitHub branch protection and required checks remain authoritative.
+When GitHub refuses a merge, istari reports the refusal and does not record a successful merge.
+The green CI requirements below apply when `require_ci` is true.
 
 The merge mode is set in the config (`[defaults.merge]`, overridden in the repository's `.istari/pipeline.toml`).
 
@@ -1076,6 +1102,13 @@ Any finding returns the ticket for rework. For a code smell the implementer eith
 
 ### 7.7 The boundary between the model and code
 
+Early review uses the same identity, lease, schema, diff and evidence checks as default review.
+Code permits early submission only for the current opted-in task, after its implement dependency completes, with a tracked PR.
+Code persists the reviewed head with the task that identifies its round. A legacy report without head metadata cannot authorize early approval.
+Code checks the tracked PR head before it accepts or consumes the report. A new head invalidates the report for advancement.
+The journal keeps stale reports as history. Code requires a review of the current head and round before approval.
+Code checks the repository's CI policy before verification and merge. Optional CI changes no review or approval checks.
+
 The principle: less model, more deterministic code. The model is non-deterministic, costs money on every call and can be confidently wrong, so four rules apply.
 
 1. **The model does only what requires judgment.** Everything that can be expressed as a rule, a table or a check is done by code.
@@ -1275,10 +1308,10 @@ The default screen.
 
 ![Agents](tui/agents.png)
 
-- **Agents** (top left). A card per slot: activity indicator, name, ticket, run time; the second line shows the stage and the remaining lease as a bar. Free slots are dimmed.
-- **Queue** (bottom left). Ready tasks with their stage, and tickets on hold with the reason and age.
-- **Ticket of the selected run** (top right). Title, state, stage stepper, branch, dependencies, spend, last checkpoint.
-- **Activity** (bottom right). Live stream of harness events. Tools are colored by kind, test results are shown on a separate line (red or green), checkpoints as a separator. A check that code runs at a checkpoint or at `istari pr open` has a line of its own: `check`, the check name, and `running` with the time since its start, for example `check  flaky  running 3m12s`; the time goes on while the check runs. When the check ends, the same line shows the result, green or red, and the time the check took.
+- **Agents** (left). A card per slot: activity indicator, name, ticket, run time; the second line shows the stage and the remaining lease as a bar. Free slots are dimmed.
+- **Ticket of the selected run** (right). Title, state, stage stepper, branch, dependencies, spend, last checkpoint.
+
+Both panels use the full body height. The screen has no Activity or Queue panel. Use `l` to open the full run log on demand.
 
 ### 10.2 Tickets
 
@@ -1287,11 +1320,13 @@ The default screen.
 - **Tickets** (left). Counters by state and a table of unfinished tickets sorted by priority; the priority itself is shown in the ticket panel on the right. The table shows: stage bar, state, hold, age in state, spend. Child tickets are shown under their parent, including those from a neighboring repository. Next to `in_review` is the review round number.
 - **Selected ticket** (right). Links, branch, the "Work state" summary and the journal as a timeline: checkpoints, assumptions, decisions, questions with answers, plan, transitions. This is the same content that is written in the ticket itself in the tracker (section 4.6). There is no separate ticket screen.
 
+  Journal text wraps to the panel width and keeps line breaks. Long words also wrap. Use `ctrl+d` and `ctrl+u` to scroll the preview by half a page. Use `pgdown` and `pgup` to scroll by a page. In the full-screen preview, `j` and `k` scroll one line.
+
 ### 10.3 Decisions
 
 ![Decisions](tui/decisions.png)
 
-- **Waiting for you** (left). Everything that waits for a human, in groups with a count and the age of each item: Questions (the spec approval is marked "spec"), Pull requests (in `awaiting_approval` with an open approve task: a pull request whose approval is done waits for the merge, not for a human), Holds (the holds that a human lifts). The number on the tab is the sum across the groups.
+- **Waiting for you** (left). Everything that waits for a human, in groups with a count and the age of each item: Questions (the spec approval is marked "spec"), Pull requests (in `awaiting_approval` with an open approve task: a pull request whose approval is done waits for the merge, not for a human), Holds (the holds that a human lifts). Each item shows the ticket reference and title. The number on the tab is the sum across the groups.
 - **Selected item** (right). A question: its text; for the spec approval also the spec change. A pull request: the ticket summary and the reason auto-merge did not merge it. A hold: its reason and the command that lifts it. The TUI shows the text of a question, of a spec change and the pull request summary with Markdown highlighting, with color roles only (section 10.5): code in backticks is `info`; a heading line (it starts with `#`) is bold; a list sign (`-`, `*`, `1.`) and a quote sign (`>`) are `text_dim`; a table separator `|` is `border`. The TUI does not remove the Markdown signs: the text, its line wrap and the characters of each line stay the same as in the ticket.
 - **Actions.** Each is the API call of its CLI command, with the operator as the actor. Question: `a` answer (`istari ticket answer`); spec approval: `a` approve, `r` reject with a reason (`--reject`). Pull request: `a` approve (`istari gate approve`), `r` reject with a reason (`istari gate reject`), `g` open the pull request in the browser. Hold: `u` unhold, `U` unhold `--anyway` for `budget_exceeded` (`istari ticket unhold`), `t` retry for `attempts_exhausted` (`istari ticket retry`), `r` resume for `paused` (`istari ticket resume`).
 - Each action that writes asks for confirmation (`y`). A text is one line in the footer area. `esc` cancels the text or the confirmation and changes nothing. When the API refuses an action, the footer shows the reason.
@@ -1313,8 +1348,10 @@ The default screen.
 | `b` | raise the size label and ticket budget (`istari ticket size`) | Decisions, `budget_exceeded` holds |
 | `o`, `g` | open the ticket in the tracker, the PR in the browser | everywhere |
 | `l` | full run log | Agents, ticket |
+| `ctrl+d`, `ctrl+u` | scroll the ticket preview by half a page | Tickets |
+| `pgdown`, `pgup` | scroll the ticket preview by a page | Tickets |
 
-Every action is an ordinary API call and goes into the log with the operator's name.
+Each action that changes daemon state uses an ordinary API call and goes into the log with the operator's name.
 
 ### 10.5 Themes
 
@@ -1372,6 +1409,11 @@ A role color can also be `default`: the TUI sets no color for the role, and the 
 
 ## 12. Configuration
 
+The repository's `.istari/pipeline.toml` can set `[merge] require_ci = false`. The default is `true`.
+An omitted value preserves required CI. Optional CI does not change the reported CI status or override GitHub protection.
+To start review before verification, set the reviewer stage's `needs = ["implement"]`.
+The default remains `needs = ["implement", "verify"]`.
+
 `~/.config/istari/config.toml` — the installation:
 
 ```toml
@@ -1391,6 +1433,7 @@ max_run_tokens    = 0                 # per run; 0: no own limit
 max_run_cost_usd  = 0                 # per run; 0: the ticket's budget left only
 
 [defaults.merge]
+require_ci    = true                  # false: CI does not block verification or merge in istari
 mode          = "after_approval"      # "manual" | "after_approval" | "auto"
 auto_max_size = "S"                   # in auto mode: tickets no larger than this size are merged without a human
 method        = "squash"              # "squash" | "merge" | "rebase"

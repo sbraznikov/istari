@@ -14,40 +14,6 @@ import (
 type AgentsData struct {
 	// Slots are the agent slots, in the order of the config.
 	Slots []Slot
-	// Queue holds the ready tasks, then the tickets on hold.
-	Queue []QueueItem
-}
-
-// QueueItem is a ready task or a ticket on hold.
-type QueueItem struct {
-	Ticket string
-	// Stage is the stage of a ready task.
-	Stage string
-	// Hold is the hold reason of a ticket on hold; "": a ready task.
-	Hold string
-	// Since is when the hold was set.
-	Since time.Time
-}
-
-// holdLabels are the short names of the hold reasons in the queue
-// (docs/tui/agents.png: "decision", "budget").
-var holdLabels = map[string]string{
-	"needs_input":        "decision",
-	"budget_exceeded":    "budget",
-	"attempts_exhausted": "attempts",
-	"paused":             "paused",
-	"waiting_dependency": "dependency",
-	"waiting_zone":       "zone",
-	"waiting_release":    "release",
-}
-
-// holdRole is the color of a hold: red for a limit, yellow for a wait
-// (spec section 10.0).
-func holdRole(reason string) Role {
-	if reason == "budget_exceeded" || reason == "attempts_exhausted" {
-		return RoleErr
-	}
-	return RoleWarn
 }
 
 // Slot is a profile and the run in it.
@@ -78,8 +44,6 @@ type SlotRun struct {
 	LeaseUntil time.Time
 	// Card is the ticket of the run.
 	Card TicketCard
-	// Activity is the stream of the run, the oldest first.
-	Activity []Activity
 }
 
 // TicketCard is what the ticket panel shows of the ticket of a run.
@@ -126,14 +90,8 @@ func (m Model) agentsBody(height int) []string {
 		return m.logPanel(height)
 	}
 	narrow := m.opts.Width < narrowWidth
-	// right are the ticket and the activity of the selected run, rw wide.
-	right := func(rw int) []string {
-		out := m.ticketPanel(rw)
-		out = append(out, m.st.space(rw))
-		return append(out, m.activityPanel(rw, height-len(out))...)
-	}
 	if narrow && m.fullPreview {
-		out := right(m.opts.Width - 4)
+		out := m.ticketPanel(m.opts.Width-4, height)
 		for i := range out {
 			out[i] = m.st.space(2) + out[i] + m.st.space(2)
 		}
@@ -143,13 +101,11 @@ func (m Model) agentsBody(height int) []string {
 	if narrow {
 		lw = m.opts.Width - 4
 	}
-	left := m.agentsPanel(lw)
-	left = append(left, m.st.space(lw))
-	left = append(left, m.queuePanel(lw, height-len(left))...)
+	left := m.agentsPanel(lw, height)
 	rw := m.opts.Width - lw - 6
 	var rightLines []string
 	if !narrow {
-		rightLines = right(rw)
+		rightLines = m.ticketPanel(rw, height)
 	}
 	out := make([]string, height)
 	for i := range out {
@@ -290,12 +246,12 @@ func (m Model) selected() *SlotRun {
 
 // ticketPanel is the ticket of the selected run: title, state, stage
 // stepper, branch, needs, spend and the last checkpoint.
-func (m Model) ticketPanel(width int) []string {
+func (m Model) ticketPanel(width, height int) []string {
 	s := m.st
 	inner := width - 4
 	r := m.selected()
 	if r == nil {
-		return s.panel("Ticket", "", false, width, 3, []string{s.fg(RoleTextDim).Render("no run")}, fillRange{})
+		return s.panel("Ticket", "", false, width, height, []string{s.fg(RoleTextDim).Render("no run")}, fillRange{})
 	}
 	c := r.Card
 	dim := s.fg(RoleTextDim)
@@ -324,7 +280,7 @@ func (m Model) ticketPanel(width int) []string {
 		s.fit(field("branch", s.fg(RoleText).Render(c.Branch)), half) + field("run", spend),
 		s.fit(field("needs", needs), half) + field("checkpoint", checkpoint),
 	}
-	return s.panel(r.Ticket, counter, false, width, len(content)+2, content, fillRange{})
+	return s.panel(r.Ticket, counter, false, width, height, content, fillRange{})
 }
 
 // stepper is the stage stepper: the stages before stage done (✓, green),
@@ -348,7 +304,7 @@ func (m Model) stepper(stage string) string {
 
 // agentsPanel is the Agents panel: a card per slot, the busy ones with two
 // lines, the free ones dimmed.
-func (m Model) agentsPanel(width int) []string {
+func (m Model) agentsPanel(width, height int) []string {
 	s := m.st
 	inner := width - 4
 	now := m.now()
@@ -385,33 +341,7 @@ func (m Model) agentsPanel(width int) []string {
 		content = append(content, cs.spread(cs.fg(RoleTextDim).Render("  "+stage), cs.fg(RoleTextDim).Render("lease ")+cs.leaseBar(r, now), inner))
 	}
 	counter := s.fg(RoleTextDim).Render(fmt.Sprintf("%d of %d busy", busy, len(m.opts.Agents.Slots)))
-	return s.panel("Agents", counter, true, width, len(content)+2, content, fill)
-}
-
-// queuePanel is the Queue panel in height lines: the ready tasks with
-// their stage, then the tickets on hold with the reason and the age.
-func (m Model) queuePanel(width, height int) []string {
-	s := m.st
-	inner := width - 4
-	var content []string
-	ready, held := 0, 0
-	for _, q := range m.opts.Agents.Queue {
-		if q.Hold == "" {
-			ready++
-			content = append(content, s.spread(s.fg(RoleTextDim).Render("·")+s.space(1)+s.fg(RoleAccent).Render(q.Ticket), s.fg(RoleText).Render(q.Stage), inner))
-			continue
-		}
-		held++
-		label, ok := holdLabels[q.Hold]
-		if !ok {
-			label = q.Hold
-		}
-		role := holdRole(q.Hold)
-		right := s.fg(role).Render(label) + s.space(2) + s.fg(RoleTextDim).Render(age(m.now().Sub(q.Since)))
-		content = append(content, s.spread(s.fg(role).Render("◐")+s.space(1)+s.fg(RoleAccent).Render(q.Ticket), right, inner))
-	}
-	counter := s.fg(RoleTextDim).Render(fmt.Sprintf("%d ready · %d on hold", ready, held))
-	return s.panel("Queue", counter, false, width, height, content, fillRange{})
+	return s.panel("Agents", counter, true, width, height, content, fill)
 }
 
 // leaseCells is the width of the lease bar.

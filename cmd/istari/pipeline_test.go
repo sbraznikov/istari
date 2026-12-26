@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
 )
 
 func TestDoctorRejectsAPipelineWithAnUnknownRoleAtItsLine(t *testing.T) {
@@ -35,8 +37,7 @@ func TestDoctorRejectsAPipelineWithAnUnknownRoleAtItsLine(t *testing.T) {
 }
 
 // earlyReviewRepo returns a git repository whose pipeline's review stage
-// (line 5) needs only implement, with the standards files in place so the
-// pipeline row is doctor's only warning.
+// needs only implement, with the standards files in place.
 func earlyReviewRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
@@ -49,7 +50,7 @@ func earlyReviewRepo(t *testing.T) string {
 	return repo
 }
 
-func TestDoctorWarnsOfAReviewThatDoesNotWaitForVerify(t *testing.T) {
+func TestDoctorAcceptsAReviewThatDoesNotWaitForVerify(t *testing.T) {
 	t.Parallel()
 	out, _ := doctorInRepo(t, earlyReviewRepo(t))
 	var row string
@@ -58,12 +59,12 @@ func TestDoctorWarnsOfAReviewThatDoesNotWaitForVerify(t *testing.T) {
 			row = line
 		}
 	}
-	if !strings.Contains(row, "warn") || !strings.Contains(row, "line 5") || !strings.Contains(row, `"verify"`) {
-		t.Fatalf("the pipeline row = %q, want a warning naming line 5 and the fix\n%s", row, out)
+	if row == "" || strings.Contains(row, "warn") {
+		t.Fatalf("the pipeline row = %q, want a valid pipeline without a warning\n%s", row, out)
 	}
 }
 
-func TestDoctorJSONShowsTheEarlyReviewAsAWarningThatIsNotOK(t *testing.T) {
+func TestDoctorJSONAcceptsTheEarlyReviewWithoutAWarning(t *testing.T) {
 	t.Parallel()
 	out, code := doctorInRepo(t, earlyReviewRepo(t), "--json")
 	if code != 0 {
@@ -79,8 +80,8 @@ func TestDoctorJSONShowsTheEarlyReviewAsAWarningThatIsNotOK(t *testing.T) {
 	}
 	for _, r := range rows {
 		if strings.HasPrefix(r.Name, "pipeline ") {
-			if r.OK || !r.Warn {
-				t.Fatalf("the pipeline row has ok %v, warn %v; want ok false, warn true, as the standards row\n%s", r.OK, r.Warn, out)
+			if !r.OK || r.Warn {
+				t.Fatalf("the pipeline row has ok %v, warn %v; want ok true, warn false\n%s", r.OK, r.Warn, out)
 			}
 			return
 		}
@@ -107,5 +108,82 @@ func TestAHumanApprovesThePlanGate(t *testing.T) {
 	d.mustCLI(t, &done, "tail", "--type", "task.completed")
 	if task.State != "completed" || len(done) != 1 || done[0].Actor != "human:alex" {
 		t.Fatalf("after approval the gate is %+v, completed by %+v", task, done)
+	}
+}
+
+func TestOptionalCIAcceptsACleanReviewWithoutGreenChecks(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"absent", "pending", "failure"} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			r := recoverWith(t, cleanReviewer, "in_review", "", func(gh *githubtest.Server, pr int) {
+				gh.SetFile(".istari/pipeline.toml", "[merge]\nrequire_ci = false\n")
+				head := gh.Issue(pr).HeadSHA
+				switch status {
+				case "pending":
+					gh.SetChecks(head, githubtest.Check{Name: "test", Status: "in_progress"})
+				case "failure":
+					gh.SetChecks(head, githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure"})
+				}
+			})
+			r.d.step(t, "watch")
+			r.d.step(t, "pipeline")
+			endedRuns(t, r.d, r.log, "reviewer", 1)
+			r.d.step(t, "pipeline")
+			var tk struct{ State string }
+			r.d.mustCLI(t, &tk, "ticket", "show", r.ref.String())
+			if tk.State != "awaiting_approval" || r.gh.Issue(r.pr).Merged {
+				t.Fatalf("optional %s CI: state %s, merged %v, want awaiting_approval without a merge", status, tk.State, r.gh.Issue(r.pr).Merged)
+			}
+		})
+	}
+}
+
+func TestOptionalCIClearsARecoveredNoCIHold(t *testing.T) {
+	t.Parallel()
+	r := recoverWith(t, cleanReviewer, "in_progress", "", func(gh *githubtest.Server, pr int) {
+		gh.SetFile(".istari/pipeline.toml", "[merge]\nrequire_ci = false\n")
+	})
+	r.d.step(t, "pipeline")
+	var lease struct{ Task, Owner, Token string }
+	r.d.mustCLI(t, &lease, "task", "claim", "--ready", "--role", "implementer", "--actor", "agent:implementer-1")
+	r.d.mustCLI(t, nil, "task", "complete", lease.Task, "--actor", lease.Owner, "--token", lease.Token)
+	r.gh.HumanAddLabel(r.ref.Number, "alex", "istari:hold:needs_input")
+	r.d.mustCLI(t, nil, "sync")
+	r.d.step(t, "pipeline")
+	var tk struct{ State, Hold string }
+	r.d.mustCLI(t, &tk, "ticket", "show", r.ref.String())
+	if tk.Hold != "" || tk.State != "in_review" {
+		t.Fatalf("state = %s, hold = %q, want in_review without a hold", tk.State, tk.Hold)
+	}
+}
+
+func TestOptionalCIVerifiesARecoveredPullRequest(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"absent", "pending", "failure"} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			r := recoverWith(t, cleanReviewer, "in_progress", "", func(gh *githubtest.Server, pr int) {
+				gh.SetFile(".istari/pipeline.toml", "[merge]\nrequire_ci = false\n")
+				gh.SetHeadSHA(pr, "h1")
+				switch status {
+				case "pending":
+					gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "in_progress"})
+				case "failure":
+					gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure"})
+				}
+			})
+			r.d.step(t, "watch")
+			r.d.step(t, "pipeline")
+			var lease struct{ Task, Owner, Token string }
+			r.d.mustCLI(t, &lease, "task", "claim", "--ready", "--role", "implementer", "--actor", "agent:implementer-1")
+			r.d.mustCLI(t, nil, "task", "complete", lease.Task, "--actor", lease.Owner, "--token", lease.Token)
+			r.d.step(t, "pipeline")
+			var tk struct{ State, Hold string }
+			r.d.mustCLI(t, &tk, "ticket", "show", r.ref.String())
+			if tk.State != "in_review" || tk.Hold != "" {
+				t.Fatalf("optional CI: state %s, hold %q, want in_review without a hold", tk.State, tk.Hold)
+			}
+		})
 	}
 }

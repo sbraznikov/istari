@@ -53,6 +53,10 @@ type Tracked struct {
 	Number int    `json:"number"`
 	URL    string `json:"url,omitempty"`
 	Head   string `json:"head,omitempty"` // the commit istari last pushed to it
+
+	// ObservedHead is the current head read from GitHub, independent of CI (spec 4.8).
+	ObservedHead string `json:"observed_head,omitempty"`
+
 	// Replaced is the commit that push replaced: its checks are no longer
 	// news, even while GitHub still shows it as the head.
 	Replaced string `json:"replaced,omitempty"`
@@ -230,7 +234,7 @@ func (w *Watcher) Pushed(ctx context.Context, ticket, head string) error {
 		if err != nil {
 			return err
 		}
-		if old := cmp.Or(t.SHA, t.MergeHead); old != "" {
+		if old := cmp.Or(t.SHA, t.MergeHead, t.ObservedHead); old != "" {
 			t.Replaced = old
 		}
 		t.Head, t.Checks, t.SHA, t.Pushed = head, "", "", w.clock().UTC()
@@ -474,6 +478,10 @@ func (w *Watcher) poll(ctx context.Context, t Tracked, main *mainHead) error {
 		changes = append(changes, change{"vcs.window", map[string]any{"number": t.Number, "from": t.Pushed}})
 	}
 	stale := s.HeadSHA == t.Replaced && s.HeadSHA != t.Head // GitHub has not caught up with istari's push
+	if !stale && s.HeadSHA != "" && s.HeadSHA != t.ObservedHead {
+		t.ObservedHead = s.HeadSHA
+		changes = append(changes, change{"vcs.head_read", map[string]any{"number": t.Number, "head": s.HeadSHA}})
+	}
 	checks := s.Checks
 	if checks == "" && s.HeadSHA != "" && !w.clock().Before(t.Pushed.Add(NoCIWindow)) {
 		checks = ChecksNone

@@ -286,6 +286,32 @@ istari: 3 deviation(s) from the ticket standard
 
 ## 7. The pipeline file
 
+The default reviewer waits for both implementation and verification.
+For early review of the tracked draft PR, use this reviewer stage:
+
+```toml
+[[stage]]
+name = "review"
+role = "reviewer"
+needs = ["implement"]
+```
+
+The reviewer can submit findings before CI finishes. Findings start rework immediately.
+A clean report waits for verification. The report binds to the reviewed head and round.
+With required CI, no checks for ten minutes still cause the `needs_input` hold.
+The hold preserves accepted reports, stops running tasks, and clears automatically when checks appear on the head.
+
+CI is required by default. To make CI optional in istari, add:
+
+```toml
+[merge]
+require_ci = false
+```
+
+Absent, pending and failed CI then do not block verification, approval or merge in istari.
+The actual CI status remains visible. Review and approval checks still apply.
+GitHub branch protection can refuse the merge. istari reports that refusal.
+
 `.istari/pipeline.toml`, written by `istari init`, sets the stages and the checks of a repository. The checks are commands istari runs itself; an agent's claim that tests pass is never trusted. For a Go module, init proposes:
 
 ```toml
@@ -483,7 +509,7 @@ Every open issue of a registered repository becomes a ticket at the first sync. 
    - `new`: a ticket that falls short gets a refiner run. It rewrites the ticket (keeping the original text), sets the size, or asks the author questions and puts the ticket on the `needs_input` hold.
    - `ready` → `planning`: istari makes the ticket's worktree on a branch `istari/<n>/<slug>` and a planner run publishes the plan in the ticket. With `plan_gate = true`, a human approves it: `istari gate list`, `istari gate approve <gate>`.
    - `in_progress`: the implementer works in slices. Each `istari checkpoint` commits, runs `typecheck` and `test`, pushes the branch and records the result in the ticket. `istari pr open` runs `full` and opens a **draft** pull request.
-   - After that, istari follows CI on the pull request: red starts another implementation round, green moves the ticket to `in_review`.
+   - After that, istari follows CI on the pull request. With required CI, red starts rework and green moves the ticket to `in_review`. With `[merge] require_ci = false`, verification completes for absent, pending or failed CI too. The actual CI status remains visible.
    - `in_review`: a reviewer run reads the diff along two axes, Standards and Spec, and submits its findings with `istari review submit`. istari drops a finding whose file and line are not in the diff or whose quote is not in the source its axis allows (the ticket for Spec, a standards file such as `CODING_STANDARDS.md` or `AGENTS.md`, or the baseline of code smells), notes it in the ticket, and publishes the rest on the pull request as a comment review, the two axes apart. Any accepted finding starts another implementation round, up to `max_review_rounds` and the rounds a human granted with `istari ticket retry`, then the ticket is held `attempts_exhausted`; none, with CI green, moves it to `awaiting_approval`. A reviewer cannot complete without a report: its run fails, and the attempt counts.
    - The approval and merge stages are not built yet. Merge the pull request yourself; `istari ticket pause gh:owner/repo#<n>` stops further runs on the ticket.
 

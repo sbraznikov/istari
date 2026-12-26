@@ -87,6 +87,7 @@ type DroppedFinding struct {
 
 // ReviewCheck is a report as code checked it.
 type ReviewCheck struct {
+	Head     string
 	Result   ReviewResult
 	Accepted []Finding
 	Dropped  []DroppedFinding
@@ -123,7 +124,11 @@ func (r *Reviews) Check(ctx context.Context, run Run, res ReviewResult, ticket s
 	if src.instructions, err = skill.Instruction("reviewer", mainFile); err != nil {
 		return ReviewCheck{}, err
 	}
-	out := ReviewCheck{Result: res}
+	head, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
+	if err != nil {
+		return ReviewCheck{}, err
+	}
+	out := ReviewCheck{Head: head, Result: res}
 	for _, f := range res.Findings {
 		reason := ""
 		if !diff.has(f.File, f.Line) {
@@ -238,7 +243,7 @@ func (r *Reviews) Record(ctx context.Context, run Run, c ReviewCheck) error {
 	if len(c.Accepted) > 0 {
 		verdict = VerdictChangesRequested
 	}
-	e := journal.ReviewEntry{Verdict: verdict, Task: run.Task}
+	e := journal.ReviewEntry{Verdict: verdict, Task: run.Task, Head: c.Head}
 	for _, f := range c.Accepted {
 		e.Findings = append(e.Findings, f.String())
 	}

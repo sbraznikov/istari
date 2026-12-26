@@ -36,7 +36,7 @@ var footers = [len(tabNames)][]hint{
 // footer keys: the footer of the mockup has no room for them.
 var helpOnly = [len(tabNames)][]hint{
 	{{"o", "tracker"}, {"g", "PR"}},
-	nil,
+	{{"ctrl+d / ctrl+u", "scroll ticket preview"}, {"pgdown / pgup", "page ticket preview"}, {"j / k", "scroll full-screen preview"}},
 	{{"o", "tracker"}},
 }
 
