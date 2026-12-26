@@ -1949,7 +1949,8 @@ func TestATaskFailedBelowItsLimitDoesNotHoldTheTicket(t *testing.T) {
 }
 
 // Not parallel: it reads the log, which every test of the package shares.
-func TestTheEngineLogsAPipelineWarningOncePerRepository(t *testing.T) {
+func TestTheEngineDoesNotWarnAboutEarlyReview(t *testing.T) {
+	// Not parallel: changes the process logger output.
 	var logged bytes.Buffer
 	log.SetOutput(&logged)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
@@ -1975,8 +1976,8 @@ func TestTheEngineLogsAPipelineWarningOncePerRepository(t *testing.T) {
 		}
 	}
 	for _, repo := range repos {
-		if n := strings.Count(logged.String(), repo+": .istari/pipeline.toml line 5"); n != 1 {
-			t.Errorf("%s: the warning was logged %d times, want once\n%s", repo, n, logged.String())
+		if n := strings.Count(logged.String(), repo+": .istari/pipeline.toml line 5"); n != 0 {
+			t.Errorf("%s: the warning was logged %d times, want none\n%s", repo, n, logged.String())
 		}
 	}
 }

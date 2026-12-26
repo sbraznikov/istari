@@ -7,6 +7,7 @@ import (
 	"log"
 
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
@@ -71,7 +72,13 @@ func (s *Server) checkReview(ctx context.Context, run runner.Run, raw string) (r
 		if err != nil {
 			return runner.ReviewCheck{}, err
 		}
-		return runner.ReviewCheck{}, &notInReview{ticket: run.Ticket, state: tk.State}
+		allowed, err := s.earlyReviewAllowed(ctx, run, tk)
+		if err != nil {
+			return runner.ReviewCheck{}, err
+		}
+		if !allowed {
+			return runner.ReviewCheck{}, &notInReview{ticket: run.Ticket, state: tk.State}
+		}
 	}
 	ref, err := tickets.ParseRef(run.Ticket)
 	if err != nil {
@@ -81,7 +88,51 @@ func (s *Server) checkReview(ctx context.Context, run runner.Run, raw string) (r
 	if err != nil {
 		return runner.ReviewCheck{}, err
 	}
-	return s.reviews.Check(ctx, run, res, journal.StripWorkState(t.Body))
+	checked, err := s.reviews.Check(ctx, run, res, journal.StripWorkState(t.Body))
+	if err != nil {
+		return runner.ReviewCheck{}, err
+	}
+	if s.watch != nil {
+		pr, err := s.watch.PullRequestOf(ctx, run.Ticket)
+		if err != nil {
+			return runner.ReviewCheck{}, err
+		}
+		if pr.Head != "" && pr.Head != checked.Head {
+			return runner.ReviewCheck{}, fmt.Errorf("review: reviewed head differs from the tracked head; review the current pull request head")
+		}
+		if s.vcs != nil {
+			status, err := s.vcs.Status(ctx, pr.Repo, pr.Number)
+			if err != nil {
+				return runner.ReviewCheck{}, err
+			}
+			if status.HeadSHA != "" && status.HeadSHA != checked.Head {
+				return runner.ReviewCheck{}, fmt.Errorf("review: reviewed head differs from the pull request head; review the current pull request head")
+			}
+		}
+	}
+	return checked, nil
+}
+
+// earlyReviewAllowed checks the explicit implement-only dependency (spec 4.2).
+func (s *Server) earlyReviewAllowed(ctx context.Context, run runner.Run, tk core.Ticket) (bool, error) {
+	if tk.State != core.TicketInProgress || s.watch == nil {
+		return false, nil
+	}
+	if _, err := s.watch.PullRequestOf(ctx, run.Ticket); err != nil {
+		return false, nil
+	}
+	task, err := s.tasks.Get(ctx, run.Task)
+	if err != nil {
+		return false, err
+	}
+	if len(task.Needs) != 1 {
+		return false, nil
+	}
+	dependency, err := s.tasks.Get(ctx, task.Needs[0])
+	if err != nil {
+		return false, err
+	}
+	return pipeline.StageOf(dependency) == "implement" && dependency.State == core.TaskCompleted, nil
 }
 
 // notInReview refuses a review because of the ticket's state, not the
@@ -162,6 +213,15 @@ func (s *Server) reviewOf(ctx context.Context, ticket, task string) (int, bool, 
 	}
 	for i := len(entries) - 1; i >= 0; i-- {
 		if e := entries[i]; e.Kind == journal.Review && e.Review.Task == task {
+			if s.watch != nil {
+				pr, err := s.watch.PullRequestOf(ctx, ticket)
+				if err != nil {
+					return 0, false, err
+				}
+				if e.Review.Head == "" || (pr.ObservedHead != "" && pr.ObservedHead != pr.Replaced && e.Review.Head != pr.ObservedHead) || (pr.Head != "" && e.Review.Head != pr.Head) {
+					return 0, false, pipeline.ErrReviewHeadChanged
+				}
+			}
 			return len(e.Review.Findings), true, nil
 		}
 	}

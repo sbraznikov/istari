@@ -78,6 +78,15 @@ func (e *Engine) mergeStage(ctx context.Context, tk core.Ticket, r round, fire f
 	if s.Merge.Mode == MergeManual {
 		return nil
 	}
+	if review, ok := r.tasks["review"]; ok && r.done("review") && e.opts.Review != nil {
+		_, submitted, err := e.opts.Review(ctx, tk.Ref, review.ID)
+		if errors.Is(err, ErrReviewHeadChanged) {
+			return e.reviewRework(ctx, tk, fire)
+		}
+		if err != nil || !submitted {
+			return err
+		}
+	}
 	if a, ok := approveTask(r); ok && a.State == core.TaskReady {
 		approved, err := e.approve(ctx, tk, r, s.Merge, a)
 		if err != nil || !approved {
@@ -166,6 +175,10 @@ func (e *Engine) headOf(repo string, in []queued, priorities map[string]string) 
 // updated from main, and the merge waits for a complete green CI run on the
 // updated head (spec 4.9).
 func (e *Engine) mergeHead(ctx context.Context, q queued) error {
+	s, err := e.SettingsOf(ctx, q.repo)
+	if err != nil {
+		return err
+	}
 	if e.opts.UpdateBranch != nil {
 		current, err := e.opts.UpdateBranch(ctx, q.tk.Ref)
 		switch {
@@ -175,7 +188,7 @@ func (e *Engine) mergeHead(ctx context.Context, q queued) error {
 			return err
 		}
 	}
-	if e.opts.Checks != nil {
+	if s.Merge.RequireCI && e.opts.Checks != nil {
 		switch state, ok := e.opts.Checks(ctx, q.tk.Ref); {
 		case ok && state == "failure":
 			return e.mergeRefused(ctx, q.tk, "the CI of the pull request's head is red before the merge")
@@ -247,6 +260,9 @@ func (e *Engine) approve(ctx context.Context, tk core.Ticket, r round, s MergeSe
 		case err != nil:
 			return false, err
 		case len(refused) == 0:
+			if !s.RequireCI {
+				return true, e.complete(ctx, a.ID)
+			}
 			main, green := e.mainCI(ctx, tk.Ref)
 			if green {
 				return true, e.complete(ctx, a.ID)
@@ -365,20 +381,25 @@ func (e *Engine) autoRefusals(ctx context.Context, tk core.Ticket, r round, s Me
 	case !ok:
 		refuse(CondReview, "the round has no agent review")
 	case e.opts.Review != nil:
-		findings, _, err := e.opts.Review(ctx, tk.Ref, review.ID)
+		findings, submitted, err := e.opts.Review(ctx, tk.Ref, review.ID)
 		if err != nil {
 			return "", nil, err
 		}
 		if findings > 0 {
 			refuse(CondReview, "the review left open findings (%d)", findings)
 		}
+		if !submitted {
+			refuse(CondReview, "the round has no submitted agent review")
+		}
 	}
-	if e.opts.Checks == nil {
-		refuse(CondCI, "CI is not watched")
-	} else if state, ok := e.opts.Checks(ctx, tk.Ref); !ok {
-		return "", nil, errCIUnknown
-	} else if state != "success" {
-		refuse(CondCI, "CI is %q, not green", state)
+	if s.RequireCI {
+		if e.opts.Checks == nil {
+			refuse(CondCI, "CI is not watched")
+		} else if state, ok := e.opts.Checks(ctx, tk.Ref); !ok {
+			return "", nil, errCIUnknown
+		} else if state != "success" {
+			refuse(CondCI, "CI is %q, not green", state)
+		}
 	}
 	if e.opts.Changes == nil {
 		refuse(CondIrreversible, "the diff is not read")

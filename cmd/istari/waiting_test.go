@@ -150,8 +150,7 @@ func TestATicketWaitsForTheGitHubReviewOrItsMerge(t *testing.T) {
 func TestATicketThatAutoModeRefusedWaitsWithTheFailedConditions(t *testing.T) {
 	t.Parallel()
 	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\n", func(gh *githubtest.Server, pr int) {
-		gh.SetHeadSHA(pr, "h1")
-		gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+		gh.SetChecks(gh.Issue(pr).HeadSHA, githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
 		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
 	})
 	// No size label: auto mode refuses the size.
@@ -178,8 +177,7 @@ func TestATicketThatAutoModeRefusedWaitsWithTheFailedConditions(t *testing.T) {
 func TestATicketThatAutoModeRefusedForTwoConditionsWaitsWithBothAndAsksGitHubNothing(t *testing.T) {
 	t.Parallel()
 	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\n", func(gh *githubtest.Server, pr int) {
-		gh.SetHeadSHA(pr, "h1")
-		gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+		gh.SetChecks(gh.Issue(pr).HeadSHA, githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
 		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
 		gh.SetFile(".istari/pipeline.toml", "[merge]\nirreversible_paths = [\"feature.txt\"]\n")
 	})
@@ -203,8 +201,7 @@ func TestATicketThatAutoModeRefusedForTwoConditionsWaitsWithBothAndAsksGitHubNot
 func TestInAutoModeATicketWaitsForTheCIOfTheMainHeadAndMergesWhenItIsGreen(t *testing.T) {
 	t.Parallel()
 	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\n", func(gh *githubtest.Server, pr int) {
-		gh.SetHeadSHA(pr, "h1")
-		gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+		gh.SetChecks(gh.Issue(pr).HeadSHA, githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
 		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
 		gh.SetMainHead("m1")
 		gh.SetChecks("m1", githubtest.Check{Name: "race", Status: "completed", Conclusion: "failure"})
@@ -246,8 +243,7 @@ func TestInAutoModeATicketWaitsForTheCIOfTheMainHeadAndMergesWhenItIsGreen(t *te
 func TestInAutoModeACancelledCIRunOfTheMainHeadMakesTheMergeWaitAsARedOne(t *testing.T) {
 	t.Parallel()
 	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\n", func(gh *githubtest.Server, pr int) {
-		gh.SetHeadSHA(pr, "h1")
-		gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+		gh.SetChecks(gh.Issue(pr).HeadSHA, githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
 		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
 		gh.SetMainHead("m1")
 		gh.SetChecks("m1", githubtest.Check{Name: "race", Status: "completed", Conclusion: "cancelled"})
@@ -274,8 +270,7 @@ func TestInAutoModeACancelledCIRunOfTheMainHeadMakesTheMergeWaitAsARedOne(t *tes
 func TestInAutoModeAFailedReadOfTheMainHeadGivesItsCauseInTheWaitingValue(t *testing.T) {
 	t.Parallel()
 	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\n", func(gh *githubtest.Server, pr int) {
-		gh.SetHeadSHA(pr, "h1")
-		gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+		gh.SetChecks(gh.Issue(pr).HeadSHA, githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
 		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
 		gh.FailMainHead("boom")
 	})

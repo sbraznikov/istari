@@ -205,18 +205,10 @@ func (s Stage) role() string {
 	return s.Role
 }
 
-// Warnings are what loads but is likely a mistake: a reviewer stage that
-// does not need verify. A review is submitted in in_review, which green CI
-// enters (spec 4.1); handed out earlier, the review is refused and costs no
-// attempt (spec 4.2), but its run is spent for nothing.
+// Warnings reports configurations that load but are likely a mistake.
+// An explicit early review dependency is supported (spec section 4.3).
 func (p Pipeline) Warnings() []string {
-	var warnings []string
-	for _, s := range p.Stages {
-		if s.Kind == "" && s.Role == "reviewer" && !slices.Contains(s.Needs, StageVerify) {
-			warnings = append(warnings, fmt.Sprintf("%s: the reviewer stage does not need verify, so its review may start before CI is green; set needs = [\"implement\", \"verify\"]", s.at()))
-		}
-	}
-	return warnings
+	return nil
 }
 
 // Validate checks the stages: a name each, once; a known role or kind;
@@ -300,6 +292,8 @@ type Settings struct {
 // MergeSettings say how the merge stage merges (spec section 4.8): the
 // installation's [defaults.merge], overridden by the pipeline's [merge].
 type MergeSettings struct {
+	RequireCI bool // CI must pass before verification and merge.
+
 	Mode   string // manual, after_approval (the default) or auto
 	Method string // squash (the default), merge or rebase
 	// AutoMaxSize, AutoMaxLines, AutoMaxFiles and IrreversiblePaths bound
@@ -352,6 +346,13 @@ func (p Pipeline) Settings(global config.Defaults) Settings {
 func (p Pipeline) mergeSettings(global config.Merge) MergeSettings {
 	m := MergeSettings{Mode: global.Mode, Method: global.Method, AutoMaxSize: global.AutoMaxSize,
 		AutoMaxLines: global.AutoMaxLines, AutoMaxFiles: global.AutoMaxFiles}
+	m.RequireCI = true
+	if global.RequireCI != nil {
+		m.RequireCI = *global.RequireCI
+	}
+	if v, ok := p.Merge["require_ci"].(bool); ok {
+		m.RequireCI = v
+	}
 	for key, into := range map[string]*string{"mode": &m.Mode, "method": &m.Method, "auto_max_size": &m.AutoMaxSize} {
 		if v, ok := p.Merge[key].(string); ok {
 			*into = v
@@ -396,6 +397,11 @@ func questionsModes() []string { return []string{"decide", "hold"} }
 
 // validateMerge checks the [merge] keys mergeSettings reads.
 func (p Pipeline) validateMerge() error {
+	if v, ok := p.Merge["require_ci"]; ok {
+		if _, ok := v.(bool); !ok {
+			return fmt.Errorf("%s: merge.require_ci = %v is not a boolean", Path, v)
+		}
+	}
 	for _, k := range []struct {
 		key     string
 		allowed []string

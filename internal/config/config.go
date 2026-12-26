@@ -180,6 +180,9 @@ type Role struct {
 
 // Merge sets how pull requests are merged.
 type Merge struct {
+	// RequireCI sets the CI policy; nil means CI is required (spec section 4.8).
+	RequireCI *bool `toml:"require_ci"`
+
 	Mode        string `toml:"mode"`
 	AutoMaxSize string `toml:"auto_max_size"`
 	Method      string `toml:"method"`

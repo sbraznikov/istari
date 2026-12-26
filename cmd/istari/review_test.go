@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -90,6 +91,13 @@ func recoverIn(t *testing.T, agent, state, project, extra string, before func(gh
 	git(t, seed, "commit", "-q", "-m", "feature")
 	git(t, seed, "push", "-q", "origin", branch)
 	pr := gh.SeedPull(branch, "feature")
+	cmd := exec.Command("git", "rev-parse", "HEAD")
+	cmd.Dir = seed
+	head, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh.SetHeadSHA(pr, strings.TrimSpace(string(head)))
 	if before != nil {
 		before(gh, pr)
 	}
@@ -188,6 +196,38 @@ func TestAReportCorrectedInTheSameRunCompletesTheReview(t *testing.T) {
 	}
 }
 
+func TestAnAcceptedReportRecordsTheReviewedHeadAndTask(t *testing.T) {
+	t.Parallel()
+	r := newReviewed(t, cleanReviewer)
+	run := endedReviews(t, r.d, r.log, 1)[0]
+	var workspaces []struct{ Ticket, Dir string }
+	r.d.mustCLI(t, &workspaces, "workspace", "list")
+	var dir string
+	for _, ws := range workspaces {
+		if ws.Ticket == r.ref.String() {
+			dir = ws.Dir
+		}
+	}
+	if dir == "" {
+		t.Fatal("the reviewed ticket has no worktree")
+	}
+	cmd := exec.Command("git", "rev-parse", "HEAD")
+	cmd.Dir = dir
+	head, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []struct {
+		Payload struct {
+			Review struct{ Head, Task string }
+		}
+	}
+	r.d.mustCLI(t, &entries, "tail", "--ticket", r.ref.String(), "--type", "journal.review")
+	if len(entries) != 1 || entries[0].Payload.Review.Head != strings.TrimSpace(string(head)) || entries[0].Payload.Review.Task != run.Task {
+		t.Fatalf("review entries = %+v, want head %s and task %s", entries, head, run.Task)
+	}
+}
+
 // silentReviewer completes without a report.
 const silentReviewer = `#!/bin/sh
 [ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }
@@ -268,6 +308,7 @@ reviewer)
   "$istari" review submit --file - >> "$log" 2>&1 <<'REPORT'
 %[3]s
 REPORT
+  "$istari" complete "reviewed" >> "$log" 2>&1
   ;;
 esac
 echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
@@ -425,17 +466,17 @@ const validReport = `standards: 0 findings
 spec: 0 findings
 findings: []`
 
-func TestAReviewRefusedForTheTicketsStateCostsNoAttempt(t *testing.T) {
+func TestAnEarlyReviewIsAcceptedWithoutChecks(t *testing.T) {
 	t.Parallel()
 	d, gh, n, log := earlyReview(t, validReport)
-	runs := endedReviews(t, d, log, 2)
+	runs := endedReviews(t, d, log, 1)
 	out, _ := os.ReadFile(log)
-	if !strings.Contains(string(out), "is in_progress") || !strings.Contains(string(out), "end your run without a result") {
-		t.Fatalf("the refusal does not tell the reviewer to end its run without a result:\n%s", out)
+	if strings.Contains(string(out), "is in_progress") {
+		t.Fatalf("early review was refused:\n%s", out)
 	}
 	for _, r := range runs {
-		if !strings.HasPrefix(r.Reason, "yielded: ") {
-			t.Fatalf("a reviewer run ended %q, want it yielded", r.Reason)
+		if strings.HasPrefix(r.Reason, "yielded: ") {
+			t.Fatalf("a reviewer run ended %q, want accepted report", r.Reason)
 		}
 	}
 	if task := showTask(t, d, runs[0].Task); task.Attempts != 0 || task.State == "failed" {
@@ -450,9 +491,132 @@ func TestAReviewRefusedForTheTicketsStateCostsNoAttempt(t *testing.T) {
 			}
 		}
 	}
-	if notes != 1 {
-		t.Fatalf("%d journal entries say the review was handed out early after %d refused submits, want 1", notes, len(runs))
+	if notes != 0 {
+		t.Fatalf("early refusal notes = %d, want 0", notes)
 	}
+}
+
+func TestAnEarlyCleanReportSurvivesRestartAndGreenCI(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log := earlyReview(t, validReport)
+	endedReviews(t, d, log, 1)
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	var reports []struct {
+		Payload struct {
+			Review struct{ Head string }
+		}
+	}
+	d.mustCLI(t, &reports, "tail", "--ticket", ref, "--type", "journal.review")
+	if len(reports) != 1 || reports[0].Payload.Review.Head == "" {
+		t.Fatalf("reports = %+v, want one report with a head", reports)
+	}
+	if err := d.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	d.wait() //nolint:errcheck // wait reports the kill
+	d = startSteppedDaemon(t, d.dataDir, d.config, d.cmd.Env...)
+	head := reports[0].Payload.Review.Head
+	gh.SetHeadSHA(gh.IssueCount(), head)
+	gh.SetChecks(head, githubtest.Check{Name: "test", Status: "in_progress"})
+	d.step(t, "watch")
+	d.step(t, "pipeline")
+	var pending struct{ State string }
+	d.mustCLI(t, &pending, "ticket", "show", ref)
+	if pending.State != "in_progress" {
+		t.Fatalf("pending CI state = %s, want in_progress", pending.State)
+	}
+	gh.SetChecks(head, githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+	d.step(t, "watch")
+	d.step(t, "pipeline")
+	d.step(t, "pipeline")
+	var tk struct{ State string }
+	d.mustCLI(t, &tk, "ticket", "show", ref)
+	if tk.State != "awaiting_approval" {
+		t.Fatalf("state = %s, want awaiting_approval", tk.State)
+	}
+	d.mustCLI(t, &reports, "tail", "--ticket", ref, "--type", "journal.review")
+	if len(reports) != 1 {
+		t.Fatalf("reports = %d, want 1", len(reports))
+	}
+}
+
+func TestAnEarlyReportForAnUnpushedHeadIsRefused(t *testing.T) {
+	t.Parallel()
+	d, _, n, log := pipelineDaemon(t, earlyReviewPipeline, func(log string) string {
+		agent := fmt.Sprintf(earlyReviewAgent, binary, log, validReport)
+		return strings.Replace(agent, "reviewer)\n", "reviewer)\n  git commit --allow-empty -m unpushed\n", 1)
+	})
+	d.releaseImplementer(t, fmt.Sprintf("gh:%s#%d", githubtest.Repo, n), log)
+	runs := endedReviews(t, d, log, 1)
+	if runs[0].Reason == "" || !strings.Contains(runs[0].Reason, "head") {
+		t.Fatalf("review reason = %q, want a head refusal", runs[0].Reason)
+	}
+}
+
+func TestANewHeadAfterReviewCannotMerge(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log := earlyReview(t, validReport)
+	endedReviews(t, d, log, 1)
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	var reports []struct {
+		Payload struct {
+			Review struct{ Head string }
+		}
+	}
+	d.mustCLI(t, &reports, "tail", "--ticket", ref, "--type", "journal.review")
+	if len(reports) != 1 {
+		t.Fatalf("reports = %d, want 1", len(reports))
+	}
+	pr := gh.IssueCount()
+	gh.SetHeadSHA(pr, reports[0].Payload.Review.Head)
+	gh.SetChecks(reports[0].Payload.Review.Head, githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+	d.step(t, "watch")
+	d.step(t, "pipeline")
+	d.step(t, "pipeline")
+	gh.SetHeadSHA(pr, "new-head")
+	gh.SetChecks("new-head", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+	d.step(t, "watch")
+	d.step(t, "pipeline")
+	if gh.Issue(pr).Merged {
+		t.Fatal("an obsolete report authorized merge")
+	}
+}
+
+func TestANewHeadCannotUseAnEarlyCleanReport(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log := earlyReview(t, validReport)
+	endedReviews(t, d, log, 1)
+	pr := gh.IssueCount()
+	gh.SetHeadSHA(pr, "new-head")
+	gh.SetChecks("new-head", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+	d.step(t, "watch")
+	d.step(t, "pipeline")
+	d.step(t, "pipeline")
+	var tk struct{ State string }
+	d.mustCLI(t, &tk, "ticket", "show", fmt.Sprintf("gh:%s#%d", githubtest.Repo, n))
+	if tk.State == "awaiting_approval" {
+		t.Fatal("an old-head report authorized approval")
+	}
+}
+
+func TestEarlyFindingsStartReworkWithoutChecks(t *testing.T) {
+	t.Parallel()
+	d, _, n, log := earlyReview(t, `standards: 0 findings
+spec: 1 finding
+findings:
+  - {axis: spec, kind: missing, file: feature.txt, line: 1, source: ticket, quote: A burst is refused., text: nothing refuses a burst}`)
+	endedReviews(t, d, log, 1)
+	d.step(t, "pipeline")
+	var tasks []struct {
+		ID string `json:"id"`
+	}
+	d.mustCLI(t, &tasks, "task", "list")
+	for _, task := range tasks {
+		if strings.Contains(task.ID, "r2_implement") {
+			return
+		}
+	}
+	t.Fatalf("ticket %d has no rework task before CI: %+v", n, tasks)
 }
 
 func TestAReviewRefusedForAYAMLErrorStillCostsAnAttempt(t *testing.T) {
