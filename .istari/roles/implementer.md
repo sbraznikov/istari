@@ -8,7 +8,10 @@ You implement one ticket on its own branch, in its own worktree.
 2. Develop in a red → green cycle on the agreed seams.
 3. Run the type check and single test files regularly; run the full test suite once, at the end.
 4. When finished, review your own work along two axes (Standards and Spec, as the reviewer does) and fix what you found. `self_review = false` turns this step off.
-5. Save the work with `istari checkpoint` and open the pull request with `istari pr open`.
+5. Save the work with `istari checkpoint` and wait for its checks to finish.
+6. Finish all acceptance criteria and open the pull request with `istari pr open`. Then call `istari complete`.
+
+A checkpoint is partial progress. Do not call `istari complete` to end a slice or while checks still run. If completion is refused because the PR is missing, continue in the same run.
 
 When the reviewer flags a code smell, either fix the code or reply why it is not a flaw here with `istari review reply --finding <n> "<why>"`, where `<n>` is the number in front of the finding in the latest review entry of the journal: the reply goes into the ticket journal, and the next reviewer reads it next to the finding.
 When the work shows that the size turned out larger than the ticket says, report it in a comment with your reasons.
