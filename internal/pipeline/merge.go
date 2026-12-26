@@ -251,6 +251,9 @@ func (e *Engine) approve(ctx context.Context, tk core.Ticket, r round, s MergeSe
 		case err != nil:
 			return false, err
 		case len(refused) == 0:
+			if !s.RequireCI {
+				return true, e.complete(ctx, a.ID)
+			}
 			main, green := e.mainCI(ctx, tk.Ref)
 			if green {
 				return true, e.complete(ctx, a.ID)
@@ -377,12 +380,14 @@ func (e *Engine) autoRefusals(ctx context.Context, tk core.Ticket, r round, s Me
 			refuse(CondReview, "the review left open findings (%d)", findings)
 		}
 	}
-	if e.opts.Checks == nil {
-		refuse(CondCI, "CI is not watched")
-	} else if state, ok := e.opts.Checks(ctx, tk.Ref); !ok {
-		return "", nil, errCIUnknown
-	} else if state != "success" {
-		refuse(CondCI, "CI is %q, not green", state)
+	if s.RequireCI {
+		if e.opts.Checks == nil {
+			refuse(CondCI, "CI is not watched")
+		} else if state, ok := e.opts.Checks(ctx, tk.Ref); !ok {
+			return "", nil, errCIUnknown
+		} else if state != "success" {
+			refuse(CondCI, "CI is %q, not green", state)
+		}
 	}
 	if e.opts.Changes == nil {
 		refuse(CondIrreversible, "the diff is not read")

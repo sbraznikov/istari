@@ -528,6 +528,31 @@ func TestWithAGitHubAppGateApproveOnTheApproveTaskIsRefusedPointingToTheGitHubRe
 	}
 }
 
+func TestOptionalCIAutoModeMergesWithoutChecksOrAHumanReview(t *testing.T) {
+	t.Parallel()
+	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\nrequire_ci = false\n", func(gh *githubtest.Server, pr int) {
+		gh.SetHeadSHA(pr, "h1")
+		gh.SetChecks("h1")
+		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
+	})
+	r.gh.HumanAddLabel(r.ref.Number, "alex", "size:S")
+	r.d.mustCLI(t, nil, "sync")
+	r.d.step(t, "watch")
+	r.d.step(t, "pipeline")
+	for deadline := time.Now().Add(30 * time.Second); len(r.d.eventTypes(t, r.ref.String(), "task.completed")) == 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the review did not complete\ndaemon:\n%s", r.d.stderr)
+		}
+	}
+	r.d.step(t, "pipeline")
+	r.d.step(t, "pipeline")
+	var tk struct{ State string }
+	r.d.mustCLI(t, &tk, "ticket", "show", r.ref.String())
+	if tk.State != "done" || !r.gh.Issue(r.pr).Merged {
+		t.Fatalf("optional CI: state %s, merged %v, want done and merged\n%s", tk.State, r.gh.Issue(r.pr).Merged, r.d.stderr)
+	}
+}
+
 func TestInAutoModeAPullRequestThatMeetsEveryConditionMergesWithoutAHumanReview(t *testing.T) {
 	t.Parallel()
 	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\n", func(gh *githubtest.Server, pr int) {
