@@ -436,6 +436,9 @@ The project key `admission` (section 12) says whether the first condition applie
 
 ### 4.6 The ticket as a journal and resuming work
 
+**Direct evidence.** The journal records complete accepted findings, discarded findings with reasons, stable finding IDs, replies, axis summaries and verdict. Every report records base, candidate and round.
+It also records the delivery intent and publication evidence of section 4.8. Recovery reconstructs delivery from this journal and remote refs.
+
 Work on a ticket can be interrupted at any moment and for any reason. Another agent, in another harness, on another machine and after any amount of time must be able to continue it. So everything needed to continue is kept in three durable places, and the rest is considered expendable.
 
 | Durable | What it stores |
@@ -1029,6 +1032,12 @@ The sizes are ordered `XS`, `S`, `M`, `L`, `XL`. A smaller or unknown size is re
 
 ### 7.6 How the implementer and the reviewer work
 
+**Direct review.** The reviewer reads `git diff base..candidate`, without a PR number or GitHub review API. Both review axes and source/line validation remain mandatory.
+Repository sources come from the recorded base. Existing `istari review submit` and `istari review reply` commands apply.
+A reply is review evidence, not permission to publish. Accepted findings prevent publication until a later clean report.
+Stale reports remain history and cannot authorize publication. Review each rebuilt candidate's entire diff. Conflict-only review cannot authorize direct publication.
+PR-specific steps below apply to `pull_request`; direct implementers checkpoint and use `istari delivery submit` instead of opening a PR.
+
 The working rules of these two roles are written in istari's built-in instructions (`.istari/roles/implementer.md`, `.istari/roles/reviewer.md`). The reference for them is Matt Pocock's skills `implement`, `tdd`, `pr` and `code-review` (`github.com/mattpocock/skills`): the skills themselves are not installed into istari and are not a dependency, but the agents' behavior follows them as closely as possible.
 
 **Every role: the sources of truth.** The refiner, the planner, the implementer and the reviewer work by the sources of truth that the repository's instructions file names, plus the documents the ticket links to (section 4.5). The role instructions name no document of a repository. The refiner and the planner read the linked documents and check the ticket against them; each slice of the plan names the sections of the documents it follows. An ADR is not broken: a decision is replaced by a new ADR. Every role instruction says what to do when a document is wrong or in conflict: ask with `istari ask`, stop on `needs_input`, and file a document-fix ticket the current one needs when the fix stands on its own (section 4.5).
@@ -1122,6 +1131,12 @@ Any finding returns the ticket for rework. For a code smell the implementer eith
 
 ### 7.7 The boundary between the model and code
 
+**Direct final checks.** Code runs full checks and checks configured at `pr` on the immutable candidate at submission.
+`delivery` is an additional moment for direct final checks. Code runs the union of `pr` and `delivery` sets once per check.
+The full-to-test fallback remains. Checkpoint and red-first checks remain unchanged. A failing local check prevents publication.
+The baseline failure diagnosis below also applies to direct submission, using the recorded target base instead of `main`.
+Code validates review against the recorded base, candidate and round, both at acceptance and before use. Section 7.6 defines direct sources and diff validation.
+The PR-specific early-review and tracked-head rules below apply to `pull_request` mode.
 Early review uses the same identity, lease, schema, diff and evidence checks as default review.
 Code permits early submission only for the current opted-in task, after its implement dependency completes, with a tracked PR.
 Code persists the reviewed head with the task that identifies its round. A legacy report without head metadata cannot authorize early approval.
@@ -1542,10 +1557,10 @@ The delete of `events` keeps some kinds of events at all ages, because istari re
 `.istari/pipeline.toml` — in the repository, versioned together with the code. Its `[checks]` (section 7.7) are read from the main branch:
 
 - **Named checks.** Each key of `[checks]` other than `test_files` and `verify_red` is a check: a name and a command, run through `sh -c`, so any language and tool works. `typecheck` and `test` run at every checkpoint, `full` before `istari pr open`; a project without `full` gets `test` there. A check of any other name, such as a format, lint or dependency check, runs at every checkpoint and before `istari pr open`, and a red one fails both the same way a red `test` does.
-- **When a check runs.** A check given as a table, `{ run = "…", at = [...] }`, says when it runs: `at` lists `"checkpoint"`, `"pr"` or both. A string is the same as a table without `at`, which keeps the defaults above.
+- **When a check runs.** A check given as a table, `{ run = "…", at = [...] }`, says when it runs: `at` lists `"checkpoint"`, `"pr"`, `"delivery"` or a combination. Direct final checks use the union of `pr` and `delivery`, once per check (section 7.7). A string keeps the defaults above.
 - **Test files.** `test_files` lists glob patterns of the project's test files, matched against the whole path from the repository root; `**` matches any number of directories, so `"**/*.check.ts"` is every `.check.ts` file. Without `test_files` the usual conventions apply: a name with `_test.`, `test_`, `.test.`, `.spec.` or `_spec.`, or a directory named `test`, `tests`, `__tests__` or `spec`. It decides everything that asks "is this a test?": the slice's change to tests, `verify_red` and the note "no test change in this slice".
 - **The slice's tests.** A command may carry `{files}`, the test files the slice changed, and `{dirs}`, their directories, each as `./<dir>`; both are shell-quoted. At a checkpoint and in `verify_red` they are filled in, so a checkpoint runs the slice's tests, not the whole suite: `go test -short {dirs}`, `pytest -q {files}`. At a checkpoint whose slice has no test change, such a check does not run and the entry says why. Before `istari pr open` such a check does not run either: the whole suite there is `full`. A command without them runs as it is.
-- **Refusal.** A check table with a key other than `run` and `at`, or without `run`, an `at` value other than `checkpoint` and `pr`, a check that is neither a string nor a table, a `verify_red` that is not true or false, or a `test_files` that is not a list of patterns, is refused when the pipeline loads, with the file and the line.
+- **Refusal.** A check table with a key other than `run` and `at`, or without `run`, an `at` value other than `checkpoint`, `pr` and `delivery`, a check that is neither a string nor a table, a `verify_red` that is not true or false, or a `test_files` that is not a list of patterns, is refused when the pipeline loads, with the file and the line.
 
 A stage key `harness` is refused when the pipeline loads: a slot belongs to one harness, and the installation config sets it per role (`[roles]`).
 
