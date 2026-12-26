@@ -15,6 +15,44 @@ type step struct {
 	Needs       []string
 }
 
+func TestRepositoryCIPolicyDefaultsAndOverrides(t *testing.T) {
+	t.Parallel()
+	optional := false
+	for _, tc := range []struct {
+		name   string
+		file   string
+		global config.Merge
+		want   bool
+	}{
+		{"default", "", config.Merge{}, true},
+		{"optional", "[merge]\nrequire_ci = false\n", config.Merge{}, false},
+		{"inherited", "", config.Merge{RequireCI: &optional}, false},
+		{"required override", "[merge]\nrequire_ci = true\n", config.Merge{RequireCI: &optional}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p, err := pipeline.Parse([]byte(tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if got := p.Settings(config.Defaults{Merge: tc.global}).Merge.RequireCI; got != tc.want {
+				t.Errorf("require_ci = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRepositoryCIPolicyRequiresABoolean(t *testing.T) {
+	t.Parallel()
+	err := parseAndValidate("[merge]\nrequire_ci = \"false\"\n")
+	if err == nil || !strings.Contains(err.Error(), "merge.require_ci") {
+		t.Fatalf("require_ci string: %v, want an error naming merge.require_ci", err)
+	}
+}
+
 func steps(specs []pipeline.TaskSpec) []step {
 	var out []step
 	for _, s := range specs {

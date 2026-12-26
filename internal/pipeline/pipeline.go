@@ -292,6 +292,7 @@ type Settings struct {
 // MergeSettings say how the merge stage merges (spec section 4.8): the
 // installation's [defaults.merge], overridden by the pipeline's [merge].
 type MergeSettings struct {
+	RequireCI bool // CI must pass before verification and merge.
 	Mode   string // manual, after_approval (the default) or auto
 	Method string // squash (the default), merge or rebase
 	// AutoMaxSize, AutoMaxLines, AutoMaxFiles and IrreversiblePaths bound
@@ -344,6 +345,13 @@ func (p Pipeline) Settings(global config.Defaults) Settings {
 func (p Pipeline) mergeSettings(global config.Merge) MergeSettings {
 	m := MergeSettings{Mode: global.Mode, Method: global.Method, AutoMaxSize: global.AutoMaxSize,
 		AutoMaxLines: global.AutoMaxLines, AutoMaxFiles: global.AutoMaxFiles}
+	m.RequireCI = true
+	if global.RequireCI != nil {
+		m.RequireCI = *global.RequireCI
+	}
+	if v, ok := p.Merge["require_ci"].(bool); ok {
+		m.RequireCI = v
+	}
 	for key, into := range map[string]*string{"mode": &m.Mode, "method": &m.Method, "auto_max_size": &m.AutoMaxSize} {
 		if v, ok := p.Merge[key].(string); ok {
 			*into = v
@@ -388,6 +396,11 @@ func questionsModes() []string { return []string{"decide", "hold"} }
 
 // validateMerge checks the [merge] keys mergeSettings reads.
 func (p Pipeline) validateMerge() error {
+	if v, ok := p.Merge["require_ci"]; ok {
+		if _, ok := v.(bool); !ok {
+			return fmt.Errorf("%s: merge.require_ci = %v is not a boolean", Path, v)
+		}
+	}
 	for _, k := range []struct {
 		key     string
 		allowed []string
