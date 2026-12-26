@@ -161,6 +161,10 @@ The "any harness and any provider" requirement is met only by the first way, so 
 
 ### 4.1 Ticket states
 
+**Delivery modes.** PR-specific state and task rules, including section 4.2, apply to `pull_request` mode. Direct mode uses the candidate contract below. Common holds, cancellation, permissions, budgets, cleanup safety and release rules still apply.
+In direct mode, T6 requires candidate verification. T8 requires a clean report for the current base, candidate and round. T7 and T9 retain their rework rules. T10 also covers integration conflicts and failed candidate checks. T11 requires confirmed publication, required target CI and all normal completion conditions (section 4.8).
+Direct implement completion requires a submitted candidate instead of a tracked PR. A refusal leaves the implementer in the same run to finish submission.
+
 An opted-in early review can run while the ticket is `in_progress` (section 4.3).
 Accepted findings start rework in this state without T7. T7 still returns tickets from `in_review`.
 A clean report waits for verification before T6 and T8.
@@ -267,6 +271,19 @@ canceled — from any open state
 - A task is `canceled` when its ticket ends, `done` or `canceled` (section 4.1). The scheduler never hands out a task of a finished ticket, even one that a store from before this rule still has open; at start the daemon cancels, once, the open tasks of every finished ticket.
 
 ### 4.3 Default pipeline
+
+**Delivery configuration.** Repository-only `[delivery]` in `.istari/pipeline.toml` selects `mode = "pull_request"` by default, or `mode = "direct"`.
+Direct mode requires `target_branch`: a valid existing remote branch name. Code never infers it from the remote default. `main` and `dev` have identical semantics.
+`target_ci_timeout` is a positive duration with default `"30m"`. Existing `[merge] require_ci` applies to target CI and defaults to true.
+Existing `merge.mode` controls approval. Both `after_approval` and direct `manual` require a trusted human gate. Daemon code still publishes in direct `manual` mode.
+Direct `auto` retains all size, path, line, file and assumption restrictions of section 4.8. `merge.method` applies only to PRs.
+No installation or project configuration migration is required. Invalid direct settings stop admission with a useful configuration error.
+Existing active PR tickets retain PR mode. Code records direct settings at ticket start. An active settings change requires an explicit human decision and a new candidate. Code must not silently redirect queued work.
+
+**Direct submission.** `istari delivery submit` is available to the implementer of the current ticket. Code saves a checkpoint and creates an immutable integration candidate in a separate scratch worktree.
+The candidate is one squash commit. Its sole parent is the fetched target base. Its tree integrates the ticket branch into that base. Code preserves the ticket trailer.
+Code records mode, target, base SHA, source branch, source head, candidate SHA and round. The daemon pushes a candidate ref for recovery. It never uses a shared checkout.
+Direct mode creates or registers no PR. The direct merge task performs delivery under section 4.8.
 
 The default review stage needs both `implement` and `verify`.
 A repository can opt into early review with `needs = ["implement"]` on its reviewer stage.
@@ -785,6 +802,9 @@ In both modes a question that cannot be answered from the ticket and the code le
 For istari this session is an ordinary ticket author with no special role or permissions. `istari init` puts a skill into the repository so that the agent in the session knows the ticket standard and the `istari ticket create` and `istari ticket check` commands.
 
 ### 7.2 Runner and workspace
+
+Direct mode retains an isolated branch and worktree for each ticket. Code creates them from the configured target instead of `main`.
+Candidate integration uses a separate scratch worktree (section 4.3). The agent works only in its ticket worktree.
 
 For each task the Runner:
 
@@ -1408,6 +1428,10 @@ A role color can also be `default`: the TUI sets no color for the role, and the 
 ---
 
 ## 12. Configuration
+
+`[delivery]` is repository-only configuration in `.istari/pipeline.toml`, with the contract in section 4.3.
+Its defaults are `mode = "pull_request"` and `target_ci_timeout = "30m"`. Direct mode requires an explicit existing remote `target_branch`.
+The timeout must be positive. `[merge] require_ci` defaults to true and covers direct target CI. `merge.method` remains PR-only.
 
 The repository's `.istari/pipeline.toml` can set `[merge] require_ci = false`. The default is `true`.
 An omitted value preserves required CI. Optional CI does not change the reported CI status or override GitHub protection.
