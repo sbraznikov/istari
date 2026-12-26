@@ -88,7 +88,29 @@ func (s *Server) checkReview(ctx context.Context, run runner.Run, raw string) (r
 	if err != nil {
 		return runner.ReviewCheck{}, err
 	}
-	return s.reviews.Check(ctx, run, res, journal.StripWorkState(t.Body))
+	checked, err := s.reviews.Check(ctx, run, res, journal.StripWorkState(t.Body))
+	if err != nil {
+		return runner.ReviewCheck{}, err
+	}
+	if s.watch != nil {
+		pr, err := s.watch.PullRequestOf(ctx, run.Ticket)
+		if err != nil {
+			return runner.ReviewCheck{}, err
+		}
+		if pr.Head != "" && pr.Head != checked.Head {
+			return runner.ReviewCheck{}, fmt.Errorf("review: reviewed head differs from the tracked head; review the current pull request head")
+		}
+		if s.vcs != nil {
+			status, err := s.vcs.Status(ctx, pr.Repo, pr.Number)
+			if err != nil {
+				return runner.ReviewCheck{}, err
+			}
+			if status.HeadSHA != "" && status.HeadSHA != checked.Head {
+				return runner.ReviewCheck{}, fmt.Errorf("review: reviewed head differs from the pull request head; review the current pull request head")
+			}
+		}
+	}
+	return checked, nil
 }
 
 // earlyReviewAllowed checks the explicit implement-only dependency (spec 4.2).
@@ -191,6 +213,16 @@ func (s *Server) reviewOf(ctx context.Context, ticket, task string) (int, bool, 
 	}
 	for i := len(entries) - 1; i >= 0; i-- {
 		if e := entries[i]; e.Kind == journal.Review && e.Review.Task == task {
+			if s.watch != nil {
+				pr, err := s.watch.PullRequestOf(ctx, ticket)
+				if err != nil {
+					return 0, false, err
+				}
+				if e.Review.Head == "" || (pr.ObservedHead != "" && e.Review.Head != pr.ObservedHead) || (pr.Head != "" && e.Review.Head != pr.Head) {
+					// An obsolete report requires a new round, as findings do (spec 4.2).
+					return 1, true, nil
+				}
+			}
 			return len(e.Review.Findings), true, nil
 		}
 	}

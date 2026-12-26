@@ -91,6 +91,13 @@ func recoverIn(t *testing.T, agent, state, project, extra string, before func(gh
 	git(t, seed, "commit", "-q", "-m", "feature")
 	git(t, seed, "push", "-q", "origin", branch)
 	pr := gh.SeedPull(branch, "feature")
+	cmd := exec.Command("git", "rev-parse", "HEAD")
+	cmd.Dir = seed
+	head, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh.SetHeadSHA(pr, strings.TrimSpace(string(head)))
 	if before != nil {
 		before(gh, pr)
 	}
@@ -482,6 +489,68 @@ func TestAnEarlyReviewIsAcceptedWithoutChecks(t *testing.T) {
 	}
 	if notes != 0 {
 		t.Fatalf("early refusal notes = %d, want 0", notes)
+	}
+}
+
+func TestAnEarlyCleanReportSurvivesRestartAndGreenCI(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log := earlyReview(t, validReport)
+	endedReviews(t, d, log, 1)
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	var reports []struct{ Payload struct{ Review struct{ Head string } } }
+	d.mustCLI(t, &reports, "tail", "--ticket", ref, "--type", "journal.review")
+	if len(reports) != 1 || reports[0].Payload.Review.Head == "" {
+		t.Fatalf("reports = %+v, want one report with a head", reports)
+	}
+	if err := d.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	d.wait() //nolint:errcheck // wait reports the kill
+	d = startSteppedDaemon(t, d.dataDir, d.config, d.cmd.Env...)
+	head := reports[0].Payload.Review.Head
+	gh.SetHeadSHA(gh.IssueCount(), head)
+	gh.SetChecks(head, githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+	d.step(t, "watch")
+	d.step(t, "pipeline")
+	d.step(t, "pipeline")
+	var tk struct{ State string }
+	d.mustCLI(t, &tk, "ticket", "show", ref)
+	if tk.State != "awaiting_approval" {
+		t.Fatalf("state = %s, want awaiting_approval", tk.State)
+	}
+	d.mustCLI(t, &reports, "tail", "--ticket", ref, "--type", "journal.review")
+	if len(reports) != 1 {
+		t.Fatalf("reports = %d, want 1", len(reports))
+	}
+}
+
+func TestAnEarlyReportForAnUnpushedHeadIsRefused(t *testing.T) {
+	t.Parallel()
+	d, _, n, log := pipelineDaemon(t, earlyReviewPipeline, func(log string) string {
+		agent := fmt.Sprintf(earlyReviewAgent, binary, log, validReport)
+		return strings.Replace(agent, "reviewer)\n", "reviewer)\n  git commit --allow-empty -m unpushed\n", 1)
+	})
+	d.releaseImplementer(t, fmt.Sprintf("gh:%s#%d", githubtest.Repo, n), log)
+	runs := endedReviews(t, d, log, 1)
+	if runs[0].Reason == "" || !strings.Contains(runs[0].Reason, "head") {
+		t.Fatalf("review reason = %q, want a head refusal", runs[0].Reason)
+	}
+}
+
+func TestANewHeadCannotUseAnEarlyCleanReport(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log := earlyReview(t, validReport)
+	endedReviews(t, d, log, 1)
+	pr := gh.IssueCount()
+	gh.SetHeadSHA(pr, "new-head")
+	gh.SetChecks("new-head", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+	d.step(t, "watch")
+	d.step(t, "pipeline")
+	d.step(t, "pipeline")
+	var tk struct{ State string }
+	d.mustCLI(t, &tk, "ticket", "show", fmt.Sprintf("gh:%s#%d", githubtest.Repo, n))
+	if tk.State == "awaiting_approval" {
+		t.Fatal("an old-head report authorized approval")
 	}
 }
 

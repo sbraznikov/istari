@@ -118,12 +118,12 @@ func TestOptionalCIAcceptsACleanReviewWithoutGreenChecks(t *testing.T) {
 			t.Parallel()
 			r := recoverWith(t, cleanReviewer, "in_review", "", func(gh *githubtest.Server, pr int) {
 				gh.SetFile(".istari/pipeline.toml", "[merge]\nrequire_ci = false\n")
-				gh.SetHeadSHA(pr, "h1")
+				head := gh.Issue(pr).HeadSHA
 				switch status {
 				case "pending":
-					gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "in_progress"})
+					gh.SetChecks(head, githubtest.Check{Name: "test", Status: "in_progress"})
 				case "failure":
-					gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure"})
+					gh.SetChecks(head, githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure"})
 				}
 			})
 			r.d.step(t, "watch")

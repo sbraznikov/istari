@@ -372,12 +372,15 @@ func (e *Engine) autoRefusals(ctx context.Context, tk core.Ticket, r round, s Me
 	case !ok:
 		refuse(CondReview, "the round has no agent review")
 	case e.opts.Review != nil:
-		findings, _, err := e.opts.Review(ctx, tk.Ref, review.ID)
+		findings, submitted, err := e.opts.Review(ctx, tk.Ref, review.ID)
 		if err != nil {
 			return "", nil, err
 		}
 		if findings > 0 {
 			refuse(CondReview, "the review left open findings (%d)", findings)
+		}
+		if !submitted {
+			refuse(CondReview, "the round has no submitted agent review")
 		}
 	}
 	if s.RequireCI {

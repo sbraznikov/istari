@@ -580,13 +580,13 @@ func TestOptionalCIAutoModeMergesWithoutChecksOrAHumanReview(t *testing.T) {
 func testOptionalCIAutoMerge(t *testing.T, status string) {
 	t.Helper()
 	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\nrequire_ci = false\n", func(gh *githubtest.Server, pr int) {
-		gh.SetHeadSHA(pr, "h1")
-		gh.SetChecks("h1")
+		head := gh.Issue(pr).HeadSHA
+		gh.SetChecks(head)
 		switch status {
 		case "pending":
-			gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "in_progress"})
+			gh.SetChecks(head, githubtest.Check{Name: "test", Status: "in_progress"})
 		case "failure":
-			gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure"})
+			gh.SetChecks(head, githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure"})
 		}
 		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
 	})
@@ -611,8 +611,7 @@ func testOptionalCIAutoMerge(t *testing.T, status string) {
 func TestInAutoModeAPullRequestThatMeetsEveryConditionMergesWithoutAHumanReview(t *testing.T) {
 	t.Parallel()
 	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\n", func(gh *githubtest.Server, pr int) {
-		gh.SetHeadSHA(pr, "h1")
-		gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
+		gh.SetChecks(gh.Issue(pr).HeadSHA, githubtest.Check{Name: "test", Status: "completed", Conclusion: "success"})
 		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
 	})
 	r.gh.HumanAddLabel(r.ref.Number, "alex", "size:S")
