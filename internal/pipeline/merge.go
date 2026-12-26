@@ -78,12 +78,12 @@ func (e *Engine) mergeStage(ctx context.Context, tk core.Ticket, r round, fire f
 	if s.Merge.Mode == MergeManual {
 		return nil
 	}
-	if r.done("review") && e.opts.Review != nil {
-		_, _, err := e.opts.Review(ctx, tk.Ref, r.tasks["review"].ID)
+	if review, ok := r.tasks["review"]; ok && r.done("review") && e.opts.Review != nil {
+		_, submitted, err := e.opts.Review(ctx, tk.Ref, review.ID)
 		if errors.Is(err, ErrReviewHeadChanged) {
 			return e.reviewRework(ctx, tk, fire)
 		}
-		if err != nil {
+		if err != nil || !submitted {
 			return err
 		}
 	}
