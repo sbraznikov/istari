@@ -7,6 +7,7 @@ import (
 	"log"
 
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
@@ -71,7 +72,13 @@ func (s *Server) checkReview(ctx context.Context, run runner.Run, raw string) (r
 		if err != nil {
 			return runner.ReviewCheck{}, err
 		}
-		return runner.ReviewCheck{}, &notInReview{ticket: run.Ticket, state: tk.State}
+		allowed, err := s.earlyReviewAllowed(ctx, run, tk)
+		if err != nil {
+			return runner.ReviewCheck{}, err
+		}
+		if !allowed {
+			return runner.ReviewCheck{}, &notInReview{ticket: run.Ticket, state: tk.State}
+		}
 	}
 	ref, err := tickets.ParseRef(run.Ticket)
 	if err != nil {
@@ -82,6 +89,28 @@ func (s *Server) checkReview(ctx context.Context, run runner.Run, raw string) (r
 		return runner.ReviewCheck{}, err
 	}
 	return s.reviews.Check(ctx, run, res, journal.StripWorkState(t.Body))
+}
+
+// earlyReviewAllowed checks the explicit implement-only dependency (spec 4.2).
+func (s *Server) earlyReviewAllowed(ctx context.Context, run runner.Run, tk core.Ticket) (bool, error) {
+	if tk.State != core.TicketInProgress || s.watch == nil {
+		return false, nil
+	}
+	if _, err := s.watch.PullRequestOf(ctx, run.Ticket); err != nil {
+		return false, nil
+	}
+	task, err := s.tasks.Get(ctx, run.Task)
+	if err != nil {
+		return false, err
+	}
+	if len(task.Needs) != 1 {
+		return false, nil
+	}
+	dependency, err := s.tasks.Get(ctx, task.Needs[0])
+	if err != nil {
+		return false, err
+	}
+	return pipeline.StageOf(dependency) == "implement" && dependency.State == core.TaskCompleted, nil
 }
 
 // notInReview refuses a review because of the ticket's state, not the

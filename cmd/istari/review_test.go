@@ -297,6 +297,7 @@ reviewer)
   "$istari" review submit --file - >> "$log" 2>&1 <<'REPORT'
 %[3]s
 REPORT
+  "$istari" complete "reviewed" >> "$log" 2>&1
   ;;
 esac
 echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
@@ -454,17 +455,17 @@ const validReport = `standards: 0 findings
 spec: 0 findings
 findings: []`
 
-func TestAReviewRefusedForTheTicketsStateCostsNoAttempt(t *testing.T) {
+func TestAnEarlyReviewIsAcceptedWithoutChecks(t *testing.T) {
 	t.Parallel()
 	d, gh, n, log := earlyReview(t, validReport)
-	runs := endedReviews(t, d, log, 2)
+	runs := endedReviews(t, d, log, 1)
 	out, _ := os.ReadFile(log)
-	if !strings.Contains(string(out), "is in_progress") || !strings.Contains(string(out), "end your run without a result") {
-		t.Fatalf("the refusal does not tell the reviewer to end its run without a result:\n%s", out)
+	if strings.Contains(string(out), "is in_progress") {
+		t.Fatalf("early review was refused:\n%s", out)
 	}
 	for _, r := range runs {
-		if !strings.HasPrefix(r.Reason, "yielded: ") {
-			t.Fatalf("a reviewer run ended %q, want it yielded", r.Reason)
+		if strings.HasPrefix(r.Reason, "yielded: ") {
+			t.Fatalf("a reviewer run ended %q, want accepted report", r.Reason)
 		}
 	}
 	if task := showTask(t, d, runs[0].Task); task.Attempts != 0 || task.State == "failed" {
@@ -479,8 +480,8 @@ func TestAReviewRefusedForTheTicketsStateCostsNoAttempt(t *testing.T) {
 			}
 		}
 	}
-	if notes != 1 {
-		t.Fatalf("%d journal entries say the review was handed out early after %d refused submits, want 1", notes, len(runs))
+	if notes != 0 {
+		t.Fatalf("early refusal notes = %d, want 0", notes)
 	}
 }
 
