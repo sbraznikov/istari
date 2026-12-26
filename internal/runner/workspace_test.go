@@ -26,18 +26,32 @@ func (f deliveryFile) ReadFile(context.Context, string, string) ([]byte, error) 
 
 func TestDirectDeliveryStartsAtDevWhileRemoteHeadNamesMain(t *testing.T) {
 	t.Parallel()
+	assertDeliveryTarget(t, "dev", "main")
+}
+
+func TestDirectDeliveryStartsAtMainWhileRemoteHeadNamesDev(t *testing.T) {
+	t.Parallel()
+	assertDeliveryTarget(t, "main", "dev")
+}
+
+func assertDeliveryTarget(t *testing.T, target, remoteHead string) {
+	t.Helper()
 	f := newWorkspaces(t)
 	seed := filepath.Join(f.root, "seed")
+	want := strings.TrimSpace(gitIn(t, seed, "rev-parse", "HEAD"))
 	gitIn(t, seed, "checkout", "-b", "dev")
 	gitIn(t, seed, "commit", "--allow-empty", "-m", "dev base")
-	want := strings.TrimSpace(gitIn(t, seed, "rev-parse", "HEAD"))
+	if target == "dev" {
+		want = strings.TrimSpace(gitIn(t, seed, "rev-parse", "HEAD"))
+	}
 	gitIn(t, seed, "push", "origin", "dev")
+	gitIn(t, filepath.Join(f.root, "remotes", "acme", "web.git"), "symbolic-ref", "HEAD", "refs/heads/"+remoteHead)
 	tk := f.ticket(t, 527, "Direct delivery")
 	if _, err := f.tickets.Fire(ctx, "system", tk.Ref, "accept"); err != nil {
 		t.Fatal(err)
 	}
 	e := pipeline.NewEngine(core.NewTasks(f.store, core.TaskOptions{}), f.tickets, pipeline.EngineOptions{
-		Files: deliveryFile("[delivery]\nmode = 'direct'\ntarget_branch = 'dev'\n"),
+		Files: deliveryFile("[delivery]\nmode = 'direct'\ntarget_branch = '" + target + "'\n"),
 	})
 	if _, err := e.Load(ctx, "acme/web"); err != nil {
 		t.Fatal(err)
@@ -58,7 +72,7 @@ func TestDirectDeliveryStartsAtDevWhileRemoteHeadNamesMain(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := strings.TrimSpace(gitIn(t, ws.Dir, "rev-parse", "HEAD")); got != want {
-		t.Fatalf("HEAD = %s, want dev commit %s", got, want)
+		t.Fatalf("HEAD = %s, want %s commit %s", got, target, want)
 	}
 }
 
