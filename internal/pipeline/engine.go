@@ -854,6 +854,18 @@ func (e *Engine) verify(ctx context.Context, tk core.Ticket, r round, state stri
 	if !ok || v.State != core.TaskReady { // the implementer is not done, or it was handled
 		return nil
 	}
+	ref, err := tickets.ParseRef(tk.Ref)
+	if err != nil {
+		return err
+	}
+	s, err := e.SettingsOf(ctx, ref.Repo)
+	if err != nil {
+		return err
+	}
+	if !s.Merge.RequireCI {
+		// Optional CI completes verification without changing the watched status (spec 4.8).
+		state = "success"
+	}
 	switch state {
 	case "success":
 		if e.opts.Ready != nil {
