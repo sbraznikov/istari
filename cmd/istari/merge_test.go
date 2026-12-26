@@ -373,13 +373,33 @@ func TestAnApprovalOfAnOlderHeadMergesNothing(t *testing.T) {
 
 func TestAMergeGitHubRefusesReturnsTheTicketToInProgress(t *testing.T) {
 	t.Parallel()
-	w := newApprovalWait(t)
+	for _, policy := range []string{"required", "optional"} {
+		t.Run(policy, func(t *testing.T) {
+			t.Parallel()
+			testMergeRefusal(t, policy)
+		})
+	}
+}
+
+func testMergeRefusal(t *testing.T, policy string) {
+	t.Helper()
+	setting := ""
+	if policy == "optional" {
+		setting = "require_ci = false\n"
+	}
+	w := newApprovalWaitWith(t, setting, nil)
+	if policy == "optional" {
+		w.gh.SetChecks("h1")
+	}
 	w.gh.RefuseMerge(w.pr, 405, `Required status check "test" is expected.`)
 	w.gh.AddReview(w.pr, "kim", "APPROVED")
 	w.d.step(t, "watch")
 	w.d.step(t, "pipeline")
 	if st := w.state(t, w.ref.String()); st != "in_progress" {
 		t.Fatalf("after a refused merge the ticket is %s, want in_progress (T10)\n%s", st, w.d.stderr)
+	}
+	if w.gh.Issue(w.pr).Merged {
+		t.Fatal("GitHub refused the merge, but the pull request is merged")
 	}
 	var notes []struct{ Payload struct{ Text string } }
 	w.d.mustCLI(t, &notes, "tail", "--ticket", w.ref.String(), "--type", "journal.note")
@@ -528,11 +548,46 @@ func TestWithAGitHubAppGateApproveOnTheApproveTaskIsRefusedPointingToTheGitHubRe
 	}
 }
 
+func TestOptionalCIAutoModeRequiresASubmittedAgentReview(t *testing.T) {
+	t.Parallel()
+	r := recoverWith(t, silentReviewer, "awaiting_approval", "[defaults.merge]\nmode = \"auto\"\nrequire_ci = false\n", func(gh *githubtest.Server, pr int) {
+		gh.SetHeadSHA(pr, "h1")
+		gh.SetChecks("h1")
+		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
+	})
+	r.gh.HumanAddLabel(r.ref.Number, "alex", "size:S")
+	r.d.mustCLI(t, nil, "sync")
+	r.d.step(t, "watch")
+	r.d.step(t, "pipeline")
+	r.d.step(t, "pipeline")
+	var tk struct{ State string }
+	r.d.mustCLI(t, &tk, "ticket", "show", r.ref.String())
+	if tk.State != "awaiting_approval" || r.gh.Issue(r.pr).Merged {
+		t.Fatalf("without a report: state %s, merged %v, want awaiting_approval and unmerged\n%s", tk.State, r.gh.Issue(r.pr).Merged, r.d.stderr)
+	}
+}
+
 func TestOptionalCIAutoModeMergesWithoutChecksOrAHumanReview(t *testing.T) {
 	t.Parallel()
+	for _, status := range []string{"absent", "pending", "failure"} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			testOptionalCIAutoMerge(t, status)
+		})
+	}
+}
+
+func testOptionalCIAutoMerge(t *testing.T, status string) {
+	t.Helper()
 	r := recoverWith(t, cleanReviewer, "in_review", "[defaults.merge]\nmode = \"auto\"\nrequire_ci = false\n", func(gh *githubtest.Server, pr int) {
 		gh.SetHeadSHA(pr, "h1")
 		gh.SetChecks("h1")
+		switch status {
+		case "pending":
+			gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "in_progress"})
+		case "failure":
+			gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure"})
+		}
 		gh.SetPullFiles(pr, githubtest.File{Path: "feature.txt", Additions: 1})
 	})
 	r.gh.HumanAddLabel(r.ref.Number, "alex", "size:S")

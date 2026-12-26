@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -185,6 +186,34 @@ func TestAReportCorrectedInTheSameRunCompletesTheReview(t *testing.T) {
 	}
 	if entries != 1 || len(r.gh.Issue(r.pr).Reviews) != 1 {
 		t.Fatalf("review entries = %d, pull request reviews = %d, want one of each", entries, len(r.gh.Issue(r.pr).Reviews))
+	}
+}
+
+func TestAnAcceptedReportRecordsTheReviewedHeadAndTask(t *testing.T) {
+	t.Parallel()
+	r := newReviewed(t, cleanReviewer)
+	run := endedReviews(t, r.d, r.log, 1)[0]
+	var workspaces []struct{ Ticket, Dir string }
+	r.d.mustCLI(t, &workspaces, "workspace", "list")
+	var dir string
+	for _, ws := range workspaces {
+		if ws.Ticket == r.ref.String() {
+			dir = ws.Dir
+		}
+	}
+	if dir == "" {
+		t.Fatal("the reviewed ticket has no worktree")
+	}
+	cmd := exec.Command("git", "rev-parse", "HEAD")
+	cmd.Dir = dir
+	head, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []struct{ Payload struct{ Review struct{ Head, Task string } } }
+	r.d.mustCLI(t, &entries, "tail", "--ticket", r.ref.String(), "--type", "journal.review")
+	if len(entries) != 1 || entries[0].Payload.Review.Head != strings.TrimSpace(string(head)) || entries[0].Payload.Review.Task != run.Task {
+		t.Fatalf("review entries = %+v, want head %s and task %s", entries, head, run.Task)
 	}
 }
 
