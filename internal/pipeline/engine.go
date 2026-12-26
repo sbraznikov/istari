@@ -947,7 +947,15 @@ func (e *Engine) verdict(ctx context.Context, tk core.Ticket, r round, fire func
 		}
 		return fire("changes_requested") // T7
 	}
-	if e.opts.Checks != nil {
+	ref, err := tickets.ParseRef(tk.Ref)
+	if err != nil {
+		return err
+	}
+	s, err := e.SettingsOf(ctx, ref.Repo)
+	if err != nil {
+		return err
+	}
+	if s.Merge.RequireCI && e.opts.Checks != nil {
 		if state, ok := e.opts.Checks(ctx, tk.Ref); !ok || state != "success" {
 			return nil
 		}

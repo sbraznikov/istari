@@ -111,6 +111,34 @@ func TestAHumanApprovesThePlanGate(t *testing.T) {
 	}
 }
 
+func TestOptionalCIAcceptsACleanReviewWithoutGreenChecks(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"absent", "pending", "failure"} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			r := recoverWith(t, cleanReviewer, "in_review", "", func(gh *githubtest.Server, pr int) {
+				gh.SetFile(".istari/pipeline.toml", "[merge]\nrequire_ci = false\n")
+				gh.SetHeadSHA(pr, "h1")
+				switch status {
+				case "pending":
+					gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "in_progress"})
+				case "failure":
+					gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure"})
+				}
+			})
+			r.d.step(t, "watch")
+			r.d.step(t, "pipeline")
+			endedRuns(t, r.d, r.log, "reviewer", 1)
+			r.d.step(t, "pipeline")
+			var tk struct{ State string }
+			r.d.mustCLI(t, &tk, "ticket", "show", r.ref.String())
+			if tk.State != "awaiting_approval" || r.gh.Issue(r.pr).Merged {
+				t.Fatalf("optional %s CI: state %s, merged %v, want awaiting_approval without a merge", status, tk.State, r.gh.Issue(r.pr).Merged)
+			}
+		})
+	}
+}
+
 func TestOptionalCIVerifiesARecoveredPullRequest(t *testing.T) {
 	t.Parallel()
 	for _, status := range []string{"absent", "pending", "failure"} {
