@@ -134,7 +134,7 @@ func TestCheckAndReviewStateSurfaceAsEvents(t *testing.T) {
 	}
 	// vcs.running_read says that test runs, then that no check runs; the
 	// green head of main is read once.
-	want := []change{{"vcs.checks", "pending", ""}, {"vcs.running_read", "", ""}, {vcs.EventMainChecks, "success", ""}, {"vcs.checks", "success", ""}, {"vcs.running_read", "", ""}, {"vcs.review", "", "approved"}}
+	want := []change{{"vcs.head_read", "", ""}, {"vcs.checks", "pending", ""}, {"vcs.running_read", "", ""}, {vcs.EventMainChecks, "success", ""}, {"vcs.checks", "success", ""}, {"vcs.running_read", "", ""}, {"vcs.review", "", "approved"}}
 	if len(got) != len(want) {
 		t.Fatalf("events = %+v, want %+v", got, want)
 	}
@@ -887,7 +887,7 @@ func TestADismissedReviewAndCommitStatusesAreSeen(t *testing.T) {
 		}
 		got = append(got, e.Type+":"+p.Checks+p.Review)
 	}
-	if want := "vcs.tracked: vcs.checks:failure vcs.review:changes_requested vcs.main_checks_read:success vcs.review:none"; strings.Join(got, " ") != want {
+	if want := "vcs.tracked: vcs.head_read: vcs.checks:failure vcs.review:changes_requested vcs.main_checks_read:success vcs.review:none"; strings.Join(got, " ") != want {
 		t.Fatalf("events = %s, want %s", strings.Join(got, " "), want)
 	}
 }

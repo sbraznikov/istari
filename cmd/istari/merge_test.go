@@ -104,6 +104,29 @@ func (w *approvalWait) worktree(t *testing.T) (state, dir, branch string) {
 	return "", "", ""
 }
 
+func TestOptionalCIAfterApprovalMergesWithAbsentPendingOrFailedChecks(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"absent", "pending", "failure"} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			w := newApprovalWaitWith(t, "require_ci = false\n", nil)
+			w.gh.SetChecks("h1")
+			switch status {
+			case "pending":
+				w.gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "in_progress"})
+			case "failure":
+				w.gh.SetChecks("h1", githubtest.Check{Name: "test", Status: "completed", Conclusion: "failure"})
+			}
+			w.gh.AddReview(w.pr, "kim", "APPROVED")
+			w.d.step(t, "watch")
+			w.d.step(t, "pipeline")
+			if st := w.state(t, w.ref.String()); st != "done" || !w.gh.Issue(w.pr).Merged {
+				t.Fatalf("optional %s CI: state %s, merged %v, want done and merged\n%s", status, st, w.gh.Issue(w.pr).Merged, w.d.stderr)
+			}
+		})
+	}
+}
+
 func TestAfterApprovalAnOwnersApprovalOfTheHeadMergesAndFinishesTheTicket(t *testing.T) {
 	t.Parallel()
 	w := newApprovalWait(t)

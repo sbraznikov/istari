@@ -166,6 +166,10 @@ func (e *Engine) headOf(repo string, in []queued, priorities map[string]string) 
 // updated from main, and the merge waits for a complete green CI run on the
 // updated head (spec 4.9).
 func (e *Engine) mergeHead(ctx context.Context, q queued) error {
+	s, err := e.SettingsOf(ctx, q.repo)
+	if err != nil {
+		return err
+	}
 	if e.opts.UpdateBranch != nil {
 		current, err := e.opts.UpdateBranch(ctx, q.tk.Ref)
 		switch {
@@ -175,7 +179,7 @@ func (e *Engine) mergeHead(ctx context.Context, q queued) error {
 			return err
 		}
 	}
-	if e.opts.Checks != nil {
+	if s.Merge.RequireCI && e.opts.Checks != nil {
 		switch state, ok := e.opts.Checks(ctx, q.tk.Ref); {
 		case ok && state == "failure":
 			return e.mergeRefused(ctx, q.tk, "the CI of the pull request's head is red before the merge")
