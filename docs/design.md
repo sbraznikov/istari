@@ -196,9 +196,9 @@ any unfinished state ──► canceled ──► new (reopen)
 | T3 | `ready` | `start` | `planning` | system | there is a free slot, there is no hold, the tickets in `needs` are completed; among the ready tickets the one with the highest priority is taken |
 | T4 | `planning` | `plan_accepted` | `in_progress` | system; a human, if the plan gate is enabled | the plan is published in the ticket; the change zone does not overlap with tickets in progress, otherwise hold `waiting_zone`. A split parent (T5) has no change zone: its children declare their zones |
 | T5 | `planning` | `split` | `in_progress` | planner | child tickets are created; the parent has no tasks of its own. Mandatory if the ticket size is larger than `max_size` |
-| T6 | `in_progress` | `pr_ready` | `in_review` | system | the PR is open, CI is green, and the PR is marked ready for review (no longer a draft); while marking fails, T6 does not fire and is retried |
+| T6 | `in_progress` | `pr_ready` | `in_review` | system | the PR is open, verification is complete under the repository CI policy (section 4.8), and the PR is marked ready for review; while marking fails, T6 does not fire and is retried |
 | T7 | `in_review` | `changes_requested` | `in_progress` | system, based on reviewer findings | the accepted reviewer report contains findings; there have been fewer than `max_review_rounds` rounds plus the rounds humans granted (section 4.3), otherwise hold |
-| T8 | `in_review` | `review_passed` | `awaiting_approval` | system, based on reviewer findings | the accepted reviewer report contains no findings; CI is green |
+| T8 | `in_review` | `review_passed` | `awaiting_approval` | system, based on reviewer findings | the accepted report contains no findings and matches the current head and round; verification is complete under the repository CI policy |
 | T9 | `awaiting_approval` | `changes_requested` | `in_progress` | human via GitHub review, or `istari gate reject` (section 4.3) | — |
 | T10 | `in_review`, `awaiting_approval` | `merge_failed` | `in_progress` | system | the PR watch sees GitHub report the PR `mergeable: false` (`dirty`) at istari's head, or the merge queue meets a conflict or red CI after the branch is updated (section 4.9), or GitHub refuses istari's own merge of the PR (a conflict, a red or missing required check; section 4.8), which is not retried blindly. The round's open tasks are canceled and a conflict round starts from `implement`; a `mergeable` that is still unknown (`null`) changes nothing until GitHub answers. The journal records the conflict once. The repeat review is limited to the conflict resolution (sections 4.8, 4.9) |
 | T11 | `in_progress`, `in_review`, `awaiting_approval`, `canceled` | `merged` | `done` | system or human, depending on the merge mode (section 4.8); from `in_progress`, `in_review` and `canceled` only the system, after a human merged the PR | istari's own merge: required checks have passed and human approval, if the mode requires it. A human's merge: istari sees that the ticket's PR is merged (section 4.8). From `canceled`: a repair of a ticket canceled because the merge closed its issue. Applies while a hold is set, and clears it. In a repository with `done_when = released` the merge does not finish the ticket: the state stays, the hold `waiting_release` is set, and the ticket's open tasks are canceled as on a transition to `done`. T17 finishes it |
@@ -280,8 +280,8 @@ When checks appear on the current head, code clears only the no-CI hold and resu
 | 0 | refine | refiner | `new` | a ticket refined to the standard | check and admission (section 4.5) |
 | 1 | plan | planner | `planning` | a plan in a ticket comment, including seams for tests (section 7.6) | plan approval: off by default, enabled in the config (`plan_gate`) |
 | 2 | implement | implementer | `in_progress` | branch, commits, draft PR | — |
-| 3 | verify | (no agent) | `in_progress` | CI status; on green CI the PR is marked ready for review, which ends the draft | CI is green |
-| 4 | review | reviewer | `in_review` | a review with comments, or an approval | — |
+| 3 | verify | (no agent) | `in_progress` | CI status; when verification completes, the PR is marked ready for review, which ends the draft | CI is green, or CI is optional (section 4.8) |
+| 4 | review | reviewer | `in_review`, or `in_progress` with early review | a validated report bound to the reviewed head and round | — |
 | 5 | approve | human; skipped in `auto` mode | `awaiting_approval` | GitHub review; `istari gate approve` or the Decisions screen of the TUI (section 10.3) only when GitHub refuses the author's own review; `istari gate reject` or the Decisions screen of the TUI (section 10.3) returns the ticket for rework (rules below) | depending on the merge mode (section 4.8) |
 | 6 | merge | (no agent) | `awaiting_approval` → `done` | merge, closing the ticket, removing the worktree | — |
 
@@ -1103,6 +1103,8 @@ Any finding returns the ticket for rework. For a code smell the implementer eith
 Early review uses the same identity, lease, schema, diff and evidence checks as default review.
 Code permits early submission only for the current opted-in task, after its implement dependency completes, with a tracked PR.
 Code persists the reviewed head with the task that identifies its round. A legacy report without head metadata cannot authorize early approval.
+Code checks the tracked PR head before it accepts or consumes the report. A new head invalidates the report for advancement.
+The journal keeps stale reports as history. Code requires a review of the current head and round before approval.
 Code checks the repository's CI policy before verification and merge. Optional CI changes no review or approval checks.
 
 The principle: less model, more deterministic code. The model is non-deterministic, costs money on every call and can be confidently wrong, so four rules apply.
