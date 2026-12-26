@@ -176,6 +176,7 @@ func New(t testing.TB, opts ...Option) *Server {
 	for _, served := range append([]string{Repo}, s.siblings...) {
 		issues := "/repos/" + served
 		mux.HandleFunc("GET "+issues+"/issues/{n}", s.getIssue)
+		mux.HandleFunc("GET "+issues+"/issues/{n}/parent", s.getParent)
 		mux.HandleFunc("PATCH "+issues+"/issues/{n}", s.patchIssue)
 		mux.HandleFunc("GET "+issues+"/issues", s.listIssues)
 		mux.HandleFunc("POST "+issues+"/issues", s.createIssue)
@@ -603,6 +604,20 @@ func (s *Server) addSubIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	s.subIssues[i.Number] = append(s.subIssues[i.Number], req.SubIssueID)
 	s.write(w, http.StatusCreated, s.issueJSON(i))
+}
+
+func (s *Server) getParent(w http.ResponseWriter, r *http.Request) {
+	child := s.issue(w, r)
+	if child == nil {
+		return
+	}
+	for parent, children := range s.subIssues {
+		if slices.Contains(children, child.ID) {
+			s.write(w, http.StatusOK, s.issueJSON(s.issues[parent]))
+			return
+		}
+	}
+	s.write(w, http.StatusNotFound, map[string]string{"message": "no parent"})
 }
 
 func (s *Server) getLabel(w http.ResponseWriter, r *http.Request) {

@@ -19,6 +19,67 @@ import (
 // EventPlanCreated records the tickets a plan created, by key.
 const EventPlanCreated = "ticket.plan_created"
 
+// resolveSplit repairs a pending split before T4 can advance the parent.
+func (s *Server) resolveSplit(ctx context.Context, refText string) (bool, error) {
+	if s.plans == nil {
+		return false, nil
+	}
+	ref, err := tickets.ParseRef(refText)
+	if err != nil {
+		return false, err
+	}
+	entries, err := s.journal.Stored(ctx, ref)
+	if err != nil {
+		return false, err
+	}
+	pending := journal.PendingSplit(entries)
+	if pending == nil {
+		return s.resumeRejectedSplit(ctx, refText, entries)
+	}
+	tk, err := s.tickets.Get(ctx, refText)
+	if err != nil || tk.State.Finished() || pending.At.Before(tk.ReopenedAt) {
+		return false, err
+	}
+	return true, s.plans.ResolveSplit(withoutKey(ctx), ref)
+}
+
+// resumeRejectedSplit repairs a stop between recording rejection and
+// creating its replan tasks. A later planner task already belongs to that
+// replan; it must not start another round (spec sections 4.3 and 4.6).
+func (s *Server) resumeRejectedSplit(ctx context.Context, ref string, entries []journal.Entry) (bool, error) {
+	tk, err := s.tickets.Get(ctx, ref)
+	if err != nil || tk.State != core.TicketPlanning {
+		return false, err
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
+		if e.Kind != journal.Plan {
+			continue
+		}
+		if e.At.Before(tk.ReopenedAt) || e.Plan == nil || e.Plan.Split == nil || !e.Plan.SplitDone {
+			return false, nil
+		}
+		rejected := slices.ContainsFunc(entries, func(answer journal.Entry) bool {
+			return answer.Kind == journal.Answer && answer.ID == e.Plan.ApprovalQuestion && answer.Rejected
+		})
+		if !rejected {
+			return false, nil
+		}
+		tasks, err := s.tasks.List(ctx)
+		if err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(tasks, func(task core.Task) bool {
+			return task.Ticket == ref && task.Role == "planner" && task.ID != e.Plan.PlannerTask && !task.CreatedAt.Before(e.At)
+		}) {
+			return false, nil
+		}
+		_, err = s.replan(ctx, e.Actor, ref)
+		return true, err
+	}
+	return false, nil
+}
+
 // withoutKey drops the request's idempotency key from ctx: the writes of a
 // plan are many, and only its last one records the request.
 func withoutKey(ctx context.Context) context.Context {
@@ -205,9 +266,18 @@ func (s *Server) applyPlan(ctx context.Context, run runner.Run, raw string) (Pla
 		if err := s.synced(split); err != nil {
 			return PlanAnswer{}, err
 		}
-		// The split goes first: if it fails, the journal has no plan for it.
-		if answer.Children, err = s.plans.Split(withoutKey(ctx), run, *res.Split); err != nil {
+		if s.tracker == nil {
+			return PlanAnswer{}, fmt.Errorf("plan: splitting needs the ticket tracker")
+		}
+		if err := tickets.CheckPlan(ctx, s.tracker, split); err != nil {
 			return PlanAnswer{}, err
+		}
+		// Spec approval holds the checked split before any child exists
+		// (spec section 4.3). Other splits keep the immediate T5 path.
+		if res.SpecChange == "" {
+			if answer.Children, err = s.plans.Split(withoutKey(ctx), run, *res.Split); err != nil {
+				return PlanAnswer{}, err
+			}
 		}
 	}
 	if err := s.plans.Record(ctx, run, res, ps); err != nil {

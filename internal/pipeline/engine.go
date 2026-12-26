@@ -38,6 +38,9 @@ type EngineOptions struct {
 	// "the plan is published in the ticket"); nil: the plan task's
 	// completion is enough.
 	HasPlan func(ctx context.Context, ref string) (bool, error)
+	// ResolvePlan finishes a pending split before ordinary advancement,
+	// including while needs_input holds it; nil: no pending splits.
+	ResolvePlan func(ctx context.Context, ref string) (bool, error)
 	// Checks tells the CI state of a ticket's pull request (pending, success,
 	// failure, or none: its head has had no checks for 10 minutes after
 	// istari's last push, spec 4.3); ok is false while it has no state yet.
@@ -402,6 +405,11 @@ func (e *Engine) Reconcile(ctx context.Context, all []core.Ticket) error {
 }
 
 func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task) error {
+	if e.opts.ResolvePlan != nil {
+		if handled, err := e.opts.ResolvePlan(ctx, tk.Ref); handled || err != nil {
+			return err
+		}
+	}
 	all = OfCurrentWork(tk, all)
 	if beforeReview(tk.State) && (tk.Hold == "" || tk.Hold == waitingDependency) {
 		// T3 needs the tickets in needs completed, and so does the work
