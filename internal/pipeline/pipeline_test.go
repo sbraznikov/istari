@@ -133,7 +133,7 @@ func TestAStageWithTheKeyHarnessIsRefusedWithItsLine(t *testing.T) {
 	}
 }
 
-func TestAReviewStageThatDoesNotNeedVerifyLoadsWithAWarningThatNamesTheFix(t *testing.T) {
+func TestAnEarlyReviewStageLoadsWithoutAWarningAndKeepsItsDependency(t *testing.T) {
 	t.Parallel()
 	p, err := pipeline.Parse([]byte(`[[stage]]
 name = "implement"
@@ -148,16 +148,21 @@ needs = ["implement"]
 		err = p.Validate()
 	}
 	if err != nil {
-		t.Fatalf("a review stage without verify is refused: %v; want it loaded with a warning", err)
+		t.Fatalf("early review configuration = %v, want valid", err)
 	}
 	w := p.Warnings()
-	if len(w) != 1 {
-		t.Fatalf("warnings = %q, want one", w)
+	if len(w) != 0 {
+		t.Fatalf("warnings = %q, want none", w)
 	}
-	for _, says := range []string{".istari/pipeline.toml line 5", `needs = ["implement", "verify"]`} {
-		if !strings.Contains(w[0], says) {
-			t.Errorf("warning %q does not say %q", w[0], says)
-		}
+	got := steps(p.Expand(pipeline.Settings{}))
+	want := []step{
+		{"implement", "implementer", nil},
+		{"verify", "verify", []string{"implement"}},
+		{"review", "reviewer", []string{"implement"}},
+		{"merge", "merge", []string{"review"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("tasks = %v, want %v", got, want)
 	}
 }
 

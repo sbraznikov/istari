@@ -286,6 +286,32 @@ istari: 3 deviation(s) from the ticket standard
 
 ## 7. The pipeline file
 
+The default reviewer waits for both implementation and verification.
+For early review of the tracked draft PR, use this reviewer stage:
+
+```toml
+[[stage]]
+name = "review"
+role = "reviewer"
+needs = ["implement"]
+```
+
+The reviewer can submit findings before CI finishes. Findings start rework immediately.
+A clean report waits for verification. The report binds to the reviewed head and round.
+With required CI, no checks for ten minutes still cause the `needs_input` hold.
+The hold preserves accepted reports, stops running tasks, and clears automatically when checks appear on the head.
+
+CI is required by default. To make CI optional in istari, add:
+
+```toml
+[merge]
+require_ci = false
+```
+
+Absent, pending and failed CI then do not block verification, approval or merge in istari.
+The actual CI status remains visible. Review and approval checks still apply.
+GitHub branch protection can refuse the merge. istari reports that refusal.
+
 `.istari/pipeline.toml`, written by `istari init`, sets the stages and the checks of a repository. The checks are commands istari runs itself; an agent's claim that tests pass is never trusted. For a Go module, init proposes:
 
 ```toml

@@ -161,6 +161,10 @@ The "any harness and any provider" requirement is met only by the first way, so 
 
 ### 4.1 Ticket states
 
+An opted-in early review can run while the ticket is `in_progress` (section 4.3).
+Accepted findings start rework in this state without T7. T7 still returns tickets from `in_review`.
+A clean report waits for verification before T6 and T8.
+
 A ticket is a state machine with eight states and an independent hold flag.
 
 ```
@@ -234,6 +238,10 @@ A hold set on a ticket with a running run stops the run with a checkpoint, as a 
 
 ### 4.2 Task states
 
+An explicit reviewer dependency on implement alone permits a report in `in_progress` after implementation completes and a tracked PR exists.
+The report binds to the reviewed head and the task's round. A report for an old head or round remains history.
+It cannot advance the current work. Code checks the tracked PR head before acceptance and consumption, also after a daemon restart.
+
 As in Board, plus an attempt limit:
 
 ```
@@ -257,6 +265,15 @@ canceled — from any open state
 - A task is `canceled` when its ticket ends, `done` or `canceled` (section 4.1). The scheduler never hands out a task of a finished ticket, even one that a store from before this rule still has open; at start the daemon cancels, once, the open tasks of every finished ticket.
 
 ### 4.3 Default pipeline
+
+The default review stage needs both `implement` and `verify`.
+A repository can opt into early review with `needs = ["implement"]` on its reviewer stage.
+The reviewer can submit a validated report on the tracked draft PR while CI is pending or absent.
+Accepted findings start the next implement round immediately. A clean report alone does not permit approval or merge.
+Code reconciles review and verification in either order. Duplicate events do not publish another report or start another round.
+The ten-minute no-CI hold still applies when CI is required. An accepted report survives the hold.
+The hold stops a running reviewer with a checkpoint and releases its task, as for other running tasks.
+When checks appear on the current head, code clears only the no-CI hold and resumes verification.
 
 | # | Stage | Worker | Ticket state | Result | Gate |
 |---|---|---|---|---|---|
@@ -510,6 +527,13 @@ A trusted member can raise the size with `istari ticket size <ref> <size>` (sect
 - **Decision cards.** The cost of each option is given as a size, not as time.
 
 ### 4.8 Merging PRs
+
+CI is required by default. A repository can set `[merge] require_ci = false` to make CI optional in istari.
+In this mode, absent, pending and failed CI do not block verification, approval or merge. Code does not set the no-CI hold.
+This policy also applies after recovery and to the CI of the main branch in auto mode. The actual CI status remains visible.
+Review, approval, head and round checks still apply. GitHub branch protection and required checks remain authoritative.
+When GitHub refuses a merge, istari reports the refusal and does not record a successful merge.
+The green CI requirements below apply when `require_ci` is true.
 
 The merge mode is set in the config (`[defaults.merge]`, overridden in the repository's `.istari/pipeline.toml`).
 
@@ -1076,6 +1100,11 @@ Any finding returns the ticket for rework. For a code smell the implementer eith
 
 ### 7.7 The boundary between the model and code
 
+Early review uses the same identity, lease, schema, diff and evidence checks as default review.
+Code permits early submission only for the current opted-in task, after its implement dependency completes, with a tracked PR.
+Code persists the reviewed head with the task that identifies its round. A legacy report without head metadata cannot authorize early approval.
+Code checks the repository's CI policy before verification and merge. Optional CI changes no review or approval checks.
+
 The principle: less model, more deterministic code. The model is non-deterministic, costs money on every call and can be confidently wrong, so four rules apply.
 
 1. **The model does only what requires judgment.** Everything that can be expressed as a rule, a table or a check is done by code.
@@ -1375,6 +1404,11 @@ A role color can also be `default`: the TUI sets no color for the role, and the 
 ---
 
 ## 12. Configuration
+
+The repository's `.istari/pipeline.toml` can set `[merge] require_ci = false`. The default is `true`.
+An omitted value preserves required CI. Optional CI does not change the reported CI status or override GitHub protection.
+To start review before verification, set the reviewer stage's `needs = ["implement"]`.
+The default remains `needs = ["implement", "verify"]`.
 
 `~/.config/istari/config.toml` — the installation:
 
