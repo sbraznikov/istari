@@ -79,11 +79,11 @@ func (e *Engine) mergeStage(ctx context.Context, tk core.Ticket, r round, fire f
 		return nil
 	}
 	if r.done("review") && e.opts.Review != nil {
-		_, submitted, err := e.opts.Review(ctx, tk.Ref, r.tasks["review"].ID)
+		_, _, err := e.opts.Review(ctx, tk.Ref, r.tasks["review"].ID)
 		if errors.Is(err, ErrReviewHeadChanged) {
 			return e.reviewRework(ctx, tk, fire)
 		}
-		if err != nil || !submitted {
+		if err != nil {
 			return err
 		}
 	}

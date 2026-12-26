@@ -217,7 +217,11 @@ func TestAnAcceptedReportRecordsTheReviewedHeadAndTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var entries []struct{ Payload struct{ Review struct{ Head, Task string } } }
+	var entries []struct {
+		Payload struct {
+			Review struct{ Head, Task string }
+		}
+	}
 	r.d.mustCLI(t, &entries, "tail", "--ticket", r.ref.String(), "--type", "journal.review")
 	if len(entries) != 1 || entries[0].Payload.Review.Head != strings.TrimSpace(string(head)) || entries[0].Payload.Review.Task != run.Task {
 		t.Fatalf("review entries = %+v, want head %s and task %s", entries, head, run.Task)
@@ -497,7 +501,11 @@ func TestAnEarlyCleanReportSurvivesRestartAndGreenCI(t *testing.T) {
 	d, gh, n, log := earlyReview(t, validReport)
 	endedReviews(t, d, log, 1)
 	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
-	var reports []struct{ Payload struct{ Review struct{ Head string } } }
+	var reports []struct {
+		Payload struct {
+			Review struct{ Head string }
+		}
+	}
 	d.mustCLI(t, &reports, "tail", "--ticket", ref, "--type", "journal.review")
 	if len(reports) != 1 || reports[0].Payload.Review.Head == "" {
 		t.Fatalf("reports = %+v, want one report with a head", reports)
@@ -550,7 +558,11 @@ func TestANewHeadAfterReviewCannotMerge(t *testing.T) {
 	d, gh, n, log := earlyReview(t, validReport)
 	endedReviews(t, d, log, 1)
 	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
-	var reports []struct{ Payload struct{ Review struct{ Head string } } }
+	var reports []struct {
+		Payload struct {
+			Review struct{ Head string }
+		}
+	}
 	d.mustCLI(t, &reports, "tail", "--ticket", ref, "--type", "journal.review")
 	if len(reports) != 1 {
 		t.Fatalf("reports = %d, want 1", len(reports))
