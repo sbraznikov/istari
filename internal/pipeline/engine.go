@@ -571,6 +571,19 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		if held, err := e.zoneStop(ctx, tk, all); err != nil || held {
 			return err
 		}
+		if r.done("review") && e.opts.Review != nil {
+			findings, submitted, err := e.opts.Review(ctx, tk.Ref, r.tasks["review"].ID)
+			if err != nil {
+				return err
+			}
+			if submitted && findings > 0 {
+				err := e.RequestChanges(ctx, tk.Ref, e.opts.Actor)
+				if ce := (*core.Error)(nil); errors.As(err, &ce) && ce.Code == core.CodeLimitReached {
+					return nil // the ticket is held for a human
+				}
+				return err
+			}
+		}
 		// A dirty pull request gets no CI run: the conflict comes before
 		// verify's "no CI" hold (spec 4.3, 4.8).
 		if v, ok := r.tasks[StageVerify]; ok && v.State == core.TaskReady && len(tk.Children) == 0 {

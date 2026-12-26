@@ -485,6 +485,26 @@ func TestAnEarlyReviewIsAcceptedWithoutChecks(t *testing.T) {
 	}
 }
 
+func TestEarlyFindingsStartReworkWithoutChecks(t *testing.T) {
+	t.Parallel()
+	d, _, n, log := earlyReview(t, `standards: 0 findings
+spec: 1 finding
+findings:
+  - {axis: spec, kind: missing, file: feature.txt, line: 1, source: ticket, quote: A burst is refused., text: nothing refuses a burst}`)
+	endedReviews(t, d, log, 1)
+	d.step(t, "pipeline")
+	var tasks []struct {
+		ID string `json:"id"`
+	}
+	d.mustCLI(t, &tasks, "task", "list")
+	for _, task := range tasks {
+		if strings.Contains(task.ID, "r2_implement") {
+			return
+		}
+	}
+	t.Fatalf("ticket %d has no rework task before CI: %+v", n, tasks)
+}
+
 func TestAReviewRefusedForAYAMLErrorStillCostsAnAttempt(t *testing.T) {
 	t.Parallel()
 	d, _, ticket, log := earlyReview(t, "findings: [")
