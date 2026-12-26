@@ -28,6 +28,8 @@ type Files interface {
 
 // EngineOptions configures an Engine.
 type EngineOptions struct {
+	// ValidateDelivery checks the exact remote target before T3.
+	ValidateDelivery func(context.Context, string, core.DeliverySettings) error
 	Defaults config.Defaults
 	Files    Files // nil: every repository has the default pipeline
 	Actor    string
@@ -545,6 +547,11 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		settings, err := e.SettingsOf(ctx, ref.Repo)
 		if err != nil {
 			return err
+		}
+		if e.opts.ValidateDelivery != nil {
+			if err := e.opts.ValidateDelivery(ctx, ref.Repo, settings.Delivery); err != nil {
+				return err
+			}
 		}
 		tk, err = e.tickets.SelectDelivery(ctx, e.opts.Actor, tk.Ref, settings.Delivery)
 		if err != nil {

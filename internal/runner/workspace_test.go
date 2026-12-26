@@ -20,6 +20,41 @@ var ctx = context.Background()
 
 type deliveryFile string
 
+func TestAnAbsentDirectTargetPreventsPlanning(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	tk := f.ticket(t, 528, "Absent target")
+	if _, err := f.tickets.Fire(ctx, "system", tk.Ref, "accept"); err != nil {
+		t.Fatal(err)
+	}
+	tasks := core.NewTasks(f.store, core.TaskOptions{})
+	e := pipeline.NewEngine(tasks, f.tickets, pipeline.EngineOptions{
+		Files: deliveryFile("[delivery]\nmode = 'direct'\ntarget_branch = 'absent'\n"),
+		ValidateDelivery: f.ws.ValidateDelivery,
+	})
+	if _, err := e.Load(ctx, "acme/web"); err != nil {
+		t.Fatal(err)
+	}
+	all, err := f.tickets.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Reconcile(ctx, all); err == nil || !strings.Contains(err.Error(), "target_branch") {
+		t.Fatalf("Reconcile error = %v, want target_branch error", err)
+	}
+	tk, err = f.tickets.Get(ctx, tk.Ref)
+	if err != nil || tk.State != core.TicketReady {
+		t.Fatalf("ticket = %+v, %v, want ready", tk, err)
+	}
+	got, err := tasks.List(ctx)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("tasks = %v, %v, want none", got, err)
+	}
+	if exists(f.dir(528)) {
+		t.Fatal("an invalid target has a workspace")
+	}
+}
+
 func (f deliveryFile) ReadFile(context.Context, string, string) ([]byte, error) {
 	return []byte(f), nil
 }

@@ -125,6 +125,33 @@ func (w *Workspaces) Ensure(ctx context.Context, tk core.Ticket) (Workspace, err
 	return w.ensure(ctx, tk)
 }
 
+// ValidateDelivery checks that a direct target names an existing remote branch.
+func (w *Workspaces) ValidateDelivery(ctx context.Context, repo string, settings core.DeliverySettings) error {
+	if settings.Mode != "direct" {
+		return nil
+	}
+	if _, err := gitOut(ctx, "", "check-ref-format", "refs/heads/"+settings.TargetBranch); err != nil {
+		return fmt.Errorf("delivery.target_branch %q: use a valid branch name: %w", settings.TargetBranch, err)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	clone, err := w.clone(ctx, repo)
+	if err != nil {
+		return err
+	}
+	out, err := gitOut(ctx, clone, "ls-remote", "--heads", "origin", "refs/heads/"+settings.TargetBranch)
+	if err != nil {
+		return fmt.Errorf("delivery.target_branch %q: %w", settings.TargetBranch, err)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		_, ref, ok := strings.Cut(line, "\t")
+		if ok && ref == "refs/heads/"+settings.TargetBranch {
+			return nil
+		}
+	}
+	return fmt.Errorf("delivery.target_branch %q does not exist: select an existing remote branch", settings.TargetBranch)
+}
+
 func (w *Workspaces) ensure(ctx context.Context, tk core.Ticket) (Workspace, error) {
 	ref, err := tickets.ParseRef(tk.Ref)
 	if err != nil {

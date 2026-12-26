@@ -118,6 +118,7 @@ const ticketKind = "ticket"
 // Ticket is the projection of one ticket.
 type Ticket struct {
 	Delivery DeliverySettings `json:"delivery,omitzero"`
+
 	Ref     string      `json:"ref"` // e.g. gh:acme/web#123
 	Project string      `json:"project,omitempty"`
 	Title   string      `json:"title,omitempty"`
