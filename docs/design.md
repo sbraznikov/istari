@@ -550,6 +550,38 @@ A trusted member can raise the size with `istari ticket size <ref> <size>` (sect
 
 ### 4.8 Merging PRs
 
+**Direct publication.** The PR rules below apply to `pull_request` mode. Direct mode uses this publication contract and the unchanged auto restrictions below.
+The daemon serializes delivery by remote repository and target ref. Immediately before publication, it rechecks holds, dependencies, restored component links, budgets, approval policy and current candidate evidence.
+Required CI also requires green checks and statuses for the recorded base before publication. Absent or pending base CI uses `target_ci_timeout` and holds `needs_input` on timeout. Red base CI holds publication until a human repairs the base and CI is green.
+
+The daemon fetches the remote target again. If it differs from the base, code rebuilds the squash candidate against the new target.
+A rebuild invalidates checks, review and human approval. Code repeats all local final checks and agent review, then approval if required.
+A rebuild conflict records affected files and returns the ticket for rework in its own worktree. The remote stays unchanged.
+Conflict rounds retain existing budget and attempt rules. Rebuilds never spend another ticket's budget. Each rebuilt candidate requires review of its entire diff.
+
+Only daemon code uses remote credentials. The agent token cannot publish target or candidate refs.
+The daemon publishes the exact accepted candidate with a normal fast-forward push. It never force pushes the target.
+A concurrent remote change causes refusal and rebuild. Branch protection remains authoritative.
+A protection refusal holds `needs_input`, names the remote error and preserves the candidate for retry.
+
+**Intent and reconciliation.** Before the push, code journals a delivery intent with a stable operation ID, target, base, candidate and all gate/check/review evidence.
+After the push, code reads the remote. It confirms the candidate is the target tip or an ancestor before recording published SHA and delivery success.
+An unknown push outcome enters reconciliation, not another unconditional publication. On restart or `recover`, code reconstructs from the ticket journal and remote refs.
+An already published candidate is never published again. If remote history cannot prove the outcome, code holds `needs_input` and preserves work.
+Code preserves candidate refs until completion and safe cleanup. An issue close, local SHA or successful push exit alone does not prove publication.
+
+**Published target CI.** With `require_ci = true`, code polls checks and statuses for the exact published SHA. The target delivery queue stays blocked until these are green.
+Red or cancelled CI, or absent or pending CI at `target_ci_timeout`, holds `needs_input` and prevents `done`.
+Code durably records output links, failure details and the timeout deadline. Recovery retains the deadline. The same durable timeout policy applies to required base CI.
+A trusted human can rerun CI. Green CI on the same SHA resumes completion.
+Failed published work is not automatically reverted or republished. A human can authorize a separate repair ticket and its delivery while this target is blocked.
+With `require_ci = false`, code reports actual CI but does not wait. Local checks and agent review remain mandatory in both cases.
+
+**Direct completion.** T11 requires confirmed publication, required target CI and all normal completion conditions.
+For `done_when = released`, retain `waiting_release` until a release contains the published commit. Do not release dependents before the normal done condition.
+Human issue closure cannot mark unconfirmed direct delivery successful. Record closure separately and reconcile publication; the PR-specific T16 shortcut does not apply.
+Cleanup safety, cancellation, permissions, budgets and release rules remain. The direct merge task performs delivery.
+
 CI is required by default. A repository can set `[merge] require_ci = false` to make CI optional in istari.
 In this mode, absent, pending and failed CI do not block verification, approval or merge. Code does not set the no-CI hold.
 This policy also applies after recovery and to the CI of the main branch in auto mode. The actual CI status remains visible.
