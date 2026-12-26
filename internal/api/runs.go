@@ -49,7 +49,10 @@ func (s *Server) requirePullRequest(ctx context.Context, run runner.Run) error {
 	if s.watch == nil {
 		return nil
 	}
-	_, err := s.watch.PullRequestOf(ctx, run.Ticket)
+	pr, err := s.watch.PullRequestOf(ctx, run.Ticket)
+	if err == nil && s.prs != nil {
+		return s.prs.RequirePublished(ctx, run, pr)
+	}
 	if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}

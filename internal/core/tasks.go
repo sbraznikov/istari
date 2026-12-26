@@ -83,6 +83,8 @@ type NewTask struct {
 
 // TaskOptions configures Tasks. Zero values take the spec defaults.
 type TaskOptions struct {
+	// Unpublished keeps a reviewer from claiming work that needs a PR update.
+	Unpublished func(context.Context, string) (bool, error)
 	Clock       func() time.Time
 	Lease       time.Duration
 	MaxAttempts int
@@ -417,6 +419,15 @@ func (t *Tasks) claim(ctx context.Context, actor string, task Task) (Lease, erro
 		}
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return Lease{}, err
+	}
+	if task.Role == "reviewer" && t.opts.Unpublished != nil {
+		stale, err := t.opts.Unpublished(ctx, task.Ticket)
+		if err != nil {
+			return Lease{}, err
+		}
+		if stale {
+			return Lease{}, errorf(CodeTicketHeld, "task %s waits for the implementer to update the pull request", task.ID)
+		}
 	}
 	admitted, err := t.admit(ctx, actor, task)
 	if err != nil {

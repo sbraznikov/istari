@@ -9,6 +9,7 @@ import (
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/runner"
+	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
@@ -37,6 +38,12 @@ func (s *Server) submitReview(ctx context.Context, r ReviewSubmitRequest) (any, 
 	checked, err := s.checkReview(ctx, run, r.Report)
 	if early := (*notInReview)(nil); errors.As(err, &early) {
 		return nil, s.yieldReview(ctx, run, early)
+	}
+	if errors.Is(err, pipeline.ErrReviewHeadChanged) {
+		if _, yieldErr := s.runs.Yield(ctx, run.ID, err.Error()); yieldErr != nil {
+			return nil, yieldErr
+		}
+		return nil, &core.Error{Code: core.CodeInvalidState, Message: "the pull request head changed. Stop without istari complete. The implementer must update the pull request"}
 	}
 	if err != nil {
 		return nil, s.rejectOrYield(ctx, run, err)
@@ -97,17 +104,23 @@ func (s *Server) checkReview(ctx context.Context, run runner.Run, raw string) (r
 		if err != nil {
 			return runner.ReviewCheck{}, err
 		}
-		if pr.Head != "" && pr.Head != checked.Head {
-			return runner.ReviewCheck{}, fmt.Errorf("review: reviewed head differs from the tracked head; review the current pull request head")
-		}
 		if s.vcs != nil {
 			status, err := s.vcs.Status(ctx, pr.Repo, pr.Number)
 			if err != nil {
 				return runner.ReviewCheck{}, err
 			}
+			if pr.Head != "" && status.HeadSHA != "" && status.HeadSHA != pr.Head && status.HeadSHA != pr.Replaced {
+				if err := s.watch.Observe(ctx, pr, status); err != nil && !errors.Is(err, store.ErrConflict) {
+					return runner.ReviewCheck{}, err
+				}
+				return runner.ReviewCheck{}, pipeline.ErrReviewHeadChanged
+			}
 			if status.HeadSHA != "" && status.HeadSHA != checked.Head {
 				return runner.ReviewCheck{}, fmt.Errorf("review: reviewed head differs from the pull request head; review the current pull request head")
 			}
+		}
+		if pr.Head != "" && pr.Head != checked.Head {
+			return runner.ReviewCheck{}, fmt.Errorf("review: reviewed head differs from the tracked head; review the current pull request head")
 		}
 	}
 	return checked, nil
@@ -264,4 +277,20 @@ func (s *Server) replyToFinding(ctx context.Context, r ReviewReplyRequest) (any,
 		return nil, err
 	}
 	return OK{OK: true}, nil
+}
+
+// unpublished ignores a delayed reading of the previous push. A recovered
+// PR without a recorded push still uses the live head check at submission.
+func (s *Server) unpublished(ctx context.Context, ref string) (bool, error) {
+	if s.watch == nil {
+		return false, nil
+	}
+	pr, err := s.watch.PullRequestOf(ctx, ref)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !pr.Done && pr.Head != "" && pr.ObservedHead != "" && pr.ObservedHead != pr.Head && pr.ObservedHead != pr.Replaced, nil
 }

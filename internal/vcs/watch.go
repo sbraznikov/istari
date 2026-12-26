@@ -468,6 +468,16 @@ func (w *Watcher) poll(ctx context.Context, t Tracked, main *mainHead) error {
 	if err != nil {
 		return err
 	}
+	return w.observe(ctx, t, s, main)
+}
+
+// Observe records a live PR reading from review submission. The version
+// on t prevents this reading from replacing a concurrent publication.
+func (w *Watcher) Observe(ctx context.Context, t Tracked, s Status) error {
+	return w.observe(ctx, t, s, nil)
+}
+
+func (w *Watcher) observe(ctx context.Context, t Tracked, s Status, main *mainHead) error {
 	type change struct {
 		typ     string
 		payload map[string]any
