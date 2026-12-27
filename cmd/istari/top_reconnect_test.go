@@ -31,16 +31,14 @@ func TestAnOpenTopShowsConnectionLossAndReadsTheRestartedDaemon(t *testing.T) {
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 36})
 	m = pressKeys(next.(tui.Model), "3")
 	before := time.Now().UTC().Truncate(time.Second)
-	next, _ = m.Update(tui.PollMsg{})
-	m = next.(tui.Model)
+	m = updateTop(m, tui.PollMsg{})
 	after := time.Now().UTC().Truncate(time.Second)
 	// A stopped process keeps the socket open but cannot answer a poll.
 	if err := d.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
 	started := time.Now()
-	next, _ = m.Update(tui.PollMsg{})
-	m = next.(tui.Model)
+	m = updateTop(m, tui.PollMsg{})
 	if elapsed := time.Since(started); elapsed >= 10*time.Second {
 		t.Fatalf("connection loss took %s, want less than 10s", elapsed)
 	}
@@ -59,16 +57,14 @@ func TestAnOpenTopShowsConnectionLossAndReadsTheRestartedDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.wait() //nolint:errcheck // the test killed the stopped process
-	next, _ = m.Update(tui.PollMsg{})
-	m = next.(tui.Model)
+	m = updateTop(m, tui.PollMsg{})
 	if header := strings.Split(view(m), "\n")[0]; !strings.Contains(header, "daemon not available") {
 		t.Errorf("header after daemon exit = %q, want daemon not available", header)
 	}
 	d = startSteppedDaemon(t, dataDir, config)
 	createTicket(t, d, "gh:acme/web#2")
 	d.call(t, "ticket.hold", map[string]any{"actor": "system", "ref": "gh:acme/web#2", "reason": "budget_exceeded"}, nil)
-	next, _ = m.Update(tui.PollMsg{})
-	m = next.(tui.Model)
+	m = updateTop(m, tui.PollMsg{})
 	header = strings.Split(view(m), "\n")[0]
 	if strings.Contains(header, "daemon not available") || !strings.Contains(header, "2 on hold") || !strings.Contains(header, "Decisions 2") {
 		t.Errorf("header after restart = %q, want two holds, two decisions and no connection failure", header)

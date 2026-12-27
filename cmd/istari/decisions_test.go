@@ -122,10 +122,18 @@ func pressKeys(m tui.Model, keys ...string) tui.Model {
 		if k == "enter" {
 			msg = tea.KeyMsg{Type: tea.KeyEnter}
 		}
-		next, _ := m.Update(msg)
-		m = next.(tui.Model)
+		m = updateTop(m, msg)
 	}
 	return m
+}
+
+// updateTop executes one request command and delivers its result, as Bubble Tea does.
+func updateTop(m tui.Model, msg tea.Msg) tui.Model {
+	next, cmd := m.Update(msg)
+	if cmd != nil {
+		next, _ = next.Update(cmd())
+	}
+	return next.(tui.Model)
 }
 
 // The TUI is in this process: its client must not reach the daemon of the
