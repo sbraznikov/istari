@@ -199,7 +199,10 @@ func press(m tui.Model, keys ...string) tui.Model {
 		if typ, ok := special[k]; ok {
 			msg = tea.KeyMsg{Type: typ}
 		}
-		next, _ := m.Update(msg)
+		next, command := m.Update(msg)
+		if k == "y" && command != nil {
+			next, _ = next.Update(command())
+		}
 		m = next.(tui.Model)
 	}
 	return m
