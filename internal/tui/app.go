@@ -356,6 +356,22 @@ func (m Model) poll() Model {
 	m.lastData = m.now()
 	m.project = min(m.project, max(len(m.opts.Projects)-1, 0))
 	m.sel = min(m.sel, max(m.busy()-1, 0))
+	for _, row := range m.status().Tickets {
+		if row.Ref != selected || !m.boardMatches(row) {
+			continue
+		}
+		switch row.State {
+		case "new":
+			m.backlogOpen = true
+		case "done":
+			m.doneOpen = true
+			if !row.Completed.IsZero() && row.Completed.UTC().Format("2006-01-02") != m.now().UTC().Format("2006-01-02") {
+				m.history = true
+			}
+		case "canceled":
+			m.history = true
+		}
+	}
 	rows = m.boardRows()
 	m.row = min(m.row, max(len(rows)-1, 0))
 	for i, row := range rows {

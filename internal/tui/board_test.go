@@ -13,6 +13,22 @@ import (
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
+func TestCompletionKeepsOpenDetailAndExposesTheSelectedDoneCard(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", Title: "Selected work", State: "in_progress"}, {Ref: "#2", Title: "Other work", State: "ready"}}}}, Poll: func() (tui.PollData, error) {
+		return tui.PollData{Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", Title: "Selected work", State: "done"}, {Ref: "#2", Title: "Other work", State: "ready"}}}}}, nil
+	}})
+	m = press(m, "j", "enter")
+	next, _ := m.Update(tui.PollMsg{})
+	if view := plain(next.View()); !strings.Contains(view, "Selected work") || strings.Contains(view, "Other work") {
+		t.Fatalf("completion changed open detail:\n%s", view)
+	}
+	m = press(next.(tui.Model), "esc")
+	if view := plain(m.View()); !strings.Contains(view, "> #1") {
+		t.Errorf("completed selection is hidden:\n%s", view)
+	}
+}
+
 func TestBlockedBoardIncludesKnownUnfinishedDependenciesWithoutRequestingAnAnswer(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 180, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
