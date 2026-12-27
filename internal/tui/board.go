@@ -144,11 +144,37 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 		}
 	case "enter":
 		m.fullPreview = len(rows) > 0
+		if len(rows) > 0 {
+			m.previewRef, m.previewTop = rows[min(m.row, len(rows)-1)].Ref, 0
+		}
 	case "esc":
 		m.fullPreview = false
 	case "s":
 		m.sortBy = (m.sortBy + 1) % len(sortNames)
 	default:
+		if len(rows) == 0 {
+			return m, false
+		}
+		r := rows[min(m.row, len(rows)-1)]
+		for _, it := range m.waiting() {
+			if it.Ticket != r.Ref || !actionable(it) {
+				continue
+			}
+			if p := actionPrompt(it, msg.String()); p != nil {
+				m.prompt = p
+				return m, true
+			}
+		}
+		entries := m.entries()
+		for i, e := range entries {
+			if e.row.Ref == r.Ref {
+				selected := m.row
+				m.row = i
+				next, ok := m.ticketAction(msg.String())
+				next.row = selected
+				return next, ok
+			}
+		}
 		return m, false
 	}
 	return m, true

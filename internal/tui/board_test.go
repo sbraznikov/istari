@@ -138,3 +138,22 @@ func TestMouseAndEnterOpenTheSameBoardCard(t *testing.T) {
 		t.Errorf("mouse detail differs from Enter:\n%s", plain(got))
 	}
 }
+
+func TestBoardDetailAnswersTheSelectedTicketsQuestion(t *testing.T) {
+	t.Parallel()
+	var decisions []tui.Decision
+	m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Question ticket", State: "planning"},
+	}, Waiting: []tui.WaitingItem{{Ticket: "#1", Question: "q1", Text: "Which target?", Kind: tui.WaitingQuestion}}}}, Decide: func(d tui.Decision) ([]tui.Status, error) {
+		decisions = append(decisions, d)
+		return nil, nil
+	}})
+	m = press(m, "enter")
+	if view := plain(m.View()); !strings.Contains(view, "Which target?") {
+		t.Errorf("detail omits the pending question:\n%s", view)
+	}
+	m = press(m, "a", "stable", "enter", "y")
+	if len(decisions) != 1 || decisions[0].Item.Question != "q1" || decisions[0].Text != "stable" {
+		t.Errorf("answer decisions = %+v, want q1 answered with stable", decisions)
+	}
+}

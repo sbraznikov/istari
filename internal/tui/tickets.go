@@ -637,6 +637,12 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	note := r.priority() + " · size " + cmp.Or(r.Size, "—") + " · $" + strconv.FormatFloat(r.Spent, 'f', 2, 64) + " / " + budget
 
 	body := []string{fit(inner, seg{text.Bold(true), r.Title})}
+	for _, it := range m.waiting() {
+		if it.Ticket == r.Ref && actionable(it) {
+			body = append(body, dim.Bold(true).Render("PENDING · "+age(it.Age)))
+			body = append(body, m.wrapSegments(inner, seg{text, it.Text})...)
+		}
+	}
 	var links []seg
 	if e.parent != "" {
 		links = append(links, seg{dim, "parent "}, seg{accent, ticketRef(e.parent)})
