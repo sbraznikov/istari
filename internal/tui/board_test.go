@@ -11,6 +11,17 @@ import (
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
+func TestBoardDetailPageScrollReachesTheJournal(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 12, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Long detail", State: "ready"},
+	}}}})
+	m = press(m, "enter", "pgdown", "pgdown", "pgdown")
+	if view := plain(m.View()); !strings.Contains(view, "JOURNAL") {
+		t.Errorf("page scrolling does not reach the journal:\n%s", view)
+	}
+}
+
 func TestBoardNavigationFollowsStageOrderBeforePriority(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{

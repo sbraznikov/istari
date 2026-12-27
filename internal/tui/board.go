@@ -11,6 +11,9 @@ import (
 // boardBody groups tickets by state. Holds do not change their column
 // (spec sections 4.1 and 10.1).
 func (m Model) boardBody(height int) []string {
+	if m.log != nil {
+		return m.logPanel(height)
+	}
 	if m.fullPreview && m.opts.Width >= 100 {
 		rows := m.boardRows()
 		if len(rows) > 0 {
@@ -151,6 +154,23 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 		return m.logKey(msg)
 	}
 	rows := m.boardRows()
+	if m.fullPreview {
+		page := max(m.bodyHeight()-len(m.failureLines())-2, 1)
+		switch msg.String() {
+		case "ctrl+d":
+			m.previewTop += max(page/2, 1)
+			return m, true
+		case "ctrl+u":
+			m.previewTop = max(m.previewTop-max(page/2, 1), 0)
+			return m, true
+		case "pgdown":
+			m.previewTop += page
+			return m, true
+		case "pgup":
+			m.previewTop = max(m.previewTop-page, 0)
+			return m, true
+		}
+	}
 	if msg.String() == "S" && len(rows) > 0 {
 		ref := rows[min(m.row, len(rows)-1)].Ref
 		for _, slot := range m.opts.Agents.Slots {
