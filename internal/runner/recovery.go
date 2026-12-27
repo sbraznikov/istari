@@ -51,7 +51,7 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	}
 	done, next, _ := strings.Cut(message, ";")
 	cp := &journal.CheckpointEntry{Done: strings.TrimSpace(done), Next: strings.TrimSpace(next), Reason: "explicit recovery save", Content: tree, Branch: ws.Branch, Checks: map[string]string{"typecheck": "unknown", "test": "unknown"}}
-	entry := journal.Entry{Kind: journal.Checkpoint, Actor: run.Agent(), Checkpoint: cp}
+	entry := journal.Entry{Kind: journal.Checkpoint, At: c.ws.opts.Clock().UTC(), Actor: run.Agent(), Checkpoint: cp}
 	// An unreferenced commit allows checks to run against the exact saved tree.
 	content, err := git("recovery content\n", "commit-tree", tree, "-p", head)
 	if err != nil {
@@ -108,4 +108,36 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	}
 	cp.Snapshot = snapshot
 	return entry, nil
+}
+
+// restoreSnapshot restores a complete local save before branch integration.
+// Existing work stays in place. A missing worktree has no newer edits to lose.
+func (w *Workspaces) restoreSnapshot(ctx context.Context, ws Workspace) error {
+	refs, err := gitOut(ctx, ws.Dir, "for-each-ref", "--format=%(objectname)", "refs/istari/recovery/"+ws.Branch+"/")
+	if err != nil || refs == "" {
+		return err
+	}
+	var latest journal.Entry
+	var snapshot string
+	for _, id := range strings.Fields(refs) {
+		body, err := gitOut(ctx, ws.Dir, "show", "-s", "--format=%B", id)
+		if err != nil {
+			return err
+		}
+		var entry journal.Entry
+		if err := json.Unmarshal([]byte(body), &entry); err != nil {
+			return fmt.Errorf("recovery metadata for %s: %w", id, err)
+		}
+		if entry.Checkpoint == nil || entry.Checkpoint.Content == "" {
+			return fmt.Errorf("recovery metadata missing for %s", id)
+		}
+		if snapshot == "" || entry.At.After(latest.At) {
+			latest, snapshot = entry, id
+		}
+	}
+	if snapshot == "" {
+		return nil
+	}
+	_, err = gitOut(ctx, ws.Dir, "restore", "--source="+snapshot, "--staged", "--worktree", ".")
+	return err
 }

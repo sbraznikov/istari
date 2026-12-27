@@ -168,6 +168,56 @@ func TestABoundedCheckpointSavesLocallyWithoutMovingHEAD(t *testing.T) {
 	}
 }
 
+func TestEnsureRestoresLocalSnapshotAfterWorktreeLoss(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "recovered\n")
+	write(t, filepath.Join(f.ws.Dir, "new.txt"), "new content\n")
+	if err := os.Remove(filepath.Join(f.ws.Dir, "run-tests.sh")); err != nil {
+		t.Fatal(err)
+	}
+	saved := f.checkpoint(t, "Saved recovery; continue here")
+	if err := os.RemoveAll(f.ws.Dir); err != nil {
+		t.Fatal(err)
+	}
+	workspaces := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	w, err := workspaces.Ensure(ctx, f.tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{"src.txt": "recovered\n", "new.txt": "new content\n"} {
+		got, err := os.ReadFile(filepath.Join(w.Dir, path))
+		if err != nil || string(got) != want {
+			t.Fatalf("restored %s = %q, %v, want %q", path, got, err, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(w.Dir, "run-tests.sh")); !os.IsNotExist(err) {
+		t.Fatalf("deleted file restored: %v", err)
+	}
+	if got := strings.TrimSpace(gitIn(t, w.Dir, "show", saved.Snapshot+":new.txt")); got != "new content" {
+		t.Fatalf("snapshot content = %q, want new content", got)
+	}
+}
+
+func TestCloneCleanupKeepsLocalRecoveryAfterWorktreeLoss(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "keep this recovery\n")
+	saved := f.checkpoint(t, "Saved recovery; continue")
+	if err := os.RemoveAll(f.ws.Dir); err != nil {
+		t.Fatal(err)
+	}
+	w := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Clock: func() time.Time { return time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC) }})
+	n, err := w.RemoveUnusedClones(ctx, nil, time.Hour)
+	if err != nil || n != 0 {
+		t.Fatalf("clone cleanup = %d, %v, want retained clone", n, err)
+	}
+	clone := filepath.Join(f.data, "repos", "acme", "web.git")
+	if got := strings.TrimSpace(gitIn(t, clone, "show", saved.Snapshot+":src.txt")); got != "keep this recovery" {
+		t.Fatalf("retained content = %q, want saved content", got)
+	}
+}
+
 func (f *cpFixture) checkpoint(t *testing.T, message string) *journal.CheckpointEntry {
 	t.Helper()
 	e, err := f.cp.Make(ctx, f.run, message)

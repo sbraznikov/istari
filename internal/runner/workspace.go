@@ -240,6 +240,9 @@ func (w *Workspaces) ensure(ctx context.Context, tk core.Ticket) (Workspace, err
 	if err := InstallTicketHook(ctx, ws.Dir, tk.Ref); err != nil {
 		return Workspace{}, err
 	}
+	if err := w.restoreSnapshot(ctx, ws); err != nil {
+		return Workspace{}, err
+	}
 	ws.State, ws.Reason = WorkspaceActive, ""
 	delete(w.checked, ws.Ticket)
 	if err := w.commit(ctx, &ws, EventWorkspaceCreated, map[string]any{"dir": ws.Dir, "branch": ws.Branch, "from": from}); err != nil {
