@@ -512,7 +512,7 @@ func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
 		Age: tr.now.Sub(inStateSince(tk, j.Entries)), Spent: tr.spent[tk.Ref], Budget: tr.cfg.Defaults.BudgetUSD[tk.Size],
 		Needs: tk.Needs, Children: tk.Children, Journal: j.Entries, WorkState: j.WorkState,
 		CompletedChildren: completedChildren, Updated: tk.Updated, Completed: completed,
-		Waiting: tr.byRef[tk.Ref].Waiting,
+		Waiting:      tr.byRef[tk.Ref].Waiting,
 		DeliveryMode: tk.Delivery.Mode, TargetBranch: tk.Delivery.TargetBranch,
 	}, nil
 }

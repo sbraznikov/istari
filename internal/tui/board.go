@@ -283,9 +283,30 @@ func (m Model) boardMatches(row TicketRow) bool {
 		}
 		return false
 	case 3:
-		return row.State != "done" && row.State != "canceled" && row.Hold != "" && row.Hold != "paused"
+		return m.blocked(row)
 	case 4:
 		return row.Hold == "paused"
 	}
 	return true
+}
+
+// blocked includes dependencies whose unfinished state is in the feed.
+// An unknown dependency does not establish a blocker (spec section 10.1).
+func (m Model) blocked(row TicketRow) bool {
+	if row.State == "done" || row.State == "canceled" {
+		return false
+	}
+	if row.Hold != "" && row.Hold != "paused" {
+		return true
+	}
+	for _, ref := range row.Needs {
+		for _, project := range m.opts.Projects {
+			for _, dependency := range project.Tickets {
+				if dependency.Ref == ref && dependency.State != "done" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

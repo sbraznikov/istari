@@ -13,6 +13,25 @@ import (
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
+func TestBlockedBoardIncludesKnownUnfinishedDependenciesWithoutRequestingAnAnswer(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 180, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Dependent work", State: "ready", Needs: []string{"#2"}},
+		{Ref: "#2", Title: "Dependency work", State: "in_progress"},
+		{Ref: "#3", Title: "Available work", State: "ready", Needs: []string{"#4"}},
+		{Ref: "#4", Title: "Completed dependency", State: "done"},
+	}}}})
+	view := plain(press(m, "f", "f", "f").View())
+	for _, want := range []string{"1 blocked", "Needs you 0", "Dependent work"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("blocked board omits %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "Available work") || strings.Contains(view, "Dependency work") {
+		t.Errorf("blocked board includes unblocked tickets:\n%s", view)
+	}
+}
+
 func TestBoardDetailShowsTheRecordedPlan(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 60, Projects: []tui.Status{{Tickets: []tui.TicketRow{
@@ -71,9 +90,9 @@ func TestBoardDetailReportsUnavailableTicketContent(t *testing.T) {
 func TestBoardDetailShowsElapsedTimeForTheRecordedRun(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 40,
-		Clock: func() time.Time { return time.Date(2026, 12, 27, 12, 5, 0, 0, time.UTC) },
+		Clock:    func() time.Time { return time.Date(2026, 12, 27, 12, 5, 0, 0, time.UTC) },
 		Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", Title: "Active work", State: "in_progress"}}}},
-		Agents: tui.AgentsData{Slots: []tui.Slot{{Run: &tui.SlotRun{Ref: "#1", Started: time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)}}}},
+		Agents:   tui.AgentsData{Slots: []tui.Slot{{Run: &tui.SlotRun{Ref: "#1", Started: time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)}}}},
 	})
 	if view := plain(press(m, "enter").View()); !strings.Contains(view, "Elapsed 5m") {
 		t.Fatalf("detail omits recorded run elapsed time:\n%s", view)

@@ -151,7 +151,7 @@ func (m Model) counters(st Status) (counters, meter string) {
 	s := m.st
 	blocked := 0
 	for _, row := range st.Tickets {
-		if row.State != "done" && row.State != "canceled" && row.Hold != "" && row.Hold != "paused" {
+		if m.blocked(row) {
 			blocked++
 		}
 	}
