@@ -299,6 +299,13 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 		if pending && slices.Contains([]string{"a", "r", "u", "U", "t", "b"}, msg.String()) {
 			return m, true
 		}
+		if r.Hold != "" {
+			item := WaitingItem{Kind: WaitingHold, Ticket: r.Ref, Title: r.Title, Hold: r.Hold}
+			if p := actionPrompt(item, msg.String()); p != nil {
+				m.prompt = p
+				return m, true
+			}
+		}
 		entries := m.entries()
 		for i, e := range entries {
 			if e.row.Ref == r.Ref {
