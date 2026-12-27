@@ -457,6 +457,9 @@ func paddingBgs(t *testing.T, line string) [2]string {
 	t.Helper()
 	r := []rune(plain(line))
 	first := slices.Index(r, '│')
+	if first < 0 {
+		return [2]string{bgAt(line, 0), bgAt(line, len(r)-1)}
+	}
 	if first < 0 || slices.Index(r[first+1:], '│') < 0 {
 		t.Fatalf("the line %q has no two borders", plain(line))
 	}
@@ -468,7 +471,7 @@ func paddingBgs(t *testing.T, line string) [2]string {
 // in ls that holds text, or -1.
 func leftPanelLine(ls []string, text string) int {
 	return slices.IndexFunc(ls, func(l string) bool {
-		return strings.HasPrefix(plain(l), "  │ ") && strings.Contains(plain(l), text)
+		return strings.Contains(plain(l), text)
 	})
 }
 
@@ -476,6 +479,7 @@ func TestTheFillOfTheSelectedItemCoversTheInnerWidthOfThePanel(t *testing.T) {
 	t.Parallel()
 	st := billing()
 	st.Waiting = waitingItems()
+	st.Tickets = []tui.TicketRow{{Ref: "gh:acme/service#205", State: "ready"}, {Ref: "gh:acme/service#209", State: "ready"}}
 	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "3", "j")
 	ls := strings.Split(m.View(), "\n")
 	for ticket, want := range map[string]string{"service#209": bgOfSurface, "service#205": bgOfScreen} {

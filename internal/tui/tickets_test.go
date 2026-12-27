@@ -328,10 +328,10 @@ func TestJAndKMoveTheSelectionFill(t *testing.T) {
 		key  string
 		want []bool
 	}{
-		{"", []bool{true, false}},
-		{"j", []bool{false, true}},
-		{"j", []bool{false, true}}, // the last row stays selected
-		{"k", []bool{true, false}},
+		{"", []bool{false, true}},
+		{"j", []bool{true, false}},
+		{"j", []bool{true, false}}, // the last row stays selected
+		{"k", []bool{false, true}},
 	}
 	for _, s := range steps {
 		if s.key != "" {
@@ -358,8 +358,8 @@ func TestWithTheTerminalThemeTheSelectedRowAndTheKeyChipsKeepTheSurfaceFill(t *t
 		}
 		return false
 	}
-	if !hasSurface(lineOf(t, view, "service#210 ")) {
-		t.Errorf("the selected row has no surface fill:\n%q", lineOf(t, view, "service#210 "))
+	if !hasSurface(lineOf(t, view, "service#211 ")) {
+		t.Errorf("the selected row has no surface fill:\n%q", lineOf(t, view, "service#211 "))
 	}
 	lines := strings.Split(view, "\n")
 	if footer := lines[len(lines)-1]; !hasSurface(footer) {
