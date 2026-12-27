@@ -132,7 +132,14 @@ func (m Model) boardRows() []TicketRow {
 		seen[row.Ref] = true
 		rows = append(rows, row)
 	}
-	slices.SortFunc(rows, m.compare)
+	states := []string{"new", "ready", "planning", "in_progress", "in_review", "awaiting_approval", "done", "canceled"}
+	slices.SortFunc(rows, func(a, b TicketRow) int {
+		ai, bi := slices.Index(states, a.State), slices.Index(states, b.State)
+		if ai != bi {
+			return ai - bi
+		}
+		return m.compare(a, b)
+	})
 	return rows
 }
 

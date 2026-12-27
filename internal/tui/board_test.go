@@ -11,6 +11,22 @@ import (
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
+func TestBoardNavigationFollowsStageOrderBeforePriority(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Ready ticket", State: "ready", Priority: "P3"},
+		{Ref: "#2", Title: "Review ticket", State: "in_review", Priority: "P0"},
+	}}}})
+	view := plain(press(m, "enter").View())
+	if !strings.Contains(view, "Ready ticket") || strings.Contains(view, "Review ticket") {
+		t.Fatalf("first card detail =\n%s, want Ready ticket", view)
+	}
+	view = plain(press(m, "j", "enter").View())
+	if !strings.Contains(view, "Review ticket") || strings.Contains(view, "Ready ticket") {
+		t.Errorf("next card detail =\n%s, want Review ticket", view)
+	}
+}
+
 func TestBoardSortUsesLastActivityInsteadOfSpend(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
