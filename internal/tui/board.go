@@ -3,11 +3,22 @@ package tui
 import (
 	"fmt"
 	"slices"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 // boardBody groups tickets by state. Holds do not change their column
 // (spec sections 4.1 and 10.1).
 func (m Model) boardBody(height int) []string {
+	if m.log != nil {
+		return m.logPanel(height)
+	}
+	if m.fullPreview {
+		rows := m.boardRows()
+		if len(rows) > 0 {
+			return m.preview(entry{row: rows[min(m.row, len(rows)-1)]}, m.opts.Width, height)
+		}
+	}
 	needs := m.needsYou()
 	columns := []struct{ name, state string }{
 		{"Backlog", "new"}, {"Ready", "ready"}, {"Planning", "planning"},
@@ -22,6 +33,9 @@ func (m Model) boardBody(height int) []string {
 	for _, column := range columns {
 		var rows []TicketRow
 		for _, row := range m.status().Tickets {
+			if !m.boardMatches(row) {
+				continue
+			}
 			if m.needsOnly && !needs[row.Ref] {
 				continue
 			}
@@ -67,6 +81,55 @@ func (m Model) boardBody(height int) []string {
 	return out[:min(len(out), max(height, 0))]
 }
 
+func (m Model) boardRows() []TicketRow {
+	var rows []TicketRow
+	seen := map[string]bool{}
+	needs := m.needsYou()
+	for _, row := range m.status().Tickets {
+		if seen[row.Ref] || !m.boardMatches(row) || m.needsOnly && !needs[row.Ref] {
+			continue
+		}
+		if row.State == "new" && !m.backlogOpen && !m.needsOnly || row.State == "canceled" && !m.history || row.State == "done" && !m.history && !m.doneOpen && !m.needsOnly {
+			continue
+		}
+		seen[row.Ref] = true
+		rows = append(rows, row)
+	}
+	slices.SortFunc(rows, m.compare)
+	return rows
+}
+
+func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
+	if m.log != nil {
+		return m.logKey(msg)
+	}
+	rows := m.boardRows()
+	switch msg.String() {
+	case "1", "2", "3":
+	case "j", "down", "l", "right":
+		if m.fullPreview {
+			m.previewTop++
+		} else {
+			m.row = min(m.row+1, max(len(rows)-1, 0))
+		}
+	case "k", "up", "h", "left":
+		if m.fullPreview {
+			m.previewTop = max(m.previewTop-1, 0)
+		} else {
+			m.row = max(m.row-1, 0)
+		}
+	case "enter":
+		m.fullPreview = len(rows) > 0
+	case "esc":
+		m.fullPreview = false
+	case "s":
+		m.sortBy = (m.sortBy + 1) % len(sortNames)
+	default:
+		return m, false
+	}
+	return m, true
+}
+
 // needsYou counts tickets, not the questions on each ticket (spec 10.3).
 func (m Model) needsYou() map[string]bool {
 	out := map[string]bool{}
@@ -83,4 +146,24 @@ func actionable(item WaitingItem) bool {
 		return false
 	}
 	return item.Kind != WaitingPullRequest || item.Gate != ""
+}
+
+func (m Model) boardMatches(row TicketRow) bool {
+	if !m.matches(row) {
+		return false
+	}
+	switch m.boardFilter {
+	case 1:
+		for _, slot := range m.opts.Agents.Slots {
+			if slot.Run != nil && slot.Run.Ref == row.Ref {
+				return true
+			}
+		}
+		return false
+	case 3:
+		return row.State != "done" && row.State != "canceled" && row.Hold != "" && row.Hold != "paused"
+	case 4:
+		return row.Hold == "paused"
+	}
+	return true
 }

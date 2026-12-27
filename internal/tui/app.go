@@ -133,6 +133,7 @@ type Model struct {
 	backlogOpen bool
 	doneOpen    bool
 	needsOnly   bool
+	boardFilter int
 }
 
 // runLog is the full log of a run, full-screen on the Agents screen.
@@ -188,6 +189,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.promptKey(msg), nil
 		}
 		if !m.help {
+			if m.filtering {
+				return m.ticketsFilterKey(msg), nil
+			}
+			switch msg.String() {
+			case "f":
+				m.boardFilter = (m.boardFilter + 1) % 5
+				m.needsOnly = m.boardFilter == 2
+				return m, nil
+			case "/":
+				m.filtering = true
+				return m, nil
+			case "B":
+				m.backlogOpen = !m.backlogOpen
+				return m, nil
+			case "D":
+				m.doneOpen = !m.doneOpen
+				return m, nil
+			}
 			if msg.String() == "n" {
 				m.needsOnly = !m.needsOnly
 				return m, nil
@@ -198,7 +217,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		if m.tab == tabAgents && !m.help {
-			if next, ok := m.agentsKey(msg); ok {
+			if next, ok := m.boardKey(msg); ok {
 				return next, nil
 			}
 		}
@@ -244,6 +263,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// ticketsFilterKey sends text input to the existing search editor.
+func (m Model) ticketsFilterKey(msg tea.KeyMsg) Model {
+	next, _ := m.ticketsKey(msg)
+	return next
 }
 
 // poll takes the data of all screens from Options.Poll. When it

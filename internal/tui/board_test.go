@@ -64,3 +64,37 @@ func TestNeedsYouCountsTicketsOnceAndShowsCollapsedCards(t *testing.T) {
 		t.Errorf("Needs You requests a pause or dependency answer:\n%s", view)
 	}
 }
+
+func TestBoardSearchAndFiltersStayWithinTheSelectedProject(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 180, Height: 40, Projects: []tui.Status{
+		{Project: "first", Tickets: []tui.TicketRow{
+			{Ref: "#1", Title: "Paused work", State: "planning", Hold: "paused"},
+			{Ref: "#2", Title: "Blocked work", State: "ready", Hold: "waiting_dependency"},
+		}},
+		{Project: "second", Tickets: []tui.TicketRow{{Ref: "#3", Title: "Other work", State: "ready"}}},
+	}})
+	view := plain(press(m, "f", "f", "f").View())
+	if !strings.Contains(view, "Blocked work") || strings.Contains(view, "Paused work") {
+		t.Errorf("Blocked filter =\n%s", view)
+	}
+	view = plain(press(m, "P", "/", "Other", "enter").View())
+	if !strings.Contains(view, "Other work") || strings.Contains(view, "Paused work") {
+		t.Errorf("project search =\n%s", view)
+	}
+}
+
+func TestBoardEnterOpensDetailAndEscapeReturnsToTheCard(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Selected ticket", State: "ready"},
+	}}}})
+	before := m.View()
+	view := plain(press(m, "enter").View())
+	if !strings.Contains(view, "WORK STATE") || strings.Contains(view, "Backlog (0)") {
+		t.Errorf("Enter did not open narrow detail:\n%s", view)
+	}
+	if got := press(m, "enter", "esc").View(); got != before {
+		t.Errorf("Escape did not restore the board:\n%s", plain(got))
+	}
+}
