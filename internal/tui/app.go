@@ -139,6 +139,8 @@ type Model struct {
 	feedback string
 
 	action Decision
+
+	revision uint64
 }
 
 type decisionResult struct {
@@ -149,6 +151,8 @@ type decisionResult struct {
 type pollResult struct {
 	data PollData
 	err  error
+
+	revision uint64
 }
 
 // runLog is the full log of a run, full-screen on the Agents screen.
@@ -198,14 +202,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.frame++
 		return m, func() tea.Msg {
 			data, err := m.opts.Poll()
-			return pollResult{data, err}
+			return pollResult{data: data, err: err, revision: m.revision}
 		}
 	case pollResult:
 		m.polling = false
+		if msg.revision != m.revision || m.pending {
+			return m, tick()
+		}
 		m = m.poll(msg.data, msg.err)
 		return m, tick()
 	case decisionResult:
 		m.pending = false
+		m.revision++
 		if msg.err != nil {
 			m.feedback = ""
 			m.refusal = msg.err.Error()
@@ -222,8 +230,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.feedback = "accepted " + ticketRef(m.action.Item.Ticket)
 		}
 		if msg.projects != nil {
+			ref := m.selectedTicketRef()
 			m.opts.Projects = msg.projects
 			m.project = min(m.project, max(len(msg.projects)-1, 0))
+			m.retainTicket(ref)
 		}
 		return m, nil
 	case tea.WindowSizeMsg:
@@ -297,6 +307,7 @@ func (m Model) poll(data PollData, err error) Model {
 		m.pollFailure = fmt.Sprintf("poll: %v", err)
 		return m
 	}
+	ref := m.selectedTicketRef()
 	m.opts.Agents, m.opts.Projects, m.pollFailure = data.Agents, data.Projects, ""
 	if !m.pending && m.feedback != "" && m.action.Action == DecisionStop {
 		if slices.Contains(data.EndedRuns, m.action.Run) {
@@ -313,8 +324,26 @@ func (m Model) poll(data PollData, err error) Model {
 	m.project = min(m.project, max(len(m.opts.Projects)-1, 0))
 	m.sel = min(m.sel, max(m.busy()-1, 0))
 	m.row = min(m.row, max(len(m.entries())-1, 0))
+	m.retainTicket(ref)
 	m.item = min(m.item, max(len(m.waiting())-1, 0))
 	return m
+}
+
+func (m Model) selectedTicketRef() string {
+	entries := m.entries()
+	if i := m.selectedRow(entries); i >= 0 {
+		return entries[i].row.Ref
+	}
+	return ""
+}
+
+func (m *Model) retainTicket(ref string) {
+	for i, e := range m.entries() {
+		if e.row.Ref == ref {
+			m.row = i
+			return
+		}
+	}
 }
 
 // nextTheme selects the theme after the current one in Options.Themes and

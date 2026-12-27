@@ -85,6 +85,24 @@ func TestFailedActionsKeepTheTargetAndPermitRetry(t *testing.T) {
 	}
 }
 
+func TestAnOldPollCannotReplaceAnAcceptedPause(t *testing.T) {
+	t.Parallel()
+	old := []tui.Status{{Project: "service", Tickets: []tui.TicketRow{{Ref: "gh:acme/service#211"}}}}
+	paused := []tui.Status{{Project: "service", Tickets: []tui.TicketRow{{Ref: "gh:acme/service#211", Hold: "paused"}}}}
+	m := actionsModel(t, busyRun(), tui.Options{
+		Projects: old,
+		Poll: func() (tui.PollData, error) { return tui.PollData{Projects: old}, nil },
+		Decide: func(tui.Decision) ([]tui.Status, error) { return paused, nil },
+	})
+	next, poll := m.Update(tui.PollMsg{})
+	m = press(next.(tui.Model), "p", "y")
+	next, _ = m.Update(poll())
+	m = press(next.(tui.Model), "2", "p")
+	if got := footerOf(m); !strings.Contains(got, "unpause service#211") {
+		t.Errorf("confirmation after stale poll = %q, want unpause service#211", got)
+	}
+}
+
 func TestAcceptedStopNeedsExplicitRunEndAndRetainsCheckpointFeedback(t *testing.T) {
 	t.Parallel()
 	data := tui.PollData{Agents: busyRun()}
