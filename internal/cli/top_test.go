@@ -331,6 +331,15 @@ func TestTopShowsRunsUnderTheirBoardTicketsWithoutInventedProgress(t *testing.T)
 	}
 }
 
+func TestBoardShowsTheRecordedCheckpointCheckOperation(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	serveRun(t)
+	frame := sgrRe.ReplaceAllString(topOn(t, "1", "B", "/", "#211", "enter").View(), "")
+	if !strings.Contains(frame, "checkpoint: flaky running") {
+		t.Errorf("board omits the running checkpoint check:\n%s", frame)
+	}
+}
+
 func TestTopReadsTheTranscriptOnlyWhenTheOperatorOpensTheLog(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	path := filepath.Join(t.TempDir(), "loop")
