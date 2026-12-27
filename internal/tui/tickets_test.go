@@ -259,13 +259,13 @@ func reportFormatRows() []tui.TicketRow {
 	}
 }
 
-// previewOf returns the right part of each line of the view: the preview
-// panel, from column 108 on.
+// previewOf opens detail and returns its side panel.
 func previewOf(m tui.Model) []string {
+	m = press(m, "enter")
 	var out []string
 	for _, l := range lines(m) {
-		if r := []rune(l); len(r) > 108 {
-			out = append(out, strings.TrimSpace(string(r[108:])))
+		if r := []rune(l); len(r) > 0 {
+			out = append(out, strings.TrimSpace(string(r[len(r)/2:])))
 		}
 	}
 	return out
@@ -273,7 +273,9 @@ func previewOf(m tui.Model) []string {
 
 func TestTheSelectedTicketsPreviewShowsItsLinksWorkStateAndJournalNewestFirst(t *testing.T) {
 	t.Parallel()
-	m := press(ticketsScreen(t, reportFormatRows()...), "j")
+	m := press(ticketsScreen(t, reportFormatRows()...), "/", "#211", "enter")
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 80})
+	m = next.(tui.Model)
 	preview := strings.Join(previewOf(m), "\n")
 	want := []string{
 		"service#211", "P1 · size M · $4.10 / $15",
@@ -282,7 +284,7 @@ func TestTheSelectedTicketsPreviewShowsItsLinksWorkStateAndJournalNewestFirst(t 
 		"branch istari/service-211/report-format",
 		"WORK STATE",
 		"Stage            in_progress",
-		"Branch           istari/service-211/report-fo…", // cut at the panel's width
+		"Branch           istari/service-211/report-format",
 		"PR               —",
 		"Last checkpoint  slice 2 green (a41c9e2)",
 		"Open questions   —",
