@@ -39,3 +39,28 @@ func TestTheBoardKeepsEveryTicketInItsStage(t *testing.T) {
 		t.Errorf("empty column is absent:\n%s", view)
 	}
 }
+
+func TestNeedsYouCountsTicketsOnceAndShowsCollapsedCards(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 180, Height: 40, Projects: []tui.Status{{Project: "service", Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Two questions", State: "new", Hold: "needs_input"},
+		{Ref: "#2", Title: "Manual pause", State: "planning", Hold: "paused"},
+		{Ref: "#3", Title: "Dependency", State: "ready", Hold: "waiting_dependency"},
+	}, Waiting: []tui.WaitingItem{
+		{Ticket: "#1", Kind: tui.WaitingQuestion, Text: "First question"},
+		{Ticket: "#1", Kind: tui.WaitingQuestion, Text: "Second question"},
+		{Ticket: "#2", Kind: tui.WaitingHold, Hold: "paused"},
+	}}}})
+	if view := plain(m.View()); !strings.Contains(view, "Needs you 1") {
+		t.Errorf("unique ticket count absent:\n%s", view)
+	}
+	view := plain(press(m, "n").View())
+	for _, want := range []string{"Two questions", "First question", "Second question"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("Needs You omits %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "Manual pause") || strings.Contains(view, "Dependency") {
+		t.Errorf("Needs You requests a pause or dependency answer:\n%s", view)
+	}
+}

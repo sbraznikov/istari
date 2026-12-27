@@ -132,6 +132,7 @@ type Model struct {
 	history     bool
 	backlogOpen bool
 	doneOpen    bool
+	needsOnly   bool
 }
 
 // runLog is the full log of a run, full-screen on the Agents screen.
@@ -187,6 +188,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.promptKey(msg), nil
 		}
 		if !m.help {
+			if msg.String() == "n" {
+				m.needsOnly = !m.needsOnly
+				return m, nil
+			}
 			if msg.String() == "H" {
 				m.history = !m.history
 				return m, nil
