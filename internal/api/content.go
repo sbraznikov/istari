@@ -17,9 +17,6 @@ type TicketContent struct {
 	Body string `json:"body"`
 }
 
-// CodeTrackerUnavailable reports that content could not be read from the tracker.
-const CodeTrackerUnavailable = "tracker_unavailable"
-
 func contentUnavailable() error {
 	return &core.Error{Code: CodeTrackerUnavailable, Message: "ticket.content: tracker is unavailable; retry the read later"}
 }

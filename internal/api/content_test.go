@@ -1,15 +1,21 @@
 package api_test
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
-	"strings"
 	"testing"
 
 	"github.com/sbraznikov/istari/internal/api"
+	"github.com/sbraznikov/istari/internal/runner"
+	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/github"
 	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
@@ -32,6 +38,93 @@ func TestContentReturnsTheTrackerMarkdown(t *testing.T) {
 	}
 	if got.Ref != dependent || got.Body != body {
 		t.Fatalf("content = %+v, want ref %s and body %q", got, dependent, body)
+	}
+}
+
+func TestContentReadsKeepStateAndJournalAndDenyAgentTokens(t *testing.T) {
+	t.Parallel()
+	var requests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Method != http.MethodGet || r.URL.Path != "/repos/acme/web/issues/1" {
+			t.Errorf("tracker request = %s %s, want selected issue GET", r.Method, r.URL.Path)
+		}
+		if _, err := w.Write([]byte(`{"number":1,"body":"Description","labels":[{"name":"istari:ready"}]}`)); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	s := heldOnNeed(t, true)
+	srv := api.NewServer(s, api.ServerOptions{Tracker: github.New(github.Options{BaseURL: upstream.URL, Token: "secret"}), Repos: []tickets.SyncRepo{{Repo: "acme/web", Project: "web"}}})
+	t.Cleanup(srv.Close)
+	snapshot := func() []string {
+		t.Helper()
+		var result []string
+		for _, op := range []string{"ticket.list", "ticket.show", "ticket.journal"} {
+			body := `{"ref":"gh:acme/web#1"}`
+			if op == "ticket.list" {
+				body = `{}`
+			}
+			code, raw := post(t, srv, op, body)
+			if code != 200 {
+				t.Fatalf("%s = %d: %s", op, code, raw)
+			}
+			result = append(result, raw)
+		}
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/events", nil))
+		result = append(result, rec.Body.String())
+		return result
+	}
+	before := snapshot()
+	if requests.Load() != 0 {
+		t.Fatal("state reads fetched tracker bodies")
+	}
+	for _, key := range []string{"", "content-read"} {
+		r := httptest.NewRequest(http.MethodPost, "/v1/ticket.content", strings.NewReader(`{"ref":"gh:acme/web#1"}`))
+		r.Header.Set("Idempotency-Key", key)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("content = %d: %s", w.Code, w.Body)
+		}
+	}
+	if after := snapshot(); !reflect.DeepEqual(after, before) || requests.Load() != 2 {
+		t.Fatalf("snapshot changed = %v, requests = %d, want unchanged and two GETs", !reflect.DeepEqual(after, before), requests.Load())
+	}
+	const token = "agent-token"
+	for _, req := range []struct{ op, body string }{
+		{"task.create", `{"actor":"human:alex","id":"content-task","ticket":"gh:acme/web#2","role":"implementer"}`},
+		{"task.claim", `{"actor":"agent:implementer-1","id":"content-task"}`},
+	} {
+		if code, raw := post(t, srv, req.op, req.body); code != 200 {
+			t.Fatalf("%s = %d: %s", req.op, code, raw)
+		}
+	}
+	run := runner.Run{ID: "content-run", Task: "content-task", Ticket: need, Profile: "implementer-1", Role: "implementer", State: runner.RunRunning}
+	data, err := json.Marshal(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(token))
+	if _, err := s.Append(context.Background(), store.Event{Type: "run.started", Actor: "system"}, store.Change{Kind: "run", ID: run.ID, Data: data}, store.Change{Kind: "run_token", ID: hex.EncodeToString(sum[:]), Data: json.RawMessage(`{"run":"content-run"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tok := range []string{token, "invalid"} {
+		r := httptest.NewRequest(http.MethodPost, "/v1/ticket.content", strings.NewReader(`{"ref":"gh:acme/web#2"}`))
+		r.Header.Set("Authorization", "Bearer "+tok)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		want := 403
+		if tok == "invalid" {
+			want = 401
+		}
+		if w.Code != want {
+			t.Fatalf("token response = %d: %s, want %d", w.Code, w.Body, want)
+		}
+	}
+	if requests.Load() != 2 {
+		t.Fatalf("tracker requests after token denial = %d, want 2", requests.Load())
 	}
 }
 
@@ -103,8 +196,8 @@ func TestContentRefreshesOnlyTheSelectedRepository(t *testing.T) {
 func TestContentErrorsKeepTrackerDetailsPrivate(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, ref, code string
-		upstream, status int
+		name, ref, code      string
+		upstream, status     int
 		noTracker, transport bool
 	}{
 		{name: "malformed", ref: "#1", status: 400, code: "bad_request"},

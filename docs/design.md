@@ -1301,6 +1301,9 @@ Error messages do not include upstream response bodies or credentials.
 The board client fetches content only when the operator selects a ticket.
 It keeps content, ticket state and journal entries separate. Empty content is a successful read.
 After a read failure, show content as unavailable and offer a retry. Retry quota failures later.
+Content reads do not change state, labels, holds, journal entries or events.
+An idempotency key does not turn a content read into a write.
+Listing tickets and reading state or journal entries do not fetch tracker bodies.
 
 `istari delivery submit` submits the current direct ticket's candidate (section 4.3). CLI ticket output shows delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict.
 Direct approval uses `istari gate approve` or `istari gate reject` with a trusted human actor. Direct tickets hide PR-only actions.
