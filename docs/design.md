@@ -1287,6 +1287,10 @@ Request: `{"ref":"gh:acme/web#123"}`. Response: `{"ref":"gh:acme/web#123","body"
 The full reference must name a locally known ticket in a configured repository.
 The response body comes from the tracker description through the existing tracker `Get` operation.
 This operation is operator-only. Agent run tokens have no permission for it.
+The body includes acceptance criteria as supplied. Missing sections stay absent.
+Empty content succeeds with `body` set to an empty string. No admission check applies.
+Only the generated Work state block is removed with `journal.StripWorkState`.
+Comments are not joined to the body. Use `ticket.journal` for journal entries and `ticket.show` for state.
 
 `istari delivery submit` submits the current direct ticket's candidate (section 4.3). CLI ticket output shows delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict.
 Direct approval uses `istari gate approve` or `istari gate reject` with a trusted human actor. Direct tickets hide PR-only actions.

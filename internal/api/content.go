@@ -7,6 +7,7 @@ import (
 
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
 // TicketContent is the tracker description for one full ticket reference.
@@ -33,5 +34,5 @@ func (s *Server) ticketContent(ctx context.Context, r TicketShowRequest) (any, e
 	if err != nil {
 		return nil, err
 	}
-	return TicketContent{Ref: r.Ref, Body: ticket.Body}, nil
+	return TicketContent{Ref: r.Ref, Body: journal.StripWorkState(ticket.Body)}, nil
 }
