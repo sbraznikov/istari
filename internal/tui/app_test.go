@@ -280,7 +280,7 @@ func TestQuestionMarkOpensTheHelpAndEscapeClosesIt(t *testing.T) {
 	closed := m.View()
 	m = press(m, "?")
 	help := strings.Join(lines(m), "\n")
-	for _, want := range []string{"Keys", "1-3", "switch tab", "P", "switch project", "T", "next theme", "esc", "close help", "q", "quit", "stop run"} {
+	for _, want := range []string{"Keys", "Board", "P", "switch project", "T", "next theme", "esc", "close help", "q", "quit", "stop active run"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("the help has no %q:\n%s", want, help)
 		}
@@ -296,7 +296,7 @@ func TestQuestionMarkOpensTheHelpAndEscapeClosesIt(t *testing.T) {
 func TestTheHelpListsTheActionKeysOfEachScreen(t *testing.T) {
 	t.Parallel()
 	cases := map[string][]string{
-		"1": {"s     stop run", "p     pause ticket", "l     full log", "o     tracker", "g     PR"},
+		"1": {"S     stop active run", "p     pause ticket", "l     full log", "o     tracker", "g     PR"},
 		"2": {"p     pause", "r     resume", "t     retry", "x     cancel", "o     tracker", "g     PR"},
 		"3": {"o     tracker", "g     PR"},
 	}
