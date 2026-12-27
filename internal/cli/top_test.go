@@ -418,8 +418,12 @@ func topOn(t *testing.T, tab string, keys ...string) tui.Model {
 		msgs = append(msgs, msg)
 	}
 	for _, msg := range msgs {
-		next, _ := m.Update(msg)
+		next, cmd := m.Update(msg)
 		m = next.(tui.Model)
+		if cmd != nil {
+			next, _ = m.Update(cmd())
+			m = next.(tui.Model)
+		}
 	}
 	return m
 }

@@ -85,14 +85,26 @@ func TestFailedActionsKeepTheTargetAndPermitRetry(t *testing.T) {
 	}
 }
 
+func TestAnAcceptedPauseWithAFailedRefreshStillShowsSuccess(t *testing.T) {
+	t.Parallel()
+	m := actionsModel(t, busyRun(), tui.Options{Decide: func(tui.Decision) ([]tui.Status, error) {
+		return nil, &tui.DecisionRefreshError{Err: errors.New("connection lost")}
+	}})
+	m = press(m, "p", "y")
+	got := plain(m.View())
+	if !strings.Contains(got, "paused service#211") || !strings.Contains(got, "connection lost") {
+		t.Errorf("accepted pause view = %s, want paused service#211 and refresh error", got)
+	}
+}
+
 func TestAnOldPollCannotReplaceAnAcceptedPause(t *testing.T) {
 	t.Parallel()
 	old := []tui.Status{{Project: "service", Tickets: []tui.TicketRow{{Ref: "gh:acme/service#211"}}}}
 	paused := []tui.Status{{Project: "service", Tickets: []tui.TicketRow{{Ref: "gh:acme/service#211", Hold: "paused"}}}}
 	m := actionsModel(t, busyRun(), tui.Options{
 		Projects: old,
-		Poll: func() (tui.PollData, error) { return tui.PollData{Projects: old}, nil },
-		Decide: func(tui.Decision) ([]tui.Status, error) { return paused, nil },
+		Poll:     func() (tui.PollData, error) { return tui.PollData{Projects: old}, nil },
+		Decide:   func(tui.Decision) ([]tui.Status, error) { return paused, nil },
 	})
 	next, poll := m.Update(tui.PollMsg{})
 	m = press(next.(tui.Model), "p", "y")
@@ -108,7 +120,7 @@ func TestAcceptedStopNeedsExplicitRunEndAndRetainsCheckpointFeedback(t *testing.
 	data := tui.PollData{Agents: busyRun()}
 	m := actionsModel(t, busyRun(), tui.Options{
 		Decide: func(tui.Decision) ([]tui.Status, error) { return nil, nil },
-		Poll: func() (tui.PollData, error) { return data, nil },
+		Poll:   func() (tui.PollData, error) { return data, nil },
 	})
 	m = press(m, "s", "y")
 	for _, checkpoint := range []string{"", "checks passed"} {
@@ -141,7 +153,7 @@ func TestPauseAndResumeShowTheTicketAndKeepTheRunActive(t *testing.T) {
 				data.Slots[0].Run.Hold = hold
 				m := actionsModel(t, data, tui.Options{
 					Projects: []tui.Status{{Project: "service", Tickets: []tui.TicketRow{{Ref: "gh:acme/service#211", Hold: hold}}}},
-					Decide: func(tui.Decision) ([]tui.Status, error) { return nil, nil },
+					Decide:   func(tui.Decision) ([]tui.Status, error) { return nil, nil },
 				})
 				m = press(m, tab, "p")
 				next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})

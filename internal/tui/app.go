@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -148,6 +149,17 @@ type decisionResult struct {
 	err      error
 }
 
+// DecisionRefreshError reports a failed read after the daemon accepted a decision.
+type DecisionRefreshError struct {
+	Err error
+}
+
+// Error returns the refresh failure.
+func (e *DecisionRefreshError) Error() string { return "refresh after accepted decision: " + e.Err.Error() }
+
+// Unwrap returns the read error.
+func (e *DecisionRefreshError) Unwrap() error { return e.Err }
+
 type pollResult struct {
 	data PollData
 	err  error
@@ -214,7 +226,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case decisionResult:
 		m.pending = false
 		m.revision++
-		if msg.err != nil {
+		var refresh *DecisionRefreshError
+		if errors.As(msg.err, &refresh) {
+			m.pollFailure = refresh.Error()
+		}
+		if msg.err != nil && refresh == nil {
 			m.feedback = ""
 			m.refusal = msg.err.Error()
 			return m, nil

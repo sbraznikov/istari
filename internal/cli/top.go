@@ -133,7 +133,7 @@ func topModel(ctx context.Context, opts *Options, theme string, out io.Writer, c
 			}
 			statuses, err := topStatus(ctx, c, cfg, clock())
 			if err != nil {
-				return nil, fmt.Errorf("the decision is done, but the screen did not read the daemon again: %v", err)
+				return nil, &tui.DecisionRefreshError{Err: err}
 			}
 			return statuses, nil
 		},
