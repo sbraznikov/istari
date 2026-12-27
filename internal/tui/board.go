@@ -97,6 +97,9 @@ func (m Model) boardBody(height int) []string {
 			if row.Hold != "" {
 				out = append(out, m.st.fg(RoleWarn).Render("  ◐ "+row.Hold))
 			}
+			if row.Waiting != "" && row.Waiting != "-" {
+				out = append(out, m.st.fit("  "+row.Waiting, m.opts.Width))
+			}
 			for _, item := range m.status().Waiting {
 				if item.Ticket == row.Ref && actionable(item) {
 					label := item.Text

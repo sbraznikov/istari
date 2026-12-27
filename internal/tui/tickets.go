@@ -29,6 +29,8 @@ type TicketRow struct {
 	State string
 	// Hold is the hold reason; "": no hold.
 	Hold string
+	// Waiting is the queue reason or blocker reported by ticket.list.
+	Waiting string
 	// Round is the review round and Rounds the rounds the ticket may have
 	// (spec section 7.6); the table shows them next to in_review.
 	Round, Rounds int
@@ -665,6 +667,9 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 		}
 	}
 	body = append(body, m.wrapSegments(inner, seg{dim, "Operation "}, seg{text, operation})...)
+	if r.Waiting != "" && r.Waiting != "-" {
+		body = append(body, m.wrapSegments(inner, seg{dim, "Waiting "}, seg{text, r.Waiting})...)
+	}
 	if r.Hold != "" {
 		body = append(body, fit(inner, seg{dim, "Hold "}, seg{text, r.Hold}))
 	}

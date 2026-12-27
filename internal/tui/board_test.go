@@ -39,6 +39,18 @@ func TestBoardChildDetailLinksItsParent(t *testing.T) {
 	}
 }
 
+func TestBoardShowsTheRecordedQueueReasonWithoutAnAgent(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Queued work", State: "ready", Waiting: "plan: queued"},
+	}}}})
+	for _, view := range []string{plain(m.View()), plain(press(m, "enter").View())} {
+		if !strings.Contains(view, "plan: queued") {
+			t.Errorf("queue reason is absent:\n%s", view)
+		}
+	}
+}
+
 func TestBoardSortUsesLastActivityInsteadOfSpend(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
