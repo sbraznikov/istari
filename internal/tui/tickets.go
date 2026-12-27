@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
@@ -657,7 +658,27 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	for _, it := range m.waiting() {
 		if it.Ticket == r.Ref && actionable(it) {
 			body = append(body, dim.Bold(true).Render("PENDING · "+age(it.Age)))
-			body = append(body, s.markdown(it.Text, inner)...)
+			switch it.Kind {
+			case WaitingPullRequest:
+				body = append(body, dim.Bold(true).Render("PULL REQUEST"))
+				body = append(body, s.markdown(cmp.Or(it.PR, "unknown"), inner)...)
+				body = append(body, dim.Bold(true).Render("AUTO-MERGE"))
+				body = append(body, m.wrapSegments(inner, seg{text, cmp.Or(it.Refusal, "unknown")})...)
+			case WaitingHold:
+				body = append(body, dim.Bold(true).Render("HOLD"))
+				body = append(body, m.wrapSegments(inner, seg{text, it.Hold + ": " + core.HoldText(it.Hold)})...)
+				body = append(body, dim.Bold(true).Render("LIFT WITH"))
+				for _, command := range liftCommands(it) {
+					body = append(body, m.wrapSegments(inner, seg{text, command})...)
+				}
+			default:
+				label := "QUESTION"
+				if it.Spec {
+					label = "SPEC CHANGE"
+				}
+				body = append(body, dim.Bold(true).Render(label))
+				body = append(body, s.markdown(it.Text, inner)...)
+			}
 		}
 	}
 	var links []seg

@@ -553,7 +553,8 @@ func markdownPanel(t *testing.T, item tui.WaitingItem) []string {
 	t.Helper()
 	st := billing()
 	st.Waiting = []tui.WaitingItem{item}
-	m := press(newModel(t, tui.Options{Theme: markdownTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "3")
+	st.Tickets = []tui.TicketRow{{Ref: item.Ticket, Title: item.Title, State: "ready"}}
+	m := press(newModel(t, tui.Options{Theme: markdownTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Width: 204, Height: 40}), "enter")
 	var out []string
 	for _, l := range strings.Split(m.View(), "\n")[1:] {
 		out = append(out, markup(l))
@@ -603,7 +604,8 @@ func TestWithoutColorsAHeadingLineStaysBold(t *testing.T) {
 	item.Text = "# Merge queue"
 	st := billing()
 	st.Waiting = []tui.WaitingItem{item}
-	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 30}), "3")
+	st.Tickets = []tui.TicketRow{{Ref: item.Ticket, Title: item.Title, State: "ready"}}
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 30}), "enter")
 	var got []string
 	for _, l := range strings.Split(m.View(), "\n")[1:] {
 		got = append(got, markup(l))
