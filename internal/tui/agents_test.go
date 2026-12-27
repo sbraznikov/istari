@@ -208,7 +208,7 @@ func TestUnderOneHundredColumnsTheRightPanelsAreHidden(t *testing.T) {
 			t.Errorf("at 99 columns the view has %q, want the right panels hidden:\n%s", hidden, view)
 		}
 	}
-	if top := ls[1]; !strings.Contains(top, "Backlog (0)") || len([]rune(top)) != 99 {
+	if top := ls[1]; !strings.Contains(top, "Planning (0)") || len([]rune(top)) != 99 {
 		t.Errorf("the board heading = %q, want full width at 99 columns", top)
 	}
 }

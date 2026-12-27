@@ -16,36 +16,37 @@ func (m Model) boardBody(height int) []string {
 	if m.log != nil {
 		return m.logPanel(height)
 	}
-	if m.fullPreview && m.opts.Width >= 100 {
-		rows := m.boardRows()
-		if len(rows) > 0 {
-			left := m
-			left.fullPreview = false
-			left.opts.Width = m.opts.Width / 2
-			board := left.boardBody(height)
-			detail := m.preview(entry{row: rows[min(m.row, len(rows)-1)]}, m.opts.Width-left.opts.Width, height)
-			out := make([]string, height)
-			for i := range height {
-				line := ""
-				if i < len(board) {
-					line = board[i]
-				}
-				out[i] = m.st.fit(line, left.opts.Width) + detail[i]
-			}
-			return out
-		}
-	}
 	if m.fullPreview {
 		rows := m.boardRows()
 		if len(rows) > 0 {
-			return m.preview(entry{row: rows[min(m.row, len(rows)-1)]}, m.opts.Width, height)
+			e := entry{row: rows[min(m.row, len(rows)-1)]}
+			w, h := m.detailSize(height)
+			detail := m.preview(e, w, h)
+			if w == m.opts.Width {
+				return detail
+			}
+			m.fullPreview = false
+			board := m.boardBody(height)
+			for len(board) < height {
+				board = append(board, "")
+			}
+			left, top := (m.opts.Width-w)/2, (height-h)/2
+			for i, line := range detail {
+				base := m.st.fit(board[top+i], m.opts.Width)
+				board[top+i] = m.st.fit(ansi.Cut(base, 0, left), left) + line + m.st.fit(ansi.Cut(base, left+w, m.opts.Width), m.opts.Width-left-w)
+			}
+			return board
 		}
 	}
 	columns := m.boardGroups()
 	cardWidth := max(m.opts.Width, 1)
-	panelWidth := (m.opts.Width - 5) / 6
+	panelWidth := m.boardPanelWidth()
 	if m.wideBoard() {
 		cardWidth = panelWidth - 4
+	}
+	framed := cardWidth >= 8
+	if framed {
+		cardWidth -= 2
 	}
 	cardLine := func(text string) string {
 		return pad(cardSummary(text, cardWidth), cardWidth)
@@ -74,6 +75,7 @@ func (m Model) boardBody(height int) []string {
 			continue
 		}
 		for _, row := range rows {
+			start := len(out)
 			mark := "  "
 			bg := RoleBg
 			if selectedRef == row.Ref {
@@ -90,15 +92,24 @@ func (m Model) boardBody(height int) []string {
 			if len(row.Children) > 0 {
 				out = append(out, m.st.on(RoleText, bg).Render(pad(fmt.Sprintf("  %d/%d children done", row.CompletedChildren, len(row.Children)), cardWidth)))
 			}
+			waiting := row.Waiting
 			if row.Hold != "" {
+				hold := row.Hold
+				prefix := "hold: " + hold
+				if waiting == prefix {
+					waiting = ""
+				} else if hold == "waiting_dependency" && strings.HasPrefix(waiting, prefix+" (") && strings.HasSuffix(waiting, ")") {
+					hold = "Needs " + strings.TrimSuffix(strings.TrimPrefix(waiting, prefix+" ("), ")")
+					waiting = ""
+				}
 				role := RoleWarn
 				if row.Hold == "budget_exceeded" || row.Hold == "attempts_exhausted" {
 					role = RoleErr
 				}
-				out = append(out, m.st.on(role, bg).Render(cardLine("  ◐ "+row.Hold)))
+				out = append(out, m.st.on(role, bg).Render(cardLine("  ◐ "+hold)))
 			}
-			if row.Waiting != "" && row.Waiting != "-" {
-				out = append(out, m.st.on(RoleText, bg).Render(cardLine("  "+row.Waiting)))
+			if waiting != "" && waiting != "-" {
+				out = append(out, m.st.on(RoleText, bg).Render(cardLine("  "+waiting)))
 			}
 			for _, item := range m.status().Waiting {
 				if item.Ticket == row.Ref && actionable(item) {
@@ -111,13 +122,28 @@ func (m Model) boardBody(height int) []string {
 					out = append(out, m.st.on(RoleWarn, bg).Render(pad("  ? "+summary+suffix, cardWidth)))
 				}
 			}
+			if framed {
+				border := m.st.fg(role)
+				if selectedRef == row.Ref {
+					border = m.st.fg(RoleAccent)
+				}
+				for i := start; i < len(out); i++ {
+					left, right := "│", "│"
+					if i == start && len(out) > start+1 {
+						left, right = "╭", "╮"
+					} else if i > start && i == len(out)-1 {
+						left, right = "╰", "╯"
+					}
+					out[i] = border.Render(left) + out[i] + border.Render(right)
+				}
+			}
 		}
 	}
 	if m.wideBoard() {
 		starts = append(starts, len(out))
 		width := panelWidth
-		panelHeight := height - (len(columns) - 6)
-		panels := make([][]string, 6)
+		panelHeight := height - (len(columns) - stageCount)
+		panels := make([][]string, stageCount)
 		for i := range panels {
 			section := out[starts[i]:starts[i+1]]
 			body := section[1:]
@@ -139,7 +165,7 @@ func (m Model) boardBody(height int) []string {
 			}
 			wide = append(wide, strings.Join(parts, m.st.space(1)))
 		}
-		for i := 6; i < len(columns); i++ {
+		for i := stageCount; i < len(columns); i++ {
 			wide = append(wide, out[starts[i]:starts[i+1]]...)
 		}
 		return wide[:min(len(wide), height)]
@@ -154,8 +180,21 @@ func (m Model) boardBody(height int) []string {
 	return out[from:min(len(out), from+max(height, 0))]
 }
 
+func (m Model) detailSize(height int) (int, int) {
+	if m.opts.Width < 100 || height < 8 {
+		return m.opts.Width, height
+	}
+	return m.opts.Width * 85 / 100, height * 85 / 100
+}
+
+const stageCount = 4
+
+func (m Model) boardPanelWidth() int {
+	return (m.opts.Width - stageCount + 1) / stageCount
+}
+
 func (m Model) wideBoard() bool {
-	return m.opts.Width >= 240 && m.bodyHeight()-len(m.failureLines()) >= 6 && !m.doneOpen && !m.history && !m.needsOnly
+	return m.opts.Width >= 240 && m.bodyHeight()-len(m.failureLines()) >= 6 && !m.doneOpen && !m.history && !m.needsOnly && m.filter == ""
 }
 
 func (m Model) boardRows() []TicketRow {
@@ -176,10 +215,16 @@ type boardGroup struct {
 
 func (m Model) boardGroups() []boardGroup {
 	groups := []boardGroup{
-		{name: "Backlog", state: "new"}, {name: "Ready", state: "ready"},
 		{name: "Planning", state: "planning"}, {name: "Implementation", state: "in_progress"},
 		{name: "Review", state: "in_review"}, {name: "Delivery", state: "awaiting_approval"},
 		{name: "Done", state: "done"},
+	}
+	if m.needsOnly || m.filter != "" {
+		name := "Search results"
+		if m.needsOnly {
+			name = "Needs You"
+		}
+		groups = append([]boardGroup{{name: name, state: "pending"}}, groups...)
 	}
 	if m.history {
 		groups = append(groups, boardGroup{name: "Canceled", state: "canceled"})
@@ -195,7 +240,7 @@ func (m Model) boardGroups() []boardGroup {
 		}
 		seen[row.Ref] = true
 		for i := range groups {
-			if groups[i].state == row.State {
+			if groups[i].state == row.State || groups[i].state == "pending" && (row.State == "new" || row.State == "ready") {
 				groups[i].rows = append(groups[i].rows, row)
 				break
 			}
@@ -203,7 +248,7 @@ func (m Model) boardGroups() []boardGroup {
 	}
 	for i := range groups {
 		g := &groups[i]
-		g.collapsed = !m.needsOnly && (g.state == "new" && !m.backlogOpen || g.state == "done" && !m.doneOpen && !m.history)
+		g.collapsed = !m.needsOnly && g.state == "done" && !m.doneOpen && !m.history
 		slices.SortFunc(g.rows, m.compare)
 	}
 	return groups
@@ -215,7 +260,8 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 	}
 	rows := m.boardRows()
 	if m.fullPreview {
-		page := max(m.bodyHeight()-len(m.failureLines())-2, 1)
+		_, height := m.detailSize(m.bodyHeight() - len(m.failureLines()))
+		page := max(height-2, 1)
 		switch msg.String() {
 		case "R":
 			m.runsOpen = !m.runsOpen

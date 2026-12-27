@@ -6,6 +6,8 @@ body{background:#0d0f13;color:#d7dae0;font:14px/24px Menlo,monospace;margin:32px
 .frame{width:1180px;height:740px;box-sizing:border-box;background:#14161b;padding:18px;display:flex;flex-direction:column;gap:14px;margin-bottom:32px}
 header,footer{display:flex;gap:18px}.body{display:flex;gap:12px;flex:1}.column{border:1px solid #303644;border-radius:8px;padding:8px;flex:1;min-width:0}
 h3{font-size:13px;color:#8ab4ff;margin:0 0 12px}.card{padding:8px;margin-bottom:8px;background:#222836;border-radius:4px;overflow-wrap:anywhere}.dim{color:#8b93a1}.warn{color:#e6c36a}.focus{outline:1px solid #8ab4ff}.detail{border:1px solid #8ab4ff;border-radius:8px;padding:14px;flex:3}.narrow{width:620px;margin:auto}footer{color:#8b93a1}strong{color:#8ab4ff}h2{font-size:15px}
+.card{border:1px solid #8b93a1}.column:nth-child(2) .card{border-color:#8ab4ff}.column:nth-child(3) .card{border-color:#c49bff}.column:nth-child(4) .card{border-color:#e6c36a}
+.overlay{position:relative}.overlay .detail{position:absolute;inset:7.5%;background:#14161b;font-size:13px;line-height:20px}.overlay p{margin:8px 0}
 </style>
 </head>
 <body>
@@ -14,8 +16,6 @@ h3{font-size:13px;color:#8ab4ff;margin:0 0 12px}.card{padding:8px;margin-bottom:
 <header><strong>istari billing</strong><span>3/5 slots · 2 blocked · Needs you 2 · 4 done today · $18.40 / $50</span></header>
 <div>All · Running · Needs You · Blocked · Paused · / search · s priority</div>
 <div class="body">
-<section class="column"><h3>+ Backlog (1)</h3></section>
-<section class="column"><h3>− Ready (2)</h3><div class="card">service#214 P2<br>Export audit log<br>10m · queued</div><div class="card">service#205 P2<br>Session store<br>5h · needs core#57</div></section>
 <section class="column"><h3>− Planning (1)</h3><div class="card focus">service#209 P1<br>Rate limits<br><span class="warn">3h · needs_input<br>Question · 2h</span></div></section>
 <section class="column"><h3>− Implementation (2)</h3><div class="card">service#211 P1<br>Report format<br>35m · implementer-1<br>checkpoint checks<br><span class="warn">◐ paused</span></div><div class="card">service#210 P1<br>Report epic<br>2/3 children done</div></section>
 <section class="column"><h3>− Review (0)</h3></section>
@@ -27,7 +27,11 @@ h3{font-size:13px;color:#8ab4ff;margin:0 0 12px}.card{padding:8px;margin-bottom:
 <h2>2 Tickets</h2>
 <div class="frame">
 <header><strong>istari billing</strong><span>3/5 slots · 2 blocked · Needs you 2 · 4 done today</span></header>
-<div class="body"><section class="column"><h3>Planning (1)</h3><div class="card focus">service#209 P1 · 3h<br>Rate limits<br><span class="warn">◐ needs_input · Question 2h</span></div><p class="dim">Backlog (1) · Ready (2)<br>Implementation (2)<br>Review (0) · Delivery (2)<br>Done (4)</p></section>
+<div class="body overlay">
+<section class="column"><h3>− Planning (1)</h3><div class="card focus">service#209 P1<br>Rate limits<br><span class="warn">3h · needs_input<br>Question · 2h</span></div></section>
+<section class="column"><h3>− Implementation (2)</h3><div class="card">service#211 P1<br>Report format<br>35m · implementer-1<br>checkpoint checks<br><span class="warn">◐ paused</span></div><div class="card">service#210 P1<br>Report epic<br>2/3 children done</div></section>
+<section class="column"><h3>− Review (0)</h3></section>
+<section class="column"><h3>− Delivery (2)</h3><div class="card">service#190 P2<br>Webhook retry<br><span class="warn">6h · Approval 1h</span></div><div class="card">core#55 P2<br>Legacy codec<br>2h · direct publication</div></section>
 <section class="detail"><h3>service#209 · Rate limits · P1 · Planning · 3h</h3>
 <p class="warn">Pending question · 2h: Which tenant limit applies?<br>Pending question · 1h: Keep the current burst limit?</p>
 <p>Operation: unknown · Last activity: question 1h ago<br>Next step: unknown · Blocker: needs_input</p>

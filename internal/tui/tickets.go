@@ -765,7 +765,7 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 		if m.content == "" {
 			body = append(body, dim.Render("Tracker description is empty"))
 		} else {
-			body = append(body, s.markdown(m.content, inner)...)
+			body = append(body, s.description(m.content, inner)...)
 		}
 	} else {
 		body = append(body, dim.Render("Description unavailable"), dim.Render("Acceptance criteria unavailable"))

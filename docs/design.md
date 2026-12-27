@@ -1398,10 +1398,12 @@ The footer shows keys. Help explains keys, states, holds, symbols and color role
 
 ![Board](tui/agents.png)
 
-Each ticket in the selected project has one card. Columns follow ticket state, in this order:
-Backlog (`new`), Ready (`ready`), Planning (`planning`), Implementation (`in_progress`),
+Show one card for each visible ticket in the selected project. Use these stages in order.
+Planning (`planning`), Implementation (`in_progress`),
 Review (`in_review`), Delivery (`awaiting_approval`).
-Keep empty columns visible. Backlog starts collapsed with its count.
+Keep empty stage columns visible. Omit new and ready tickets from the board and History.
+Needs You and search list matching new and ready tickets in a separate group without adding stage columns.
+Use stage colors for card borders. Show a hold and its blocking references on one line. Do not repeat the hold.
 At 240 columns or more, stages appear beside each other in panels. Smaller terminals stack the stage groups.
 History, expanded Done and Needs You use stacked groups so that expanded cards remain reachable.
 Done contains tickets completed today in UTC and starts collapsed with its count.
@@ -1427,7 +1429,9 @@ When a filter removes a card, select the nearest remaining card.
 
 ![Wide detail](tui/tickets.png)
 
-At 100 columns or more, open a side panel. Below 100 columns, open full-screen detail.
+At 100 columns or more, center ticket detail over the board. Use 85% of its width and height.
+Keep the board layout behind the overlay. Use full-screen detail below 100 columns or eight body rows.
+Format description headings, bullet lists, checklists and fenced code. Keep decision text separate.
 Escape returns to the same card and board scroll position.
 Pending questions and decisions come first. Show current operation, last activity, recorded next step and blockers.
 Include description, acceptance criteria, plan, parent, children, dependencies, checks, review findings, branch,
