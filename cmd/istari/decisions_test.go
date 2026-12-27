@@ -99,7 +99,7 @@ func operatorTop(t *testing.T, d *daemon, operator, ref string) tui.Model {
 		t.Fatal(err)
 	}
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 36})
-	m = pressKeys(next.(tui.Model), "3")
+	m = pressKeys(next.(tui.Model), "B", "/", ref, "enter", "enter")
 	short := ref[strings.LastIndex(ref, "/")+1:]
 	if top := strings.Split(view(m), "\n")[1]; !strings.Contains(top, " "+short+" ") {
 		t.Fatalf("the selected item is not the one of %s:\n%s", ref, view(m))
@@ -122,7 +122,10 @@ func pressKeys(m tui.Model, keys ...string) tui.Model {
 		if k == "enter" {
 			msg = tea.KeyMsg{Type: tea.KeyEnter}
 		}
-		next, _ := m.Update(msg)
+		next, command := m.Update(msg)
+		if k == "y" && command != nil {
+			next, _ = next.Update(command())
+		}
 		m = next.(tui.Model)
 	}
 	return m

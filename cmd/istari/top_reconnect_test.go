@@ -29,7 +29,7 @@ func TestAnOpenTopShowsConnectionLossAndReadsTheRestartedDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 36})
-	m = pressKeys(next.(tui.Model), "3")
+	m = pressKeys(next.(tui.Model), "n")
 	before := time.Now().UTC().Truncate(time.Second)
 	next, _ = m.Update(tui.PollMsg{})
 	m = next.(tui.Model)
@@ -70,8 +70,8 @@ func TestAnOpenTopShowsConnectionLossAndReadsTheRestartedDaemon(t *testing.T) {
 	next, _ = m.Update(tui.PollMsg{})
 	m = next.(tui.Model)
 	header = strings.Split(view(m), "\n")[0]
-	if strings.Contains(header, "daemon not available") || !strings.Contains(header, "2 on hold") || !strings.Contains(header, "Decisions 2") {
-		t.Errorf("header after restart = %q, want two holds, two decisions and no connection failure", header)
+	if strings.Contains(header, "daemon not available") || !strings.Contains(header, "1 blocked") || !strings.Contains(header, "Needs you 1") {
+		t.Errorf("header after restart = %q, want one blocked ticket, one Needs You ticket and no connection failure", header)
 	}
 	if got := view(m); !strings.Contains(got, "web#2") {
 		t.Errorf("Decisions after restart =\n%s\nwant web#2", got)
