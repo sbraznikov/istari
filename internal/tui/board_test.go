@@ -1,0 +1,41 @@
+package tui_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/sbraznikov/istari/internal/tui"
+)
+
+func TestTheBoardKeepsEveryTicketInItsStage(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 180, Height: 40, Profile: tui.ProfileNoColor, Projects: []tui.Status{{Project: "service", Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Unstarted", State: "new"},
+		{Ref: "#2", Title: "Available", State: "ready"},
+		{Ref: "#3", Title: "Held plan", State: "planning", Hold: "needs_input"},
+		{Ref: "#4", Title: "Code", State: "in_progress"},
+		{Ref: "#5", Title: "Check", State: "in_review"},
+		{Ref: "#6", Title: "Publish", State: "awaiting_approval"},
+		{Ref: "#7", Title: "Finished", State: "done"},
+		{Ref: "#8", Title: "Stopped", State: "canceled"},
+	}}}})
+	view := plain(m.View())
+	for _, want := range []string{"Backlog (1)", "Ready (1)", "Planning (1)", "Implementation (1)", "Review (1)", "Delivery (1)", "Done (1)", "Held plan", "needs_input"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("board has no %q:\n%s", want, view)
+		}
+	}
+	for _, hidden := range []string{"Unstarted", "Finished", "Stopped"} {
+		if strings.Contains(view, hidden) {
+			t.Errorf("collapsed board shows %q", hidden)
+		}
+	}
+	view = plain(press(m, "H").View())
+	if !strings.Contains(view, "Stopped") || !strings.Contains(view, "Finished") {
+		t.Errorf("history omits finished tickets:\n%s", view)
+	}
+	empty := newModel(t, tui.Options{Width: 180, Height: 40, Projects: []tui.Status{{Project: "empty"}}})
+	if view := plain(empty.View()); !strings.Contains(view, "Planning (0)") {
+		t.Errorf("empty column is absent:\n%s", view)
+	}
+}

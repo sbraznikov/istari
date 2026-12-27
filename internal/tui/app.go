@@ -128,7 +128,10 @@ type Model struct {
 	// "": none.
 	refusal string
 	// log is the full run log that l opened; nil: none is open.
-	log *runLog
+	log         *runLog
+	history     bool
+	backlogOpen bool
+	doneOpen    bool
 }
 
 // runLog is the full log of a run, full-screen on the Agents screen.
@@ -182,6 +185,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.prompt != nil && !m.help {
 			// While a prompt is open, every key goes to it.
 			return m.promptKey(msg), nil
+		}
+		if !m.help {
+			if msg.String() == "H" {
+				m.history = !m.history
+				return m, nil
+			}
 		}
 		if m.tab == tabAgents && !m.help {
 			if next, ok := m.agentsKey(msg); ok {
@@ -279,7 +288,7 @@ func (m Model) View() string {
 	case m.help:
 		body = append(body, m.helpLines()[min(m.helpTop, m.helpBottom()):]...)
 	case m.tab == 0:
-		body = append(body, m.agentsBody(height-len(body))...)
+		body = append(body, m.boardBody(height-len(body))...)
 	case m.tab == tabTickets:
 		body = append(body, m.ticketsScreen(height-len(body))...)
 	case m.tab == tabDecisions:
