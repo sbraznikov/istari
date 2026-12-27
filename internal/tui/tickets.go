@@ -543,7 +543,15 @@ func (m Model) ticketAction(key string) (_ Model, ok bool) {
 	case "o":
 		return m.open(r.URL), true
 	case "g":
+		if r.DeliveryMode == "direct" {
+			return m, true
+		}
 		return m.open(r.WorkState.PR), true
+	case "d":
+		if r.DeliveryMode == "direct" || r.WorkState.PR == "" {
+			return m, true
+		}
+		return m.open(strings.TrimRight(r.WorkState.PR, "/") + "/files"), true
 	default:
 		return m, false
 	}

@@ -73,6 +73,30 @@ func TestBoardDetailShowsTheRecordedPlan(t *testing.T) {
 	}
 }
 
+func TestBoardDiffShortcutOpensPullRequestFilesAndIgnoresDirectDelivery(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"pull_request", "direct"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			var opened []string
+			row := tui.TicketRow{Ref: "#1", Title: "Delivery", State: "awaiting_approval", DeliveryMode: mode}
+			row.WorkState.PR = "https://github.com/acme/service/pull/42"
+			m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{row}}}, OpenURL: func(url string) error {
+				opened = append(opened, url)
+				return nil
+			}})
+			press(m, "enter", "d")
+			if mode == "direct" {
+				if len(opened) != 0 {
+					t.Errorf("direct delivery opens PR files: %v", opened)
+				}
+			} else if len(opened) != 1 || opened[0] != "https://github.com/acme/service/pull/42/files" {
+				t.Errorf("diff URLs = %v, want PR files", opened)
+			}
+		})
+	}
+}
+
 func TestBoardDetailCanCollapseJournalAndExpandPreviousAnswers(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 60, Projects: []tui.Status{{Tickets: []tui.TicketRow{

@@ -233,6 +233,7 @@ func (m Model) helpLines() []string {
 		out = append(out, key(h))
 	}
 	out = append(out, key(hint{"R", "expand run history in detail"}))
+	out = append(out, key(hint{"d", "open PR diff"}))
 	out = append(out, key(hint{"J / A", "collapse journal / expand previous answers"}))
 	return append(out, m.legendLines()...)
 }

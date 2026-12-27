@@ -1475,6 +1475,7 @@ Actions give pending feedback before their API command completes, then success o
 | `x` | cancel ticket |
 | `b` | change size on budget hold |
 | `o`, `g` | tracker, PR |
+| `d` | PR diff, when available |
 | `l` | full run log |
 | `R` | expand or collapse run history in detail |
 | `J`, `A` | collapse journal, expand previous answers in detail |
