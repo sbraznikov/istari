@@ -45,7 +45,7 @@ func TestAPollReplacesTheHeaderTicketsAndDecisions(t *testing.T) {
 	m := newModel(t, tui.Options{Height: 30, Poll: func() (tui.PollData, error) {
 		return tui.PollData{Projects: []tui.Status{st}}, nil
 	}})
-	next, _ := m.Update(tui.PollMsg{})
+	next := updateWithCommand(m, tui.PollMsg{})
 	m = next.(tui.Model)
 	for _, want := range []string{"7 on hold", "$38.51", "Decisions 1"} {
 		if got := lines(m)[0]; !strings.Contains(got, want) {
@@ -71,12 +71,12 @@ func TestALostConnectionShowsTheLastDataTimeUntilAPollSucceeds(t *testing.T) {
 			return tui.PollData{Projects: []tui.Status{st}}, failure
 		},
 	})
-	next, _ := m.Update(tui.PollMsg{})
+	next := updateWithCommand(m, tui.PollMsg{})
 	m = next.(tui.Model)
 	now = now.Add(time.Hour)
 	failure = errors.New("connection refused")
 	for range 2 {
-		next, _ = m.Update(tui.PollMsg{})
+		next = updateWithCommand(m, tui.PollMsg{})
 		m = next.(tui.Model)
 		for _, want := range []string{"daemon not available", "15:40:12", "$18.40", "2 on hold"} {
 			if got := lines(m)[0]; !strings.Contains(got, want) {
@@ -86,7 +86,7 @@ func TestALostConnectionShowsTheLastDataTimeUntilAPollSucceeds(t *testing.T) {
 	}
 	failure = nil
 	st.Spend, st.OnHold = &tui.Spend{Spent: 38.51}, 21
-	next, _ = m.Update(tui.PollMsg{})
+	next = updateWithCommand(m, tui.PollMsg{})
 	m = next.(tui.Model)
 	if got := lines(m)[0]; strings.Contains(got, "daemon not available") || !strings.Contains(got, "$38.51") || !strings.Contains(got, "21 on hold") {
 		t.Errorf("header after connection = %q, want new data and no connection failure", got)
@@ -199,10 +199,20 @@ func press(m tui.Model, keys ...string) tui.Model {
 		if typ, ok := special[k]; ok {
 			msg = tea.KeyMsg{Type: typ}
 		}
-		next, _ := m.Update(msg)
+		next := updateWithCommand(m, msg)
 		m = next.(tui.Model)
 	}
 	return m
+}
+
+// updateWithCommand delivers the result of one API command. The periodic
+// tick returned by the result is left to the Bubble Tea event loop.
+func updateWithCommand(m tea.Model, msg tea.Msg) tea.Model {
+	next, cmd := m.Update(msg)
+	if cmd != nil {
+		next, _ = next.Update(cmd())
+	}
+	return next
 }
 
 func footerOf(m tui.Model) string {

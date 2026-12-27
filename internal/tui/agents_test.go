@@ -259,12 +259,12 @@ func TestAFailedPollIsShownUntilAPollSucceeds(t *testing.T) {
 		Profile: tui.ProfileNoColor, Height: 40, Agents: oneBusyOneFree(), Clock: clock,
 		Poll: func() (tui.PollData, error) { return tui.PollData{Agents: oneBusyOneFree()}, pollErr },
 	})
-	next, _ := m.Update(tui.PollMsg{})
+	next := updateWithCommand(m, tui.PollMsg{})
 	if got := lines(next.(tui.Model))[1]; !strings.Contains(got, "✗ poll: istari daemon is not running") {
 		t.Errorf("after a failed poll the line under the header = %q, want the failure", got)
 	}
 	pollErr = nil
-	next, _ = next.Update(tui.PollMsg{})
+	next = updateWithCommand(next, tui.PollMsg{})
 	if got := strings.Join(lines(next.(tui.Model)), "\n"); strings.Contains(got, "✗ poll:") {
 		t.Errorf("after a poll that succeeded the view still has the failure:\n%s", got)
 	}
@@ -306,7 +306,7 @@ func TestTheLeaseBarDecreasesAndIsFullAgainAfterARenewal(t *testing.T) {
 	}
 	polled = oneBusyOneFree()
 	polled.Slots[0].Run.LeaseUntil = at.Add(5 * time.Minute)
-	next, _ := m.Update(tui.PollMsg{})
+	next := updateWithCommand(m, tui.PollMsg{})
 	if got, want := leaseBar(t, next.(tui.Model)), "━━━━━━━━"; got != want {
 		t.Errorf("after the renewal the bar = %q, want %q", got, want)
 	}

@@ -390,27 +390,26 @@ func (m Model) promptKey(msg tea.KeyMsg) Model {
 		}
 		m.prompt = &p
 		return m
-	case msg.String() == "y":
-		return m.decide(p.d)
 	}
 	return m
 }
 
 // decide gives d to Options.Decide. The screen shows the statuses that it
 // returns; when it fails, the footer shows the reason and nothing changes.
-func (m Model) decide(d Decision) Model {
+func (m Model) decide(d Decision) (tea.Model, tea.Cmd) {
 	m.prompt = nil
-	if m.opts.Decide == nil {
-		return m
+	if m.opts.Decide == nil || m.pending {
+		return m, nil
 	}
-	statuses, err := m.opts.Decide(d)
-	if err != nil {
-		m.refusal = err.Error()
-		return m
+	m.pending = true
+	m.feedback = "request pending: " + ticketRef(d.Item.Ticket)
+	if d.Action == DecisionStop {
+		m.feedback = "stop " + d.Run + " pending: " + ticketRef(d.Item.Ticket)
 	}
-	m.opts.Projects = statuses
-	m.project = min(m.project, max(len(statuses)-1, 0))
-	return m
+	return m, func() tea.Msg {
+		statuses, err := m.opts.Decide(d)
+		return decisionResult{statuses, err}
+	}
 }
 
 // actionFooter is the left part of the footer of a screen: the open
@@ -445,6 +444,8 @@ func (m Model) actionFooter(hints string) string {
 		// The reason takes the line up to "? help": the next key brings
 		// the key hints back.
 		return s.fg(RoleErr).Render(shorten("✗ "+m.refusal, room))
+	case m.feedback != "":
+		return s.fg(RoleWarn).Render(shorten(m.feedback, room))
 	}
 	return hints
 }

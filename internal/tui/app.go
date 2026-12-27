@@ -129,6 +129,19 @@ type Model struct {
 	refusal string
 	// log is the full run log that l opened; nil: none is open.
 	log *runLog
+	pending  bool
+	polling  bool
+	feedback string
+}
+
+type decisionResult struct {
+	projects []Status
+	err      error
+}
+
+type pollResult struct {
+	data PollData
+	err  error
 }
 
 // runLog is the full log of a run, full-screen on the Agents screen.
@@ -171,17 +184,43 @@ func (m Model) Init() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case PollMsg:
-		m = m.poll()
+		if m.polling || m.opts.Poll == nil {
+			return m, nil
+		}
+		m.polling = true
 		m.frame++
+		return m, func() tea.Msg {
+			data, err := m.opts.Poll()
+			return pollResult{data, err}
+		}
+	case pollResult:
+		m.polling = false
+		m = m.poll(msg.data, msg.err)
 		return m, tick()
+	case decisionResult:
+		m.pending = false
+		if msg.err != nil {
+			m.feedback = ""
+			m.refusal = msg.err.Error()
+			return m, nil
+		}
+		m.opts.Projects = msg.projects
+		m.project = min(m.project, max(len(msg.projects)-1, 0))
+		return m, nil
 	case tea.WindowSizeMsg:
 		m.opts.Width, m.opts.Height = msg.Width, msg.Height
 	case tea.KeyMsg:
 		// The refusal of the last action shows until the next key.
 		m.refusal = ""
 		if m.prompt != nil && !m.help {
+			if !m.prompt.typing && msg.String() == "y" {
+				return m.decide(m.prompt.d)
+			}
 			// While a prompt is open, every key goes to it.
 			return m.promptKey(msg), nil
+		}
+		if m.pending && (msg.String() == "s" || msg.String() == "p" || msg.String() == "r" || msg.String() == "y") {
+			return m, nil
 		}
 		if m.tab == tabAgents && !m.help {
 			if next, ok := m.agentsKey(msg); ok {
@@ -234,11 +273,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // poll takes the data of all screens from Options.Poll. When it
 // fails, the screen keeps the content it has and shows the failure.
-func (m Model) poll() Model {
-	if m.opts.Poll == nil {
-		return m
-	}
-	data, err := m.opts.Poll()
+func (m Model) poll(data PollData, err error) Model {
 	if err != nil {
 		m.pollFailure = fmt.Sprintf("poll: %v", err)
 		return m
