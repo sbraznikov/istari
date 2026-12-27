@@ -256,24 +256,33 @@ func (m Model) ticketCard(row TicketRow, width int, role Role, selected bool) []
 		}
 	}
 	status := age(row.Age)
+	waiting := row.waitingSummary(m.status().Waiting)
 	running := false
 	for _, slot := range m.opts.Agents.Slots {
-		if slot.Run != nil && slot.Run.Ref == row.Ref {
-			running = true
-			for _, field := range []string{slot.Profile, slot.Run.Stage, slot.Run.Detail} {
-				if field == "" {
-					continue
-				}
-				if lipgloss.Width(status+" · "+field) > inner {
-					add(RoleTextDim, status, false)
-					status = field
-				} else {
-					status += " · " + field
-				}
+		if slot.Run == nil || slot.Run.Ref != row.Ref {
+			continue
+		}
+		running = true
+		line := "● " + status
+		if slot.Profile != "" {
+			if lipgloss.Width(line+" · "+slot.Profile) <= inner {
+				line += " · " + slot.Profile
+			} else {
+				add(RoleOK, line, false)
+				line = slot.Profile
 			}
 		}
+		add(RoleOK, line, false)
+		if detail := strings.TrimSpace(slot.Run.Detail); detail != "" {
+			if strings.HasPrefix(waiting, detail+" ") || waiting == detail {
+				detail, waiting = waiting, ""
+			}
+			add(RoleTextDim, detail, false)
+		}
+		if strings.HasPrefix(waiting, "agent: "+slot.Profile+" (") {
+			waiting = ""
+		}
 	}
-	waiting := row.waitingSummary(m.status().Waiting)
 	hold := row.Hold
 	if hold != "" {
 		prefix := "hold: " + hold
@@ -291,7 +300,9 @@ func (m Model) ticketCard(row TicketRow, width int, role Role, selected bool) []
 	if hold != "" && !running && lipgloss.Width(status+" · ◐ "+hold) <= inner {
 		add(fg, status+" · ◐ "+hold, false)
 	} else {
-		add(RoleTextDim, status, false)
+		if !running {
+			add(RoleTextDim, status, false)
+		}
 		if hold != "" {
 			add(fg, "◐ "+hold, false)
 		}
@@ -306,7 +317,7 @@ func (m Model) ticketCard(row TicketRow, width int, role Role, selected bool) []
 		if item.Ticket != row.Ref || !actionable(item) {
 			continue
 		}
-		label := item.Text
+		label := questionPreview(item.Text)
 		if item.Kind == WaitingPullRequest {
 			label = "Approval"
 		}
@@ -318,6 +329,28 @@ func (m Model) ticketCard(row TicketRow, width int, role Role, selected bool) []
 		return []string{m.st.fg(role).Render(pad(mark+ref, width))}
 	}
 	return out
+}
+
+// questionPreview keeps checkpoint evidence in detail. A card has room
+// for the question that follows the evidence.
+func questionPreview(text string) string {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "Checkpoint ") {
+		return text
+	}
+	for _, sentence := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		before, _, found := strings.Cut(sentence, "?")
+		if !found {
+			continue
+		}
+		if i := strings.LastIndex(before, ". "); i >= 0 {
+			before = before[i+2:]
+		}
+		if question := strings.TrimSpace(before); question != "" && !strings.HasPrefix(question, "Checkpoint ") {
+			return question + "?"
+		}
+	}
+	return "Decision required"
 }
 
 func (m Model) detailSize(height int) (int, int) {
