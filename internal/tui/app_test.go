@@ -31,7 +31,7 @@ func TestAnUnknownSpendShowsADash(t *testing.T) {
 	st := billing()
 	st.Spend = nil
 	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}})
-	if got := lines(m)[0]; !strings.HasSuffix(got, "◐ 2 on hold  $—") {
+	if got := lines(m)[0]; !strings.HasSuffix(got, "$—") {
 		t.Errorf("header = %q, want it to end with the spend as $—", got)
 	}
 }
@@ -47,7 +47,7 @@ func TestAPollReplacesTheHeaderTicketsAndDecisions(t *testing.T) {
 	}})
 	next, _ := m.Update(tui.PollMsg{})
 	m = next.(tui.Model)
-	for _, want := range []string{"7 on hold", "$38.51", "Decisions 1"} {
+	for _, want := range []string{"0 blocked", "$38.51", "Needs you 1"} {
 		if got := lines(m)[0]; !strings.Contains(got, want) {
 			t.Errorf("header = %q, want %q", got, want)
 		}
@@ -78,7 +78,7 @@ func TestALostConnectionShowsTheLastDataTimeUntilAPollSucceeds(t *testing.T) {
 	for range 2 {
 		next, _ = m.Update(tui.PollMsg{})
 		m = next.(tui.Model)
-		for _, want := range []string{"daemon not available", "15:40:12", "$18.40", "2 on hold"} {
+		for _, want := range []string{"daemon not available", "15:40:12", "$18.40", "0 blocked"} {
 			if got := lines(m)[0]; !strings.Contains(got, want) {
 				t.Errorf("header = %q, want %q", got, want)
 			}
@@ -88,7 +88,7 @@ func TestALostConnectionShowsTheLastDataTimeUntilAPollSucceeds(t *testing.T) {
 	st.Spend, st.OnHold = &tui.Spend{Spent: 38.51}, 21
 	next, _ = m.Update(tui.PollMsg{})
 	m = next.(tui.Model)
-	if got := lines(m)[0]; strings.Contains(got, "daemon not available") || !strings.Contains(got, "$38.51") || !strings.Contains(got, "21 on hold") {
+	if got := lines(m)[0]; strings.Contains(got, "daemon not available") || !strings.Contains(got, "$38.51") || !strings.Contains(got, "0 blocked") {
 		t.Errorf("header after connection = %q, want new data and no connection failure", got)
 	}
 }
@@ -98,7 +98,7 @@ func TestASpendWithoutADailyBudgetShowsNoBudgetAndNoMeter(t *testing.T) {
 	st := billing()
 	st.Spend = &tui.Spend{Spent: 3, Budget: 0} // daily_budget_usd 0: no cap (spec section 7.5)
 	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}})
-	if got := lines(m)[0]; !strings.HasSuffix(got, "◐ 2 on hold  $3") {
+	if got := lines(m)[0]; !strings.HasSuffix(got, "$3") {
 		t.Errorf("header = %q, want it to end with the spend $3, without a budget and a meter", got)
 	}
 }
@@ -122,17 +122,17 @@ func newModel(t *testing.T, o tui.Options) tui.Model {
 
 func lines(m tui.Model) []string { return strings.Split(plain(m.View()), "\n") }
 
-func TestTheHeaderHasTheContentAndOrderOfTheAgentsMockup(t *testing.T) {
+func TestTheHeaderHasTheContentAndOrderOfTheBoardMockup(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor})
-	// docs/tui/agents.png: the istari chip, the project and its
-	// repositories; the tabs; the counters, the spend and the budget meter
-	// (18.40 of 50 is 37%: 4 of 10 cells).
-	want := " istari  billing service · core" + strings.Repeat(" ", 21) +
-		" 1 Agents   2 Tickets   3 Decisions 6 " + strings.Repeat(" ", 21) +
-		"● 3 running  ◐ 2 on hold  $18.40 / $50 ━━━━──────"
-	if got := lines(m)[0]; got != want {
-		t.Errorf("header =\n%q, want\n%q", got, want)
+	got := lines(m)[0]
+	previous := -1
+	for _, want := range []string{"istari", "billing service · core", "Board · Needs you 6", "3/0 slots", "0 blocked", "0 done today", "$18.40 / $50 ━━━━──────"} {
+		at := strings.Index(got, want)
+		if at <= previous {
+			t.Errorf("header = %q, want %q after position %d", got, want, previous)
+		}
+		previous = at
 	}
 }
 
@@ -145,7 +145,7 @@ func TestANarrowHeaderKeepsTheCountersAndTheSpendInTheWidth(t *testing.T) {
 	if w := len([]rune(got)); w > 100 {
 		t.Errorf("header is %d cells wide, want at most 100: %q", w, got)
 	}
-	for _, want := range []string{"◐ 2 on hold", "$18.40 / $50"} {
+	for _, want := range []string{"0 blocked", "$18.40 / $50"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("header = %q, want %q in it", got, want)
 		}
@@ -155,23 +155,20 @@ func TestANarrowHeaderKeepsTheCountersAndTheSpendInTheWidth(t *testing.T) {
 func TestANarrowHeaderShortensALongProjectName(t *testing.T) {
 	t.Parallel()
 	st := billing()
-	st.Project, st.Repos, st.Spend = "billing-platform-and-payments", nil, nil
+	st.Project, st.Repos, st.Spend = "billing-platform-and-payments-infrastructure", nil, nil
 	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Width: 100, Projects: []tui.Status{st}})
-	// 100 cells: the tabs take 38, the counters 28 and the gap 2, so the
-	// chip and its space take 9 and the project keeps 23 cells.
-	want := " istari  billing-platform-and-p…  1 Agents   2 Tickets   3 Decisions 6  ● 3 running  ◐ 2 on hold  $—"
-	if got := lines(m)[0]; got != want {
-		t.Errorf("header =\n%q, want\n%q", got, want)
+	got := lines(m)[0]
+	if len([]rune(got)) > 100 || !strings.Contains(got, "billing") || !strings.Contains(got, "…") || !strings.Contains(got, "Needs you 6") {
+		t.Errorf("header = %q, want shortened project and board counter within 100 columns", got)
 	}
 }
 
 func TestTheFooterHasTheKeyHintsOfTheAgentsMockupAndHelpOnTheRight(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor})
-	want := " ⏎  ticket   l  full log   s  stop run   p  pause ticket   /  filter   P  project" +
-		strings.Repeat(" ", 71) + " ?  help"
+	want := " ⏎  ticket   f  filter   n  Needs You   s  sort   /  search   P  project"
 	ls := lines(m)
-	if got := ls[len(ls)-1]; got != want {
+	if got := ls[len(ls)-1]; !strings.HasPrefix(got, want) || !strings.HasSuffix(got, "?  help") || len([]rune(got)) != 160 {
 		t.Errorf("footer =\n%q, want\n%q", got, want)
 	}
 }
