@@ -182,6 +182,24 @@ func TestPauseShowsPendingFeedbackBeforeTheAPICompletes(t *testing.T) {
 	}
 }
 
+func TestBoardStopTargetsTheSelectedTicketsRun(t *testing.T) {
+	t.Parallel()
+	var got tui.Decision
+	m := newModel(t, tui.Options{Width: 100, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", Title: "Work", State: "ready"}}}}, Agents: tui.AgentsData{Slots: []tui.Slot{{Run: &tui.SlotRun{ID: "run-1", Ref: "#1"}}}}, Decide: func(d tui.Decision) ([]tui.Status, error) {
+		got = d
+		return nil, nil
+	}})
+	m = press(m, "enter", "S")
+	next, command := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	if command == nil {
+		t.Fatal("stop has no command after confirmation")
+	}
+	next.Update(command())
+	if got.Action != tui.DecisionStop || got.Run != "run-1" || got.Item.Ticket != "#1" {
+		t.Errorf("stop decision = %+v, want run-1 on #1", got)
+	}
+}
+
 func TestBoardHeaderShowsProjectSlotsBlockedAndCompletedTickets(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 180, Height: 30, Agents: tui.AgentsData{Slots: []tui.Slot{{Profile: "implementer-1"}, {Profile: "implementer-2"}}}, Projects: []tui.Status{{Project: "service", Running: 1, DoneToday: 2, Tickets: []tui.TicketRow{

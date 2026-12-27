@@ -141,6 +141,16 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 		return m.logKey(msg)
 	}
 	rows := m.boardRows()
+	if msg.String() == "S" && len(rows) > 0 {
+		ref := rows[min(m.row, len(rows)-1)].Ref
+		for _, slot := range m.opts.Agents.Slots {
+			if slot.Run != nil && slot.Run.Ref == ref {
+				m.prompt = &prompt{d: Decision{Action: DecisionStop, Item: WaitingItem{Ticket: ref}, Run: slot.Run.ID}, question: "stop the run " + slot.Run.ID + " of " + ticketRef(ref)}
+				return m, true
+			}
+		}
+		return m, true
+	}
 	if m.fullPreview && msg.String() == "l" && len(rows) > 0 {
 		ref := rows[min(m.row, len(rows)-1)].Ref
 		for _, slot := range m.opts.Agents.Slots {

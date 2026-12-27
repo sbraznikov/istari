@@ -1441,6 +1441,7 @@ Actions give pending feedback before their API command completes, then success o
 | `n` | Needs You |
 | `H` | toggle History |
 | `s` | cycle sort |
+| `S` | stop the active run of the selected ticket |
 | `enter`, click | open ticket |
 | `esc` | close detail, help or prompt |
 | `p` | pause or unpause ticket |
