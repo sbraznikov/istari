@@ -441,7 +441,10 @@ func topOn(t *testing.T, tab string, keys ...string) tui.Model {
 		msgs = append(msgs, msg)
 	}
 	for _, msg := range msgs {
-		next, _ := m.Update(msg)
+		next, command := m.Update(msg)
+		if key, ok := msg.(tea.KeyMsg); ok && key.String() == "y" && command != nil {
+			next, _ = next.Update(command())
+		}
 		m = next.(tui.Model)
 	}
 	return m
@@ -600,7 +603,7 @@ func TestAStopOfARunIsRunStopAndItsRefusalShowsInTheFooter(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	serveRun(t)
 	// The daemon of the test has no runner: run.stop refuses.
-	m := topOn(t, "1", "s", "y")
+	m := topOn(t, "1", "B", "/", "#211", "enter", "S", "y")
 	if got, want := footerLine(m), "✗ invalid_state: the runner is off"; !strings.HasPrefix(got, want) {
 		t.Errorf("footer = %q, want it to start with %q", got, want)
 	}
@@ -609,7 +612,7 @@ func TestAStopOfARunIsRunStopAndItsRefusalShowsInTheFooter(t *testing.T) {
 func TestLShowsTheFullLogOfTheSelectedRun(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	serveRun(t)
-	frame := sgrRe.ReplaceAllString(topOn(t, "1", "l").View(), "")
+	frame := sgrRe.ReplaceAllString(topOn(t, "1", "B", "/", "#211", "enter", "enter", "l").View(), "")
 	inOrder(t, frame, `╭─ Log r_1 `, `│ Reading the report format\. +│`, `│ ▸ Read +│`, `│ Writing the format test\. +│`)
 }
 
@@ -620,7 +623,7 @@ func TestARefusedDecisionShowsTheReasonOfTheAPIAndChangesNothing(t *testing.T) {
 	before := eventsOf(t, s, ref)
 	// The daemon of the test watches no pull request: it refuses the
 	// approval of one.
-	m := decisionsTop(t, "j", "j", "a", "y")
+	m := decisionsTop(t, "B", "/", "#190", "enter", "a", "y")
 	lines := strings.Split(sgrRe.ReplaceAllString(m.View(), ""), "\n")
 	if footer := lines[len(lines)-1]; !strings.HasPrefix(footer, "✗ ") {
 		t.Errorf("footer = %q, want the reason of the refusal", footer)
