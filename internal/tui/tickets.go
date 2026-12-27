@@ -661,12 +661,17 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	}
 	body = append(body, fit(inner, seg{dim, "Last activity "}, seg{text, activity}))
 	operation := "unknown"
+	elapsed := "unknown"
 	for _, slot := range m.opts.Agents.Slots {
 		if slot.Run != nil && slot.Run.Ref == r.Ref {
 			operation = slot.Profile + " · " + slot.Run.Stage + " · " + cmp.Or(slot.Run.Detail, "unknown")
+			if !slot.Run.Started.IsZero() {
+				elapsed = age(max(m.now().Sub(slot.Run.Started), 0))
+			}
 		}
 	}
 	body = append(body, m.wrapSegments(inner, seg{dim, "Operation "}, seg{text, operation})...)
+	body = append(body, fit(inner, seg{dim, "Elapsed "}, seg{text, elapsed}))
 	if r.Waiting != "" && r.Waiting != "-" {
 		body = append(body, m.wrapSegments(inner, seg{dim, "Waiting "}, seg{text, r.Waiting})...)
 	}

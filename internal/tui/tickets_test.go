@@ -557,7 +557,16 @@ func TestARefusedTicketActionShowsTheReasonInTheFooter(t *testing.T) {
 	t.Parallel()
 	reason := errors.New("invalid_state: ticket gh:acme/service#214 is done")
 	d := &decided{err: reason}
-	m := press(ticketsActions(t, tui.Options{Decide: d.decide}, tui.TicketRow{Ref: "gh:acme/service#214", State: "ready"}), "x", "y")
+	m := press(ticketsActions(t, tui.Options{Decide: d.decide}, tui.TicketRow{Ref: "gh:acme/service#214", State: "ready"}), "enter", "x")
+	next, command := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	if command == nil {
+		t.Fatal("confirmed cancel has no action command")
+	}
+	if got := footerOf(next.(tui.Model)); !strings.Contains(got, "pending") {
+		t.Fatalf("footer before the API reply = %q, want pending", got)
+	}
+	next, _ = next.Update(command())
+	m = next.(tui.Model)
 	if got, want := footerOf(m), "✗ "+reason.Error(); !strings.HasPrefix(got, want) {
 		t.Errorf("footer = %q, want it to start with %q", got, want)
 	}

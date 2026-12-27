@@ -24,6 +24,18 @@ func TestBoardDetailReportsUnavailableTicketContent(t *testing.T) {
 	}
 }
 
+func TestBoardDetailShowsElapsedTimeForTheRecordedRun(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 40,
+		Clock: func() time.Time { return time.Date(2026, 12, 27, 12, 5, 0, 0, time.UTC) },
+		Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", Title: "Active work", State: "in_progress"}}}},
+		Agents: tui.AgentsData{Slots: []tui.Slot{{Run: &tui.SlotRun{Ref: "#1", Started: time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)}}}},
+	})
+	if view := plain(press(m, "enter").View()); !strings.Contains(view, "Elapsed 5m") {
+		t.Fatalf("detail omits recorded run elapsed time:\n%s", view)
+	}
+}
+
 func TestBoardNavigationSkipsCompletedTicketsOutsideTheRecentWindow(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 40, Projects: []tui.Status{{Tickets: []tui.TicketRow{
