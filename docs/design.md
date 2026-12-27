@@ -1480,6 +1480,7 @@ Actions give pending feedback before their API command completes, then success o
 | `d` | PR diff, when available |
 | `l` | full run log |
 | `R` | expand or collapse run history in detail |
+| `[`, `]` | select a recorded run; `l` opens its log when history is expanded |
 | `J`, `A` | collapse journal, expand previous answers in detail |
 | `T` | next theme |
 | `?` | help |

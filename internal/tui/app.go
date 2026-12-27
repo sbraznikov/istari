@@ -114,6 +114,7 @@ type Model struct {
 	content       string
 	contentOK     bool
 	runsOpen      bool
+	runSelection  int
 	journalClosed bool
 	answersOpen   bool
 	// filter is the text that the Tickets rows must contain; filtering

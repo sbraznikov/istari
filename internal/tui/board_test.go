@@ -29,6 +29,19 @@ func TestCompletionKeepsOpenDetailAndExposesTheSelectedDoneCard(t *testing.T) {
 	}
 }
 
+func TestRetainedRunLogsCanBeSelectedWithoutAnActiveSlot(t *testing.T) {
+	t.Parallel()
+	var opened []string
+	m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", State: "done", Runs: []tui.TicketRun{{ID: "old"}, {ID: "recent"}}}}}}, RunLog: func(id string) ([]string, error) {
+		opened = append(opened, id)
+		return []string{"Retained transcript"}, nil
+	}})
+	press(m, "D", "enter", "R", "l", "esc", "]", "l")
+	if strings.Join(opened, ",") != "old,recent" {
+		t.Errorf("opened logs = %v, want old and recent", opened)
+	}
+}
+
 func TestBlockedBoardIncludesKnownUnfinishedDependenciesWithoutRequestingAnAnswer(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 180, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{

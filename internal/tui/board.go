@@ -39,43 +39,16 @@ func (m Model) boardBody(height int) []string {
 			return m.preview(entry{row: rows[min(m.row, len(rows)-1)]}, m.opts.Width, height)
 		}
 	}
-	needs := m.needsYou()
-	columns := []struct{ name, state string }{
-		{"Backlog", "new"}, {"Ready", "ready"}, {"Planning", "planning"},
-		{"Implementation", "in_progress"}, {"Review", "in_review"},
-		{"Delivery", "awaiting_approval"}, {"Done", "done"},
-	}
-	if m.history {
-		columns = append(columns, struct{ name, state string }{"Canceled", "canceled"})
-	}
+	columns := m.boardGroups()
 	var out []string
 	var starts []int
 	selectedRef := ""
 	if rows := m.boardRows(); len(rows) > 0 {
 		selectedRef = rows[min(m.row, len(rows)-1)].Ref
 	}
-	seen := map[string]bool{}
 	for _, column := range columns {
 		starts = append(starts, len(out))
-		var rows []TicketRow
-		for _, row := range m.status().Tickets {
-			if !m.boardMatches(row) {
-				continue
-			}
-			if m.needsOnly && !needs[row.Ref] {
-				continue
-			}
-			if row.State == "done" && !m.history && !row.Completed.IsZero() && row.Completed.UTC().Format("2006-01-02") != m.now().UTC().Format("2006-01-02") {
-				continue
-			}
-			if row.State == column.state && !seen[row.Ref] {
-				rows = append(rows, row)
-				seen[row.Ref] = true
-			}
-		}
-		slices.SortFunc(rows, m.compare)
-		collapsed := column.state == "new" && !m.backlogOpen || column.state == "done" && !m.doneOpen && !m.history
-		collapsed = collapsed && !m.needsOnly
+		rows, collapsed := column.rows, column.collapsed
 		mark := "− "
 		if collapsed {
 			mark = "+ "
@@ -175,6 +148,30 @@ func (m Model) wideBoard() bool {
 
 func (m Model) boardRows() []TicketRow {
 	var rows []TicketRow
+	for _, group := range m.boardGroups() {
+		if !group.collapsed {
+			rows = append(rows, group.rows...)
+		}
+	}
+	return rows
+}
+
+type boardGroup struct {
+	name, state string
+	rows        []TicketRow
+	collapsed   bool
+}
+
+func (m Model) boardGroups() []boardGroup {
+	groups := []boardGroup{
+		{name: "Backlog", state: "new"}, {name: "Ready", state: "ready"},
+		{name: "Planning", state: "planning"}, {name: "Implementation", state: "in_progress"},
+		{name: "Review", state: "in_review"}, {name: "Delivery", state: "awaiting_approval"},
+		{name: "Done", state: "done"},
+	}
+	if m.history {
+		groups = append(groups, boardGroup{name: "Canceled", state: "canceled"})
+	}
 	seen := map[string]bool{}
 	needs := m.needsYou()
 	for _, row := range m.status().Tickets {
@@ -184,21 +181,20 @@ func (m Model) boardRows() []TicketRow {
 		if row.State == "done" && !m.history && !row.Completed.IsZero() && row.Completed.UTC().Format("2006-01-02") != m.now().UTC().Format("2006-01-02") {
 			continue
 		}
-		if row.State == "new" && !m.backlogOpen && !m.needsOnly || row.State == "canceled" && !m.history || row.State == "done" && !m.history && !m.doneOpen && !m.needsOnly {
-			continue
-		}
 		seen[row.Ref] = true
-		rows = append(rows, row)
-	}
-	states := []string{"new", "ready", "planning", "in_progress", "in_review", "awaiting_approval", "done", "canceled"}
-	slices.SortFunc(rows, func(a, b TicketRow) int {
-		ai, bi := slices.Index(states, a.State), slices.Index(states, b.State)
-		if ai != bi {
-			return ai - bi
+		for i := range groups {
+			if groups[i].state == row.State {
+				groups[i].rows = append(groups[i].rows, row)
+				break
+			}
 		}
-		return m.compare(a, b)
-	})
-	return rows
+	}
+	for i := range groups {
+		g := &groups[i]
+		g.collapsed = !m.needsOnly && (g.state == "new" && !m.backlogOpen || g.state == "done" && !m.doneOpen && !m.history)
+		slices.SortFunc(g.rows, m.compare)
+	}
+	return groups
 }
 
 func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
@@ -211,6 +207,15 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 		switch msg.String() {
 		case "R":
 			m.runsOpen = !m.runsOpen
+			return m, true
+		case "[", "]":
+			if len(rows) > 0 {
+				step := 1
+				if msg.String() == "[" {
+					step = -1
+				}
+				m.runSelection = max(0, min(m.runSelection+step, len(rows[min(m.row, len(rows)-1)].Runs)-1))
+			}
 			return m, true
 		case "J":
 			m.journalClosed = !m.journalClosed
@@ -243,11 +248,18 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 		return m, true
 	}
 	if m.fullPreview && msg.String() == "l" && len(rows) > 0 {
+		runs := rows[min(m.row, len(rows)-1)].Runs
+		if len(runs) > 0 && m.runsOpen {
+			return m.openLog(runs[min(m.runSelection, len(runs)-1)].ID), true
+		}
 		ref := rows[min(m.row, len(rows)-1)].Ref
 		for _, slot := range m.opts.Agents.Slots {
 			if slot.Run != nil && slot.Run.Ref == ref {
 				return m.openLog(slot.Run.ID), true
 			}
+		}
+		if len(runs) > 0 {
+			return m.openLog(runs[len(runs)-1].ID), true
 		}
 		return m, true
 	}
@@ -324,6 +336,7 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 func (m Model) openBoardDetail(ref string) Model {
 	m.fullPreview = true
 	m.previewRef, m.previewTop = ref, 0
+	m.runSelection = 0
 	m.contentRef, m.content, m.contentOK = ref, "", false
 	if m.opts.TicketContent != nil {
 		body, err := m.opts.TicketContent(ref)

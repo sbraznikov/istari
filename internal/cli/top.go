@@ -226,7 +226,7 @@ type agentsFeed struct {
 	after store.Cursor
 	// checkpoints are the checkpoints of each ticket, the last one last.
 	checkpoints map[string][]checkpointEvent
-	operations map[string]string
+	operations  map[string]string
 }
 
 // checkpointEvent is a journal.checkpoint event.

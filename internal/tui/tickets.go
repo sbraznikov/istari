@@ -830,7 +830,7 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	}
 	body = append(body, "", dim.Bold(true).Render("RUN HISTORY [R]"))
 	if m.runsOpen {
-		for _, run := range r.Runs {
+		for i, run := range r.Runs {
 			elapsed := "unknown"
 			if !run.Started.IsZero() {
 				end := run.Ended
@@ -841,7 +841,11 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 					elapsed = age(end.Sub(run.Started))
 				}
 			}
-			body = append(body, m.wrapSegments(inner, seg{text, fmt.Sprintf("%s %s %s · $%.2f · elapsed %s · tokens %d in / %d out", run.ID, run.Profile, run.State, run.Cost, elapsed, run.InputTokens, run.OutputTokens)})...)
+			mark := "  "
+			if i == min(m.runSelection, len(r.Runs)-1) {
+				mark = "> "
+			}
+			body = append(body, m.wrapSegments(inner, seg{text, fmt.Sprintf("%s%s %s %s · $%.2f · elapsed %s · tokens %d in / %d out", mark, run.ID, run.Profile, run.State, run.Cost, elapsed, run.InputTokens, run.OutputTokens)})...)
 		}
 	}
 	body = append(body, "", dim.Bold(true).Render("PREVIOUS ANSWERS [A]"))

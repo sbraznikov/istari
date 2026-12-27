@@ -593,6 +593,7 @@ Writes require confirmation. Pending feedback appears before the API returns its
 A paused ticket can still have an active run. The card shows both facts.
 Use `l` in detail to open the full run log on demand. Use `?` for all controls and the state legend.
 Use `R` to expand run history, `A` to expand previous answers, and `J` to collapse the journal.
+In expanded run history, use `[` and `]` to select a run. Use `l` to open its retained log.
 Use `d` to open the PR diff when the ticket uses pull request delivery.
 Ticket detail reads the description through the daemon when you open the card. A failed read shows unavailable content.
 
