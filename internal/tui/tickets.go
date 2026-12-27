@@ -62,6 +62,16 @@ type TicketRow struct {
 	// (spec sections 4.6 and 10.2).
 	Journal   []journal.Entry
 	WorkState journal.WorkState
+	// Runs are the recorded attempts for this ticket, in feed order.
+	Runs []TicketRun
+}
+
+// TicketRun is the run metadata shown in expandable run history.
+type TicketRun struct {
+	ID, Profile, State string
+	Started, Ended time.Time
+	Cost float64
+	InputTokens, OutputTokens int64
 }
 
 // entry is a line of the table: a ticket, its depth in the tree of
@@ -781,6 +791,22 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 			body = append(body, m.wrapSegments(inner, seg{text, finding})...)
 		}
 		break
+	}
+	body = append(body, "", dim.Bold(true).Render("RUN HISTORY [R]"))
+	if m.runsOpen {
+		for _, run := range r.Runs {
+			elapsed := "unknown"
+			if !run.Started.IsZero() {
+				end := run.Ended
+				if end.IsZero() && run.State == "running" {
+					end = m.now()
+				}
+				if !end.IsZero() {
+					elapsed = age(end.Sub(run.Started))
+				}
+			}
+			body = append(body, m.wrapSegments(inner, seg{text, fmt.Sprintf("%s %s %s · $%.2f · elapsed %s · tokens %d in / %d out", run.ID, run.Profile, run.State, run.Cost, elapsed, run.InputTokens, run.OutputTokens)})...)
+		}
 	}
 	body = append(body, "", dim.Bold(true).Render("JOURNAL"))
 	body = append(body, m.timeline(r.Journal, inner)...)

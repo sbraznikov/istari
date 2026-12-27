@@ -162,6 +162,9 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 	if m.fullPreview {
 		page := max(m.bodyHeight()-len(m.failureLines())-2, 1)
 		switch msg.String() {
+		case "R":
+			m.runsOpen = !m.runsOpen
+			return m, true
 		case "ctrl+d":
 			m.previewTop += max(page/2, 1)
 			return m, true

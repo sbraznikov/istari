@@ -142,6 +142,17 @@ func TestTopHelpDescribesTheTicketBoard(t *testing.T) {
 	}
 }
 
+func TestBoardDetailExpandsRecordedRunHistory(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	reportFormatDaemon(t)
+	view := sgrRe.ReplaceAllString(topOn(t, "1", "/", "#210", "enter", "enter", "R").View(), "")
+	for _, want := range []string{"RUN HISTORY", "r_a", "$4.00", "r_b", "$0.10"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("run history omits %q:\n%s", want, view)
+		}
+	}
+}
+
 func TestTheBoardFeedIncludesHistoryAndOnlyProjectCards(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	reportFormatDaemon(t)

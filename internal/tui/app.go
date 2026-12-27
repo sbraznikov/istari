@@ -113,6 +113,7 @@ type Model struct {
 	contentRef string
 	content string
 	contentOK bool
+	runsOpen bool
 	// filter is the text that the Tickets rows must contain; filtering
 	// reports whether its line takes the keys.
 	filter    string

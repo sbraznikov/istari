@@ -224,6 +224,7 @@ func (m Model) helpLines() []string {
 	for _, h := range append(slices.Clone(footers[m.tab]), helpOnly[m.tab]...) {
 		out = append(out, key(h))
 	}
+	out = append(out, key(hint{"R", "expand run history in detail"}))
 	return append(out, m.legendLines()...)
 }
 

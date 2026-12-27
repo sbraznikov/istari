@@ -406,6 +406,7 @@ func topStatus(ctx context.Context, c *client, cfg *config.Config, now time.Time
 	for _, r := range runs {
 		rows.spent[r.Ticket] += r.Usage.CostUSD
 	}
+	rows.runs = runs
 	for _, task := range tasks {
 		rows.round[task.Ticket] = max(rows.round[task.Ticket], pipeline.RoundOf(task))
 		if task.Role == "refiner" && !finished(task.State) {
@@ -453,6 +454,7 @@ type topRows struct {
 	now      time.Time
 	byRef    map[string]api.TicketView
 	spent    map[string]float64 // spend of the runs, by ticket
+	runs []runner.Run
 	round    map[string]int     // the latest round of the tasks, by ticket
 	refining map[string]bool    // the tickets with an open refiner task
 	approve  map[string]string  // the ready approve task, by ticket
@@ -513,7 +515,14 @@ func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
 	if tk.State == core.TicketDone {
 		completed = inStateSince(tk, j.Entries)
 	}
+	var history []tui.TicketRun
+	for _, run := range tr.runs {
+		if run.Ticket == tk.Ref {
+			history = append(history, tui.TicketRun{ID: run.ID, Profile: run.Profile, State: run.State, Started: run.Started, Ended: run.Ended, Cost: run.Usage.CostUSD, InputTokens: run.Usage.InputTokens, OutputTokens: run.Usage.OutputTokens})
+		}
+	}
 	return tui.TicketRow{
+		Runs: history,
 		Ref: tk.Ref, Title: tk.Title, URL: tk.URL, Priority: tk.Priority, Size: tk.Size, State: string(tk.State), Hold: tk.Hold,
 		Round: tr.round[tk.Ref], Rounds: tr.cfg.Defaults.MaxReviewRounds + tk.GrantedRounds, Refining: tr.refining[tk.Ref],
 		Age: tr.now.Sub(inStateSince(tk, j.Entries)), Spent: tr.spent[tk.Ref], Budget: tr.cfg.Defaults.BudgetUSD[tk.Size],

@@ -1476,6 +1476,7 @@ Actions give pending feedback before their API command completes, then success o
 | `b` | change size on budget hold |
 | `o`, `g` | tracker, PR |
 | `l` | full run log |
+| `R` | expand or collapse run history in detail |
 | `T` | next theme |
 | `?` | help |
 
