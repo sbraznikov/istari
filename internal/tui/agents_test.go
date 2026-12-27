@@ -323,13 +323,23 @@ func busyRun() tui.AgentsData {
 func actionsModel(t *testing.T, data tui.AgentsData, o tui.Options) tui.Model {
 	t.Helper()
 	o.Profile, o.Height, o.Agents, o.Clock = tui.ProfileNoColor, 40, data, clock
+	var rows []tui.TicketRow
+	for _, slot := range data.Slots {
+		if slot.Run == nil {
+			continue
+		}
+		r := slot.Run
+		rows = append(rows, tui.TicketRow{Ref: r.Ref, Title: r.Card.Title, State: "in_progress", Hold: r.Hold, URL: r.URL})
+		rows[len(rows)-1].WorkState.PR = r.PR
+	}
+	o.Projects = []tui.Status{{Tickets: rows}}
 	return newModel(t, o)
 }
 
 func TestSStopsTheSelectedRunAfterY(t *testing.T) {
 	t.Parallel()
 	d := &decided{}
-	m := press(actionsModel(t, busyRun(), tui.Options{Decide: d.decide}), "s")
+	m := press(actionsModel(t, busyRun(), tui.Options{Decide: d.decide}), "S")
 	if got, want := footerOf(m), "stop the run r_5e1 of service#211?"; !strings.HasPrefix(got, want) {
 		t.Fatalf("footer after s = %q, want it to start with %q", got, want)
 	}
@@ -375,7 +385,7 @@ func TestARefusedStopShowsTheReasonInTheFooter(t *testing.T) {
 	t.Parallel()
 	reason := errors.New("invalid_state: run r_5e1 has ended")
 	d := &decided{err: reason}
-	m := press(actionsModel(t, busyRun(), tui.Options{Decide: d.decide}), "s", "y")
+	m := press(actionsModel(t, busyRun(), tui.Options{Decide: d.decide}), "S", "y")
 	if got, want := footerOf(m), "✗ "+reason.Error(); !strings.HasPrefix(got, want) {
 		t.Errorf("footer = %q, want it to start with %q", got, want)
 	}
@@ -436,7 +446,7 @@ func TestLShowsTheFullLogOfTheRunFullScreenAndEscClosesIt(t *testing.T) {
 		asked = append(asked, run)
 		return log, nil
 	}
-	m := press(actionsModel(t, busyRun(), tui.Options{RunLog: runLog}), "l")
+	m := press(actionsModel(t, busyRun(), tui.Options{RunLog: runLog}), "enter", "l")
 	if !slices.Equal(asked, []string{"r_5e1"}) {
 		t.Fatalf("RunLog was asked for %v, want [r_5e1]", asked)
 	}
@@ -453,15 +463,15 @@ func TestLShowsTheFullLogOfTheRunFullScreenAndEscClosesIt(t *testing.T) {
 	if strings.Contains(scrolled, "▸ step 0 ") || !strings.Contains(scrolled, "▸ step 1 ") {
 		t.Errorf("the view after j does not start at step 1:\n%s", scrolled)
 	}
-	if closed := strings.Join(lines(press(m, "esc")), "\n"); !strings.Contains(closed, "Agents ─") {
-		t.Errorf("the view after esc has no Agents panel:\n%s", closed)
+	if closed := strings.Join(lines(press(m, "esc")), "\n"); !strings.Contains(closed, "╭─ service#211 ") {
+		t.Errorf("the view after esc has no ticket detail:\n%s", closed)
 	}
 }
 
 func TestAFailedRunLogShowsInTheFooter(t *testing.T) {
 	t.Parallel()
 	runLog := func(string) ([]string, error) { return nil, errors.New("not_found: run r_5e1") }
-	m := press(actionsModel(t, busyRun(), tui.Options{RunLog: runLog}), "l")
+	m := press(actionsModel(t, busyRun(), tui.Options{RunLog: runLog}), "enter", "l")
 	if got, want := footerOf(m), "✗ not_found: run r_5e1"; !strings.HasPrefix(got, want) {
 		t.Errorf("footer = %q, want it to start with %q", got, want)
 	}
@@ -470,7 +480,7 @@ func TestAFailedRunLogShowsInTheFooter(t *testing.T) {
 func TestEscAfterSStopsNothing(t *testing.T) {
 	t.Parallel()
 	d := &decided{}
-	m := press(actionsModel(t, busyRun(), tui.Options{Decide: d.decide}), "s", "esc", "y")
+	m := press(actionsModel(t, busyRun(), tui.Options{Decide: d.decide}), "S", "esc", "y")
 	if len(d.got) != 0 {
 		t.Errorf("decisions = %+v, want none", d.got)
 	}
