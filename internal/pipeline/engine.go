@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,9 +29,11 @@ type Files interface {
 
 // EngineOptions configures an Engine.
 type EngineOptions struct {
-	Defaults config.Defaults
-	Files    Files // nil: every repository has the default pipeline
-	Actor    string
+	// ValidateDelivery checks the exact remote target before T3.
+	ValidateDelivery func(context.Context, string, core.DeliverySettings) error
+	Defaults         config.Defaults
+	Files            Files // nil: every repository has the default pipeline
+	Actor            string
 	// NeedsRefine tells whether a new ticket falls short of the ticket
 	// standard and needs the refiner (spec section 4.5); nil: no refining.
 	NeedsRefine func(ctx context.Context, tk core.Ticket) (bool, error)
@@ -233,6 +236,11 @@ func (e *Engine) read(ctx context.Context, repo string) (Pipeline, error) {
 	if err := p.Validate(); err != nil {
 		return Pipeline{}, fmt.Errorf("%s: %w", repo, err)
 	}
+	if p.Delivery.TargetBranch != "" {
+		if err := exec.CommandContext(ctx, "git", "check-ref-format", "refs/heads/"+p.Delivery.TargetBranch).Run(); err != nil {
+			return Pipeline{}, fmt.Errorf("%s: delivery.target_branch %q is not a valid branch name: %w", repo, p.Delivery.TargetBranch, err)
+		}
+	}
 	return p, nil
 }
 
@@ -406,7 +414,63 @@ func (e *Engine) Reconcile(ctx context.Context, all []core.Ticket) error {
 	return errors.Join(errs...)
 }
 
+func (e *Engine) recordDelivery(ctx context.Context, tk core.Ticket) error {
+	if tk.Delivery.Mode == "" || e.opts.Journal == nil {
+		return nil
+	}
+	ref, err := tickets.ParseRef(tk.Ref)
+	if err != nil {
+		return err
+	}
+	entries, err := e.opts.Journal.Stored(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(entries, func(en journal.Entry) bool { return en.Delivery != nil }) {
+		return nil
+	}
+	return e.opts.Journal.Append(ctx, ref, journal.Entry{Kind: journal.Note, Actor: e.opts.Actor, Text: "Delivery settings selected", Delivery: &tk.Delivery})
+}
+
 func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task) error {
+	if err := e.recordDelivery(ctx, tk); err != nil {
+		return err
+	}
+	if tk.Delivery.Mode != "" && (tk.State == core.TicketPlanning || tk.State == core.TicketInProgress || tk.State == core.TicketInReview || tk.State == core.TicketAwaitingApproval) {
+		ref, err := tickets.ParseRef(tk.Ref)
+		if err != nil {
+			return err
+		}
+		settings, err := e.SettingsOf(ctx, ref.Repo)
+		if err != nil {
+			return err
+		}
+		// PR tickets retain their selected mode when the repository adopts direct delivery (spec section 4.3).
+		if tk.Delivery.Mode == "direct" && settings.Delivery != tk.Delivery {
+			if e.opts.Journal != nil {
+				entries, err := e.opts.Journal.Stored(ctx, ref)
+				if err != nil {
+					return err
+				}
+				id := "delivery-settings-change"
+				if !slices.ContainsFunc(entries, func(en journal.Entry) bool { return en.Kind == journal.Question && en.ID == id }) {
+					if err := e.opts.Journal.Append(ctx, ref, journal.Entry{Kind: journal.Question, ID: id, Actor: e.opts.Actor, Text: "Delivery settings changed. Restore the recorded settings or make an explicit human decision before replacement. Replacement requires a new candidate."}); err != nil {
+						return err
+					}
+				}
+			}
+			_, err := e.tickets.SetHold(ctx, e.opts.Actor, tk.Ref, "needs_input")
+			return err
+		}
+	}
+	// Active tickets without a selection predate direct delivery (spec section 4.3).
+	if tk.Delivery.Mode == "" && (tk.State == core.TicketPlanning || tk.State == core.TicketInProgress || tk.State == core.TicketInReview || tk.State == core.TicketAwaitingApproval) {
+		var err error
+		tk, err = e.tickets.SelectDelivery(ctx, e.opts.Actor, tk.Ref, core.DeliverySettings{Mode: "pull_request", TargetCITimeout: 30 * time.Minute})
+		if err != nil {
+			return err
+		}
+	}
 	if e.opts.ResolvePlan != nil {
 		if handled, err := e.opts.ResolvePlan(ctx, tk.Ref); handled || err != nil {
 			return err
@@ -553,6 +617,22 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 			return err
 		}
 		if _, err := e.Load(ctx, ref.Repo); err != nil {
+			return err
+		}
+		settings, err := e.SettingsOf(ctx, ref.Repo)
+		if err != nil {
+			return err
+		}
+		if e.opts.ValidateDelivery != nil {
+			if err := e.opts.ValidateDelivery(ctx, ref.Repo, settings.Delivery); err != nil {
+				return err
+			}
+		}
+		tk, err = e.tickets.SelectDelivery(ctx, e.opts.Actor, tk.Ref, settings.Delivery)
+		if err != nil {
+			return err
+		}
+		if err := e.recordDelivery(ctx, tk); err != nil {
 			return err
 		}
 		if err := fire("start"); err != nil {

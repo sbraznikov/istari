@@ -11,11 +11,209 @@ import (
 	"time"
 
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
 var ctx = context.Background()
+
+type deliveryFile string
+
+func TestAnAbsentDirectTargetPreventsPlanning(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	tk := f.ticket(t, 528, "Absent target")
+	if _, err := f.tickets.Fire(ctx, "system", tk.Ref, "accept"); err != nil {
+		t.Fatal(err)
+	}
+	tasks := core.NewTasks(f.store, core.TaskOptions{})
+	e := pipeline.NewEngine(tasks, f.tickets, pipeline.EngineOptions{
+		Files:            deliveryFile("[delivery]\nmode = 'direct'\ntarget_branch = 'absent'\n"),
+		ValidateDelivery: f.ws.ValidateDelivery,
+	})
+	if _, err := e.Load(ctx, "acme/web"); err != nil {
+		t.Fatal(err)
+	}
+	all, err := f.tickets.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Reconcile(ctx, all); err == nil || !strings.Contains(err.Error(), "target_branch") {
+		t.Fatalf("Reconcile error = %v, want target_branch error", err)
+	}
+	tk, err = f.tickets.Get(ctx, tk.Ref)
+	if err != nil || tk.State != core.TicketReady {
+		t.Fatalf("ticket = %+v, %v, want ready", tk, err)
+	}
+	got, err := tasks.List(ctx)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("tasks = %v, %v, want none", got, err)
+	}
+	if exists(f.dir(528)) {
+		t.Fatal("an invalid target has a workspace")
+	}
+}
+
+func (f deliveryFile) ReadFile(context.Context, string, string) ([]byte, error) {
+	return []byte(f), nil
+}
+
+func TestDirectDeliveryStartsAtDevWhileRemoteHeadNamesMain(t *testing.T) {
+	t.Parallel()
+	assertDeliveryTarget(t, "dev", "main")
+}
+
+func TestDirectDeliveryStartsAtMainWhileRemoteHeadNamesDev(t *testing.T) {
+	t.Parallel()
+	assertDeliveryTarget(t, "main", "dev")
+}
+
+func TestOmittedDeliveryModeUsesPullRequestAndTheRemoteDefault(t *testing.T) {
+	t.Parallel()
+	assertDeliveryTarget(t, "", "dev")
+}
+
+func TestAnActiveLegacyTicketRetainsItsPullRequestWorktree(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	tk := f.ticket(t, 528, "Legacy ticket")
+	f.fire(t, tk.Ref, "accept", "start")
+	before, err := f.ws.Ensure(ctx, tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := journal.New(nil, f.store, nil)
+	e := pipeline.NewEngine(core.NewTasks(f.store, core.TaskOptions{}), f.tickets, pipeline.EngineOptions{Files: deliveryFile("[delivery]\nmode = 'direct'\ntarget_branch = 'dev'\n"), Journal: j})
+	all, err := f.tickets.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Reconcile(ctx, all); err != nil {
+		t.Fatal(err)
+	}
+	tk, err = f.tickets.Get(ctx, tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tk.Delivery.Mode != "pull_request" {
+		t.Fatalf("delivery = %+v, want pull_request", tk.Delivery)
+	}
+	if err := e.Reconcile(ctx, []core.Ticket{tk}); err != nil {
+		t.Fatal(err)
+	}
+	tk, err = f.tickets.Get(ctx, tk.Ref)
+	if err != nil || tk.Hold != "" {
+		t.Fatalf("ticket = %+v, %v, want no hold", tk, err)
+	}
+	ref, err := tickets.ParseRef(tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := j.Stored(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Kind == journal.Question && entry.ID == "delivery-settings-change" {
+			t.Fatal("legacy PR ticket has a delivery settings question")
+		}
+	}
+	after, err := f.ws.Ensure(ctx, tk)
+	if err != nil || after.Dir != before.Dir || after.Branch != before.Branch {
+		t.Fatalf("workspace = %+v, %v; want %+v", after, err, before)
+	}
+}
+
+func TestTwoDirectTicketsKeepTheirWorktreesIsolated(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	first := f.ticket(t, 529, "First direct ticket")
+	second := f.ticket(t, 530, "Second direct ticket")
+	first.Delivery = core.DeliverySettings{Mode: "direct", TargetBranch: "main", TargetCITimeout: 30 * time.Minute}
+	second.Delivery = first.Delivery
+	a, err := f.ws.Ensure(ctx, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.ws.Ensure(ctx, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := strings.TrimSpace(gitIn(t, b.Dir, "rev-parse", "HEAD"))
+	write(t, filepath.Join(a.Dir, "first.txt"), "first ticket\n")
+	gitIn(t, a.Dir, "add", "first.txt")
+	gitIn(t, a.Dir, "commit", "-m", "First ticket change")
+	if a.Dir == b.Dir || a.Branch == b.Branch {
+		t.Fatalf("workspaces share a path or branch: %+v, %+v", a, b)
+	}
+	if exists(filepath.Join(b.Dir, "first.txt")) {
+		t.Fatal("second worktree contains the first ticket change")
+	}
+	if got := strings.TrimSpace(gitIn(t, b.Dir, "rev-parse", "HEAD")); got != base {
+		t.Fatalf("second HEAD = %s, want %s", got, base)
+	}
+	remote := filepath.Join(f.root, "remotes", "acme", "web.git")
+	if got := strings.TrimSpace(gitIn(t, remote, "rev-parse", "refs/heads/main")); got != base {
+		t.Fatalf("remote target = %s, want %s", got, base)
+	}
+	if got, err := f.ws.Get(ctx, second.Ref); err != nil || got.Dir != b.Dir {
+		t.Fatalf("Get = %+v, %v; want second workspace", got, err)
+	}
+}
+
+func assertDeliveryTarget(t *testing.T, target, remoteHead string) {
+	t.Helper()
+	f := newWorkspaces(t)
+	seed := filepath.Join(f.root, "seed")
+	want := strings.TrimSpace(gitIn(t, seed, "rev-parse", "HEAD"))
+	gitIn(t, seed, "checkout", "-b", "dev")
+	gitIn(t, seed, "commit", "--allow-empty", "-m", "dev base")
+	if target == "dev" || target == "" {
+		want = strings.TrimSpace(gitIn(t, seed, "rev-parse", "HEAD"))
+	}
+	gitIn(t, seed, "push", "origin", "dev")
+	gitIn(t, filepath.Join(f.root, "remotes", "acme", "web.git"), "symbolic-ref", "HEAD", "refs/heads/"+remoteHead)
+	tk := f.ticket(t, 527, "Direct delivery")
+	if _, err := f.tickets.Fire(ctx, "system", tk.Ref, "accept"); err != nil {
+		t.Fatal(err)
+	}
+	file := deliveryFile("[delivery]\nmode = 'direct'\ntarget_branch = '" + target + "'\n")
+	if target == "" {
+		file = ""
+	}
+	e := pipeline.NewEngine(core.NewTasks(f.store, core.TaskOptions{}), f.tickets, pipeline.EngineOptions{Files: file})
+	if _, err := e.Load(ctx, "acme/web"); err != nil {
+		t.Fatal(err)
+	}
+	all, err := f.tickets.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Reconcile(ctx, all); err != nil {
+		t.Fatal(err)
+	}
+	tk, err = f.tickets.Get(ctx, tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode := "direct"
+	if target == "" {
+		mode = "pull_request"
+	}
+	if tk.Delivery.Mode != mode || tk.Delivery.TargetCITimeout != 30*time.Minute {
+		t.Fatalf("delivery = %+v, want %s and 30m", tk.Delivery, mode)
+	}
+	ws, err := f.ws.Ensure(ctx, tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(gitIn(t, ws.Dir, "rev-parse", "HEAD")); got != want {
+		t.Fatalf("HEAD = %s, want %s commit %s", got, target, want)
+	}
+}
 
 type wsFixture struct {
 	root     string // holds the remotes

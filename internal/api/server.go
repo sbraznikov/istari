@@ -322,6 +322,9 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 			eo.MergeCommit, eo.Release = srv.mergeCommit, srv.vcs.Release
 		}
 	}
+	if srv.spaces != nil {
+		eo.ValidateDelivery = srv.spaces.ValidateDelivery
+	}
 	srv.engine = pipeline.NewEngine(srv.tasks, srv.tickets, eo)
 	if srv.runner != nil {
 		srv.runner.SetSelfReview(func(ctx context.Context, repo string) bool {

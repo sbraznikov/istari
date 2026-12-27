@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
@@ -65,6 +66,11 @@ type Limits struct {
 
 // Pipeline is a repository's pipeline.
 type Pipeline struct {
+	Delivery struct {
+		Mode            string `toml:"mode"`
+		TargetBranch    string `toml:"target_branch"`
+		TargetCITimeout string `toml:"target_ci_timeout"`
+	} `toml:"delivery"`
 	Limits Limits         `toml:"limits"`
 	Checks Checks         `toml:"-"`
 	Merge  map[string]any `toml:"merge"`
@@ -218,6 +224,18 @@ func (p Pipeline) Warnings() []string {
 // And it checks the [merge] keys the merge stage reads: a mistyped
 // irreversible_paths would let auto mode merge what it protects (spec 4.8).
 func (p Pipeline) Validate() error {
+	if p.Delivery.Mode != "" && p.Delivery.Mode != "pull_request" && p.Delivery.Mode != "direct" {
+		return fmt.Errorf("%s: delivery.mode must be pull_request or direct", Path)
+	}
+	if p.Delivery.Mode == "direct" && p.Delivery.TargetBranch == "" {
+		return fmt.Errorf("%s: delivery.target_branch is required for direct mode", Path)
+	}
+	if p.Delivery.TargetCITimeout != "" {
+		d, err := time.ParseDuration(p.Delivery.TargetCITimeout)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("%s: delivery.target_ci_timeout must be a positive duration", Path)
+		}
+	}
 	if err := p.validateLimits(); err != nil {
 		return err
 	}
@@ -279,6 +297,7 @@ func (p Pipeline) Validate() error {
 // Settings are the values that decide how a ticket goes through the
 // pipeline: the repository's, else the installation's defaults.
 type Settings struct {
+	Delivery        core.DeliverySettings
 	MaxSize         string // tickets larger than this are split before T4; "L" by default
 	SelfReview      bool   // the implementer reviews its own work before the pull request; true by default
 	PlanGate        bool
@@ -313,8 +332,17 @@ const (
 )
 
 // Settings resolves the pipeline's values over the installation's defaults.
+// The pipeline must pass Validate before Settings is called.
 func (p Pipeline) Settings(global config.Defaults) Settings {
 	s := Settings{MaxSize: "L", SelfReview: p.Limits.SelfReview == nil || *p.Limits.SelfReview, PlanGate: global.PlanGate, MaxReviewRounds: global.MaxReviewRounds, MaxAttempts: global.MaxAttempts}
+	s.Delivery = core.DeliverySettings{Mode: "pull_request", TargetBranch: p.Delivery.TargetBranch, TargetCITimeout: 30 * time.Minute}
+	if p.Delivery.Mode != "" {
+		s.Delivery.Mode = p.Delivery.Mode
+	}
+	if p.Delivery.TargetCITimeout != "" {
+		// Validate has checked the positive duration (spec section 4.3), so parsing cannot fail.
+		s.Delivery.TargetCITimeout, _ = time.ParseDuration(p.Delivery.TargetCITimeout)
+	}
 	if p.Limits.MaxSize != "" {
 		s.MaxSize = p.Limits.MaxSize
 	}

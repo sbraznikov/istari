@@ -251,6 +251,20 @@ func TestUnknownAdmissionNamesFileAndLine(t *testing.T) {
 	assertErrorNames(t, err, "bogus")
 }
 
+func TestDeliverySettingsAreRefusedOutsideRepositoryConfiguration(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, body string }{
+		{"installation", "[delivery]\nmode = 'direct'\ntarget_branch = 'dev'\n"},
+		{"project", "[[project]]\nname = 'web'\n[project.delivery]\nmode = 'direct'\ntarget_branch = 'dev'\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := config.Load(writeConfig(t, tc.body))
+			assertErrorNames(t, err, "delivery")
+		})
+	}
+}
+
 func TestOmittedKeysTakeTheSpecDefaults(t *testing.T) {
 	t.Parallel()
 	cfg, err := config.Load(writeConfig(t, "[defaults.budget_usd]\nM = 20\n\n[defaults.merge.auto_max_lines]\nM = 600\n"))
