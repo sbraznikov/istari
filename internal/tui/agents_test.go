@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
@@ -196,7 +198,9 @@ func TestTheFillOfTheSelectedCardCoversTheInnerWidthOfThePanel(t *testing.T) {
 func TestUnderOneHundredColumnsTheRightPanelsAreHidden(t *testing.T) {
 	t.Parallel()
 	data := twoRuns()
-	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 30, Width: 99, Agents: data, Clock: clock})
+	m := agentsModel(t, tui.ProfileNoColor, data)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 99, Height: 30})
+	m = next.(tui.Model)
 	ls := lines(m)
 	view := strings.Join(ls, "\n")
 	for _, hidden := range []string{"╭─ service#211 "} {
@@ -204,14 +208,16 @@ func TestUnderOneHundredColumnsTheRightPanelsAreHidden(t *testing.T) {
 			t.Errorf("at 99 columns the view has %q, want the right panels hidden:\n%s", hidden, view)
 		}
 	}
-	if top := ls[1]; !regexp.MustCompile(`^  ╭─ Agents ─+ 2 of 3 busy ─╮  $`).MatchString(top) || len([]rune(top)) != 99 {
-		t.Errorf("the Agents border = %q, want it over the whole width of 99 columns", top)
+	if top := ls[1]; !strings.Contains(top, "Backlog (0)") || len([]rune(top)) != 99 {
+		t.Errorf("the board heading = %q, want full width at 99 columns", top)
 	}
 }
 
 func TestAtNinetyColumnsEnterOpensTheTicketFullScreenAndEscGoesBack(t *testing.T) {
 	t.Parallel()
-	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Height: 30, Width: 90, Agents: twoRuns(), Clock: clock})
+	m := agentsModel(t, tui.ProfileNoColor, twoRuns())
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 90, Height: 30})
+	m = next.(tui.Model)
 	m = press(m, "enter")
 	ls := lines(m)
 	view := strings.Join(ls, "\n")
@@ -223,11 +229,11 @@ func TestAtNinetyColumnsEnterOpensTheTicketFullScreenAndEscGoesBack(t *testing.T
 	if strings.Contains(view, "╭─ Agents ") {
 		t.Errorf("after enter the view still has the Agents panel:\n%s", view)
 	}
-	if top := ls[1]; len([]rune(top)) != 90 || !strings.HasSuffix(top, "╮  ") {
+	if top := ls[1]; len([]rune(top)) != 90 || !strings.HasSuffix(top, "╮") {
 		t.Errorf("the ticket border = %q, want it over the whole width of 90 columns", top)
 	}
-	if back := strings.Join(lines(press(m, "esc")), "\n"); !strings.Contains(back, "╭─ Agents ") {
-		t.Errorf("after esc the view has no Agents panel:\n%s", back)
+	if back := strings.Join(lines(press(m, "esc")), "\n"); !strings.Contains(back, "Implementation (2)") {
+		t.Errorf("after esc the view has no board:\n%s", back)
 	}
 }
 
