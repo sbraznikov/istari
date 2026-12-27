@@ -157,3 +157,16 @@ func TestBoardDetailAnswersTheSelectedTicketsQuestion(t *testing.T) {
 		t.Errorf("answer decisions = %+v, want q1 answered with stable", decisions)
 	}
 }
+
+func TestBoardHeaderShowsProjectSlotsBlockedAndCompletedTickets(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 180, Height: 30, Agents: tui.AgentsData{Slots: []tui.Slot{{Profile: "implementer-1"}, {Profile: "implementer-2"}}}, Projects: []tui.Status{{Project: "service", Running: 1, DoneToday: 2, Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Blocked", State: "ready", Hold: "waiting_dependency"},
+		{Ref: "#2", Title: "Paused", State: "planning", Hold: "paused"},
+	}}}})
+	for _, want := range []string{"service", "1/2 slots", "1 blocked", "2 done today"} {
+		if view := plain(m.View()); !strings.Contains(view, want) {
+			t.Errorf("header has no %q:\n%s", want, view)
+		}
+	}
+}

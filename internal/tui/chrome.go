@@ -149,8 +149,13 @@ func (m Model) tabs(st Status) string {
 // empty when the spend is unknown or the daily budget has no cap.
 func (m Model) counters(st Status) (counters, meter string) {
 	s := m.st
-	right := s.fg(RoleOK).Render("●") + s.fg(RoleText).Render(fmt.Sprintf(" %d running", st.Running)) + s.space(2) +
-		s.fg(RoleWarn).Render("◐") + s.fg(RoleText).Render(fmt.Sprintf(" %d on hold", st.OnHold)) + s.space(2)
+	blocked := 0
+	for _, row := range st.Tickets {
+		if row.State != "done" && row.State != "canceled" && row.Hold != "" && row.Hold != "paused" {
+			blocked++
+		}
+	}
+	right := s.fg(RoleText).Render(fmt.Sprintf("%d/%d slots · %d blocked · %d done today  ", st.Running, len(m.opts.Agents.Slots), blocked, st.DoneToday))
 	switch sp := st.Spend; {
 	case sp != nil && sp.Budget > 0:
 		return right + s.fg(RoleTextDim).Render("$"+money(sp.Spent)+" / $"+money(sp.Budget)), s.space(1) + m.meter(sp.Spent/sp.Budget)
