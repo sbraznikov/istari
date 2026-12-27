@@ -125,7 +125,7 @@ func topModel(ctx context.Context, opts *Options, theme string, out io.Writer, c
 				return tui.PollData{}, err
 			}
 			projects, err := topStatus(pollCtx, c, cfg, clock())
-			return tui.PollData{Agents: agents, Projects: projects}, err
+			return tui.PollData{Agents: agents, Projects: projects, EndedRuns: agents.EndedRuns}, err
 		},
 		Decide: func(d tui.Decision) ([]tui.Status, error) {
 			if err := dc.decide(ctx, d); err != nil {
@@ -223,6 +223,7 @@ type agentsFeed struct {
 
 // checkpointEvent is a journal.checkpoint event.
 type checkpointEvent struct {
+	Actor      string                   `json:"actor"`
 	At         time.Time                `json:"at"`
 	Checkpoint *journal.CheckpointEntry `json:"checkpoint"`
 }
@@ -269,6 +270,11 @@ func (f *agentsFeed) poll(ctx context.Context) (tui.AgentsData, error) {
 	}
 
 	var data tui.AgentsData
+	for _, r := range runs {
+		if !r.Ended.IsZero() {
+			data.EndedRuns = append(data.EndedRuns, r.ID)
+		}
+	}
 	busy := map[string]bool{}
 	for _, r := range running {
 		busy[r.Profile] = true
@@ -293,6 +299,9 @@ func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]a
 	cps := f.checkpoints[r.Ticket]
 	for _, cp := range cps {
 		sr.PR = cmp.Or(cp.Checkpoint.PR, sr.PR)
+		if cp.Actor == "agent:"+r.Profile && !cp.At.Before(r.Started) {
+			sr.StopCheckpoint = cp.Checkpoint.Done
+		}
 	}
 	switch r.Role {
 	case "implementer":

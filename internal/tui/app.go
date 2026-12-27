@@ -42,6 +42,8 @@ type Spend struct {
 type PollData struct {
 	Agents   AgentsData
 	Projects []Status
+	// EndedRuns contains run IDs with an explicitly recorded end.
+	EndedRuns []string
 }
 
 // Options configures the TUI.
@@ -292,6 +294,17 @@ func (m Model) poll(data PollData, err error) Model {
 		return m
 	}
 	m.opts.Agents, m.opts.Projects, m.pollFailure = data.Agents, data.Projects, ""
+	if !m.pending && m.feedback != "" && m.action.Action == DecisionStop {
+		if slices.Contains(data.EndedRuns, m.action.Run) {
+			m.feedback = "stopped " + m.action.Run + " of " + ticketRef(m.action.Item.Ticket)
+		} else {
+			for _, slot := range data.Agents.Slots {
+				if slot.Run != nil && slot.Run.ID == m.action.Run && slot.Run.StopCheckpoint != "" {
+					m.feedback = "stopping " + m.action.Run + ": " + slot.Run.StopCheckpoint
+				}
+			}
+		}
+	}
 	m.lastData = m.now()
 	m.project = min(m.project, max(len(m.opts.Projects)-1, 0))
 	m.sel = min(m.sel, max(m.busy()-1, 0))

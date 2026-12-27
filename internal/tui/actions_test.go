@@ -62,6 +62,34 @@ func TestPendingStopAndPollKeepTheTerminalResponsive(t *testing.T) {
 	})
 }
 
+func TestAcceptedStopNeedsExplicitRunEndAndRetainsCheckpointFeedback(t *testing.T) {
+	t.Parallel()
+	data := tui.PollData{Agents: busyRun()}
+	m := actionsModel(t, busyRun(), tui.Options{
+		Decide: func(tui.Decision) ([]tui.Status, error) { return nil, nil },
+		Poll: func() (tui.PollData, error) { return data, nil },
+	})
+	m = press(m, "s", "y")
+	for _, checkpoint := range []string{"", "checks passed"} {
+		data.Agents.Slots[0].Run.StopCheckpoint = checkpoint
+		m = updateWithCommand(m, tui.PollMsg{}).(tui.Model)
+		got := footerOf(m)
+		if !strings.Contains(got, "stopping r_5e1") || !strings.Contains(got, checkpoint) {
+			t.Errorf("footer = %q, want stopping r_5e1 and %q", got, checkpoint)
+		}
+	}
+	data = tui.PollData{}
+	m = updateWithCommand(m, tui.PollMsg{}).(tui.Model)
+	if got := footerOf(m); !strings.Contains(got, "stopping r_5e1") {
+		t.Errorf("missing run footer = %q, want stopping r_5e1", got)
+	}
+	data.EndedRuns = []string{"r_5e1"}
+	m = updateWithCommand(m, tui.PollMsg{}).(tui.Model)
+	if got := footerOf(m); !strings.Contains(got, "stopped r_5e1") {
+		t.Errorf("ended run footer = %q, want stopped r_5e1", got)
+	}
+}
+
 func TestPauseAndResumeShowTheTicketAndKeepTheRunActive(t *testing.T) {
 	t.Parallel()
 	for _, tab := range []string{"1", "2"} {

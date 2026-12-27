@@ -12,6 +12,8 @@ import (
 
 // AgentsData is the content of the Agents screen (spec section 10.1).
 type AgentsData struct {
+	// EndedRuns contains IDs whose ends the daemon recorded.
+	EndedRuns []string
 	// Slots are the agent slots, in the order of the config.
 	Slots []Slot
 }
@@ -25,6 +27,9 @@ type Slot struct {
 
 // SlotRun is a run in a slot.
 type SlotRun struct {
+	// StopCheckpoint is checkpoint evidence attributable to this run.
+	// An empty string means that no evidence is available.
+	StopCheckpoint string
 	// ID is the id of the run; s stops it.
 	ID string
 	// Ticket is the ticket as the screen shows it, service#211; Ref is its
