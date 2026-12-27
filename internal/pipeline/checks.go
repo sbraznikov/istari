@@ -12,6 +12,7 @@ import (
 const (
 	AtCheckpoint = "checkpoint" // at every istari checkpoint
 	AtPR         = "pr"         // before istari pr open
+	AtDelivery   = "delivery"   // before direct submission
 )
 
 // Check is one named check of [checks]: a command code runs through sh -c,
@@ -205,12 +206,12 @@ func parseChecks(data []byte, raw map[string]any) (Checks, error) {
 			if at, ok := val["at"]; ok {
 				list, ok := at.([]any)
 				if !ok {
-					return Checks{}, refuse("at", "at is a list of checkpoint and pr")
+					return Checks{}, refuse("at", "at is a list of checkpoint, pr and delivery")
 				}
 				c.At = nil
 				for _, a := range list {
-					if s, _ := a.(string); s != AtCheckpoint && s != AtPR {
-						return Checks{}, refuse("at", "at %q is not checkpoint or pr", fmt.Sprint(a))
+					if s, _ := a.(string); s != AtCheckpoint && s != AtPR && s != AtDelivery {
+						return Checks{}, refuse("at", "at %q is not checkpoint, pr or delivery", fmt.Sprint(a))
 					}
 					c.At = append(c.At, a.(string))
 				}

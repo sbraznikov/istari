@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
@@ -16,7 +17,33 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 	if err != nil {
 		return nil, err
 	}
-	if _, err := c.Make(ctx, run, "delivery submission"); err != nil {
+	entries, err := c.journal.Stored(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	source, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	dirty, err := gitOut(ctx, run.Dir, "status", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	if dirty == "" {
+		for i := len(entries) - 1; i >= 0; i-- {
+			candidate := entries[i].Candidate
+			if candidate != nil && candidate.SourceHead == source && candidate.Round == run.Task && candidate.Target == settings.TargetBranch && candidate.Results != nil && !candidate.Results.Red {
+				return candidate, nil
+			}
+		}
+	}
+	last := lastCheckpoint(entries, anyCheckpoint)
+	if dirty != "" || last == nil || last.Commit != shortCommit(source) {
+		if _, err := c.Make(ctx, run, "delivery submission"); err != nil {
+			return nil, err
+		}
+	}
+	if err := OnBranch(ctx, ws, run.Dir); err != nil {
 		return nil, err
 	}
 	if err := c.ws.fetch(ctx, c.ws.clonePath(ws.Repo)); err != nil {
@@ -26,7 +53,7 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 	if err != nil {
 		return nil, err
 	}
-	source, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
+	source, err = gitOut(ctx, run.Dir, "rev-parse", "HEAD")
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +93,11 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 	result := &journal.CheckpointEntry{Done: "candidate checks", Commit: head, Checks: map[string]string{}}
 	candidateRun := run
 	candidateRun.Dir = dir
-	for _, check := range prChecks(checks) {
+	_, full := checks.Get("full")
+	for _, check := range checks.List {
+		if !check.RunsAt(pipeline.AtPR) && !check.RunsAt(pipeline.AtDelivery) && !(check.Name == "test" && !full) {
+			continue
+		}
 		if check.TakesTests() {
 			result.Notes = append(result.Notes, check.Name+": skipped because the command needs slice test files")
 			continue

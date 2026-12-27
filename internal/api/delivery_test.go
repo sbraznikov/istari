@@ -67,6 +67,13 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full bool) {
 			t.Fatal(err)
 		}
 		config := "[checks]\nfull = \"git rev-parse HEAD > '" + artifact + "'; pwd >> '" + artifact + "'\"\n"
+		for _, moment := range []string{"pr", "delivery", "both"} {
+			at := `"` + moment + `"`
+			if moment == "both" {
+				at = `"pr", "delivery"`
+			}
+			config += "[checks." + moment + "]\nrun = \"echo checked >> '" + artifact + "." + moment + "'\"\nat = [" + at + "]\n"
+		}
 		if err := os.WriteFile(filepath.Join(seed, ".istari", "pipeline.toml"), []byte(config), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -176,6 +183,15 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full bool) {
 		if len(lines) != 2 || lines[0] != got.Candidate || lines[1] == ws.Dir {
 			t.Fatalf("checked head and directory = %s", data)
 		}
+		for _, moment := range []string{"pr", "delivery", "both"} {
+			data, err := os.ReadFile(artifact + "." + moment)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != "checked\n" {
+				t.Errorf("%s check output = %q, want one execution", moment, data)
+			}
+		}
 	}
 	if parents := git(remote, "rev-list", "--parents", "-n", "1", got.Ref); parents != got.Candidate+" "+base {
 		t.Fatalf("candidate parents = %s", parents)
@@ -219,6 +235,22 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full bool) {
 	for _, value := range []string{source, got.Candidate, base, ws.Branch, "checkpoint"} {
 		if !strings.Contains(string(encoded), value) {
 			t.Errorf("journal does not contain %s: %s", value, encoded)
+		}
+	}
+	if !advance && !full {
+		req := httptest.NewRequest(http.MethodPost, "/v1/delivery.submit", strings.NewReader(`{"actor":"agent:implementer-1"}`))
+		req.Header.Set("Authorization", "Bearer token")
+		repeated := httptest.NewRecorder()
+		srv.ServeHTTP(repeated, req)
+		if repeated.Code != http.StatusOK {
+			t.Fatalf("repeat submission = %d: %s", repeated.Code, repeated.Body)
+		}
+		var candidate struct{ Candidate string }
+		if err := json.Unmarshal(repeated.Body.Bytes(), &candidate); err != nil {
+			t.Fatal(err)
+		}
+		if candidate.Candidate != got.Candidate {
+			t.Errorf("repeat candidate = %s, want %s", candidate.Candidate, got.Candidate)
 		}
 	}
 }
