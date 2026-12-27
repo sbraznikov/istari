@@ -61,49 +61,28 @@ func left(m tui.Model) []string {
 	return out
 }
 
-func TestTheDecisionsScreenShowsTheGroupsWithCountsAndAges(t *testing.T) {
+func TestTheBoardShowsDecisionTicketsWithCountsAndAges(t *testing.T) {
 	t.Parallel()
 	m := decisionsScreen(t, waitingItems(), tui.Options{})
-	want := []string{
-		"  ╭─ Waiting for you ────────────────────── 6 items ─╮",
-		"  │ ◆ QUESTIONS                                    2 │",
-		"  │ service#205 spec                              5h │",
-		"  │ Merge through the queue                          │",
-		"  │ service#209                                   3h │",
-		"  │ Rate limits                                      │",
-		"  │                                                  │",
-		"  │ ◆ PULL REQUESTS                                3 │",
-		"  │ service#190 PR #482                           6h │",
-		"  │ Retry webhook delivery                           │",
-		"  │ core#55 PR #91                                2h │",
-		"  │ Drop legacy codec                                │",
-		"  │ service#187 PR #479                           1h │",
-		"  │ Paginate invoices                                │",
-		"  │                                                  │",
-		"  │ ◆ HOLDS                                        1 │",
-		"  │ service#177                                   9h │",
-		"  │ Export to CSV                                    │",
+	if header := lines(m)[0]; !strings.Contains(header, "Needs you 6") {
+		t.Errorf("header = %q, want six tickets that need the operator", header)
 	}
-	got := left(m)
-	for i, w := range want {
-		if got[i] != w {
-			t.Errorf("left line %d =\n%q, want\n%q", i, got[i], w)
+	for i, item := range waitingItems() {
+		view := plain(press(m, "/", item.Ticket, "enter").View())
+		for _, want := range []string{item.Title, []string{"5h", "3h", "6h", "2h", "1h", "9h"}[i]} {
+			if !strings.Contains(view, want) {
+				t.Errorf("decision card omits %q:\n%s", want, view)
+			}
 		}
-	}
-	if header := lines(m)[0]; !strings.Contains(header, " 3 Decisions 6 ") {
-		t.Errorf("header = %q, want the Decisions tab with the number 6", header)
 	}
 }
 
-func TestTheDecisionsTabNumberIsTheSumOfTheGroups(t *testing.T) {
+func TestTheNeedsYouCountIncludesQuestionsAndApprovals(t *testing.T) {
 	t.Parallel()
 	items := waitingItems()[1:4] // a question and two pull requests
 	m := decisionsScreen(t, items, tui.Options{})
-	if header := lines(m)[0]; !strings.Contains(header, " 3 Decisions 3 ") {
-		t.Errorf("header = %q, want the Decisions tab with the number 3", header)
-	}
-	if got := left(m)[0]; !strings.Contains(got, " 3 items ") {
-		t.Errorf("panel title = %q, want 3 items", got)
+	if header := lines(m)[0]; !strings.Contains(header, "Needs you 3") {
+		t.Errorf("header = %q, want three tickets that need the operator", header)
 	}
 }
 
