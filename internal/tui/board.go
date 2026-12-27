@@ -231,10 +231,12 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 			return m, false
 		}
 		r := rows[min(m.row, len(rows)-1)]
+		pending := false
 		for _, it := range m.waiting() {
 			if it.Ticket != r.Ref {
 				continue
 			}
+			pending = true
 			if it.Kind == WaitingPullRequest && it.Gate == "" {
 				if msg.String() == "a" || msg.String() == "r" {
 					m.refusal = "the pull request is approved already; it waits for the merge"
@@ -246,6 +248,9 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 				m.prompt = p
 				return m, true
 			}
+		}
+		if pending && slices.Contains([]string{"a", "r", "u", "U", "t", "b"}, msg.String()) {
+			return m, true
 		}
 		entries := m.entries()
 		for i, e := range entries {

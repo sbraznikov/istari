@@ -275,7 +275,7 @@ func TestAKeyThatDoesNotFitTheItemKindDoesNothing(t *testing.T) {
 			t.Parallel()
 			d := &decided{}
 			m := press(decisionsScreen(t, []tui.WaitingItem{c.item}, tui.Options{Decide: d.decide}), c.key)
-			if got, want := footerOf(m), " a  approve"; !strings.HasPrefix(got, want) {
+			if got, want := footerOf(m), " ⏎  ticket"; !strings.HasPrefix(got, want) {
 				t.Errorf("footer = %q, want the key hints %q", got, want)
 			}
 			press(m, "y")
@@ -314,7 +314,7 @@ func TestARefusedDecisionShowsTheReasonInTheFooterAndChangesNothing(t *testing.T
 	t.Parallel()
 	reason := errors.New("invalid_state: ticket gh:acme/service#177 is held for budget_exceeded: raise its size first, or use --anyway")
 	d := &decided{err: reason}
-	m := press(decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide}), "j", "j", "j", "j", "j")
+	m := press(decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide}), "/", "#177", "enter")
 	body := func(m tui.Model) []string { ls := lines(m); return ls[1 : len(ls)-1] }
 	before := body(m)
 	m = press(m, "u", "y")
@@ -324,7 +324,7 @@ func TestARefusedDecisionShowsTheReasonInTheFooterAndChangesNothing(t *testing.T
 	if got := body(m); !slices.Equal(got, before) {
 		t.Errorf("the items after the refusal =\n%s\nwant them unchanged\n%s", strings.Join(got, "\n"), strings.Join(before, "\n"))
 	}
-	if got, want := footerOf(press(m, "j")), " a  approve"; !strings.HasPrefix(got, want) {
+	if got, want := footerOf(press(m, "j")), "/ #177"; !strings.HasPrefix(got, want) {
 		t.Errorf("footer after the next key = %q, want the key hints %q", got, want)
 	}
 }
@@ -334,9 +334,9 @@ func TestADecisionShowsTheItemsOfTheDaemonAfterIt(t *testing.T) {
 	after := billing()
 	after.Waiting = waitingItems()[:5] // the hold is lifted
 	d := &decided{statuses: []tui.Status{after}}
-	m := press(decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide}), "j", "j", "j", "j", "j", "u", "y")
-	if header := lines(m)[0]; !strings.Contains(header, " 3 Decisions 5 ") {
-		t.Errorf("header = %q, want the Decisions tab with the number 5", header)
+	m := press(decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide}), "/", "#177", "enter", "u", "y")
+	if header := lines(m)[0]; !strings.Contains(header, "Needs you 5") {
+		t.Errorf("header = %q, want five tickets that need the operator", header)
 	}
 }
 
