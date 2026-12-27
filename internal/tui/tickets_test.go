@@ -104,25 +104,25 @@ func lineOf(t *testing.T, view, text string) string {
 	return ""
 }
 
-func TestTheStageBarStateRoundAndHoldOfEachState(t *testing.T) {
+func TestBoardKeepsEveryStateAndHoldInItsStage(t *testing.T) {
 	t.Parallel()
 	view := strings.Join(lines(ticketsScreen(t, stageRows()...)), "\n")
 	cases := map[string]*regexp.Regexp{
-		"service#1": regexp.MustCompile(`━───── new +— `),
-		"service#2": regexp.MustCompile(`━───── ready +◐ input `),
-		"service#3": regexp.MustCompile(`━━──── planning +— `),
-		"service#4": regexp.MustCompile(`━━━─── in_progress +◐ budget `),
-		"service#5": regexp.MustCompile(`━━━━── in_review 2/3 +— `),
-		"service#6": regexp.MustCompile(`━━━━━─ awaiting +— `),
+		"service#1": regexp.MustCompile(`Backlog \(1\)[\s\S]*service#1 P2 New · 1h`),
+		"service#2": regexp.MustCompile(`Ready \(1\)[\s\S]*service#2 P2 Ready · 2h[\s\S]*◐ needs_input`),
+		"service#3": regexp.MustCompile(`Planning \(1\)[\s\S]*service#3 P2 Planning · 3h`),
+		"service#4": regexp.MustCompile(`Implementation \(1\)[\s\S]*service#4 P2 In progress · 4h[\s\S]*◐ budget_exceeded`),
+		"service#5": regexp.MustCompile(`Review \(1\)[\s\S]*service#5 P2 In review · 5h`),
+		"service#6": regexp.MustCompile(`Delivery \(1\)[\s\S]*service#6 P2 Awaiting · 6h`),
 	}
 	for ref, want := range cases {
-		if got := lineOf(t, view, ref+" "); !want.MatchString(got) {
-			t.Errorf("row of %s = %q, want it to match %q", ref, got, want)
+		if !want.MatchString(view) {
+			t.Errorf("board omits stage facts for %s matching %q:\n%s", ref, want, view)
 		}
 	}
 }
 
-func TestAnOpenDecisionCardIsTheHoldAndARefinerShowsNextToNew(t *testing.T) {
+func TestHeldPlanningTicketsStayInPlanningAndPendingRefinementDoesNotInventAnAgent(t *testing.T) {
 	t.Parallel()
 	card := func(problem, status string) journal.Entry {
 		return journal.Entry{Kind: journal.Decision, Decision: &journal.DecisionEntry{Problem: problem, Status: status}}
@@ -134,14 +134,13 @@ func TestAnOpenDecisionCardIsTheHoldAndARefinerShowsNextToNew(t *testing.T) {
 			Journal: []journal.Entry{card("old", "proposed"), card("old", "chosen")}},
 		tui.TicketRow{Ref: "gh:acme/service#215", Title: "make login faster", State: "new", Refining: true},
 	)), "\n")
-	for ref, want := range map[string]*regexp.Regexp{
-		"service#209": regexp.MustCompile(` planning +◐ decision `),
-		"service#208": regexp.MustCompile(` planning +◐ input `),
-		"service#215": regexp.MustCompile(` new refining +— `),
-	} {
-		if got := lineOf(t, view, ref+" "); !want.MatchString(got) {
-			t.Errorf("row of %s = %q, want it to match %q", ref, got, want)
+	for _, want := range []string{"Backlog (1)", "Planning (2)", "service#208", "service#209", "service#215"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("board omits %q:\n%s", want, view)
 		}
+	}
+	if strings.Count(view, "◐ needs_input") != 2 || strings.Contains(view, "refiner-1") {
+		t.Errorf("board loses a hold or invents an agent:\n%s", view)
 	}
 }
 
@@ -214,12 +213,13 @@ func TestTheTicketsPanelCountsTheOpenTicketsByStateAndTheDoneOfToday(t *testing.
 	st.DoneToday = 4
 	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 30}), "2")
 	ls := lines(m)
-	if !strings.Contains(ls[1], "╭─ Tickets ─") || !strings.Contains(ls[1], "─ 7 open · 4 done today ─╮") {
-		t.Errorf("the top border = %q, want the title Tickets and 7 open · 4 done today", ls[1])
+	if !strings.Contains(ls[0], "4 done today") {
+		t.Errorf("header = %q, want four tickets completed today", ls[0])
 	}
-	want := "new 1  ready 2  planning 1  in_progress 1  in_review 1  awaiting 1"
-	if !strings.Contains(ls[2], "│ "+want+" ") {
-		t.Errorf("the first panel line = %q, want the counters %q", ls[2], want)
+	for _, want := range []string{"Backlog (1)", "Ready (2)", "Planning (1)", "Implementation (1)", "Review (1)", "Delivery (1)"} {
+		if !strings.Contains(strings.Join(ls, "\n"), want) {
+			t.Errorf("board omits %q", want)
+		}
 	}
 }
 
