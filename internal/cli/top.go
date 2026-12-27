@@ -295,8 +295,6 @@ func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]a
 		sr.PR = cmp.Or(cp.Checkpoint.PR, sr.PR)
 	}
 	switch r.Role {
-	case "implementer":
-		sr.Detail = fmt.Sprintf("slice %d", len(cps)+1)
 	case "reviewer":
 		if round := pipeline.RoundOf(task); round > 0 {
 			// The limit of the default pipeline settings: the client does
@@ -477,19 +475,9 @@ func (tr topRows) fill(st *tui.Status, tickets []api.TicketView) error {
 		if tk.Project != st.Project {
 			continue
 		}
-		if !tk.State.Finished() {
-			refs = append(refs, tk.Ref)
-		} else if tk.State == core.TicketDone && sameDay(tk.Updated, tr.now) {
+		refs = append(refs, tk.Ref)
+		if tk.State == core.TicketDone && sameDay(tk.Updated, tr.now) {
 			st.DoneToday++
-		}
-	}
-	// A child of another project shows under its parent (spec section
-	// 10.2); refs grows while it is read, so children of children come too.
-	for i := 0; i < len(refs); i++ {
-		for _, c := range tr.byRef[refs[i]].Children {
-			if child, ok := tr.byRef[c]; ok && !child.State.Finished() && !slices.Contains(refs, c) {
-				refs = append(refs, c)
-			}
 		}
 	}
 	for _, ref := range refs {
@@ -508,11 +496,22 @@ func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
 	if err != nil {
 		return tui.TicketRow{}, err
 	}
+	completedChildren := 0
+	for _, ref := range tk.Children {
+		if tr.byRef[ref].State == core.TicketDone {
+			completedChildren++
+		}
+	}
+	completed := time.Time{}
+	if tk.State == core.TicketDone {
+		completed = inStateSince(tk, j.Entries)
+	}
 	return tui.TicketRow{
 		Ref: tk.Ref, Title: tk.Title, URL: tk.URL, Priority: tk.Priority, Size: tk.Size, State: string(tk.State), Hold: tk.Hold,
 		Round: tr.round[tk.Ref], Rounds: tr.cfg.Defaults.MaxReviewRounds + tk.GrantedRounds, Refining: tr.refining[tk.Ref],
 		Age: tr.now.Sub(inStateSince(tk, j.Entries)), Spent: tr.spent[tk.Ref], Budget: tr.cfg.Defaults.BudgetUSD[tk.Size],
 		Needs: tk.Needs, Children: tk.Children, Journal: j.Entries, WorkState: j.WorkState,
+		CompletedChildren: completedChildren, Updated: tk.Updated, Completed: completed,
 	}, nil
 }
 

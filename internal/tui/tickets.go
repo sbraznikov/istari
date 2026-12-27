@@ -46,6 +46,10 @@ type TicketRow struct {
 	// Children are the references of the tickets a split made of this one
 	// (spec section 4.5); the table shows them under it.
 	Children []string
+	// CompletedChildren counts children in done, including other projects.
+	CompletedChildren int
+	// Updated is the last recorded activity. Completed is the completion time.
+	Updated, Completed time.Time
 	// Journal is the ticket journal in order, and WorkState the work state
 	// it gives: the preview shows what the ticket in the tracker shows
 	// (spec sections 4.6 and 10.2).

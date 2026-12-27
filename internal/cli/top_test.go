@@ -92,6 +92,21 @@ func reportFormatDaemon(t *testing.T) {
 	}
 }
 
+func TestTheBoardFeedIncludesHistoryAndOnlyProjectCards(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	reportFormatDaemon(t)
+	m := topOn(t, "1", "H")
+	frame := sgrRe.ReplaceAllString(m.View(), "")
+	for _, want := range []string{"New report format", "Use new report format", "Done today", "0/2 children"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("board has no %q:\n%s", want, frame)
+		}
+	}
+	if strings.Contains(frame, "Add format to component") {
+		t.Errorf("board includes a card from another project:\n%s", frame)
+	}
+}
+
 func TestTopOnTheTicketsTabShowsTheRowsAndThePreviewFromTheDaemon(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	reportFormatDaemon(t)
