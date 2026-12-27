@@ -54,7 +54,7 @@ func TestTheTicketsTableIsSortedByPriorityThenOldestFirst(t *testing.T) {
 	}
 }
 
-func TestChildrenAreShownOnceUnderTheirParentAlsoFromAnotherRepository(t *testing.T) {
+func TestFamilyTicketsAppearOnceAndParentDetailLinksAllChildren(t *testing.T) {
 	t.Parallel()
 	m := ticketsScreen(t,
 		tui.TicketRow{Ref: "gh:acme/service#211", Title: "Use new report format", Priority: "P1", State: "in_progress", Age: 35 * time.Minute},
@@ -66,12 +66,12 @@ func TestChildrenAreShownOnceUnderTheirParentAlsoFromAnotherRepository(t *testin
 		},
 		tui.TicketRow{Ref: "gh:o/core#57", Title: "Add format to component", State: "in_progress", Age: 40 * time.Minute},
 	)
-	want := []string{"service#210", "service#211", "core#57", "service#198"}
+	want := []string{"service#211", "service#210", "core#57", "service#198"}
 	if got := tableRefs(m); !slices.Equal(got, want) {
 		t.Errorf("table order = %v, want %v", got, want)
 	}
-	view := strings.Join(lines(m), "\n")
-	for _, mark := range []string{"├ service#211", "└ core#57"} {
+	view := plain(press(m, "/", "#210", "enter", "enter").View())
+	for _, mark := range []string{"service#211", "core#57"} {
 		if !strings.Contains(view, mark) {
 			t.Errorf("the view has no %q:\n%s", mark, view)
 		}
@@ -610,7 +610,7 @@ func TestPOnTheTicketsScreenPausesATicketAndUnpausesAPausedOneAfterY(t *testing.
 	}
 }
 
-func TestSortingAppliesToEveryLevelOfTheTicketTree(t *testing.T) {
+func TestBoardSortIncludesParentAndChildTicketsAsIndependentCards(t *testing.T) {
 	t.Parallel()
 	m := ticketsScreen(t,
 		tui.TicketRow{Ref: "gh:acme/service#1", State: "ready", Children: []string{"gh:acme/service#2", "gh:acme/service#3"}},
@@ -620,10 +620,10 @@ func TestSortingAppliesToEveryLevelOfTheTicketTree(t *testing.T) {
 		tui.TicketRow{Ref: "gh:acme/service#5", State: "ready", Priority: "P1", Age: time.Hour, Spent: 8},
 	)
 	for _, want := range [][]string{
-		{"service#1", "service#3", "service#5", "service#4", "service#2"},
-		{"service#1", "service#2", "service#3", "service#4", "service#5"},
-		{"service#1", "service#2", "service#3", "service#5", "service#4"},
-		{"service#1", "service#3", "service#5", "service#4", "service#2"},
+		{"service#3", "service#5", "service#4", "service#2", "service#1"},
+		{"service#4", "service#2", "service#3", "service#5", "service#1"},
+		{"service#3", "service#5", "service#4", "service#2", "service#1"},
+		{"service#3", "service#5", "service#4", "service#2", "service#1"},
 	} {
 		if got := tableRefs(m); !slices.Equal(got, want) {
 			t.Errorf("table order = %v, want %v", got, want)
