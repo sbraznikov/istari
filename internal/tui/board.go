@@ -313,14 +313,51 @@ func (m Model) boardGroups() []boardGroup {
 	for i := range groups {
 		g := &groups[i]
 		g.collapsed = !m.needsOnly && g.state == "done" && !m.doneOpen && !m.history
-		slices.SortFunc(g.rows, m.compare)
+		slices.SortFunc(g.rows, func(a, b TicketRow) int {
+			if running := m.hasRun(a.Ref); running != m.hasRun(b.Ref) {
+				if running {
+					return -1
+				}
+				return 1
+			}
+			return m.compare(a, b)
+		})
 	}
 	return groups
+}
+
+// columnRow skips empty and collapsed groups in the current filter (spec section 10.1).
+func (m Model) columnRow(backward bool) int {
+	var starts []int
+	current, count := 0, 0
+	for _, group := range m.boardGroups() {
+		if group.collapsed || len(group.rows) == 0 {
+			continue
+		}
+		if count <= m.row {
+			current = len(starts)
+		}
+		starts = append(starts, count)
+		count += len(group.rows)
+	}
+	if len(starts) < 2 {
+		return m.row
+	}
+	if backward {
+		return starts[(current+len(starts)-1)%len(starts)]
+	}
+	return starts[(current+1)%len(starts)]
 }
 
 func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 	if m.log != nil {
 		return m.logKey(msg)
+	}
+	if msg.Type == tea.KeyTab || msg.Type == tea.KeyShiftTab {
+		if !m.fullPreview {
+			m.row = m.columnRow(msg.Type == tea.KeyShiftTab)
+		}
+		return m, true
 	}
 	rows := m.boardRows()
 	if m.fullPreview {
@@ -489,18 +526,22 @@ func actionable(item WaitingItem) bool {
 	return item.Kind != WaitingPullRequest || item.Gate != ""
 }
 
+func (m Model) hasRun(ref string) bool {
+	for _, slot := range m.opts.Agents.Slots {
+		if slot.Run != nil && slot.Run.Ref == ref {
+			return true
+		}
+	}
+	return false
+}
+
 func (m Model) boardMatches(row TicketRow) bool {
 	if !m.matches(row) {
 		return false
 	}
 	switch m.boardFilter {
 	case 1:
-		for _, slot := range m.opts.Agents.Slots {
-			if slot.Run != nil && slot.Run.Ref == row.Ref {
-				return true
-			}
-		}
-		return false
+		return m.hasRun(row.Ref)
 	case 3:
 		return m.blocked(row)
 	case 4:

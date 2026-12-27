@@ -280,7 +280,7 @@ func TestQuestionMarkOpensTheHelpAndEscapeClosesIt(t *testing.T) {
 	closed := m.View()
 	m = press(m, "?")
 	help := strings.Join(lines(m), "\n")
-	for _, want := range []string{"Keys", "Board", "P", "switch project", "T", "next theme", "esc", "close help", "q", "quit", "stop active run"} {
+	for _, want := range []string{"Keys", "Board", "P", "switch project", "T", "next theme", "esc", "close help", "q", "quit", "Tab / Shift+Tab", "stop active run"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("the help has no %q:\n%s", want, help)
 		}
