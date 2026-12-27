@@ -21,3 +21,14 @@ The assertion then failed for typecheck and flaky at all three checkpoints.
 After the initial schedule change, checkpoints run test and format only,
 plus previous-snapshot verification. Full-change flaky selection, prerequisite
 scheduling, concurrency, cancellation, reuse and CLI evidence remain pending.
+
+The partial implementation checkpoint used main's unchanged configuration:
+
+```
+istari checkpoint "Added three-step runner schedule evidence and checkpoint selection boundary; next add pipeline execution settings and public CLI coverage"
+```
+
+Its required checks passed. Vet took 1.865869167 seconds. Fast affected-package
+tests took 92.730201459 seconds. Flaky took 99.955725833 seconds. Formatting
+took 0.073482958 seconds. The daemon reads check configuration from main;
+this ticket's configuration cannot change its own required check schedule.

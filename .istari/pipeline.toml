@@ -13,7 +13,7 @@ self_review = true
 typecheck = { run = "go vet ./...", at = ["pr"] }
 test      = "go test -short {dirs}"          # a checkpoint runs the packages whose tests the slice changed (#145); full runs before istari pr open
 full      = "go test ./..."
-format    = { run = "test -z \"$(gofmt -l .)\"", at = ["checkpoint"] }   # S0.1
+format    = { run = "test -z \"$(gofmt -l .)\"", at = ["checkpoint", "pr"] }   # S0.1
 tidy      = { run = "go mod tidy -diff", at = ["pr"] }
 lint      = { run = "golangci-lint run ./...", at = ["pr"] }   # the linters of .golangci.yml, as in CI (#228)
 race      = { run = "go test -race ./...", at = ["pr"] }
