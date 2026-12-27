@@ -226,6 +226,7 @@ type agentsFeed struct {
 	after store.Cursor
 	// checkpoints are the checkpoints of each ticket, the last one last.
 	checkpoints map[string][]checkpointEvent
+	operations map[string]string
 }
 
 // checkpointEvent is a journal.checkpoint event.
@@ -236,7 +237,7 @@ type checkpointEvent struct {
 
 func newAgentsFeed(c *client, cfg *config.Config) *agentsFeed {
 	return &agentsFeed{
-		c: c, cfg: cfg, checkpoints: map[string][]checkpointEvent{},
+		c: c, cfg: cfg, checkpoints: map[string][]checkpointEvent{}, operations: map[string]string{},
 	}
 }
 
@@ -324,13 +325,16 @@ func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]a
 		card.Branch = cmp.Or(last.Checkpoint.Branch, card.Branch)
 	}
 	sr.Card = card
+	if operation := f.operations[r.ID]; operation != "" {
+		sr.Detail = operation
+	}
 	return sr
 }
 
 // readCheckpoints reads new checkpoint events for the ticket cards.
 func (f *agentsFeed) readCheckpoints(ctx context.Context) error {
 	for {
-		page, err := f.c.events(ctx, f.after, store.Filter{TypePrefix: journal.EventPrefix + string(journal.Checkpoint)})
+		page, err := f.c.events(ctx, f.after, store.Filter{})
 		if err != nil {
 			return err
 		}
@@ -339,6 +343,20 @@ func (f *agentsFeed) readCheckpoints(ctx context.Context) error {
 		}
 		f.after = page[len(page)-1].Cursor
 		for _, e := range page {
+			if e.Type == runner.EventCheckStarted || e.Type == runner.EventCheckEnded {
+				var check runner.CheckEvent
+				if json.Unmarshal(e.Payload, &check) == nil {
+					if e.Type == runner.EventCheckStarted {
+						f.operations[e.Run] = check.Moment + ": " + check.Check + " running"
+					} else {
+						delete(f.operations, e.Run)
+					}
+				}
+				continue
+			}
+			if e.Type != journal.EventPrefix+string(journal.Checkpoint) {
+				continue
+			}
 			var cp checkpointEvent
 			if json.Unmarshal(e.Payload, &cp) != nil || cp.Checkpoint == nil {
 				continue

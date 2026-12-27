@@ -379,6 +379,10 @@ func TestBoardShowsTheRecordedCheckpointCheckOperation(t *testing.T) {
 	if !strings.Contains(frame, "checkpoint: flaky running") {
 		t.Errorf("board omits the running checkpoint check:\n%s", frame)
 	}
+	frame = sgrRe.ReplaceAllString(topOn(t, "B", "/", "#211", "enter", "enter").View(), "")
+	if !strings.Contains(frame, "Operation implementer-1 · implement · checkpoint: flaky running") {
+		t.Errorf("detail omits the recorded operation:\n%s", frame)
+	}
 }
 
 func TestTopReadsTheTranscriptOnlyWhenTheOperatorOpensTheLog(t *testing.T) {
