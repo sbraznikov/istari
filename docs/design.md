@@ -1282,6 +1282,12 @@ Event families: `ticket.*`, `task.*` (created, ready, claimed, renewed, released
 
 ## 9. CLI
 
+The operator can read a selected ticket with `POST /v1/ticket.content`.
+Request: `{"ref":"gh:acme/web#123"}`. Response: `{"ref":"gh:acme/web#123","body":"## Context\n\nExample\n"}`.
+The full reference must name a locally known ticket in a configured repository.
+The response body comes from the tracker description through the existing tracker `Get` operation.
+This operation is operator-only. Agent run tokens have no permission for it.
+
 `istari delivery submit` submits the current direct ticket's candidate (section 4.3). CLI ticket output shows delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict.
 Direct approval uses `istari gate approve` or `istari gate reject` with a trusted human actor. Direct tickets hide PR-only actions.
 `istari doctor` checks target existence, settings and credential capability. It shows protection refusal when observed; it does not promise that protection permits publication.
