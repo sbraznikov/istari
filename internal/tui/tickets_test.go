@@ -739,13 +739,13 @@ func TestTheTicketJournalWrapsAnswersAndDecisionChoices(t *testing.T) {
 	}
 }
 
-func TestAResizeFromTheFullScreenPreviewRestoresTableNavigation(t *testing.T) {
+func TestEscapeAfterResizingDetailRestoresBoardNavigation(t *testing.T) {
 	t.Parallel()
 	st := billing()
 	st.Tickets = []tui.TicketRow{{Ref: "gh:acme/service#1", Title: "First ticket", State: "ready"}, {Ref: "gh:acme/service#2", Title: "Second ticket", State: "ready"}}
 	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Width: 90, Height: 20}), "2", "enter")
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 20})
-	view := strings.Join(previewOf(press(next.(tui.Model), "j")), "\n")
+	view := strings.Join(previewOf(press(next.(tui.Model), "esc", "j")), "\n")
 	if !strings.Contains(view, "Second ticket") {
 		t.Errorf("wide table navigation did not select the next ticket: %s", view)
 	}
