@@ -165,3 +165,40 @@ func (c *Checkpoints) deliveryBaseline(ctx context.Context, run Run, base, name,
 	}
 	return result, nil
 }
+
+// RequireSubmitted refuses completion without a current checked direct candidate.
+func (c *Checkpoints) RequireSubmitted(ctx context.Context, run Run, settings core.DeliverySettings) error {
+	ref, ws, err := c.resolve(ctx, run)
+	if err != nil {
+		return err
+	}
+	if err := OnBranch(ctx, ws, run.Dir); err != nil {
+		return err
+	}
+	dirty, err := gitOut(ctx, run.Dir, "status", "--porcelain")
+	if err != nil {
+		return err
+	}
+	if dirty != "" {
+		return &core.Error{Code: core.CodeInvalidState, Message: "checkpoint the changed worktree and run istari delivery submit before completion"}
+	}
+	head, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	entries, err := c.journal.Stored(ctx, ref)
+	if err != nil {
+		return err
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		candidate := entries[i].Candidate
+		if candidate == nil {
+			continue
+		}
+		if candidate.Mode == "direct" && candidate.Target == settings.TargetBranch && candidate.SourceBranch == ws.Branch && candidate.SourceHead == head && candidate.Round == run.Task && candidate.Results != nil && !candidate.Results.Red {
+			return nil
+		}
+		break
+	}
+	return &core.Error{Code: core.CodeInvalidState, Message: "run istari delivery submit for the current source and round before completion"}
+}

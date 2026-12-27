@@ -26,40 +26,71 @@ import (
 
 func TestDeliverySubmitRecordsASquashCandidateWithoutAPullRequest(t *testing.T) {
 	t.Parallel()
-	testDeliverySubmit(t, false, false, false, false)
+	testDeliverySubmit(t, deliveryScenario{})
 }
 
 func TestDeliverySubmitIntegratesAnAdvancedTargetWithoutChangingTheSource(t *testing.T) {
 	t.Parallel()
-	testDeliverySubmit(t, true, false, false, false)
+	testDeliverySubmit(t, deliveryScenario{advance: true})
 }
 
 func TestDeliverySubmitRefusesConflictsWithoutChangingTheSourceOrTarget(t *testing.T) {
 	t.Parallel()
-	testDeliverySubmit(t, true, true, false, false)
+	testDeliverySubmit(t, deliveryScenario{advance: true, conflict: true})
 }
 
 func TestDeliverySubmitRunsFullChecksOnTheCandidate(t *testing.T) {
 	t.Parallel()
-	testDeliverySubmit(t, false, false, true, false)
+	testDeliverySubmit(t, deliveryScenario{full: true})
 }
 
 func TestDeliverySubmitRecordsFailedFinalChecksWithoutAdvancingImplementation(t *testing.T) {
 	t.Parallel()
-	testDeliverySubmit(t, false, false, true, true)
+	testDeliverySubmit(t, deliveryScenario{full: true, fail: true})
 }
 
 func TestDeliverySubmitDiagnosesARedSuiteAtTheRecordedTargetBase(t *testing.T) {
 	t.Parallel()
-	testDeliverySubmit(t, false, false, true, false, true)
+	testDeliverySubmit(t, deliveryScenario{full: true, baseline: "green"})
 }
 
 func TestDeliverySubmitHoldsAndYieldsImplementationWhenTheBaseFailsTwice(t *testing.T) {
 	t.Parallel()
-	testDeliverySubmit(t, false, false, true, false, false)
+	testDeliverySubmit(t, deliveryScenario{full: true, baseline: "red"})
 }
 
-func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool, redSuite ...bool) {
+func TestDeliverySubmitRetriesABaselineFailureBeforeHoldingTheTicket(t *testing.T) {
+	t.Parallel()
+	testDeliverySubmit(t, deliveryScenario{full: true, baseline: "flaky"})
+}
+
+type deliveryScenario struct {
+	missing    bool
+	completion string
+
+	advance  bool
+	conflict bool
+	full     bool
+	fail     bool
+	baseline string
+}
+
+func TestDirectCompletionRequiresRequirementEvidence(t *testing.T) {
+	t.Parallel()
+	testDeliverySubmit(t, deliveryScenario{completion: "missing evidence"})
+}
+
+func TestDirectCompletionAcceptsACheckedCandidateWithEvidenceWithoutAPullRequest(t *testing.T) {
+	t.Parallel()
+	testDeliverySubmit(t, deliveryScenario{completion: "success"})
+}
+
+func TestDirectCompletionRequiresASubmittedCandidate(t *testing.T) {
+	t.Parallel()
+	testDeliverySubmit(t, deliveryScenario{missing: true})
+}
+
+func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
@@ -77,15 +108,19 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool, redSui
 	git(root, "clone", remote, seed)
 	git(seed, "commit", "--allow-empty", "-m", "main")
 	artifact := filepath.Join(root, "checked")
-	if full {
+	if scenario.full {
 		if err := os.MkdirAll(filepath.Join(seed, ".istari"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		config := "[checks]\nfull = \"git rev-parse HEAD > '" + artifact + "'; pwd >> '" + artifact + "'\"\n"
-		if len(redSuite) > 0 {
+		if scenario.baseline != "" {
 			config = "[checks]\nfull = \"test ! -f second\"\n"
-			if !redSuite[0] {
+			if scenario.baseline == "red" {
 				config = "[checks]\nfull = \"echo baseline-failed; exit 1\"\n"
+			}
+			if scenario.baseline == "flaky" {
+				command := "if test -f '" + artifact + ".retry'; then exit 0; fi; if test -f '" + artifact + "'; then touch '" + artifact + ".retry'; else touch '" + artifact + "'; fi; exit 1"
+				config = "[checks]\nfull = \"" + command + "\"\n"
 			}
 		}
 		for _, moment := range []string{"pr", "delivery", "both"} {
@@ -95,7 +130,7 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool, redSui
 			}
 			config += "[checks." + moment + "]\nrun = \"echo checked >> '" + artifact + "." + moment + "'\"\nat = [" + at + "]\n"
 		}
-		if fail {
+		if scenario.fail {
 			config += "[checks.reject]\nrun = \"echo final-check-failed; exit 1\"\nat = [\"delivery\"]\n"
 		}
 		if err := os.WriteFile(filepath.Join(seed, ".istari", "pipeline.toml"), []byte(config), 0o644); err != nil {
@@ -135,9 +170,9 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool, redSui
 		git(ws.Dir, "commit", "-m", name)
 	}
 	source := git(ws.Dir, "rev-parse", "HEAD")
-	if advance {
+	if scenario.advance {
 		name := "target"
-		if conflict {
+		if scenario.conflict {
 			name = "first"
 		}
 		if err := os.WriteFile(filepath.Join(seed, name), []byte("target change"), 0o644); err != nil {
@@ -166,11 +201,21 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool, redSui
 	}
 	srv := api.NewServer(s, api.ServerOptions{Tracker: tracker, Workspaces: opts})
 	t.Cleanup(srv.Close)
+	if scenario.missing {
+		req := httptest.NewRequest(http.MethodPost, "/v1/run.complete", strings.NewReader(`{"actor":"agent:implementer-1"}`))
+		req.Header.Set("Authorization", "Bearer token")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("completion without a candidate = %d: %s", rec.Code, rec.Body)
+		}
+		return
+	}
 	req := httptest.NewRequest(http.MethodPost, "/v1/delivery.submit", strings.NewReader(`{"actor":"agent:implementer-1"}`))
 	req.Header.Set("Authorization", "Bearer token")
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
-	if len(redSuite) > 0 {
+	if scenario.baseline != "" {
 		if rec.Code == http.StatusOK {
 			t.Fatalf("red suite submission = %d: %s", rec.Code, rec.Body)
 		}
@@ -189,7 +234,12 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool, redSui
 			}
 		}
 		want := "green"
-		if !redSuite[0] {
+		if scenario.baseline == "flaky" {
+			if _, err := os.Stat(artifact + ".retry"); err != nil {
+				t.Fatalf("baseline retry: %v", err)
+			}
+		}
+		if scenario.baseline == "red" {
 			want = "red"
 			ticket, err := tickets.Get(ctx, ticketRef)
 			if err != nil {
@@ -222,7 +272,7 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool, redSui
 		}
 		return
 	}
-	if fail {
+	if scenario.fail {
 		if rec.Code == http.StatusOK {
 			t.Fatalf("failed checks submission = %d: %s", rec.Code, rec.Body)
 		}
@@ -247,7 +297,7 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool, redSui
 		}
 		return
 	}
-	if conflict {
+	if scenario.conflict {
 		if rec.Code == http.StatusOK {
 			t.Fatalf("conflicting submission = %d: %s", rec.Code, rec.Body)
 		}
@@ -275,7 +325,7 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool, redSui
 	if got.Mode != "direct" || got.Target != "dev" || got.Base != base || got.SourceBranch != ws.Branch || got.SourceHead != source || got.Candidate == "" || got.Round != "implement" {
 		t.Fatalf("submission = %+v", got)
 	}
-	if full {
+	if scenario.full {
 		data, err := os.ReadFile(artifact)
 		if err != nil {
 			t.Fatal(err)
@@ -297,12 +347,12 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool, redSui
 	if parents := git(remote, "rev-list", "--parents", "-n", "1", got.Ref); parents != got.Candidate+" "+base {
 		t.Fatalf("candidate parents = %s", parents)
 	}
-	if !advance {
+	if !scenario.advance {
 		if tree := git(remote, "rev-parse", got.Ref+"^{tree}"); tree != git(ws.Dir, "rev-parse", "HEAD^{tree}") {
 			t.Fatalf("candidate tree = %s", tree)
 		}
 	}
-	if advance {
+	if scenario.advance {
 		for _, name := range []string{"target", "first", "second"} {
 			if content := git(remote, "show", got.Ref+":"+name); content == "" {
 				t.Errorf("candidate file %s is empty", name)
@@ -338,7 +388,23 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool, redSui
 			t.Errorf("journal does not contain %s: %s", value, encoded)
 		}
 	}
-	if !advance && !full {
+	if scenario.completion != "" {
+		body := `{"actor":"agent:implementer-1"}`
+		want := http.StatusConflict
+		if scenario.completion == "success" {
+			want = http.StatusOK
+			body = `{"actor":"agent:implementer-1","evidence":{"head":"` + source + `","items":{"criterion:1":{"status":"done","evidence":"candidate contains the feature"}}}}`
+		}
+		req := httptest.NewRequest(http.MethodPost, "/v1/run.complete", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer token")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("completion = %d: %s, want %d", rec.Code, rec.Body, want)
+		}
+		return
+	}
+	if !scenario.advance && !scenario.full {
 		req := httptest.NewRequest(http.MethodPost, "/v1/delivery.submit", strings.NewReader(`{"actor":"agent:implementer-1"}`))
 		req.Header.Set("Authorization", "Bearer token")
 		repeated := httptest.NewRecorder()
