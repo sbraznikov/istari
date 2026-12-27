@@ -10,6 +10,19 @@ import (
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
+func TestBoardDetailShowsRecordedActivityAndFamily(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 50, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Parent", State: "in_progress", Children: []string{"#2", "#3"}, CompletedChildren: 1},
+	}}}, Agents: tui.AgentsData{Slots: []tui.Slot{{Profile: "implementer-1", Run: &tui.SlotRun{Ref: "#1", Stage: "implement", Detail: "saving checkpoint"}}}}})
+	view := plain(press(m, "enter").View())
+	for _, want := range []string{"saving checkpoint", "implementer-1", "1/2 children", "#2", "Last activity", "unknown"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("detail has no %q:\n%s", want, view)
+		}
+	}
+}
+
 func TestBoardHelpShowsTheBoardControls(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 180, Height: 100})

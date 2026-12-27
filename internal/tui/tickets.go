@@ -2,6 +2,7 @@ package tui
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -644,6 +645,25 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 		}
 	}
 	var links []seg
+	activity := "unknown"
+	if !r.Updated.IsZero() {
+		activity = r.Updated.UTC().Format(time.RFC3339)
+	}
+	body = append(body, fit(inner, seg{dim, "Last activity "}, seg{text, activity}))
+	operation := "unknown"
+	for _, slot := range m.opts.Agents.Slots {
+		if slot.Run != nil && slot.Run.Ref == r.Ref {
+			operation = slot.Profile + " · " + slot.Run.Stage + " · " + cmp.Or(slot.Run.Detail, "unknown")
+		}
+	}
+	body = append(body, m.wrapSegments(inner, seg{dim, "Operation "}, seg{text, operation})...)
+	if r.Hold != "" {
+		body = append(body, fit(inner, seg{dim, "Hold "}, seg{text, r.Hold}))
+	}
+	if len(r.Children) > 0 {
+		body = append(body, fit(inner, seg{text, fmt.Sprintf("%d/%d children done", r.CompletedChildren, len(r.Children))}))
+		body = append(body, m.wrapSegments(inner, seg{dim, "Children "}, seg{accent, strings.Join(r.Children, ", ")})...)
+	}
 	if e.parent != "" {
 		links = append(links, seg{dim, "parent "}, seg{accent, ticketRef(e.parent)})
 	}
