@@ -4,11 +4,24 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sbraznikov/istari/internal/tui"
 )
+
+func TestBoardSortUsesLastActivityInsteadOfSpend(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Old expensive work", State: "ready", Spent: 50},
+		{Ref: "#2", Title: "Recent work", State: "ready", Updated: time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)},
+	}}}})
+	view := plain(press(m, "s", "s").View())
+	if strings.Index(view, "Recent work") > strings.Index(view, "Old expensive work") {
+		t.Errorf("last activity sort puts old work first:\n%s", view)
+	}
+}
 
 func TestBoardDetailShowsRecordedActivityAndFamily(t *testing.T) {
 	t.Parallel()

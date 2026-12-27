@@ -541,7 +541,7 @@ const (
 )
 
 // sortNames name the orders in the panel title; the default has none.
-var sortNames = [...]string{sortPriority: "", sortAge: "by age", sortSpend: "by spend"}
+var sortNames = [...]string{sortPriority: "", sortAge: "by age", sortSpend: "by last activity"}
 
 // compare orders two rows in the order of m.sortBy: by priority, then the
 // oldest first (spec section 10.2); or the oldest first; or the highest
@@ -554,7 +554,7 @@ func (m Model) compare(a, b TicketRow) int {
 	case sortAge:
 		return cmp.Or(byAge, byPriority, ref)
 	case sortSpend:
-		return cmp.Or(cmp.Compare(b.Spent, a.Spent), byPriority, byAge, ref)
+		return cmp.Or(b.Updated.Compare(a.Updated), byPriority, byAge, ref)
 	}
 	return cmp.Or(byPriority, byAge, ref)
 }
