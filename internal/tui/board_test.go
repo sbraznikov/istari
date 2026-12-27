@@ -743,3 +743,67 @@ func TestBoardKeepsSelectionOnTheLastMatchingCardAfterFiltering(t *testing.T) {
 		t.Error("the paused filter lost the selection mark")
 	}
 }
+
+func TestTabCyclesThroughVisibleBoardColumns(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{90, 260} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			t.Parallel()
+			m := newModel(t, tui.Options{Width: width, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+				{Ref: "#1", State: "planning", Hold: "paused"},
+				{Ref: "#2", State: "planning", Hold: "paused"},
+				{Ref: "#3", State: "in_review"},
+				{Ref: "#4", State: "done"},
+			}}}})
+			m = press(m, "j")
+			for _, step := range []struct {
+				key  tea.KeyType
+				want string
+			}{{tea.KeyTab, "#3"}, {tea.KeyTab, "#1"}, {tea.KeyShiftTab, "#3"}} {
+				next, _ := m.Update(tea.KeyMsg{Type: step.key})
+				m = next.(tui.Model)
+				if !strings.Contains(plain(m.View()), "> "+step.want+" ") {
+					t.Fatalf("after %v want selection on %s", step.key, step.want)
+				}
+			}
+			m = press(m, "enter")
+			detail, _ := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+			if detail.View() != m.View() {
+				t.Error("Tab changed the open ticket")
+			}
+			m = press(m, "esc", "f", "f", "f", "f", "j")
+			next, _ := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+			if !strings.Contains(plain(next.View()), "> #2 ") {
+				t.Error("Tab moved within the only visible column")
+			}
+		})
+	}
+}
+
+func TestRunningTicketsLeadEachStageAndRefreshPreservesSelection(t *testing.T) {
+	t.Parallel()
+	projects := []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", State: "planning", Priority: "P0", Waiting: "plan: queued", Age: 4 * time.Hour},
+		{Ref: "#2", State: "planning", Priority: "P3", Age: 3 * time.Hour, Updated: time.Unix(100, 0)},
+		{Ref: "#3", State: "planning", Priority: "P2", Age: 2 * time.Hour},
+		{Ref: "#4", State: "in_review", Priority: "P0"},
+		{Ref: "#5", State: "in_review", Priority: "P3"},
+	}}}
+	agents := tui.AgentsData{Slots: []tui.Slot{{Run: &tui.SlotRun{Ref: "#2"}}, {Run: &tui.SlotRun{Ref: "#3"}}, {Run: &tui.SlotRun{Ref: "#5"}}}}
+	m := newModel(t, tui.Options{Width: 100, Height: 60, Projects: projects, Poll: func() (tui.PollData, error) { return tui.PollData{Projects: projects, Agents: agents}, nil }})
+	next, _ := m.Update(tui.PollMsg{})
+	m = next.(tui.Model)
+	if !strings.Contains(plain(m.View()), "> #1 ") {
+		t.Error("a new run changed the selected ticket")
+	}
+	for _, want := range []string{"#3 #2 #1 #5 #4", "#2 #3 #1 #5 #4", "#2 #3 #1 #5 #4"} {
+		var refs []string
+		for _, match := range regexp.MustCompile(`(#[0-9]+) P[0-3]`).FindAllStringSubmatch(plain(m.View()), -1) {
+			refs = append(refs, match[1])
+		}
+		if got := strings.Join(refs, " "); got != want {
+			t.Errorf("card order = %q, want %q", got, want)
+		}
+		m = press(m, "s")
+	}
+}

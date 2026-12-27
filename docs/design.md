@@ -1419,9 +1419,12 @@ Delivery distinguishes approval, merge waiting and direct publication when API d
 
 All, Running, Needs You, Blocked and Paused filters compose with project selection and search.
 Blocked means an unfinished ticket with a hold other than paused, or an unresolved dependency reported by the API.
-Sort by priority, stage age or last activity, with full reference as the final tie break.
+In each column, put tickets with a running agent first. Use the same rule as the Running filter.
+Within each group, sort by priority, stage age or last activity. Use the full reference as the final tie break.
 Needs You exposes matching cards even in collapsed columns.
-Arrow keys and `hjkl` move selection; mouse users select the same cards.
+Arrow keys and `hjkl` move selection. Mouse users select the same cards.
+On the board, Tab and Shift+Tab cycle through nonempty expanded groups in both layouts.
+Select the first card in the destination group. Keep selection when only one group has cards.
 Enter or a click opens detail. Refresh preserves focus by full reference, including stage changes.
 When a filter removes a card, select the nearest remaining card.
 
@@ -1465,6 +1468,7 @@ Actions give pending feedback before their API command completes, then success o
 | Key | Action |
 |---|---|
 | `P` | switch project |
+| `Tab` / `Shift+Tab` | next / previous board column |
 | `/` | search |
 | `f` | cycle All, Running, Needs You, Blocked, Paused |
 | `n` | Needs You |
