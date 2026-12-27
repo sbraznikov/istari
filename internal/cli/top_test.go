@@ -513,31 +513,23 @@ func topOn(t *testing.T, tab string, keys ...string) tui.Model {
 	return m
 }
 
-func TestTopOnTheDecisionsTabShowsTheItemsThatWaitForAHuman(t *testing.T) {
+func TestTopBoardShowsTheTicketsThatWaitForAHuman(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	waitingDaemon(t)
-	frame := sgrRe.ReplaceAllString(decisionsTop(t).View(), "")
-	if header := strings.Split(frame, "\n")[0]; !strings.Contains(header, " 3 Decisions 5 ") {
-		t.Errorf("header = %q, want the Decisions tab with the number 5", header)
+	frame := sgrRe.ReplaceAllString(decisionsTop(t, "n").View(), "")
+	if header := strings.Split(frame, "\n")[0]; !strings.Contains(header, "Needs you 5") {
+		t.Errorf("header = %q, want five tickets that need the operator", header)
 	}
 	inOrder(t, frame,
-		`Waiting for you .* 5 items .* Spec approval .* service#205`,
-		`◆ QUESTIONS +2 │`,
-		`│ service#205 spec +5h │`,
-		`│ Merge through the queue `,
-		`│ service#209 +3h │`,
-		`│ Rate limits `,
-		`◆ PULL REQUESTS +1 │`,
-		`│ service#190 PR #482 +\d+[smh] │`,
-		`│ Retry webhook delivery `,
-		`◆ HOLDS +2 │`,
-		`│ service#177 `,
-		`│ Export to CSV `,
-		`│ service#178 `,
-		`│ Add CI `,
+		`service#209 P2 Rate limits`,
+		`Rate limit key: tenant or API key\? · 3h`,
+		`service#205 P2 Merge through the queue`,
+		`spec approval: docs/design.md`,
+		`service#177 P2 Export to CSV`,
+		`service#178 P2 Add CI`,
+		`service#190 P2 Retry webhook delivery`,
 	)
-	inOrder(t, sgrRe.ReplaceAllString(decisionsTop(t, "j", "j").View(), ""),
-		`Pull request .* service#190`,
+	inOrder(t, sgrRe.ReplaceAllString(decisionsTop(t, "/", "#190", "enter", "enter").View(), ""),
 		`PULL REQUEST`,
 		`https://github.com/acme/service/pull/482`,
 		`AUTO-MERGE`,
@@ -572,11 +564,11 @@ func TestDecisionsLeavesOutAPullRequestWhoseApproveTaskIsDone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	frame := sgrRe.ReplaceAllString(decisionsTop(t).View(), "")
-	if header := strings.Split(frame, "\n")[0]; !strings.Contains(header, " 3 Decisions 1 ") {
-		t.Errorf("header = %q, want the Decisions tab with the number 1", header)
+	frame := sgrRe.ReplaceAllString(decisionsTop(t, "n").View(), "")
+	if header := strings.Split(frame, "\n")[0]; !strings.Contains(header, "Needs you 1") {
+		t.Errorf("header = %q, want one ticket that needs the operator", header)
 	}
-	inOrder(t, frame, `◆ PULL REQUESTS +1 │`, `│ service#190 `)
+	inOrder(t, frame, `Delivery \(1\)`, `service#190 `)
 	if strings.Contains(frame, "service#48 ") {
 		t.Errorf("the frame lists service#48, whose approve task is done:\n%s", frame)
 	}
