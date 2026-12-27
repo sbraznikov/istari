@@ -260,7 +260,7 @@ canceled — from any open state
 
 - The lease is 5 minutes by default; Runner renews it at every third of the term.
 - After expiry the task returns to `ready`, with the event `task.expired`. Any action by the old owner is rejected with `claim_lost`.
-- A run that stops (pause, timeout, a budget cap) keeps its lease until its stop checkpoint (section 4.6) and its end are recorded: Runner renews it as while the agent runs, so the task is not handed out while the checkpoint still commits, checks and pushes in the worktree. The stop checkpoint has a time limit of its own, `[daemon] stop_checkpoint_timeout` (15 minutes by default), on its commit, its checks and its push. When the limit is reached during the push, Runner asks the remote: a push the remote took makes the checkpoint, and its journal entry is recorded. Otherwise the checkpoint is abandoned: the commit it made is undone, the work stays uncommitted in the worktree, and the journal says so in a note naming the limit (and, when the remote did not answer, that whether it took the push is unknown). The next push leases on a push cut short that the remote took, so it is not refused. The run then ends as it would have (release on pause, fail on timeout, block on a budget cap), and the next run finds the work in the worktree.
+- A run that stops (pause, timeout, a budget cap) keeps its lease until its local recovery checkpoint and run end are recorded. `[daemon] stop_checkpoint_timeout` bounds capture, compatibility checks and private ref publication. An interrupted save does not rewrite HEAD. Complete private refs remain recovery points; unreferenced objects do not. Code records a note at the limit. The run then releases, fails or blocks as before.
 - An implementer that calls `istari complete` without a tracked PR receives a refusal and continues in the same run. The refusal does not yield the run, release the lease or spend an attempt. The agent finishes the ticket and checkpoint checks, opens the PR, then calls `istari complete`.
 - `max_attempts` is 3 by default. Once they are exhausted, the ticket gets the hold `attempts_exhausted`, and istari reports this in Slack.
 - An attempt is a run that fails its task. When code refuses what an agent submits, the refusal counts as an attempt only when it is about the submission itself: a result outside its schema, a YAML error, a finding outside the diff. A refusal about the ticket's state, such as a review submitted while the ticket is not yet `in_review`, is not the agent's fault: the run ends without a result, the task is released to `ready`, and no attempt is spent. The journal records once per task, in a note, that it was handed out before its ticket was in the state it belongs to, with the ticket's state.
@@ -445,19 +445,20 @@ The project key `admission` (section 12) says whether the first condition applie
 It also records the delivery intent and publication evidence of section 4.8. Recovery reconstructs delivery from this journal and remote refs.
 Work state and journal show delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict.
 
-Work on a ticket can be interrupted at any moment and for any reason. Another agent, in another harness, on another machine and after any amount of time must be able to continue it. So everything needed to continue is kept in three durable places, and the rest is considered expendable.
+Work on a ticket can be interrupted at any moment. Another implementer can resume from durable requirements, recovery metadata and content. Unpublished recovery content requires the local repository clone. Published branch content can be recovered on another machine. The durable places are:
 
 | Durable | What it stores |
 |---|---|
 | Ticket | requirements, decisions, questions and answers, assumptions, plan, checkpoints, state |
-| Branch | code, including unfinished code |
+| Local repository clone | immutable recovery snapshots and recovery metadata, including unfinished content |
+| Branch | committed delivery content |
 | PR | review and comments on the code |
 
 | Expendable | What happens when it is lost |
 |---|---|
 | Slack | the conversation is lost; decisions and answers are already recorded in the ticket |
 | Harness session and its context | a new run starts from the ticket and the branch |
-| Workspace | recreated from the branch |
+| Workspace | recreated from the branch and the latest complete local snapshot while the clone remains |
 | istari database | restored from the tracker with the `istari recover` command |
 
 **Ticket journal.** These are comments of a fixed form in the ticket itself. istari writes them on agent commands and on events in Slack.
@@ -682,7 +683,7 @@ Nobody assigns tasks, so the links between tickets, their order and their confli
 | Change zones | A ticket whose zone overlaps the zone of a ticket in progress does not start development: it gets the `waiting_zone` hold and starts when the first one is merged. Which one goes first is decided by priority and age. A split parent (T5) has no zone: the zone of its split plan does not count, and its children declare their own zones |
 | Leaving the zone | At every checkpoint the Runner compares the actual changes with the declared zone. Leaving it extends the zone and is recorded in the journal. If the extended zone touches another ticket in progress, the ticket with the lower priority stops at this checkpoint |
 | Merge queue | PRs of one repository are merged one at a time: the branch is updated from the main branch, CI is run again, then the merge. Code does not fix a conflict or red CI: the ticket is returned for rework (T10) |
-| Post-merge notification | Tickets in progress whose zones overlap the just-merged changes get a journal entry with the list of commits and update their branch at the nearest checkpoint |
+| Post-merge notification | Tickets in progress whose zones overlap the just-merged changes get a journal entry with the list of commits and update their branch at the next safe integration after recovery |
 | Plan freshness | A plan is written at the moment the ticket starts, not in advance, so only what is already running in parallel can go stale; this case is covered by the notification |
 
 **Merge conflict.** Only code performs the merge, but it does not try to resolve conflicts.
@@ -1046,7 +1047,7 @@ istari post "Size confirmed: M, three slices. Starting with the cache layer"
 istari ask "Is the reverse format needed for the v1 API?"     # entry in the ticket, question in Slack, hold
 istari decide --propose --file card.yaml   # decision card: problem, state, options, recommendation
 istari assume "Taking the cache size from the current config"
-istari checkpoint "Cache layer rewritten; next is the race test"   # commit, push, entry in the ticket
+istari checkpoint "Cache layer rewritten; next is the race test"   # local recovery snapshot and journal entry
 istari pr open --title "..."            # creates a PR with a link to the ticket
 istari review reply --finding 2 "the duplicate is the spec's own wording"   # implementer: why finding 2 of the latest review is not a flaw here (section 7.6)
 istari schedule --in 5m "check CI"
@@ -1234,9 +1235,11 @@ Which documents are a repository's sources of truth is the repository's knowledg
 
 A repeat is refused without running anything: when the last `istari pr open` of the ticket was red and the branch's HEAD is still the commit it judged, the next `istari pr open` is refused at once. The refusal names the commit and what to do next: change the code, or merge the main branch. A red that main failed too is not the commit's: after the hold is lifted, `istari pr open` on the same commit runs the checks again.
 
-The "red first" rule is also verified by code: at a checkpoint it runs the slice's new tests on the code of the previous checkpoint and expects a failure. If a test passes there, the slice is not counted: the test verifies nothing. The check is enabled by default and is disabled by the `verify_red` parameter.
+Until #557 supplies cycle evidence commands, configured checkpoint checks remain a compatibility path. They run in a detached worktree of captured content. Available results remain factual; absent results stay unknown. A recovery save does not prove a TDD cycle.
 
-That the previous code passes on its own is taken from the journal: the previous checkpoint's `test` result. Only when there is none, on the first slice of a branch or after a checkpoint without a `test` result, is the `test` command run on the previous code without the new tests first; if it fails there, red first cannot be judged and the entry says so. `verify_red` runs in a worktree of its own, one per ticket, at a fixed path next to the ticket's worktree, so the test caches of the toolchain, keyed by the path, stay warm between slices. Each use resets it to the previous checkpoint's commit and removes untracked files; it is removed together with the ticket's worktree. When the `test` command carries `{files}` or `{dirs}`, the run with the new tests fills them with the slice's test files, so only the new tests are judged; without them red first is judged on the exit code of the whole command, and the entry notes this.
+The configured "red first" compatibility check is run by code: at a checkpoint it runs the slice's new tests on the code of the previous checkpoint and expects a failure. If a test passes there, the slice is not counted: the test verifies nothing. The check is enabled by default and is disabled by the `verify_red` parameter.
+
+That the previous code passes on its own is taken from the journal: the previous checkpoint's `test` result. Only when there is none, on the first slice of a branch or after a checkpoint without a `test` result, is the `test` command run on the previous code without the new tests first; if it fails there, red first cannot be judged and the entry says so. `verify_red` runs in a worktree of its own, one per ticket, at a fixed path next to the ticket's worktree, so the test caches of the toolchain, keyed by the path, stay warm between slices. Each use resets it to the previous snapshot (or legacy checkpoint commit) and removes untracked files; it is removed together with the ticket's worktree. When the `test` command carries `{files}` or `{dirs}`, the run with the new tests fills them with the slice's test files, so only the new tests are judged; without them red first is judged on the exit code of the whole command, and the entry notes this.
 
 **Working with git.** The principle applies to the result, not to the commands. Git operations come in two kinds:
 
@@ -1254,7 +1257,7 @@ Code sets the boundaries and checks the result:
 | Pushing to the remote repository | only through `istari`. The agent has no GitHub token; only the branch of its own ticket can be pushed, including an overwrite after a rebase |
 | Ticket trailer in commits | added by a git hook in the worktree; the agent does not need to remember it |
 | Checkpoint | `istari checkpoint` captures local content and recovery metadata under a private ref, runs configured compatibility checks and records the result in the journal; it does not commit or push the ticket branch |
-| State check | at a checkpoint and before opening a PR: the branch is the right one; there are no uncommitted changes; the branch is based on the current main branch; the changes are compared against the zone |
+| State check | at a checkpoint: the branch is correct and captured changes are compared against the zone. Before opening a PR: code commits final content, requires the current main branch, runs delivery checks and publishes the branch |
 | Prohibitions | a short list of what goes beyond the ticket: other worktrees and the main working copy, changing the remote repository address and credentials, pushing around `istari` |
 
 The prohibitions are enforced by a harness hook and by the token's permissions, not by a request in the role instruction. A harness that cannot run the hook gets no runs (section 7.3).

@@ -768,7 +768,6 @@ func TestAStopCheckpointPastItsLimitIsAbandonedAndTheWorkStaysInTheWorktree(t *t
 	abandonedAtItsLimit(t, f, s, task, stopLimit)
 }
 
-
 // abandonedAtItsLimit checks that a paused run whose stop checkpoint
 // outlasts limit ends, its task released, with the work uncommitted in the
 // worktree, nothing pushed, no checkpoint and a journal note naming the
@@ -812,7 +811,6 @@ func abandonedAtItsLimit(t *testing.T, f *runFixture, s fakeSession, task core.T
 		t.Fatalf("journal = %+v, want a note naming the limit and the uncommitted work", entries)
 	}
 }
-
 
 func TestARejectedResultFailsTheRunEvenAfterComplete(t *testing.T) {
 	t.Parallel()
@@ -1179,4 +1177,34 @@ func stoppedSnapshot(t *testing.T, f *runFixture) string {
 		t.Fatal("stopped checkpoint has no local snapshot")
 	}
 	return entry.Checkpoint.Snapshot
+}
+
+func TestRunnerPreservesNewerRecoveryEditsBeforeMainIntegration(t *testing.T) {
+	t.Parallel()
+	f := newRunner(t, runner.RunnerOptions{})
+	tk, _ := f.readyTask(t, 22)
+	w, err := f.ws.Ensure(ctx, tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(w.Dir, "README.md"), "saved recovery\n")
+	cp := runner.NewCheckpoints(f.ws, journal.New(nil, f.store, nil), nil, "serialize")
+	if _, err := cp.Make(ctx, runner.Run{Ticket: tk.Ref, Dir: w.Dir, Role: "implementer", Profile: "previous-implementer"}, "Saved work; resume recovery work"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(w.Dir, "newer.txt"), "newer local edit\n")
+	f.moveMain(t, map[string]string{"main-file.txt": "main content\n"})
+	head := gitIn(t, w.Dir, "rev-parse", "HEAD")
+	f.start(t)
+	s := f.session(t)
+	defer s.Stop(0) //nolint:errcheck // the fake session's Stop always returns nil
+	if got := gitIn(t, w.Dir, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("startup HEAD = %s, want unchanged %s", got, head)
+	}
+	if exists(filepath.Join(w.Dir, "main-file.txt")) {
+		t.Fatal("startup merged main before recovery conflicts were resolved")
+	}
+	if !strings.Contains(s.spec.Brief, "newer.txt") || !strings.Contains(s.spec.Brief, "resume recovery work") {
+		t.Fatalf("startup brief = %s, want conflict path and recovery journal", s.spec.Brief)
+	}
 }

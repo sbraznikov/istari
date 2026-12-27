@@ -351,6 +351,13 @@ func (p *PullRequests) onMain(ctx context.Context, ticket string, ws Workspace, 
 // RequirePublished keeps the implementer in its run until the current
 // commit passes pr open. A checkpoint alone also pushes the branch.
 func (p *PullRequests) RequirePublished(ctx context.Context, run Run, pr vcs.Tracked) error {
+	status, err := gitOut(ctx, run.Dir, "status", "--porcelain")
+	if err != nil {
+		return err
+	}
+	if status != "" {
+		return &core.Error{Code: core.CodeInvalidState, Message: "local recovery content needs publication. Continue in this run. Run istari pr open before istari complete"}
+	}
 	head, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
 	if err != nil {
 		return err
@@ -364,7 +371,11 @@ func (p *PullRequests) RequirePublished(ctx context.Context, run Run, pr vcs.Tra
 		return err
 	}
 	last := lastCheckpoint(entries, anyCheckpoint)
-	if last != nil && last.Red && last.Commit == shortCommit(head) {
+	content, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		return err
+	}
+	if last != nil && last.Red && (last.Commit == shortCommit(head) || last.Content == content) {
 		return &core.Error{Code: core.CodeInvalidState, Message: "failed checks: " + failedChecks(last) + ". Fix the failure, checkpoint and run istari pr open"}
 	}
 	// A recovered PR can predate vcs.pushed. Its last PR entry still

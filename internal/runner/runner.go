@@ -770,6 +770,15 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 			return nil
 		}
 		run.Dir = ws.Dir
+		ref, err := tickets.ParseRef(task.Ticket)
+		if err != nil {
+			fail("recovery journal: " + err.Error())
+			return nil
+		}
+		if err := publishRecovery(bg, r.opts.Journal, ref); err != nil {
+			fail("recovery journal: " + err.Error())
+			return nil
+		}
 		// A run in the ticket's worktree reads the other repositories of the
 		// project on their main branch, and does not write them (spec 7.2).
 		if siblings, err = r.ws.Siblings(bg, task.Ticket); err != nil {

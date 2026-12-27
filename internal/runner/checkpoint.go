@@ -46,6 +46,12 @@ func (c *Checkpoints) Make(ctx context.Context, run Run, message string) (journa
 	if err != nil {
 		return journal.Entry{}, err
 	}
+	if err := c.ws.reconcileSnapshots(ctx, ws, false); err != nil {
+		return journal.Entry{}, err
+	}
+	if err := publishRecovery(ctx, c.journal, ref); err != nil {
+		return journal.Entry{}, err
+	}
 	e, err := c.saveSnapshot(ctx, run, ws, message)
 	if err != nil {
 		return journal.Entry{}, err

@@ -694,7 +694,6 @@ func redDir(ws Workspace) string { return ws.Dir + redSuffix }
 
 const redSuffix = ".red"
 
-
 // redCheckout returns the ticket's verify_red worktree at commit, with no
 // untracked or ignored files: what one checkpoint left there is gone at the
 // next. It is made at its first use and removed with the ticket's worktree.

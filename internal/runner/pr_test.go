@@ -385,6 +385,33 @@ func TestPrOpenCommitsAndPublishesLocallySavedWork(t *testing.T) {
 	}
 }
 
+func TestLocallySavedEditsNeedFinalPublicationBeforeCompletion(t *testing.T) {
+	t.Parallel()
+	f, _, prs := prFixture(t, "[checks]\ntest = \"true\"\nfull = \"true\"\n")
+	if _, err := prs.Open(ctx, f.run, "Initial content", description); err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", "HEAD"))
+	write(t, filepath.Join(f.ws.Dir, "cache.go"), "package cache\n")
+	f.checkpoint(t, "Saved newer content; deliver")
+	if err := prs.RequirePublished(ctx, f.run, vcs.Tracked{Head: head}); err == nil {
+		t.Fatal("completion accepted local content that has not been published")
+	}
+}
+
+func TestARedSnapshotOfPublishedContentBlocksCompletion(t *testing.T) {
+	t.Parallel()
+	f, _, prs := prFixture(t, "[checks]\ntest = { run = \"false\", at = [\"checkpoint\"] }\nfull = \"true\"\n")
+	if _, err := prs.Open(ctx, f.run, "Published content", description); err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", "HEAD"))
+	f.checkpoint(t, "Saved published content; fix failing check")
+	if err := prs.RequirePublished(ctx, f.run, vcs.Tracked{Head: head}); err == nil {
+		t.Fatal("completion accepted a red snapshot of the published content")
+	}
+}
+
 func TestPrOpenJournalsTheFullChecksItRan(t *testing.T) {
 	t.Parallel()
 	f, _, prs := prFixture(t, "[checks]\ntypecheck = \"true\"\ntest = \"true\"\nfull = \"echo FULL SUITE BROKE; exit 1\"\n")

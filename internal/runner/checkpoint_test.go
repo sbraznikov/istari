@@ -1,7 +1,10 @@
 package runner_test
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +17,7 @@ import (
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/github"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
@@ -209,6 +213,12 @@ func TestCloneCleanupKeepsLocalRecoveryAfterWorktreeLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Clock: func() time.Time { return time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC) }})
+	if _, err := w.Prune(ctx, []core.Ticket{f.tk}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.RemoveFinished(ctx, []core.Ticket{f.tk}); err != nil {
+		t.Fatal(err)
+	}
 	n, err := w.RemoveUnusedClones(ctx, nil, time.Hour)
 	if err != nil || n != 0 {
 		t.Fatalf("clone cleanup = %d, %v, want retained clone", n, err)
@@ -309,6 +319,144 @@ func TestRecoveryPreservesNewerEditsAndNamesConflictingPaths(t *testing.T) {
 	}
 	if got := strings.TrimSpace(gitIn(t, f.ws.Dir, "show", saved.Snapshot+":new.txt")); got != "saved new file" {
 		t.Fatalf("original snapshot = %q, want saved new file", got)
+	}
+}
+
+func TestACompleteSaveSurvivesInterruptedJournalPublication(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(unavailable.Close)
+	adapter := github.New(github.Options{BaseURL: unavailable.URL, Token: "test-token"})
+	workspaces := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	cp := runner.NewCheckpoints(workspaces, journal.New(adapter, f.store, nil), nil, "serialize")
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "complete before publication\n")
+	if _, err := cp.Make(ctx, f.run, "Complete save; publish journal later"); err == nil {
+		t.Fatal("save succeeded while journal publication was unavailable")
+	}
+	ids := strings.Fields(gitIn(t, f.ws.Dir, "for-each-ref", "--format=%(objectname)", "refs/istari/recovery/"+f.ws.Branch+"/"))
+	if len(ids) != 1 {
+		t.Fatalf("complete recovery points = %v, want one", ids)
+	}
+	if err := os.RemoveAll(f.ws.Dir); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := workspaces.Ensure(ctx, f.tk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := journal.New(nil, f.store, nil).Stored(ctx, ref)
+	if err != nil || len(entries) != 1 || entries[0].Checkpoint.Snapshot != ids[0] || entries[0].Checkpoint.Next != "publish journal later" {
+		t.Fatalf("recovered journal = %v, %v, want the complete save once", entries, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(f.ws.Dir, "src.txt")); err != nil || string(got) != "complete before publication\n" {
+		t.Fatalf("recovered content = %q, %v", got, err)
+	}
+}
+
+func TestAnInterruptedSaveBeforePersistenceKeepsTheLastCompleteRecoveryPoint(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "complete\n")
+	saved := f.checkpoint(t, "Complete; next")
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "incomplete\n")
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := f.cp.Make(canceled, f.run, "Incomplete; retry"); err == nil {
+		t.Fatal("canceled save succeeded")
+	}
+	ids := strings.Fields(gitIn(t, f.ws.Dir, "for-each-ref", "--format=%(objectname)", "refs/istari/recovery/"+f.ws.Branch+"/"))
+	if len(ids) != 1 || ids[0] != saved.Snapshot {
+		t.Fatalf("recovery points = %v, want only %s", ids, saved.Snapshot)
+	}
+}
+
+func TestLegacyCheckpointCommitsRemainRecoveryPoints(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "legacy modified\n")
+	write(t, filepath.Join(f.ws.Dir, "new.txt"), "legacy new\n")
+	if err := os.Remove(filepath.Join(f.ws.Dir, "run-tests.sh")); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, f.ws.Dir, "add", "-A")
+	gitIn(t, f.ws.Dir, "commit", "-q", "-m", "legacy checkpoint")
+	gitIn(t, f.ws.Dir, "push", "-q", "origin", f.ws.Branch)
+	id := strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", "HEAD"))
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := journal.New(nil, f.store, nil)
+	if err := j.Append(ctx, ref, journal.Entry{Kind: journal.Checkpoint, Actor: "agent:old-implementer", Checkpoint: &journal.CheckpointEntry{Done: "Legacy save", Next: "Continue legacy work", Commit: id[:12], Branch: f.ws.Branch}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(f.ws.Dir); err != nil {
+		t.Fatal(err)
+	}
+	w := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	ws, err := w.Ensure(ctx, f.tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{"src.txt": "legacy modified\n", "new.txt": "legacy new\n"} {
+		got, err := os.ReadFile(filepath.Join(ws.Dir, path))
+		if err != nil || string(got) != want {
+			t.Fatalf("legacy %s = %q, %v, want %q", path, got, err, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(ws.Dir, "run-tests.sh")); !os.IsNotExist(err) {
+		t.Fatalf("legacy deletion was lost: %v", err)
+	}
+	entries, err := j.Stored(ctx, ref)
+	if err != nil || journal.Summarize(entries).Next != "Continue legacy work" {
+		t.Fatalf("legacy journal = %v, %v", entries, err)
+	}
+}
+
+func TestACheckpointCanCaptureADeletedTestFile(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	f.slice(t, "first")
+	first := f.checkpoint(t, "Saved first test; remove it")
+	if err := os.Remove(filepath.Join(f.ws.Dir, "tests", "first.sh")); err != nil {
+		t.Fatal(err)
+	}
+	saved := f.checkpoint(t, "Removed first test; continue")
+	if got := gitIn(t, f.ws.Dir, "ls-tree", "--name-only", saved.Snapshot, "tests/first.sh"); got != "" {
+		t.Fatalf("deleted test in snapshot = %q, want absent", got)
+	}
+	if got := gitIn(t, f.ws.Dir, "ls-tree", "--name-only", first.Snapshot, "tests/first.sh"); strings.TrimSpace(got) != "tests/first.sh" {
+		t.Fatalf("original test = %q, want immutable original content", got)
+	}
+}
+
+func TestLegacyRecoveryReportsNewerLocalEdits(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", "HEAD"))
+	if err := journal.New(nil, f.store, nil).Append(ctx, ref, journal.Entry{Kind: journal.Checkpoint, Actor: "agent:old-implementer", Checkpoint: &journal.CheckpointEntry{Done: "Legacy save", Commit: head, Branch: f.ws.Branch}}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "newer legacy edit\n")
+	w := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	ws, err := w.Ensure(ctx, f.tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ws.Reason, "src.txt") {
+		t.Fatalf("legacy recovery reason = %q, want src.txt", ws.Reason)
 	}
 }
 
@@ -419,7 +567,6 @@ func TestAfterACrashOnlyWorkAfterTheLastCheckpointIsLost(t *testing.T) {
 	}
 }
 
-
 // mergedNote notes in the ticket's journal that a merge into main changed
 // its change zone, as the engine does after a merge (spec 4.9).
 func (f *cpFixture) mergedNote(t *testing.T) {
@@ -434,10 +581,6 @@ func (f *cpFixture) mergedNote(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-
-
-
-
 
 func TestACheckpointCanSaveNewRecoveryMetadataForUnchangedContent(t *testing.T) {
 	t.Parallel()

@@ -53,6 +53,9 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	}
 	done, next, _ := strings.Cut(message, ";")
 	cp := &journal.CheckpointEntry{Done: strings.TrimSpace(done), Next: strings.TrimSpace(next), Reason: "explicit recovery save", Content: tree, Branch: ws.Branch, Checks: map[string]string{"typecheck": "unknown", "test": "unknown"}}
+	if cp.Done == "" {
+		cp.Done = "checkpoint"
+	}
 	entry := journal.Entry{Kind: journal.Checkpoint, At: c.ws.opts.Clock().UTC(), Actor: run.Agent(), Checkpoint: cp}
 	// An unreferenced commit allows checks to run against the exact saved tree.
 	content, err := git("recovery content\n", "commit-tree", tree, "-p", head)
@@ -89,18 +92,25 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 			}
 		}
 	}
-	files, err := git("", "diff", "--name-only", previous, content)
+	files, err := git("", "diff", "--name-status", "-M", previous, content)
 	if err != nil {
 		return journal.Entry{}, err
 	}
-	var tests []string
+	var tests, gone []string
 	if files != "" {
-		cp.Files = strings.Split(files, "\n")
-		for _, file := range cp.Files {
-			if checks.IsTest(file) {
-				tests = append(tests, file)
+		for _, line := range strings.Split(files, "\n") {
+			fields := strings.Split(line, "\t")
+			status, paths := fields[0], fields[1:]
+			path := paths[len(paths)-1]
+			cp.Files = append(cp.Files, path)
+			if (status == "D" || strings.HasPrefix(status, "R")) && checks.IsTest(paths[0]) {
+				gone = append(gone, paths[0])
+			}
+			if status != "D" && checks.IsTest(path) {
+				tests = append(tests, path)
 			}
 		}
+		slices.Sort(cp.Files)
 	}
 	if based, main, err := c.ws.BasedOnMain(ctx, ws, run.Dir); err != nil {
 		return journal.Entry{}, err
@@ -136,7 +146,7 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 		var judged, passed bool
 		// verify_red is red only when the new tests pass on the previous code.
 		_, _, eventErr := c.ws.timedCheck(ctx, run, MomentCheckpoint, "verify_red", func() (bool, string) {
-			judged, passed, err = c.onPrevious(ctx, ws, run.Dir, prev, prevTest, tests, nil, test)
+			judged, passed, err = c.onPrevious(ctx, ws, scratch, prev, prevTest, tests, gone, test)
 			return err == nil && (!judged || !passed), ""
 		})
 		if err == nil {
@@ -283,6 +293,9 @@ func (w *Workspaces) recoveryConflicts(ctx context.Context, ws Workspace) (strin
 	for i := len(entries) - 1; i >= 0; i-- {
 		if cp := entries[i].Checkpoint; cp != nil {
 			snapshot = cp.Snapshot
+			if snapshot == "" {
+				snapshot = cp.Commit
+			}
 			break
 		}
 	}
@@ -325,4 +338,20 @@ func (w *Workspaces) recoveryConflicts(ctx context.Context, ws Workspace) (strin
 		return "", err
 	}
 	return "recovery conflicts with newer local edits in " + strings.ReplaceAll(paths, "\n", ", ") + "; preserve these edits and save a new checkpoint before main integration", nil
+}
+
+// publishRecovery retries journal publication by stable snapshot identity.
+func publishRecovery(ctx context.Context, j *journal.Journal, ref tickets.Ref) error {
+	entries, err := j.Stored(ctx, ref)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Checkpoint != nil && entry.Checkpoint.Snapshot != "" {
+			if err := j.Append(ctx, ref, entry); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

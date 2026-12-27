@@ -149,6 +149,7 @@ type CheckpointEntry struct {
 	Content  string `json:"content,omitempty"`  // full ID of the saved Git tree
 	Reason   string `json:"reason,omitempty"`   // why the recovery point was saved
 	Sequence int    `json:"sequence,omitempty"` // local save order, independent of clock precision
+
 	Done   string            `json:"done"`
 	Next   string            `json:"next,omitempty"`
 	Branch string            `json:"branch,omitempty"`
@@ -780,6 +781,38 @@ func (j *Journal) Append(ctx context.Context, ref tickets.Ref, e Entry) error {
 
 // append is Append with the journal locked.
 func (j *Journal) append(ctx context.Context, ref tickets.Ref, e Entry) error {
+	alreadyStored := false
+	if e.Checkpoint != nil && e.Checkpoint.Snapshot != "" {
+		stored, err := j.Stored(ctx, ref)
+		if err != nil {
+			return err
+		}
+		for _, prior := range stored {
+			if prior.Checkpoint != nil && prior.Checkpoint.Snapshot == e.Checkpoint.Snapshot {
+				e, alreadyStored = prior, true
+				break
+			}
+		}
+		if j.tracker == nil && alreadyStored {
+			return nil
+		}
+		if j.tracker != nil {
+			remote, err := j.Read(ctx, ref)
+			if err != nil {
+				return err
+			}
+			for _, prior := range remote {
+				if prior.Checkpoint != nil && prior.Checkpoint.Snapshot == e.Checkpoint.Snapshot {
+					if !alreadyStored {
+						if err := j.appendStored(ctx, ref, prior); err != nil {
+							return err
+						}
+					}
+					return j.updateWorkState(ctx, ref)
+				}
+			}
+		}
+	}
 	if e.At.IsZero() {
 		e.At = j.clock().UTC()
 	}
@@ -794,13 +827,31 @@ func (j *Journal) append(ctx context.Context, ref tickets.Ref, e Entry) error {
 		}
 		e.Comment = posted.ID
 	}
+	if !alreadyStored {
+		if err := j.appendStored(ctx, ref, e); err != nil {
+			return err
+		}
+	}
+	return j.updateWorkState(ctx, ref)
+}
+
+func (j *Journal) appendStored(ctx context.Context, ref tickets.Ref, e Entry) error {
 	data, err := json.Marshal(e)
 	if err != nil {
 		return err
 	}
-	if _, err := j.store.Append(ctx, store.Event{Type: EventPrefix + string(e.Kind), At: e.At, Actor: e.Actor, Ticket: ref.String(), Payload: data}); err != nil {
-		return err
+	var changes []store.Change
+	if e.Checkpoint != nil && e.Checkpoint.Snapshot != "" {
+		changes = append(changes, store.Change{Kind: "recovery_checkpoint", ID: ref.String() + "/" + e.Checkpoint.Snapshot, Data: data})
 	}
+	_, err = j.store.Append(ctx, store.Event{Type: EventPrefix + string(e.Kind), At: e.At, Actor: e.Actor, Ticket: ref.String(), Payload: data}, changes...)
+	if len(changes) > 0 && errors.Is(err, store.ErrConflict) {
+		return nil // the same immutable snapshot was stored by another recovery reader
+	}
+	return err
+}
+
+func (j *Journal) updateWorkState(ctx context.Context, ref tickets.Ref) error {
 	if j.tracker == nil {
 		return nil // no tracker: istari's log only
 	}
