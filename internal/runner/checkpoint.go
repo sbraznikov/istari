@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -78,7 +80,16 @@ func (c *Checkpoints) MakeWithin(ctx context.Context, limit time.Duration, reach
 		case <-limited.Done():
 		}
 	})
-	return c.Make(limited, run, message)
+	e, err := c.Make(limited, run, message)
+	if err != nil && errors.Is(context.Cause(limited), errLimitReached) {
+		ref, parseErr := tickets.ParseRef(run.Ticket)
+		if parseErr != nil {
+			return e, errors.Join(err, parseErr)
+		}
+		note := journal.Entry{Kind: journal.Note, Actor: "system", ID: run.Task, Text: fmt.Sprintf("The stop checkpoint reached its limit of %s ([daemon] stop_checkpoint_timeout). Work stays uncommitted in the worktree. Complete private recovery refs remain available; partial saves are not recovery points.", limit)}
+		return e, errors.Join(err, c.journal.Append(ctx, ref, note))
+	}
+	return e, err
 }
 
 // errLimitReached is why a stop checkpoint's work was cut short at its limit.
@@ -104,6 +115,105 @@ func (c *Checkpoints) pushSpec(ctx context.Context, ws Workspace, dir string) (v
 		}
 	}
 	return vcs.PushSpec{Worktree: dir, URL: url, Private: private, Own: ws.Branch, Target: ws.Branch, Force: true, Token: token}, nil
+}
+
+// previous returns the commit of the ticket's last checkpoint in its journal
+// entries and the test result it recorded, or where its branch left the main
+// branch and no result.
+func (c *Checkpoints) previous(ctx context.Context, run Run, ws Workspace, entries []journal.Entry) (commit, test string, err error) {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if cp := entries[i].Checkpoint; cp != nil {
+			id := cp.Snapshot
+			if id == "" {
+				id = cp.Commit
+			}
+			if id == "" {
+				continue
+			}
+			if full, err := gitOut(ctx, run.Dir, "rev-parse", "--verify", "-q", id+"^{commit}"); err == nil {
+				return full, cp.Checks["test"], nil
+			}
+		}
+	}
+	commit, err = c.mainBase(ctx, ws, run.Dir)
+	return commit, "", err
+}
+
+// mainBase returns where the worktree's branch left the main branch.
+func (c *Checkpoints) mainBase(ctx context.Context, ws Workspace, dir string) (string, error) {
+	main, err := mainBranch(ctx, c.ws.clonePath(ws.Repo))
+	if err != nil {
+		return "", err
+	}
+	return gitOut(ctx, dir, "merge-base", "HEAD", "refs/remotes/origin/"+main)
+}
+
+// zoneExtension returns the files the branch changes against the main branch
+// that are outside the ticket's change zone in its journal entries (spec
+// 4.9). It returns nil in off mode, and for a ticket without a declared zone.
+func (c *Checkpoints) zoneExtension(ctx context.Context, ws Workspace, dir string, entries []journal.Entry, content string) ([]string, error) {
+	zone := journal.Zone(entries)
+	if c.zones == "off" || len(zone) == 0 {
+		return nil, nil
+	}
+	base, err := c.mainBase(ctx, ws, dir)
+	if err != nil {
+		return nil, err
+	}
+	out, err := gitOut(ctx, dir, "diff", "--name-only", "--no-renames", base, content)
+	if err != nil || out == "" {
+		return nil, err
+	}
+	var outside []string
+	for _, p := range strings.Split(out, "\n") {
+		if !slices.Contains(zone, p) {
+			outside = append(outside, p)
+		}
+	}
+	return outside, nil
+}
+
+// onPrevious runs the test check on the previous checkpoint's code in a
+// ticket's verify_red worktree with the slice's tests in place, which must
+// fail; a command with {files} or {dirs} runs them alone. The previous code
+// must pass on its own for red first to be judged: prevTest is its recorded
+// test result; without one a command of the whole suite runs there as it is
+// first. It reports whether it could judge, and whether the slice's tests
+// passed there.
+func (c *Checkpoints) onPrevious(ctx context.Context, ws Workspace, dir, prev, prevTest string, tests, gone []string, test pipeline.Check) (judged, passed bool, err error) {
+	if prevTest == "red" {
+		return false, false, nil
+	}
+	cmd, _ := test.CommandFor(tests)
+	scratch, err := c.ws.redCheckout(ctx, ws, prev)
+	if err != nil {
+		return false, false, err
+	}
+	if prevTest == "" && !test.TakesTests() {
+		if ok, _ := runCheck(ctx, scratch, cmd); !ok {
+			return false, false, nil
+		}
+	}
+	for _, t := range gone {
+		if err := os.Remove(filepath.Join(scratch, t)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, false, err
+		}
+	}
+	for _, t := range tests {
+		data, err := os.ReadFile(filepath.Join(dir, t))
+		if err != nil {
+			return false, false, err
+		}
+		target := filepath.Join(scratch, t)
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return false, false, err
+		}
+		if err := os.WriteFile(target, data, 0o644); err != nil {
+			return false, false, err
+		}
+	}
+	ok, _ := runCheck(ctx, scratch, cmd)
+	return true, ok, nil
 }
 
 // checks reads the check commands from the main branch: the ticket's branch

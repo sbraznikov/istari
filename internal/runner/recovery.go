@@ -68,7 +68,28 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	if err != nil {
 		return journal.Entry{}, err
 	}
-	files, err := git("", "diff", "--name-only", head, content)
+	ref, err := tickets.ParseRef(run.Ticket)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	entries, err := c.journal.Stored(ctx, ref)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	previous := head
+	for i := len(entries) - 1; i >= 0; i-- {
+		if cp := entries[i].Checkpoint; cp != nil {
+			if cp.Snapshot != "" {
+				previous = cp.Snapshot
+				break
+			}
+			if cp.Commit != "" {
+				previous = cp.Commit
+				break
+			}
+		}
+	}
+	files, err := git("", "diff", "--name-only", previous, content)
 	if err != nil {
 		return journal.Entry{}, err
 	}
@@ -81,8 +102,19 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 			}
 		}
 	}
+	if based, main, err := c.ws.BasedOnMain(ctx, ws, run.Dir); err != nil {
+		return journal.Entry{}, err
+	} else if !based {
+		cp.Notes = append(cp.Notes, "the branch is not based on the current "+main+": merge it before istari pr open")
+	}
 	checked := run
+	if len(tests) == 0 {
+		cp.Notes = append(cp.Notes, "no test change in this slice")
+	}
 	checked.Dir = scratch
+	if cp.Zone, err = c.zoneExtension(ctx, ws, run.Dir, entries, content); err != nil {
+		return journal.Entry{}, err
+	}
 	for _, check := range checks.List {
 		if !check.RunsAt(pipeline.AtCheckpoint) {
 			continue
@@ -92,11 +124,47 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 			if _, _, err := c.ws.recordCheck(ctx, checked, MomentCheckpoint, cp, check.Name, command); err != nil {
 				return journal.Entry{}, err
 			}
+		} else {
+			cp.Notes = append(cp.Notes, check.Name+": not run, no changed tests to fill {files} or {dirs}")
+		}
+	}
+	if test, ok := checks.Get("test"); ok && checks.VerifyRed && len(tests) > 0 {
+		prev, prevTest, err := c.previous(ctx, run, ws, entries)
+		if err != nil {
+			return journal.Entry{}, err
+		}
+		var judged, passed bool
+		// verify_red is red only when the new tests pass on the previous code.
+		_, _, eventErr := c.ws.timedCheck(ctx, run, MomentCheckpoint, "verify_red", func() (bool, string) {
+			judged, passed, err = c.onPrevious(ctx, ws, run.Dir, prev, prevTest, tests, nil, test)
+			return err == nil && (!judged || !passed), ""
+		})
+		if err == nil {
+			err = eventErr
+		}
+		switch {
+		case err != nil:
+			return journal.Entry{}, err
+		case !judged:
+			cp.Notes = append(cp.Notes, "verify_red: the tests already fail on the code of the previous checkpoint, so red first cannot be judged")
+		case passed:
+			cp.Checks["verify_red"], cp.Red = "red", true
+			cp.Notes = append(cp.Notes, "verify_red: the new tests ("+strings.Join(tests, ", ")+") pass on the code of the previous checkpoint: the slice is not counted")
+		default:
+			cp.Checks["verify_red"] = "green"
+		}
+		if judged && !test.TakesTests() {
+			cp.Notes = append(cp.Notes, "verify_red: red first was judged on the whole test command, not on the new tests alone")
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return journal.Entry{}, err
 	}
+	refs, err := git("", "for-each-ref", "--format=%(objectname)", "refs/istari/recovery/"+ws.Branch+"/")
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	cp.Sequence = len(strings.Fields(refs)) + 1
 	metadata, err := json.Marshal(entry)
 	if err != nil {
 		return journal.Entry{}, err
@@ -120,7 +188,7 @@ func (w *Workspaces) restoreSnapshot(ctx context.Context, ws Workspace) error {
 
 func (w *Workspaces) reconcileSnapshots(ctx context.Context, ws Workspace, restore bool) error {
 	refs, err := gitOut(ctx, ws.Dir, "for-each-ref", "--format=%(objectname)", "refs/istari/recovery/"+ws.Branch+"/")
-	if err != nil || refs == "" {
+	if err != nil {
 		return err
 	}
 	var latest journal.Entry
@@ -140,14 +208,19 @@ func (w *Workspaces) reconcileSnapshots(ctx context.Context, ws Workspace, resto
 		}
 		entry.Checkpoint.Snapshot = id
 		complete = append(complete, entry)
-		if snapshot == "" || entry.At.After(latest.At) {
+		if snapshot == "" || entry.Checkpoint.Sequence > latest.Checkpoint.Sequence || (entry.Checkpoint.Sequence == latest.Checkpoint.Sequence && entry.At.After(latest.At)) {
 			latest, snapshot = entry, id
 		}
 	}
-	if snapshot == "" {
-		return nil
-	}
-	slices.SortFunc(complete, func(a, b journal.Entry) int { return a.At.Compare(b.At) })
+	slices.SortFunc(complete, func(a, b journal.Entry) int {
+		if a.Checkpoint.Sequence < b.Checkpoint.Sequence {
+			return -1
+		}
+		if a.Checkpoint.Sequence > b.Checkpoint.Sequence {
+			return 1
+		}
+		return a.At.Compare(b.At)
+	})
 	ref, err := tickets.ParseRef(ws.Ticket)
 	if err != nil {
 		return err
@@ -170,6 +243,86 @@ func (w *Workspaces) reconcileSnapshots(ctx context.Context, ws Workspace, resto
 	if !restore {
 		return nil
 	}
+	// Legacy checkpoints name reachable branch commits. Journal order is
+	// authoritative when it contains a later completed save.
+	stored, err = j.Stored(ctx, ref)
+	if err != nil {
+		return err
+	}
+	for i := len(stored) - 1; i >= 0; i-- {
+		if cp := stored[i].Checkpoint; cp != nil {
+			id := cp.Snapshot
+			if id == "" {
+				id = cp.Commit
+			}
+			if id != "" && hasRef(ctx, ws.Dir, id+"^{commit}") {
+				snapshot = id
+				break
+			}
+		}
+	}
+	if snapshot == "" {
+		return nil
+	}
 	_, err = gitOut(ctx, ws.Dir, "restore", "--source="+snapshot, "--staged", "--worktree", ".")
 	return err
+}
+
+// recoveryConflicts compares saved bytes with current bytes using a temporary
+// index. The ticket's index and newer edits stay unchanged (spec section 4.6).
+func (w *Workspaces) recoveryConflicts(ctx context.Context, ws Workspace) (string, error) {
+	ref, err := tickets.ParseRef(ws.Ticket)
+	if err != nil {
+		return "", err
+	}
+	entries, err := journal.New(nil, w.store, w.opts.Clock).Stored(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	var snapshot string
+	for i := len(entries) - 1; i >= 0; i-- {
+		if cp := entries[i].Checkpoint; cp != nil {
+			snapshot = cp.Snapshot
+			break
+		}
+	}
+	if snapshot == "" {
+		return "", nil
+	}
+	// Committed delivery supersedes a recovery save. Only uncommitted
+	// content needs protection from startup integration.
+	status, err := gitOut(ctx, ws.Dir, "status", "--porcelain", "--untracked-files=all")
+	if err != nil || status == "" {
+		return "", err
+	}
+	dir, err := os.MkdirTemp("", "istari-recovery-index-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir) //nolint:errcheck // temporary index cleanup does not affect recovery content
+	git := func(args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = ws.Dir
+		cmd.Env = append(checkEnv(), "GIT_INDEX_FILE="+filepath.Join(dir, "index"))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return "", fmt.Errorf("recovery comparison: %v: %s", err, out)
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	if _, err := git("read-tree", "HEAD"); err != nil {
+		return "", err
+	}
+	if _, err := git("add", "-A"); err != nil {
+		return "", err
+	}
+	tree, err := git("write-tree")
+	if err != nil {
+		return "", err
+	}
+	paths, err := git("diff", "--name-only", snapshot, tree)
+	if err != nil || paths == "" {
+		return "", err
+	}
+	return "recovery conflicts with newer local edits in " + strings.ReplaceAll(paths, "\n", ", ") + "; preserve these edits and save a new checkpoint before main integration", nil
 }

@@ -779,7 +779,9 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 		// The implementer's run pulls the main branch in; conflicts are its
 		// first step (spec section 4.6). Other roles judge the branch as
 		// the pull request has it.
-		if slot.Role == "implementer" {
+		if slot.Role == "implementer" && ws.Reason != "" {
+			r.mainNotMerged(bg, task, fmt.Errorf("%s", ws.Reason))
+		} else if slot.Role == "implementer" {
 			if conflicts, err = r.ws.MergeMain(bg, task.Ticket); err != nil {
 				r.mainNotMerged(bg, task, err)
 			} else if len(conflicts) > 0 {

@@ -122,7 +122,12 @@ func NewWorkspaces(s store.Store, opts WorkspaceOptions) *Workspaces {
 func (w *Workspaces) Ensure(ctx context.Context, tk core.Ticket) (Workspace, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.ensure(ctx, tk)
+	ws, err := w.ensure(ctx, tk)
+	if err != nil {
+		return ws, err
+	}
+	ws.Reason, err = w.recoveryConflicts(ctx, ws)
+	return ws, err
 }
 
 // ValidateDelivery checks that a direct target names an existing remote branch.
@@ -689,6 +694,29 @@ func redDir(ws Workspace) string { return ws.Dir + redSuffix }
 
 const redSuffix = ".red"
 
+
+// redCheckout returns the ticket's verify_red worktree at commit, with no
+// untracked or ignored files: what one checkpoint left there is gone at the
+// next. It is made at its first use and removed with the ticket's worktree.
+func (w *Workspaces) redCheckout(ctx context.Context, ws Workspace, commit string) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	dir := redDir(ws)
+	if !isWorktree(ctx, dir) {
+		clone := w.clonePath(ws.Repo)
+		// Whatever is left of a broken one only holds previous code; if it
+		// cannot be cleared, worktree add below fails and says why.
+		os.RemoveAll(dir)                       //nolint:errcheck // as said above: worktree add fails and says why
+		gitOut(ctx, clone, "worktree", "prune") //nolint:errcheck // as said above: worktree add fails and says why
+		_, err := gitOut(ctx, clone, "worktree", "add", "--detach", dir, commit)
+		return dir, err
+	}
+	if _, err := gitOut(ctx, dir, "checkout", "-q", "--detach", "--force", commit); err != nil {
+		return "", err
+	}
+	_, err := gitOut(ctx, dir, "clean", "-q", "-fdx")
+	return dir, err
+}
 
 // PushTarget returns the repository's URL and istari's private repository
 // that pushes are made from, out of the agent's reach.

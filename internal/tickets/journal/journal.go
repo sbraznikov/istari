@@ -148,6 +148,7 @@ type CheckpointEntry struct {
 	Snapshot string `json:"snapshot,omitempty"` // full ID of the private recovery commit
 	Content  string `json:"content,omitempty"`  // full ID of the saved Git tree
 	Reason   string `json:"reason,omitempty"`   // why the recovery point was saved
+	Sequence int    `json:"sequence,omitempty"` // local save order, independent of clock precision
 	Done   string            `json:"done"`
 	Next   string            `json:"next,omitempty"`
 	Branch string            `json:"branch,omitempty"`
