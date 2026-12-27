@@ -309,27 +309,22 @@ func serveRun(t *testing.T) time.Time {
 	return started
 }
 
-func TestTopShowsAgentCardsAndTheSelectedTicket(t *testing.T) {
+func TestTopShowsRunsUnderTheirBoardTicketsWithoutInventedProgress(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	serveRun(t)
 	t.Setenv("NO_COLOR", "1")
-	frame := sgrRe.ReplaceAllString(top(t, "--config", themeInstall(t, billingConfig, nil)), "")
+	frame := sgrRe.ReplaceAllString(topOn(t, "1", "B").View(), "")
 	for _, want := range []*regexp.Regexp{
-		regexp.MustCompile(`╭─ Agents ─+ 2 of \d+ busy ─╮`),
-		regexp.MustCompile(`│ ⣾ implementer-1 +service#211  12m │`),
-		// Two checkpoints of service#211: the implementer works on slice 3.
-		regexp.MustCompile(`│   implement · slice 3 +lease ━{8} │`),
-		// max_review_rounds is 3 by default.
-		regexp.MustCompile(`│   review · round 2 of 3 +lease ━{8} │`),
-		regexp.MustCompile(`│ ○ planner-1 +idle │`),
-		regexp.MustCompile(`╭─ service#211 ─+ P2 · size — · attempt 1 of \d+ ─╮`),
-		regexp.MustCompile(`│ ✓ refine ── ✓ plan ── ● implement ── ○ review`),
+		regexp.MustCompile(`2/4 slots`),
+		regexp.MustCompile(`service#211 P2`),
+		regexp.MustCompile(`implementer-1 · implement ·`),
+		regexp.MustCompile(`reviewer-1 · review · round 2 of 3`),
 	} {
 		if !want.MatchString(frame) {
 			t.Errorf("the frame has no line that matches %q:\n%s", want, frame)
 		}
 	}
-	for _, hidden := range []string{"╭─ Queue ", "╭─ Activity ", "Reading the report format."} {
+	for _, hidden := range []string{"╭─ Queue ", "╭─ Activity ", "Reading the report format.", "slice 3", "planner-1"} {
 		if strings.Contains(frame, hidden) {
 			t.Errorf("Agents still shows %q", hidden)
 		}
