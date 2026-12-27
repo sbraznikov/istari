@@ -182,31 +182,27 @@ func runeRoles(line, runes string) []string {
 	return out
 }
 
-func TestTheStageBarAndTheHoldsUseTheColorRoles(t *testing.T) {
+func TestBoardColumnsAndHoldsUseTheColorRoles(t *testing.T) {
 	t.Parallel()
 	st := billing()
 	st.Tickets = stageRows()
-	m := press(newModel(t, tui.Options{Theme: signalTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "2")
+	m := press(newModel(t, tui.Options{Theme: signalTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "B")
 	view := m.View()
 	cases := map[string][]string{
-		"service#1": {"accent", "border", "border", "border", "border", "border"},
-		"service#2": {"ok", "border", "border", "border", "border", "border"},
-		"service#3": {"ok", "accent", "border", "border", "border", "border"},
-		"service#4": {"ok", "ok", "accent", "border", "border", "border"},
-		"service#5": {"ok", "ok", "ok", "review", "border", "border"},
-		"service#6": {"ok", "ok", "ok", "ok", "warn", "border"},
+		"Backlog": {"text"}, "Ready": {"text"}, "Planning": {"text"},
+		"Implementation": {"accent"}, "Review": {"review"}, "Delivery": {"warn"},
 	}
 	for ref, want := range cases {
-		if got := runeRoles(lineOf(t, view, ref+" "), "━─"); !slices.Equal(got, want) {
-			t.Errorf("stage bar of %s = %v, want %v", ref, got, want)
+		if got := runeRoles(lineOf(t, view, ref+" "), "−"); !slices.Equal(got, want) {
+			t.Errorf("column %s = %v, want %v", ref, got, want)
 		}
 	}
-	if got := runeRoles(lineOf(t, view, "service#2 "), "◐"); !slices.Equal(got, []string{"warn"}) {
+	if got := runeRoles(lineOf(t, view, "◐ needs_input"), "◐"); !slices.Equal(got, []string{"warn"}) {
 		t.Errorf("the hold sign of needs_input = %v, want warn", got)
 	}
 	// The budget hold and the spend that reached it are a limit: err.
 	// The row has a "1" only in the spend 15.00.
-	if got := runeRoles(lineOf(t, view, "service#4 "), "◐1"); !slices.Equal(got, []string{"err", "err"}) {
+	if got := runeRoles(lineOf(t, view, "◐ budget_exceeded"), "◐"); !slices.Equal(got, []string{"err"}) {
 		t.Errorf("the budget hold and the spend 15.00 = %v, want err", got)
 	}
 }

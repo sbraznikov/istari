@@ -77,7 +77,13 @@ func (m Model) boardBody(height int) []string {
 		if collapsed {
 			mark = "+ "
 		}
-		out = append(out, m.st.fg(RoleAccent).Bold(true).Render(fmt.Sprintf("%s%s (%d)", mark, column.name, len(rows))))
+		role := RoleOK
+		for _, state := range stateRoles {
+			if state.state == column.state {
+				role = state.role
+			}
+		}
+		out = append(out, m.st.fg(role).Bold(true).Render(fmt.Sprintf("%s%s (%d)", mark, column.name, len(rows))))
 		if collapsed {
 			continue
 		}
@@ -100,7 +106,11 @@ func (m Model) boardBody(height int) []string {
 				out = append(out, m.st.on(RoleText, bg).Render(pad(fmt.Sprintf("  %d/%d children done", row.CompletedChildren, len(row.Children)), m.opts.Width)))
 			}
 			if row.Hold != "" {
-				out = append(out, m.st.on(RoleWarn, bg).Render(pad("  ◐ "+row.Hold, m.opts.Width)))
+				role := RoleWarn
+				if row.Hold == "budget_exceeded" || row.Hold == "attempts_exhausted" {
+					role = RoleErr
+				}
+				out = append(out, m.st.on(role, bg).Render(pad("  ◐ "+row.Hold, m.opts.Width)))
 			}
 			if row.Waiting != "" && row.Waiting != "-" {
 				out = append(out, m.st.on(RoleText, bg).Render(pad("  "+row.Waiting, m.opts.Width)))
