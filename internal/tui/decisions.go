@@ -445,6 +445,8 @@ func (m Model) actionFooter(hints string) string {
 		// The reason takes the line up to "? help": the next key brings
 		// the key hints back.
 		return s.fg(RoleErr).Render(shorten("✗ "+m.refusal, room))
+	case m.feedback != "":
+		return text.Render(shorten(m.feedback, room))
 	}
 	return hints
 }

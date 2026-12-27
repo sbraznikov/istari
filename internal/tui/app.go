@@ -84,6 +84,11 @@ type Options struct {
 // itself every pollEvery.
 type PollMsg struct{}
 
+type decisionResult struct {
+	statuses []Status
+	err      error
+}
+
 // Model is the Bubble Tea model of istari top.
 type Model struct {
 	opts    Options
@@ -134,6 +139,8 @@ type Model struct {
 	doneOpen    bool
 	needsOnly   bool
 	boardFilter int
+	pending     bool
+	feedback    string
 }
 
 // runLog is the full log of a run, full-screen on the Agents screen.
@@ -175,6 +182,17 @@ func (m Model) Init() tea.Cmd {
 // Update handles a key or a window size message.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case decisionResult:
+		m.pending = false
+		if msg.err != nil {
+			m.feedback = ""
+			m.refusal = msg.err.Error()
+			return m, nil
+		}
+		m.opts.Projects = msg.statuses
+		m.project = min(m.project, max(len(msg.statuses)-1, 0))
+		m.feedback = "action completed"
+		return m, nil
 	case tea.MouseMsg:
 		if m.help || m.prompt != nil || m.log != nil || m.fullPreview || msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionRelease {
 			return m, nil
@@ -197,9 +215,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.opts.Width, m.opts.Height = msg.Width, msg.Height
 	case tea.KeyMsg:
+		if m.pending {
+			return m, nil
+		}
 		// The refusal of the last action shows until the next key.
 		m.refusal = ""
 		if m.prompt != nil && !m.help {
+			if !m.prompt.typing && msg.String() == "y" && m.opts.Decide != nil {
+				d, decide := m.prompt.d, m.opts.Decide
+				m.prompt, m.pending, m.feedback = nil, true, "action pending"
+				return m, func() tea.Msg {
+					statuses, err := decide(d)
+					return decisionResult{statuses: statuses, err: err}
+				}
+			}
 			// While a prompt is open, every key goes to it.
 			return m.promptKey(msg), nil
 		}

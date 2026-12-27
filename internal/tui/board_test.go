@@ -153,9 +153,32 @@ func TestBoardDetailAnswersTheSelectedTicketsQuestion(t *testing.T) {
 	if view := plain(m.View()); !strings.Contains(view, "Which target?") {
 		t.Errorf("detail omits the pending question:\n%s", view)
 	}
-	m = press(m, "a", "stable", "enter", "y")
+	m = press(m, "a", "stable", "enter")
+	next, command := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	if command != nil {
+		next, _ = next.Update(command())
+	}
+	m = next.(tui.Model)
 	if len(decisions) != 1 || decisions[0].Item.Question != "q1" || decisions[0].Text != "stable" {
 		t.Errorf("answer decisions = %+v, want q1 answered with stable", decisions)
+	}
+}
+
+func TestPauseShowsPendingFeedbackBeforeTheAPICompletes(t *testing.T) {
+	t.Parallel()
+	called := false
+	m := newModel(t, tui.Options{Width: 100, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", Title: "Work", State: "ready"}}}}, Decide: func(tui.Decision) ([]tui.Status, error) {
+		called = true
+		return nil, nil
+	}})
+	m = press(m, "enter", "p")
+	next, command := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	if called || command == nil || !strings.Contains(plain(next.View()), "pending") {
+		t.Fatalf("pause has no pending feedback before API call: called=%v command=%v", called, command != nil)
+	}
+	next, _ = next.Update(command())
+	if !called || !strings.Contains(plain(next.View()), "completed") {
+		t.Errorf("pause result has no completed feedback:\n%s", plain(next.View()))
 	}
 }
 
