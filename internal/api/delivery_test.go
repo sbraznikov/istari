@@ -49,7 +49,17 @@ func TestDeliverySubmitRecordsFailedFinalChecksWithoutAdvancingImplementation(t 
 	testDeliverySubmit(t, false, false, true, true)
 }
 
-func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool) {
+func TestDeliverySubmitDiagnosesARedSuiteAtTheRecordedTargetBase(t *testing.T) {
+	t.Parallel()
+	testDeliverySubmit(t, false, false, true, false, true)
+}
+
+func TestDeliverySubmitHoldsAndYieldsImplementationWhenTheBaseFailsTwice(t *testing.T) {
+	t.Parallel()
+	testDeliverySubmit(t, false, false, true, false, false)
+}
+
+func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool, redSuite ...bool) {
 	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
@@ -72,6 +82,12 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool) {
 			t.Fatal(err)
 		}
 		config := "[checks]\nfull = \"git rev-parse HEAD > '" + artifact + "'; pwd >> '" + artifact + "'\"\n"
+		if len(redSuite) > 0 {
+			config = "[checks]\nfull = \"test ! -f second\"\n"
+			if !redSuite[0] {
+				config = "[checks]\nfull = \"echo baseline-failed; exit 1\"\n"
+			}
+		}
 		for _, moment := range []string{"pr", "delivery", "both"} {
 			at := `"` + moment + `"`
 			if moment == "both" {
@@ -154,6 +170,58 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool) {
 	req.Header.Set("Authorization", "Bearer token")
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
+	if len(redSuite) > 0 {
+		if rec.Code == http.StatusOK {
+			t.Fatalf("red suite submission = %d: %s", rec.Code, rec.Body)
+		}
+		ref, err := ticketpkg.ParseRef(ticketRef)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries, err := journal.New(tracker, s, nil).Stored(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var last *journal.CandidateEntry
+		for _, entry := range entries {
+			if entry.Candidate != nil {
+				last = entry.Candidate
+			}
+		}
+		want := "green"
+		if !redSuite[0] {
+			want = "red"
+			ticket, err := tickets.Get(ctx, ticketRef)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ticket.Hold != "needs_input" {
+				t.Errorf("ticket hold = %s, want needs_input", ticket.Hold)
+			}
+			task, err := tasks.Get(ctx, "implement")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if task.State == core.TaskCompleted {
+				t.Errorf("task state = %s, want incomplete", task.State)
+			}
+			request := httptest.NewRequest(http.MethodPost, "/v1/run.show", strings.NewReader(`{"id":"run"}`))
+			request.Header.Set("Authorization", "Bearer token")
+			response := httptest.NewRecorder()
+			srv.ServeHTTP(response, request)
+			var yielded runner.Run
+			if err := json.Unmarshal(response.Body.Bytes(), &yielded); err != nil {
+				t.Fatal(err)
+			}
+			if response.Code != http.StatusOK || yielded.Yielded == "" {
+				t.Fatalf("yielded run = %d: %s", response.Code, response.Body)
+			}
+		}
+		if last == nil || last.Results == nil || last.Results.Main == nil || last.Results.Main.Commit != base || last.Results.Main.Result != want {
+			t.Fatalf("base diagnosis = %+v", last)
+		}
+		return
+	}
 	if fail {
 		if rec.Code == http.StatusOK {
 			t.Fatalf("failed checks submission = %d: %s", rec.Code, rec.Body)

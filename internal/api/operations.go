@@ -574,7 +574,19 @@ func (s *Server) operations() map[string]operation {
 			if s.saves == nil {
 				return nil, &core.Error{Code: core.CodeInvalidState, Message: "configure workspaces before submission"}
 			}
-			return s.saves.Submit(ctx, run, tk.Delivery)
+			candidate, err := s.saves.Submit(ctx, run, tk.Delivery)
+			if errors.Is(err, runner.ErrMainRed) {
+				if _, holdErr := s.tickets.SetHold(ctx, "system", run.Ticket, "needs_input"); holdErr != nil {
+					return nil, holdErr
+				}
+				if _, yieldErr := s.runs.Yield(ctx, run.ID, err.Error()); yieldErr != nil {
+					return nil, yieldErr
+				}
+			}
+			if err != nil {
+				return nil, &core.Error{Code: core.CodeInvalidState, Message: err.Error()}
+			}
+			return candidate, nil
 		}),
 		"pr.open": write(okAgain, func(ctx context.Context, r PROpenRequest) (any, error) {
 			run, isAgent := runOf(ctx)

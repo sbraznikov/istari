@@ -94,6 +94,10 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 	candidateRun := run
 	candidateRun.Dir = dir
 	_, full := checks.Get("full")
+	suite := "full"
+	if !full {
+		suite = "test"
+	}
 	for _, check := range checks.List {
 		if !check.RunsAt(pipeline.AtPR) && !check.RunsAt(pipeline.AtDelivery) && !(check.Name == "test" && !full) {
 			continue
@@ -102,8 +106,15 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 			result.Notes = append(result.Notes, check.Name+": skipped because the command needs slice test files")
 			continue
 		}
-		if _, _, err := c.ws.recordCheck(ctx, candidateRun, "delivery", result, check.Name, check.Run); err != nil {
+		passed, _, err := c.ws.recordCheck(ctx, candidateRun, "delivery", result, check.Name, check.Run)
+		if err != nil {
 			return nil, err
+		}
+		if !passed && check.Name == suite {
+			result.Main, err = c.deliveryBaseline(ctx, run, base, check.Name, check.Run, entries)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	entry.Results = result
@@ -111,7 +122,46 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 		return nil, err
 	}
 	if result.Red {
+		if mainRed(result) {
+			question := fmt.Sprintf("%s fails `%s` at %s", settings.TargetBranch, result.Main.Check, base)
+			if err := c.journal.Append(ctx, ref, journal.Entry{Kind: journal.Question, Actor: "system", ID: run.ID + "-delivery-base", Text: question}); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("delivery: %s; end the run and wait for an answer: %w", question, ErrMainRed)
+		}
 		return nil, fmt.Errorf("delivery: checks failed: %s; fix the failure and submit again", failedChecks(result))
 	}
 	return entry, nil
+}
+
+// deliveryBaseline diagnoses a red suite on the recorded base (spec section 7.7).
+func (c *Checkpoints) deliveryBaseline(ctx context.Context, run Run, base, name, command string, entries []journal.Entry) (*journal.MainCheck, error) {
+	for i := len(entries) - 1; i >= 0; i-- {
+		candidate := entries[i].Candidate
+		if candidate != nil && candidate.Results != nil && candidate.Results.Main != nil {
+			previous := candidate.Results.Main
+			if previous.Commit == base && previous.Check == name {
+				return previous, nil
+			}
+		}
+	}
+	dir := run.Dir + "-delivery-base"
+	remove, err := c.ws.Scratch(ctx, run.Ticket, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer remove()
+	if _, err := gitOut(ctx, dir, "reset", "--hard", base); err != nil {
+		return nil, err
+	}
+	result := &journal.MainCheck{Commit: base, Check: name, Result: "red"}
+	for range 2 {
+		passed, output := runCheck(ctx, dir, command)
+		if passed {
+			result.Result, result.Output = "green", ""
+			break
+		}
+		result.Output = output
+	}
+	return result, nil
 }
