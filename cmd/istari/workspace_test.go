@@ -15,6 +15,7 @@ import (
 	"github.com/sbraznikov/istari/internal/exectest"
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
 )
 
@@ -84,6 +85,13 @@ func startPipelineDaemon(t *testing.T, ref string, before func(s store.Store, se
 	}
 
 	gh := githubtest.New(t) // the tracker of acme/web
+	parsed, err := tickets.ParseRef(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range parsed.Number {
+		gh.Seed("Add limits", "", "alex", "istari:planning")
+	}
 	config := filepath.Join(t.TempDir(), "config.toml")
 	cfg := fmt.Sprintf("[daemon]\ndata_dir = %q\n\n[[project]]\nname = \"web\"\nrepo = %q\n", dataDir, githubtest.Repo)
 	if err := os.WriteFile(config, []byte(cfg), 0o600); err != nil {
