@@ -579,6 +579,20 @@ istari recover
 
 It restores every open ticket labelled past `ready` that istari does not have, with its state, hold and journal (from the issue's comments), and watches its pull request again. A state label counts only if istari or a trusted member set it. The tracker is not changed.
 
+## Ticket board
+
+Run `istari top` to open the selected project's ticket board. Use `P` to switch projects and `/` to search.
+Use `f` to cycle All, Running, Needs You, Blocked and Paused. Use `n` to show tickets that need an operator.
+Needs You includes questions in collapsed sections. A pause or dependency alone does not need an answer.
+Use `s` to change the sort and `H` to include older completed and canceled tickets.
+
+Use arrows or `hjkl` to select a card. Press Enter or click to open detail. Escape returns to the board.
+Detail uses a side panel in wide terminals and the full screen in narrow terminals.
+Use `a` to answer or approve, `p` to pause, and `S` to stop the selected ticket's active run.
+Writes require confirmation. Pending feedback appears before the API returns its result.
+A paused ticket can still have an active run. The card shows both facts.
+Use `l` in detail to open the full run log on demand. Use `?` for all controls and the state legend.
+
 ## 14. Advice for first use
 
 - Start with XS and S tickets with precise acceptance criteria.

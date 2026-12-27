@@ -92,6 +92,14 @@ func reportFormatDaemon(t *testing.T) {
 	}
 }
 
+func TestTopHelpDescribesTheTicketBoard(t *testing.T) {
+	t.Parallel()
+	code, stdout, stderr := run(t, "top", "--help")
+	if code != cli.ExitOK || !strings.Contains(stdout, "ticket board") || strings.Contains(stdout, "agents, tickets and decisions") {
+		t.Fatalf("top help: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
 func TestTheBoardFeedIncludesHistoryAndOnlyProjectCards(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	reportFormatDaemon(t)

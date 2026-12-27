@@ -41,7 +41,7 @@ func newTopCommand(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "top",
 		Short: "monitor the daemon in the terminal (spec section 10)",
-		Long:  "istari top shows the agents, tickets and decisions of the daemon.\nWithout a terminal it prints one frame and exits.",
+		Long:  "istari top shows one ticket board for the selected project.\nUse Enter or click to open ticket detail; Escape returns to the board.\nUse f for filters, n for Needs You, s for sort, P for project and ? for help.\nWithout a terminal it prints one frame and exits.",
 		Args:  Args(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
