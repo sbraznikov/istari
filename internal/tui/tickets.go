@@ -829,8 +829,20 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 			body = append(body, m.wrapSegments(inner, seg{text, fmt.Sprintf("%s %s %s · $%.2f · elapsed %s · tokens %d in / %d out", run.ID, run.Profile, run.State, run.Cost, elapsed, run.InputTokens, run.OutputTokens)})...)
 		}
 	}
-	body = append(body, "", dim.Bold(true).Render("JOURNAL"))
-	body = append(body, m.timeline(r.Journal, inner)...)
+	body = append(body, "", dim.Bold(true).Render("PREVIOUS ANSWERS [A]"))
+	if m.answersOpen {
+		var answers []journal.Entry
+		for _, entry := range r.Journal {
+			if entry.Kind == journal.Answer {
+				answers = append(answers, entry)
+			}
+		}
+		body = append(body, m.timeline(answers, inner)...)
+	}
+	body = append(body, "", dim.Bold(true).Render("JOURNAL [J]"))
+	if !m.journalClosed {
+		body = append(body, m.timeline(r.Journal, inner)...)
+	}
 	return body, note
 }
 

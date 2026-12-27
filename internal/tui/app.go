@@ -114,6 +114,8 @@ type Model struct {
 	content string
 	contentOK bool
 	runsOpen bool
+	journalClosed bool
+	answersOpen bool
 	// filter is the text that the Tickets rows must contain; filtering
 	// reports whether its line takes the keys.
 	filter    string

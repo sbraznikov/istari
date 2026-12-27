@@ -73,6 +73,24 @@ func TestBoardDetailShowsTheRecordedPlan(t *testing.T) {
 	}
 }
 
+func TestBoardDetailCanCollapseJournalAndExpandPreviousAnswers(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 60, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Answered work", State: "ready", Journal: []journal.Entry{
+			{Kind: journal.Question, ID: "q1", Text: "Which target?"},
+			{Kind: journal.Answer, ID: "q1", Text: "Use the release branch", Actor: "human:alex"},
+		}},
+	}}}})
+	m = press(m, "enter", "J")
+	if view := plain(m.View()); strings.Contains(view, "Use the release branch") {
+		t.Fatalf("collapsed journal still shows its answer:\n%s", view)
+	}
+	m = press(m, "A")
+	if view := plain(m.View()); !strings.Contains(view, "PREVIOUS ANSWERS") || !strings.Contains(view, "Use the release branch") {
+		t.Errorf("expanded previous answers omit the recorded answer:\n%s", view)
+	}
+}
+
 func TestBoardDetailShowsCheckpointEvidenceAndReviewFindings(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 70, Projects: []tui.Status{{Tickets: []tui.TicketRow{

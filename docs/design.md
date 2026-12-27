@@ -1477,6 +1477,7 @@ Actions give pending feedback before their API command completes, then success o
 | `o`, `g` | tracker, PR |
 | `l` | full run log |
 | `R` | expand or collapse run history in detail |
+| `J`, `A` | collapse journal, expand previous answers in detail |
 | `T` | next theme |
 | `?` | help |
 

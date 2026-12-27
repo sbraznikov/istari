@@ -165,6 +165,12 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 		case "R":
 			m.runsOpen = !m.runsOpen
 			return m, true
+		case "J":
+			m.journalClosed = !m.journalClosed
+			return m, true
+		case "A":
+			m.answersOpen = !m.answersOpen
+			return m, true
 		case "ctrl+d":
 			m.previewTop += max(page/2, 1)
 			return m, true
