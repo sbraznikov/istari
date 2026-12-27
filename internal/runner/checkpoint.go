@@ -214,14 +214,6 @@ func (c *Checkpoints) check(ctx context.Context, run Run, ref tickets.Ref, ws Wo
 // uncommitted in the worktree, and a journal note names the limit. The limit
 // is reached when reached fires, time.After(limit) outside tests.
 func (c *Checkpoints) MakeWithin(ctx context.Context, limit time.Duration, reached <-chan time.Time, run Run, message string) (journal.Entry, error) {
-	ref, ws, err := c.resolve(ctx, run)
-	if err != nil {
-		return journal.Entry{}, err
-	}
-	before, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
-	if err != nil {
-		return journal.Entry{}, err
-	}
 	limited, cancel := context.WithCancelCause(ctx)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -233,29 +225,7 @@ func (c *Checkpoints) MakeWithin(ctx context.Context, limit time.Duration, reach
 		case <-limited.Done():
 		}
 	})
-	e, err := c.check(limited, run, ref, ws, message)
-	pushing := err == nil
-	if pushing {
-		err = c.push(limited, ws, run.Dir)
-	}
-	if err != nil && errors.Is(context.Cause(limited), errLimitReached) {
-		var taken bool
-		var unknown error // why the remote could not tell whether it took the push
-		if pushing {
-			taken, unknown = c.pushed(ctx, ws, run.Dir)
-		}
-		if !taken {
-			return journal.Entry{}, c.abandon(ctx, run, ref, before, limit, err, unknown)
-		}
-		err = nil
-	}
-	if err != nil {
-		return journal.Entry{}, err
-	}
-	if err := c.journal.Append(ctx, ref, e); err != nil {
-		return journal.Entry{}, err
-	}
-	return e, nil
+	return c.Make(limited, run, message)
 }
 
 // errLimitReached is why a stop checkpoint's work was cut short at its limit.

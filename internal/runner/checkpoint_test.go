@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/exectest"
@@ -147,6 +148,23 @@ func TestACheckpointWithoutConfiguredChecksKeepsResultsUnknown(t *testing.T) {
 	}
 	if strings.Contains(body, "Checks (run by istari): green") {
 		t.Fatalf("journal = %s, want unknown checks", body)
+	}
+}
+
+func TestABoundedCheckpointSavesLocallyWithoutMovingHEAD(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	head := gitIn(t, f.ws.Dir, "rev-parse", "HEAD")
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "bounded\n")
+	e, err := f.cp.MakeWithin(ctx, time.Minute, make(chan time.Time), f.run, "Saved bounded work; continue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Checkpoint.Snapshot == "" {
+		t.Fatal("bounded checkpoint has no snapshot")
+	}
+	if got := gitIn(t, f.ws.Dir, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("HEAD = %s, want %s", got, head)
 	}
 }
 
