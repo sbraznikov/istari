@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // boardBody groups tickets by state. Holds do not change their column
@@ -40,6 +42,14 @@ func (m Model) boardBody(height int) []string {
 		}
 	}
 	columns := m.boardGroups()
+	cardWidth := max(m.opts.Width, 1)
+	panelWidth := (m.opts.Width - 5) / 6
+	if m.wideBoard() {
+		cardWidth = panelWidth - 4
+	}
+	cardLine := func(text string) string {
+		return pad(cardSummary(text, cardWidth), cardWidth)
+	}
 	var out []string
 	var starts []int
 	selectedRef := ""
@@ -71,24 +81,24 @@ func (m Model) boardBody(height int) []string {
 				bg = RoleSurface
 			}
 			line := fmt.Sprintf("%s%s %s %s · %s", mark, ticketRef(row.Ref), row.priority(), row.Title, age(row.Age))
-			out = append(out, m.st.on(RoleText, bg).Render(pad(line, max(m.opts.Width, 1))))
+			out = append(out, m.st.on(RoleText, bg).Render(cardLine(line)))
 			for _, slot := range m.opts.Agents.Slots {
 				if slot.Run != nil && slot.Run.Ref == row.Ref {
-					out = append(out, m.st.on(RoleText, bg).Render(pad("  "+slot.Profile+" · "+slot.Run.Stage+" · "+slot.Run.Detail, m.opts.Width)))
+					out = append(out, m.st.on(RoleText, bg).Render(cardLine("  "+slot.Profile+" · "+slot.Run.Stage+" · "+slot.Run.Detail)))
 				}
 			}
 			if len(row.Children) > 0 {
-				out = append(out, m.st.on(RoleText, bg).Render(pad(fmt.Sprintf("  %d/%d children done", row.CompletedChildren, len(row.Children)), m.opts.Width)))
+				out = append(out, m.st.on(RoleText, bg).Render(pad(fmt.Sprintf("  %d/%d children done", row.CompletedChildren, len(row.Children)), cardWidth)))
 			}
 			if row.Hold != "" {
 				role := RoleWarn
 				if row.Hold == "budget_exceeded" || row.Hold == "attempts_exhausted" {
 					role = RoleErr
 				}
-				out = append(out, m.st.on(role, bg).Render(pad("  ◐ "+row.Hold, m.opts.Width)))
+				out = append(out, m.st.on(role, bg).Render(cardLine("  ◐ "+row.Hold)))
 			}
 			if row.Waiting != "" && row.Waiting != "-" {
-				out = append(out, m.st.on(RoleText, bg).Render(pad("  "+row.Waiting, m.opts.Width)))
+				out = append(out, m.st.on(RoleText, bg).Render(cardLine("  "+row.Waiting)))
 			}
 			for _, item := range m.status().Waiting {
 				if item.Ticket == row.Ref && actionable(item) {
@@ -96,14 +106,16 @@ func (m Model) boardBody(height int) []string {
 					if item.Kind == WaitingPullRequest {
 						label = "Approval"
 					}
-					out = append(out, m.st.on(RoleWarn, bg).Render(pad("  ? "+label+" · "+age(item.Age), m.opts.Width)))
+					suffix := " · " + age(item.Age)
+					summary := cardSummary(strings.TrimSpace(label), cardWidth-4-lipgloss.Width(suffix))
+					out = append(out, m.st.on(RoleWarn, bg).Render(pad("  ? "+summary+suffix, cardWidth)))
 				}
 			}
 		}
 	}
 	if m.wideBoard() {
 		starts = append(starts, len(out))
-		width := (m.opts.Width - 5) / 6
+		width := panelWidth
 		panelHeight := height - (len(columns) - 6)
 		panels := make([][]string, 6)
 		for i := range panels {
@@ -409,4 +421,17 @@ func (m Model) blocked(row TicketRow) bool {
 		}
 	}
 	return false
+}
+
+// cardSummary keeps one line on the board. Ticket detail retains the full text
+// (spec section 10.3).
+func cardSummary(text string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	text = strings.TrimRight(ansi.Strip(text), " \t\r\n")
+	if i := strings.IndexAny(text, "\r\n"); i >= 0 {
+		text = strings.TrimRight(text[:i], " \t") + "…"
+	}
+	return ansi.Truncate(strings.ReplaceAll(text, "\t", " "), width, "…")
 }

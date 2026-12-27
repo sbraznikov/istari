@@ -578,3 +578,37 @@ func TestPausedBoardTicketKeepsItsActiveRunAndFullLog(t *testing.T) {
 		t.Errorf("full log = %q:\n%s", opened, view)
 	}
 }
+
+func TestBoardKeepsMultilineQuestionsInsideTheCard(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{80, 240, 300} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			t.Parallel()
+			m := newModel(t, tui.Options{Width: width, Height: 30, Projects: []tui.Status{{
+				Tickets: []tui.TicketRow{{Ref: "#1", State: "planning", Title: "Scope"}},
+				Waiting: []tui.WaitingItem{{Ticket: "#1", Kind: tui.WaitingQuestion, Age: 22 * time.Hour,
+					Text: "Choose the target for this change in the repository?\r\nSecond line\n" + strings.Repeat("More text\n", 50)}},
+			}}})
+			if got := len(lines(m)); got != 30 {
+				t.Errorf("board height = %d, want 30", got)
+			}
+			view := plain(m.View())
+			if !strings.Contains(view, "? Choose") || !strings.Contains(view, "… · 22h") || strings.Contains(view, "Second line") {
+				t.Error("board question must show a short summary and its age")
+			}
+			if !strings.Contains(plain(press(m, "enter").View()), "Second line") {
+				t.Error("ticket detail lost the second line")
+			}
+		})
+	}
+}
+
+func TestBoardKeepsTicketFieldsOnTheirOwnLines(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 240, Height: 30, Projects: []tui.Status{{
+		Tickets: []tui.TicketRow{{Ref: "#1", State: "planning", Title: "Scope\nMore", Waiting: "Blocked\nReason"}},
+	}}})
+	if got := len(lines(m)); got != 30 {
+		t.Errorf("board height = %d, want 30", got)
+	}
+}
