@@ -38,146 +38,210 @@ func (m Model) boardBody(height int) []string {
 			return board
 		}
 	}
-	columns := m.boardGroups()
-	cardWidth := max(m.opts.Width, 1)
-	panelWidth := m.boardPanelWidth()
-	if m.wideBoard() {
-		cardWidth = panelWidth - 4
+	return m.drawBoard(height, nil)
+}
+
+// cardHit maps a visible card to its ticket, including the frame and padding.
+type cardHit struct {
+	left, right, top, bottom, index int
+	ref                             string
+}
+
+type boardBlock struct {
+	lines []string
+	ref   string
+	index int
+}
+
+// drawBoard uses the same geometry for rendering and mouse selection.
+func (m Model) drawBoard(height int, hits *[]cardHit) []string {
+	groups := m.boardGroups()
+	count := 0
+	for _, g := range groups {
+		if !g.collapsed {
+			count += len(g.rows)
+		}
 	}
-	framed := cardWidth >= 8
-	if framed {
-		cardWidth -= 2
+	m.row = min(m.row, max(0, count-1))
+	wide := m.wideBoard()
+	width := max(m.opts.Width, 1)
+	available := height
+	if wide {
+		width = m.boardPanelWidth() - 4
+		available -= len(groups) - stageCount + 2
 	}
-	cardLine := func(text string) string {
-		return pad(cardSummary(text, cardWidth), cardWidth)
-	}
-	var out []string
-	var starts []int
-	selectedRef := ""
-	if rows := m.boardRows(); len(rows) > 0 {
-		selectedRef = rows[min(m.row, len(rows)-1)].Ref
-	}
-	for _, column := range columns {
-		starts = append(starts, len(out))
-		rows, collapsed := column.rows, column.collapsed
+	index := 0
+	var blocks []boardBlock
+	var panels [][]string
+	for col, group := range groups {
 		mark := "− "
-		if collapsed {
+		if group.collapsed {
 			mark = "+ "
 		}
 		role := RoleOK
 		for _, state := range stateRoles {
-			if state.state == column.state {
+			if state.state == group.state {
 				role = state.role
 			}
 		}
-		out = append(out, m.st.fg(role).Bold(true).Render(fmt.Sprintf("%s%s (%d)", mark, column.name, len(rows))))
-		if collapsed {
-			continue
+		heading := m.st.fg(role).Bold(true).Render(fmt.Sprintf("%s%s (%d)", mark, group.name, len(group.rows)))
+		panel := wide && col < stageCount
+		if !panel {
+			blocks = append(blocks, boardBlock{lines: []string{heading}})
 		}
-		for _, row := range rows {
-			start := len(out)
-			mark := "  "
-			bg := RoleBg
-			if selectedRef == row.Ref {
-				mark = "> "
-				bg = RoleSurface
+		focused := false
+		if !group.collapsed {
+			for _, row := range group.rows {
+				selected := index == m.row
+				focused = focused || selected
+				blocks = append(blocks, boardBlock{lines: m.ticketCard(row, width, role, selected), ref: row.Ref, index: index})
+				index++
 			}
-			line := fmt.Sprintf("%s%s %s %s · %s", mark, ticketRef(row.Ref), row.priority(), row.Title, age(row.Age))
-			out = append(out, m.st.on(RoleText, bg).Render(cardLine(line)))
-			for _, slot := range m.opts.Agents.Slots {
-				if slot.Run != nil && slot.Run.Ref == row.Ref {
-					out = append(out, m.st.on(RoleText, bg).Render(cardLine("  "+slot.Profile+" · "+slot.Run.Stage+" · "+slot.Run.Detail)))
-				}
-			}
-			if len(row.Children) > 0 {
-				out = append(out, m.st.on(RoleText, bg).Render(pad(fmt.Sprintf("  %d/%d children done", row.CompletedChildren, len(row.Children)), cardWidth)))
-			}
-			waiting := row.waitingSummary(m.status().Waiting)
-			if row.Hold != "" {
-				hold := row.Hold
-				prefix := "hold: " + hold
-				if waiting == prefix {
-					waiting = ""
-				} else if hold == "waiting_dependency" && strings.HasPrefix(waiting, prefix+" (") && strings.HasSuffix(waiting, ")") {
-					hold = "Needs " + strings.TrimSuffix(strings.TrimPrefix(waiting, prefix+" ("), ")")
-					waiting = ""
-				}
-				role := RoleWarn
-				if row.Hold == "budget_exceeded" || row.Hold == "attempts_exhausted" {
-					role = RoleErr
-				}
-				out = append(out, m.st.on(role, bg).Render(cardLine("  ◐ "+hold)))
-			}
-			if waiting != "" && waiting != "-" {
-				out = append(out, m.st.on(RoleText, bg).Render(cardLine("  "+waiting)))
-			}
-			for _, item := range m.status().Waiting {
-				if item.Ticket == row.Ref && actionable(item) {
-					label := item.Text
-					if item.Kind == WaitingPullRequest {
-						label = "Approval"
-					}
-					suffix := " · " + age(item.Age)
-					summary := cardSummary(strings.TrimSpace(label), cardWidth-4-lipgloss.Width(suffix))
-					out = append(out, m.st.on(RoleWarn, bg).Render(pad("  ? "+summary+suffix, cardWidth)))
-				}
-			}
-			if framed {
-				border := m.st.fg(role)
-				if selectedRef == row.Ref {
-					border = m.st.fg(RoleAccent)
-				}
-				for i := start; i < len(out); i++ {
-					left, right := "│", "│"
-					if i == start && len(out) > start+1 {
-						left, right = "╭", "╮"
-					} else if i > start && i == len(out)-1 {
-						left, right = "╰", "╯"
-					}
-					out[i] = border.Render(left) + out[i] + border.Render(right)
-				}
-			}
+		}
+		if panel {
+			body := m.visibleBlocks(blocks, available, width, col*(width+5)+2, 1, hits)
+			panels = append(panels, m.panel(heading, "", body, width+4, available+2, focused, fillRange{}))
+			blocks = nil
 		}
 	}
-	if m.wideBoard() {
-		starts = append(starts, len(out))
-		width := panelWidth
-		panelHeight := height - (len(columns) - stageCount)
-		panels := make([][]string, stageCount)
-		for i := range panels {
-			section := out[starts[i]:starts[i+1]]
-			body := section[1:]
-			selected := -1
-			for j, line := range body {
-				if strings.Contains(line, "> ") {
-					selected = j
-					break
-				}
-			}
-			from := max(selected-(panelHeight-2)+1, 0)
-			panels[i] = m.panel(section[0], "", body[from:], width, panelHeight, selected >= 0, fillRange{})
-		}
-		var wide []string
-		for y := range panelHeight {
-			var parts []string
-			for _, panel := range panels {
-				parts = append(parts, panel[y])
-			}
-			wide = append(wide, strings.Join(parts, m.st.space(1)))
-		}
-		for i := stageCount; i < len(columns); i++ {
-			wide = append(wide, out[starts[i]:starts[i+1]]...)
-		}
-		return wide[:min(len(wide), height)]
+	if !wide {
+		return m.visibleBlocks(blocks, height, width, 0, 0, hits)
 	}
-	from := 0
-	for i, line := range out {
-		if strings.Contains(line, "> ") {
-			from = max(i-height+1, 0)
+	var out []string
+	for y := range available + 2 {
+		var parts []string
+		for _, panel := range panels {
+			parts = append(parts, panel[y])
+		}
+		out = append(out, strings.Join(parts, m.st.space(1)))
+	}
+	for _, block := range blocks {
+		out = append(out, block.lines...)
+	}
+	return out[:min(len(out), max(height, 0))]
+}
+
+// visibleBlocks scrolls by whole cards. A card taller than the viewport
+// keeps its reference visible so the operator can open the full detail.
+func (m Model) visibleBlocks(blocks []boardBlock, height, width, x, y int, hits *[]cardHit) []string {
+	start, used := 0, 0
+	for i, b := range blocks {
+		used += len(b.lines)
+		if i > 0 && b.ref != "" && blocks[i-1].ref != "" {
+			used++
+		}
+		if b.ref != "" && b.index == m.row {
+			for start < i && used > height {
+				used -= len(blocks[start].lines)
+				if blocks[start].ref != "" && blocks[start+1].ref != "" {
+					used--
+				}
+				start++
+			}
 			break
 		}
 	}
-	return out[from:min(len(out), from+max(height, 0))]
+	var out []string
+	for i, b := range blocks[start:] {
+		gap := i > 0 && b.ref != "" && blocks[start+i-1].ref != ""
+		if gap {
+			out = append(out, "")
+		}
+		room := height - len(out)
+		if room <= 0 || len(b.lines) > room && len(out) > 0 {
+			break
+		}
+		lines := b.lines
+		if len(lines) > room {
+			if room < 3 && len(lines) > 1 {
+				lines = lines[1:]
+			}
+			lines = lines[:room]
+		}
+		if hits != nil && b.ref != "" {
+			*hits = append(*hits, cardHit{x, x + width, y + len(out), y + len(out) + len(lines), b.index, b.ref})
+		}
+		out = append(out, lines...)
+	}
+	return out[:min(len(out), max(height, 0))]
+}
+
+func (m Model) ticketCard(row TicketRow, width int, role Role, selected bool) []string {
+	inner := max(width-4, 1)
+	mark := ""
+	if selected {
+		role = RoleAccent
+		mark = "> "
+	}
+	border := m.st.fg(role)
+	edge := border.Render("│")
+	rule := strings.Repeat("─", max(width-2, 0))
+	out := []string{border.Render("╭" + rule + "╮")}
+	add := func(fg Role, value string, bold bool) {
+		content := m.st.on(fg, RoleSurface).Bold(bold).Render(" " + pad(cardSummary(value, inner), inner) + " ")
+		out = append(out, edge+content+edge)
+	}
+	add(RoleText, mark+ticketRef(row.Ref)+" "+row.priority(), true)
+	if row.Title != "" {
+		title := strings.Join(strings.Fields(ansi.Strip(row.Title)), " ")
+		parts := strings.SplitN(ansi.Hardwrap(ansi.Wordwrap(title, inner, ""), inner, false), "\n", 3)
+		add(RoleText, parts[0], false)
+		if len(parts) > 1 {
+			if len(parts) > 2 {
+				parts[1] += "…"
+			}
+			add(RoleText, parts[1], false)
+		}
+	}
+	status := age(row.Age)
+	running := false
+	for _, slot := range m.opts.Agents.Slots {
+		if slot.Run != nil && slot.Run.Ref == row.Ref {
+			running = true
+			status += " · " + slot.Profile + " · " + slot.Run.Stage + " · " + slot.Run.Detail
+		}
+	}
+	waiting := row.waitingSummary(m.status().Waiting)
+	hold := row.Hold
+	if hold != "" {
+		prefix := "hold: " + hold
+		if waiting == prefix {
+			waiting = ""
+		} else if hold == "waiting_dependency" && strings.HasPrefix(waiting, prefix+" (") && strings.HasSuffix(waiting, ")") {
+			hold = "Needs " + strings.TrimSuffix(strings.TrimPrefix(waiting, prefix+" ("), ")")
+			waiting = ""
+		}
+	}
+	fg := RoleWarn
+	if hold == "budget_exceeded" || hold == "attempts_exhausted" {
+		fg = RoleErr
+	}
+	if hold != "" && !running {
+		add(fg, status+" · ◐ "+hold, false)
+	} else {
+		add(RoleTextDim, status, false)
+		if hold != "" {
+			add(fg, "◐ "+hold, false)
+		}
+	}
+	if len(row.Children) > 0 {
+		add(RoleTextDim, fmt.Sprintf("%d/%d children done", row.CompletedChildren, len(row.Children)), false)
+	}
+	if waiting != "" && waiting != "-" {
+		add(RoleTextDim, waiting, false)
+	}
+	for _, item := range m.status().Waiting {
+		if item.Ticket != row.Ref || !actionable(item) {
+			continue
+		}
+		label := item.Text
+		if item.Kind == WaitingPullRequest {
+			label = "Approval"
+		}
+		suffix := " · " + age(item.Age)
+		add(RoleWarn, "? "+cardSummary(strings.TrimSpace(label), inner-2-lipgloss.Width(suffix))+suffix, false)
+	}
+	return append(out, border.Render("╰"+rule+"╯"))
 }
 
 func (m Model) detailSize(height int) (int, int) {

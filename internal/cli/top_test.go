@@ -226,8 +226,8 @@ func TestTopBoardAndDetailShowProjectTicketsAndRecordedCheckpoint(t *testing.T) 
 		"Board · Needs you",
 		"Implementation (2)",
 		"Review (1)",
-		"service#210 P2 New report format",
-		"service#211 P1 Use new report format",
+		"service#210 P2", "New report format",
+		"service#211 P1", "Use new report format",
 		"0/2 children done",
 		"service#198",
 	} {
@@ -239,13 +239,8 @@ func TestTopBoardAndDetailShowProjectTicketsAndRecordedCheckpoint(t *testing.T) 
 		{"service#210", "3h"},
 		{"service#211", "35m"},
 	} {
-		line := ""
-		for l := range strings.SplitSeq(frame, "\n") {
-			if strings.Contains(l, row.ref+" ") && !strings.Contains(l, "╭─") {
-				line = l
-				break
-			}
-		}
+		_, after, _ := strings.Cut(frame, row.ref+" ")
+		line, _, _ := strings.Cut(after, "╰")
 		if !strings.Contains(line, row.age) {
 			t.Errorf("the card of %s = %q, want stage age %s", row.ref, line, row.age)
 		}
@@ -548,7 +543,7 @@ func topOn(t *testing.T, tab string, keys ...string) tui.Model {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgs := []tea.Msg{tea.WindowSizeMsg{Width: 160, Height: 36}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(tab)}}
+	msgs := []tea.Msg{tea.WindowSizeMsg{Width: 160, Height: 60}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(tab)}}
 	for _, k := range keys {
 		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
 		if k == "enter" {
@@ -574,13 +569,13 @@ func TestTopBoardShowsTheTicketsThatWaitForAHuman(t *testing.T) {
 		t.Errorf("header = %q, want five tickets that need the operator", header)
 	}
 	inOrder(t, frame,
-		`service#209 P2 Rate limits`,
+		`service#209 P2`, `Rate limits`,
 		`Rate limit key: tenant or API key\? · 3h`,
-		`service#205 P2 Merge through the queue`,
+		`service#205 P2`, `Merge through the queue`,
 		`spec approval: docs/design.md`,
-		`service#177 P2 Export to CSV`,
-		`service#178 P2 Add CI`,
-		`service#190 P2 Retry webhook delivery`,
+		`service#177 P2`, `Export to CSV`,
+		`service#178 P2`, `Add CI`,
+		`service#190 P2`, `Retry webhook delivery`,
 	)
 	inOrder(t, sgrRe.ReplaceAllString(decisionsTop(t, "/", "#190", "enter", "enter").View(), ""),
 		`PULL REQUEST`,

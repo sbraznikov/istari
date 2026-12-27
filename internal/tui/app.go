@@ -206,27 +206,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.help || m.prompt != nil || m.log != nil || m.fullPreview || msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionRelease {
 			return m, nil
 		}
-		lines := m.boardBody(m.bodyHeight())
-		y := msg.Y - 1 - len(m.failureLines())
-		if y < 0 || y >= len(lines) {
-			return m, nil
-		}
-		state := ""
-		if m.wideBoard() {
-			width := m.boardPanelWidth()
-			column := msg.X / (width + 1)
-			if msg.X < 0 || column >= stageCount || msg.X%(width+1) == width {
-				return m, nil
-			}
-			state = m.boardGroups()[column].state
-		}
-		for i, row := range m.boardRows() {
-			if state != "" && row.State != state {
-				continue
-			}
-			if strings.Contains(lines[y], ticketRef(row.Ref)+" ") {
-				m.row = i
-				m = m.openBoardDetail(row.Ref)
+		var hits []cardHit
+		failures := len(m.failureLines())
+		m.drawBoard(m.bodyHeight()-failures, &hits)
+		y := msg.Y - 1 - failures
+		for _, hit := range hits {
+			if msg.X >= hit.left && msg.X < hit.right && y >= hit.top && y < hit.bottom {
+				m.row = hit.index
+				m = m.openBoardDetail(hit.ref)
 				break
 			}
 		}

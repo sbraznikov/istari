@@ -22,7 +22,7 @@ func ticketsScreen(t *testing.T, rows ...tui.TicketRow) tui.Model {
 	t.Helper()
 	st := billing()
 	st.Tickets = rows
-	return newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 30})
+	return newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 60})
 }
 
 // tableRefs returns the ticket reference of each visible board card.
@@ -106,10 +106,10 @@ func TestBoardKeepsEveryStateAndHoldInItsStage(t *testing.T) {
 	t.Parallel()
 	view := strings.Join(lines(ticketsScreen(t, stageRows()...)), "\n")
 	cases := map[string]*regexp.Regexp{
-		"service#3": regexp.MustCompile(`Planning \(1\)[\s\S]*service#3 P2 Planning · 3h`),
-		"service#4": regexp.MustCompile(`Implementation \(1\)[\s\S]*service#4 P2 In progress · 4h[\s\S]*◐ budget_exceeded`),
-		"service#5": regexp.MustCompile(`Review \(1\)[\s\S]*service#5 P2 In review · 5h`),
-		"service#6": regexp.MustCompile(`Delivery \(1\)[\s\S]*service#6 P2 Awaiting · 6h`),
+		"service#3": regexp.MustCompile(`Planning \(1\)[\s\S]*service#3 P2[\s\S]*Planning[\s\S]*3h`),
+		"service#4": regexp.MustCompile(`Implementation \(1\)[\s\S]*service#4 P2[\s\S]*In progress[\s\S]*4h[\s\S]*◐ budget_exceeded`),
+		"service#5": regexp.MustCompile(`Review \(1\)[\s\S]*service#5 P2[\s\S]*In review[\s\S]*5h`),
+		"service#6": regexp.MustCompile(`Delivery \(1\)[\s\S]*service#6 P2[\s\S]*Awaiting[\s\S]*6h`),
 	}
 	for ref, want := range cases {
 		if !want.MatchString(view) {
@@ -302,19 +302,18 @@ func TestTheSelectedTicketsPreviewShowsItsLinksWorkStateAndJournalNewestFirst(t 
 	}
 }
 
-func TestJAndKMoveTheSelectionFill(t *testing.T) {
+func TestJAndKMoveTheSelectionMark(t *testing.T) {
 	t.Parallel()
 	theme := signalTheme()
 	theme.Colors[tui.RoleSurface] = "#0000ff"
 	st := billing()
 	st.Tickets = reportFormatRows()
 	m := press(newModel(t, tui.Options{Theme: theme, Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "2")
-	const surface = "48;2;0;0;255"
 	selected := func(m tui.Model) []bool {
 		view := m.View()
 		return []bool{
-			strings.Contains(lineOf(t, view, "service#210 "), surface),
-			strings.Contains(lineOf(t, view, "service#211 "), surface),
+			strings.Contains(plain(lineOf(t, view, "service#210 ")), "> service#210 "),
+			strings.Contains(plain(lineOf(t, view, "service#211 ")), "> service#211 "),
 		}
 	}
 	steps := []struct {
@@ -331,7 +330,7 @@ func TestJAndKMoveTheSelectionFill(t *testing.T) {
 			m = press(m, s.key)
 		}
 		if got := selected(m); !slices.Equal(got, s.want) {
-			t.Errorf("after %q the rows with the surface fill = %v, want %v", s.key, got, s.want)
+			t.Errorf("after %q the rows with the selection mark = %v, want %v", s.key, got, s.want)
 		}
 	}
 }
@@ -461,7 +460,7 @@ func TestTheBoardCardShowsReferencePriorityTitleAndStageAge(t *testing.T) {
 	m := ticketsScreen(t, tui.TicketRow{
 		Ref: "gh:acme/service#214", Size: "S", Title: "Export audit log", State: "planning", Age: 10 * time.Minute,
 	})
-	row := regexp.MustCompile(`Planning \(1\)[\s\S]*service#214 P2 Export audit log · 10m`)
+	row := regexp.MustCompile(`Planning \(1\)[\s\S]*service#214 P2[\s\S]*Export audit log[\s\S]*10m`)
 	if view := strings.Join(lines(m), "\n"); !row.MatchString(view) {
 		t.Errorf("the view has no row %q:\n%s", row, view)
 	}
@@ -480,8 +479,8 @@ func TestTheFillOfTheSelectedRowCoversTheInnerWidthOfThePanel(t *testing.T) {
 		keys []string
 		bgs  map[string]string
 	}{
-		"the first row":                  {nil, map[string]string{"service#100": bgOfSurface, "service#101": bgOfScreen}},
-		"a row after the table scrolled": {slices.Repeat([]string{"j"}, 30), map[string]string{"service#130": bgOfSurface, "service#129": bgOfScreen}},
+		"the first row":                  {nil, map[string]string{"service#100": bgOfSurface, "service#101": bgOfSurface}},
+		"a row after the table scrolled": {slices.Repeat([]string{"j"}, 30), map[string]string{"service#130": bgOfSurface, "service#129": bgOfSurface}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

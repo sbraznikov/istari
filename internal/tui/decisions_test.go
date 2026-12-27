@@ -417,7 +417,6 @@ func fillTheme() tui.Theme {
 
 // The backgrounds of fillTheme in ProfileTrueColor.
 const (
-	bgOfScreen  = "48;2;0;0;0"
 	bgOfSurface = "48;2;128;128;128"
 )
 
@@ -486,7 +485,7 @@ func TestTheFillOfTheSelectedItemCoversTheInnerWidthOfThePanel(t *testing.T) {
 	st.Tickets = []tui.TicketRow{{Ref: "gh:acme/service#205", State: "planning"}, {Ref: "gh:acme/service#209", State: "planning"}}
 	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "3", "j")
 	ls := strings.Split(m.View(), "\n")
-	for ticket, want := range map[string]string{"service#209": bgOfSurface, "service#205": bgOfScreen} {
+	for ticket, want := range map[string]string{"service#209": bgOfSurface, "service#205": bgOfSurface} {
 		i := leftPanelLine(ls, ticket)
 		if i < 0 {
 			t.Fatalf("the view has no item %s", ticket)

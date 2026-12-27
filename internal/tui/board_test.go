@@ -658,7 +658,7 @@ func TestBoardFramesCardsAndShowsEachHoldOnce(t *testing.T) {
 		{Ref: "#2", State: "planning", Hold: "paused", Waiting: "hold: paused"},
 	}}}})
 	view := plain(m.View())
-	if !strings.Contains(view, "╭> #1") || !strings.Contains(view, "╰  ◐ Needs #12, #14") || strings.Count(view, "paused") != 1 || strings.Contains(view, "hold: ") {
+	if !strings.Contains(view, "│ > #1") || !strings.Contains(view, "◐ Needs #12, #14") || strings.Count(view, "paused") != 1 || strings.Contains(view, "hold: ") {
 		t.Errorf("unexpected card borders or blockers:\n%s", view)
 	}
 }
@@ -706,5 +706,40 @@ func TestBoardShowsTheInputQuestionOnceAndKeepsTheFallback(t *testing.T) {
 		if len(items) > 0 && !strings.Contains(view, "· 2h") {
 			t.Error("question age is missing")
 		}
+	}
+}
+
+func TestBoardSeparatesCompleteCardsAndOpensTheClickedTitle(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{100, 300} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			t.Parallel()
+			m := newModel(t, tui.Options{Width: width, Height: 35, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+				{Ref: "#1", State: "planning", Title: "First change", Hold: "paused"},
+				{Ref: "#2", State: "planning", Title: "Second change", Hold: "needs_input"},
+			}}}})
+			frame := lines(m)
+			first, second := lineWith(frame, "First change"), lineWith(frame, "Second change")
+			if first < 3 || second < first+6 || !strings.Contains(frame[first-1], "#1 P2") || !strings.Contains(frame[first-2], "╭────") || !strings.Contains(frame[second-4], "────╯") || strings.Contains(frame[second-3], "─") {
+				t.Fatal("want separate closed cards with a blank row and a title below the reference")
+			}
+			for _, y := range []int{second - 2, second, second + 1, second + 2} {
+				next, _ := m.Update(tea.MouseMsg{X: 10, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
+				if !strings.Contains(plain(next.View()), "╭─ #2 ") {
+					t.Errorf("click at row %d did not open ticket 2", y)
+				}
+			}
+		})
+	}
+}
+
+func TestBoardKeepsSelectionOnTheLastMatchingCardAfterFiltering(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 260, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", State: "planning"}, {Ref: "#2", State: "planning"}, {Ref: "#3", State: "planning", Hold: "paused"},
+	}}}})
+	m = press(m, "j", "j", "f", "f", "f", "f")
+	if !strings.Contains(plain(m.View()), "> #3") {
+		t.Error("the paused filter lost the selection mark")
 	}
 }
