@@ -37,13 +37,7 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 		}
 		return strings.TrimSpace(string(out)), nil
 	}
-	if _, err := git("", "read-tree", "HEAD"); err != nil {
-		return journal.Entry{}, err
-	}
-	if _, err := git("", "add", "-A"); err != nil {
-		return journal.Entry{}, err
-	}
-	tree, err := git("", "write-tree")
+	tree, err := captureRecoveryContent(ctx, run.Dir)
 	if err != nil {
 		return journal.Entry{}, err
 	}
@@ -191,7 +185,7 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 }
 
 // restoreSnapshot restores a complete local save before branch integration.
-// Existing work stays in place. A missing worktree has no newer edits to lose.
+// Existing work and commits after the saved base stay in place.
 func (w *Workspaces) restoreSnapshot(ctx context.Context, ws Workspace) error {
 	return w.reconcileSnapshots(ctx, ws, true)
 }
@@ -259,6 +253,7 @@ func (w *Workspaces) reconcileSnapshots(ctx context.Context, ws Workspace, resto
 	if err != nil {
 		return err
 	}
+	localSnapshot := snapshot != ""
 	for i := len(stored) - 1; i >= 0; i-- {
 		if cp := stored[i].Checkpoint; cp != nil {
 			id := cp.Snapshot
@@ -267,12 +262,27 @@ func (w *Workspaces) reconcileSnapshots(ctx context.Context, ws Workspace, resto
 			}
 			if id != "" && hasRef(ctx, ws.Dir, id+"^{commit}") {
 				snapshot = id
+				localSnapshot = cp.Snapshot != ""
 				break
 			}
 		}
 	}
 	if snapshot == "" {
 		return nil
+	}
+	base := snapshot
+	if localSnapshot {
+		base = snapshot + "^"
+	}
+	// Restore only at the saved base. A changed branch can contain newer
+	// committed work even when its worktree was deleted (spec section 4.6).
+	savedBase, err := gitOut(ctx, ws.Dir, "rev-parse", base)
+	if err != nil {
+		return err
+	}
+	head, err := gitOut(ctx, ws.Dir, "rev-parse", "HEAD")
+	if err != nil || head != savedBase {
+		return err
 	}
 	_, err = gitOut(ctx, ws.Dir, "restore", "--source="+snapshot, "--staged", "--worktree", ".")
 	return err
@@ -308,14 +318,27 @@ func (w *Workspaces) recoveryConflicts(ctx context.Context, ws Workspace) (strin
 	if err != nil || status == "" {
 		return "", err
 	}
+	tree, err := captureRecoveryContent(ctx, ws.Dir)
+	if err != nil {
+		return "", err
+	}
+	paths, err := gitOut(ctx, ws.Dir, "diff", "--name-only", snapshot, tree)
+	if err != nil || paths == "" {
+		return "", err
+	}
+	return "recovery conflicts with newer local edits in " + strings.ReplaceAll(paths, "\n", ", ") + "; preserve these edits and save a new checkpoint before main integration", nil
+}
+
+// captureRecoveryContent stores current bytes without changing the ticket index.
+func captureRecoveryContent(ctx context.Context, worktree string) (string, error) {
 	dir, err := os.MkdirTemp("", "istari-recovery-index-")
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(dir) //nolint:errcheck // temporary index cleanup does not affect recovery content
 	git := func(args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, "git", args...)
-		cmd.Dir = ws.Dir
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsync=all"}, args...)...)
+		cmd.Dir = worktree
 		cmd.Env = append(checkEnv(), "GIT_INDEX_FILE="+filepath.Join(dir, "index"))
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -329,15 +352,7 @@ func (w *Workspaces) recoveryConflicts(ctx context.Context, ws Workspace) (strin
 	if _, err := git("add", "-A"); err != nil {
 		return "", err
 	}
-	tree, err := git("write-tree")
-	if err != nil {
-		return "", err
-	}
-	paths, err := git("diff", "--name-only", snapshot, tree)
-	if err != nil || paths == "" {
-		return "", err
-	}
-	return "recovery conflicts with newer local edits in " + strings.ReplaceAll(paths, "\n", ", ") + "; preserve these edits and save a new checkpoint before main integration", nil
+	return git("write-tree")
 }
 
 // publishRecovery retries journal publication by stable snapshot identity.

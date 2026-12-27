@@ -195,7 +195,7 @@ func (c *Checkpoints) onPrevious(ctx context.Context, ws Workspace, dir, prev, p
 	if err != nil {
 		return false, false, err
 	}
-	if prevTest == "" && !test.TakesTests() {
+	if prevTest != "green" && !test.TakesTests() {
 		if ok, _ := runCheck(ctx, scratch, cmd); !ok {
 			return false, false, nil
 		}

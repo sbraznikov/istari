@@ -204,6 +204,35 @@ func TestEnsureRestoresLocalSnapshotAfterWorktreeLoss(t *testing.T) {
 	}
 }
 
+func TestWorktreeLossPreservesACommitNewerThanTheSnapshot(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "saved\n")
+	saved := f.checkpoint(t, "Saved; continue")
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "delivered\n")
+	gitIn(t, f.ws.Dir, "add", "-A")
+	gitIn(t, f.ws.Dir, "commit", "-qm", "deliver newer content")
+	if err := os.RemoveAll(f.ws.Dir); err != nil {
+		t.Fatal(err)
+	}
+	w := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	for range 2 {
+		ws, err := w.Ensure(ctx, f.tk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(filepath.Join(ws.Dir, "src.txt")); err != nil || string(got) != "delivered\n" {
+			t.Fatalf("restored content = %q, %v, want delivered", got, err)
+		}
+		if got := gitIn(t, ws.Dir, "status", "--porcelain"); got != "" {
+			t.Fatalf("status = %q, want clean delivery", got)
+		}
+		if got := strings.TrimSpace(gitIn(t, ws.Dir, "show", saved.Snapshot+":src.txt")); got != "saved" {
+			t.Fatalf("snapshot = %q, want saved", got)
+		}
+	}
+}
+
 func TestCloneCleanupKeepsLocalRecoveryAfterWorktreeLoss(t *testing.T) {
 	t.Parallel()
 	f := newCheckpoints(t)
@@ -611,6 +640,27 @@ func TestChecksRunWithoutTheDaemonsSecrets(t *testing.T) {
 	if c := f.checkpoint(t, "Env"); c.Checks["typecheck"] != "green" {
 		out, _ := os.ReadFile(filepath.Join(f.ws.Dir, "env.out"))
 		t.Fatalf("a check saw the daemon's secrets:\n%s", out)
+	}
+}
+
+func TestAnUnknownPreviousResultChecksTheWholeSuiteBaseline(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "tests", "broken.sh"), "exit 1\n")
+	gitIn(t, f.ws.Dir, "add", "-A")
+	gitIn(t, f.ws.Dir, "commit", "-qm", "unchecked baseline")
+	head := strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", "HEAD"))
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.New(nil, f.store, nil).Append(ctx, ref, journal.Entry{Kind: journal.Checkpoint, Actor: "agent:previous", Checkpoint: &journal.CheckpointEntry{Done: "Unchecked baseline", Commit: head, Checks: map[string]string{"test": "unknown"}}}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.ws.Dir, "tests", "new.sh"), "true\n")
+	c := f.checkpoint(t, "New test; continue")
+	if c.Checks["verify_red"] == "green" || !strings.Contains(strings.Join(c.Notes, " "), "cannot be judged") {
+		t.Fatalf("checks = %v, notes = %v, want baseline unavailable", c.Checks, c.Notes)
 	}
 }
 
