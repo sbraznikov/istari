@@ -222,7 +222,14 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 		}
 		r := rows[min(m.row, len(rows)-1)]
 		for _, it := range m.waiting() {
-			if it.Ticket != r.Ref || !actionable(it) {
+			if it.Ticket != r.Ref {
+				continue
+			}
+			if it.Kind == WaitingPullRequest && it.Gate == "" {
+				if msg.String() == "a" || msg.String() == "r" {
+					m.refusal = "the pull request is approved already; it waits for the merge"
+					return m, true
+				}
 				continue
 			}
 			if p := actionPrompt(it, msg.String()); p != nil {

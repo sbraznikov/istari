@@ -36,8 +36,18 @@ func decisionsScreen(t *testing.T, items []tui.WaitingItem, o tui.Options) tui.M
 	t.Helper()
 	st := billing()
 	st.Waiting = items
+	seen := map[string]bool{}
+	for _, item := range items {
+		if seen[item.Ticket] {
+			continue
+		}
+		seen[item.Ticket] = true
+		row := tui.TicketRow{Ref: item.Ticket, Title: item.Title, URL: item.URL, State: "ready", Hold: item.Hold}
+		row.WorkState.PR = item.PR
+		st.Tickets = append(st.Tickets, row)
+	}
 	o.Profile, o.Projects, o.Height = tui.ProfileNoColor, []tui.Status{st}, 30
-	return press(newModel(t, o), "3")
+	return newModel(t, o)
 }
 
 // left is the part of each line of the view in the left panel: before
@@ -179,8 +189,8 @@ func (d *decided) decide(dec tui.Decision) ([]tui.Status, error) {
 func TestAnAnswerIsALineInTheFooterThatYConfirms(t *testing.T) {
 	t.Parallel()
 	d := &decided{}
-	m := decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide})
-	m = press(m, "j", "a", "API", " ", "key")
+	m := decisionsScreen(t, []tui.WaitingItem{waitingItems()[1]}, tui.Options{Decide: d.decide})
+	m = press(m, "a", "API", " ", "key")
 	if got, want := footerOf(m), "answer service#209: API key"; !strings.HasPrefix(got, want) {
 		t.Fatalf("footer while typing = %q, want it to start with %q", got, want)
 	}
@@ -396,17 +406,17 @@ func TestOOpensTheTicketOfTheItemInTheTracker(t *testing.T) {
 func TestEscInTheTextOrInTheConfirmationChangesNothing(t *testing.T) {
 	t.Parallel()
 	cases := map[string][]string{
-		"in the text":              {"j", "a", "API key", "esc"},
-		"in the confirmation":      {"j", "a", "API key", "enter", "esc"},
-		"in the size":              {"j", "j", "j", "j", "j", "b", "M", "esc"},
-		"in the size confirmation": {"j", "j", "j", "j", "j", "b", "M", "enter", "esc"},
+		"in the text":              {"/", "#209", "enter", "a", "API key", "esc"},
+		"in the confirmation":      {"/", "#209", "enter", "a", "API key", "enter", "esc"},
+		"in the size":              {"/", "#177", "enter", "b", "M", "esc"},
+		"in the size confirmation": {"/", "#177", "enter", "b", "M", "enter", "esc"},
 	}
 	for name, keys := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			d := &decided{}
 			m := press(decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide}), keys...)
-			if got, want := footerOf(m), " a  approve"; !strings.HasPrefix(got, want) {
+			if got, want := footerOf(m), " ⏎  ticket"; !strings.HasPrefix(got, want) {
 				t.Errorf("footer after esc = %q, want the key hints %q", got, want)
 			}
 			press(m, "y")
