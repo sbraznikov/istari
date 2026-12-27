@@ -51,6 +51,8 @@ type TicketRow struct {
 	Budget float64
 	// Needs are the tickets this one waits for, as its text names them.
 	Needs []string
+	// Soft are dependencies that permit work before delivery.
+	Soft []string
 	// Children are the references of the tickets a split made of this one
 	// (spec section 4.5); the table shows them under it.
 	Children []string

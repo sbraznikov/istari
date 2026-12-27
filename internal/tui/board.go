@@ -33,9 +33,6 @@ func (m Model) boardBody(height int) []string {
 			return out
 		}
 	}
-	if m.log != nil {
-		return m.logPanel(height)
-	}
 	if m.fullPreview {
 		rows := m.boardRows()
 		if len(rows) > 0 {
@@ -53,6 +50,10 @@ func (m Model) boardBody(height int) []string {
 	}
 	var out []string
 	var starts []int
+	selectedRef := ""
+	if rows := m.boardRows(); len(rows) > 0 {
+		selectedRef = rows[min(m.row, len(rows)-1)].Ref
+	}
 	seen := map[string]bool{}
 	for _, column := range columns {
 		starts = append(starts, len(out))
@@ -67,7 +68,7 @@ func (m Model) boardBody(height int) []string {
 			if row.State == "done" && !m.history && !row.Completed.IsZero() && row.Completed.UTC().Format("2006-01-02") != m.now().UTC().Format("2006-01-02") {
 				continue
 			}
-			if row.State == column.state && !seen[row.Ref] && m.matches(row) {
+			if row.State == column.state && !seen[row.Ref] {
 				rows = append(rows, row)
 				seen[row.Ref] = true
 			}
@@ -92,8 +93,7 @@ func (m Model) boardBody(height int) []string {
 		for _, row := range rows {
 			mark := "  "
 			bg := RoleBg
-			selected := m.boardRows()
-			if len(selected) > 0 && selected[min(m.row, len(selected)-1)].Ref == row.Ref {
+			if selectedRef == row.Ref {
 				mark = "> "
 				bg = RoleSurface
 			}
@@ -299,7 +299,7 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 		if pending && slices.Contains([]string{"a", "r", "u", "U", "t", "b"}, msg.String()) {
 			return m, true
 		}
-		if r.Hold != "" {
+		if r.Hold != "" && slices.Contains([]string{"u", "U", "b"}, msg.String()) {
 			item := WaitingItem{Kind: WaitingHold, Ticket: r.Ref, Title: r.Title, Hold: r.Hold}
 			if p := actionPrompt(item, msg.String()); p != nil {
 				m.prompt = p
@@ -384,6 +384,9 @@ func (m Model) blocked(row TicketRow) bool {
 		return true
 	}
 	for _, ref := range row.Needs {
+		if row.State != "awaiting_approval" && slices.Contains(row.Soft, ref) {
+			continue
+		}
 		for _, project := range m.opts.Projects {
 			for _, dependency := range project.Tickets {
 				if dependency.Ref == ref && dependency.State != "done" {

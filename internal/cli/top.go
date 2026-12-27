@@ -516,8 +516,20 @@ func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
 		completed = inStateSince(tk, j.Entries)
 	}
 	var history []tui.TicketRun
+	activity := tk.Updated
+	for _, entry := range j.Entries {
+		if entry.At.After(activity) {
+			activity = entry.At
+		}
+	}
 	for _, run := range tr.runs {
 		if run.Ticket == tk.Ref {
+			if run.Started.After(activity) {
+				activity = run.Started
+			}
+			if run.Ended.After(activity) {
+				activity = run.Ended
+			}
 			history = append(history, tui.TicketRun{ID: run.ID, Profile: run.Profile, State: run.State, Started: run.Started, Ended: run.Ended, Cost: run.Usage.CostUSD, InputTokens: run.Usage.InputTokens, OutputTokens: run.Usage.OutputTokens})
 		}
 	}
@@ -526,8 +538,8 @@ func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
 		Ref: tk.Ref, Title: tk.Title, URL: tk.URL, Priority: tk.Priority, Size: tk.Size, State: string(tk.State), Hold: tk.Hold,
 		Round: tr.round[tk.Ref], Rounds: tr.cfg.Defaults.MaxReviewRounds + tk.GrantedRounds, Refining: tr.refining[tk.Ref],
 		Age: tr.now.Sub(inStateSince(tk, j.Entries)), Spent: tr.spent[tk.Ref], Budget: tr.cfg.Defaults.BudgetUSD[tk.Size],
-		Needs: tk.Needs, Children: tk.Children, Journal: j.Entries, WorkState: j.WorkState,
-		CompletedChildren: completedChildren, Updated: tk.Updated, Completed: completed,
+		Needs: tk.Needs, Soft: tk.Soft, Children: tk.Children, Journal: j.Entries, WorkState: j.WorkState,
+		CompletedChildren: completedChildren, Updated: activity, Completed: completed,
 		Waiting:      tr.byRef[tk.Ref].Waiting,
 		DeliveryMode: tk.Delivery.Mode, TargetBranch: tk.Delivery.TargetBranch,
 	}, nil

@@ -142,6 +142,28 @@ func TestTopHelpDescribesTheTicketBoard(t *testing.T) {
 	}
 }
 
+func TestBoardLastActivitySortIncludesRecordedJournalActivity(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	s := serveStore(t, api.ServerOptions{})
+	k := core.NewTickets(s, core.TicketOptions{Clock: func() time.Time { return time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC) }})
+	for _, ref := range []string{"gh:acme/service#1", "gh:acme/service#2"} {
+		if _, err := k.Recover(context.Background(), "system", core.NewTicket{Ref: ref, Project: "billing"}, core.TicketReady, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref, err := tickets.ParseRef("gh:acme/service#2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.New(nil, s, nil).Append(context.Background(), ref, journal.Entry{Kind: journal.Note, Actor: "system", Text: "Recent activity"}); err != nil {
+		t.Fatal(err)
+	}
+	frame := sgrRe.ReplaceAllString(topOn(t, "1", "s", "s").View(), "")
+	if strings.Index(frame, "service#2 P2") > strings.Index(frame, "service#1 P2") {
+		t.Errorf("last activity sort ignores the journal:\n%s", frame)
+	}
+}
+
 func TestBoardCompletedTodayUsesTheRecordedCompletionRatherThanMetadataActivity(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	s := serveStore(t, api.ServerOptions{})

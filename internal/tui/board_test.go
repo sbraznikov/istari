@@ -20,6 +20,7 @@ func TestBlockedBoardIncludesKnownUnfinishedDependenciesWithoutRequestingAnAnswe
 		{Ref: "#2", Title: "Dependency work", State: "in_progress"},
 		{Ref: "#3", Title: "Available work", State: "ready", Needs: []string{"#4"}},
 		{Ref: "#4", Title: "Completed dependency", State: "done"},
+		{Ref: "#5", Title: "Soft dependency work", State: "ready", Needs: []string{"#2"}, Soft: []string{"#2"}},
 	}}}})
 	view := plain(press(m, "f", "f", "f").View())
 	for _, want := range []string{"1 blocked", "Needs you 0", "Dependent work"} {
@@ -27,7 +28,7 @@ func TestBlockedBoardIncludesKnownUnfinishedDependenciesWithoutRequestingAnAnswe
 			t.Errorf("blocked board omits %q:\n%s", want, view)
 		}
 	}
-	if strings.Contains(view, "Available work") || strings.Contains(view, "Dependency work") {
+	if strings.Contains(view, "Available work") || strings.Contains(view, "Dependency work") || strings.Contains(view, "Soft dependency work") {
 		t.Errorf("blocked board includes unblocked tickets:\n%s", view)
 	}
 }
