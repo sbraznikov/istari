@@ -251,6 +251,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.project = min(m.project, max(len(msg.projects)-1, 0))
 			m.retainTicket(ref)
 		}
+		if m.action.Action == DecisionPause || m.action.Action == DecisionResume {
+			hold := ""
+			if m.action.Action == DecisionPause {
+				hold = holdPaused
+			}
+			m.opts.Agents.Slots = slices.Clone(m.opts.Agents.Slots)
+			for i, slot := range m.opts.Agents.Slots {
+				if slot.Run != nil && slot.Run.Ref == m.action.Item.Ticket {
+					run := *slot.Run
+					run.Hold = hold
+					m.opts.Agents.Slots[i].Run = &run
+				}
+			}
+		}
 		return m, nil
 	case tea.WindowSizeMsg:
 		m.opts.Width, m.opts.Height = msg.Width, msg.Height

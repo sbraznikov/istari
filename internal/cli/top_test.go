@@ -587,6 +587,19 @@ func TestAStopOfARunIsRunStopAndItsRefusalShowsInTheFooter(t *testing.T) {
 	}
 }
 
+func TestAgentsCanPauseAndResumeTheActiveTicketBeforeTheNextPoll(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	serveRun(t)
+	m := topOn(t, "1", "p", "y", "p", "y")
+	if got := footerLine(m); !strings.Contains(got, "resumed service#211") {
+		t.Errorf("footer = %q, want resumed service#211", got)
+	}
+	frame := sgrRe.ReplaceAllString(m.View(), "")
+	if !strings.Contains(frame, "implementer-1") || strings.Contains(frame, "stopped") {
+		t.Errorf("frame = %s, want the active implementer-1", frame)
+	}
+}
+
 func TestLShowsTheFullLogOfTheSelectedRun(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	serveRun(t)
