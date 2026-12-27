@@ -157,8 +157,44 @@ type Syncer struct {
 	repos    []SyncRepo
 	opts     SyncOptions
 
-	mu      sync.Mutex           // one sync at a time
-	updated map[string]time.Time // per ticket: the tracker's update time whose comments were read
+	// Only a full pass can enter a second repository for a closed need.
+	// Serialize passes so that two passes cannot wait on each other.
+	pass    gate
+	writes  map[string]gate // immutable after construction
+	updated sync.Map        // ticket ref -> tracker update time of the last comment read
+}
+
+// A gate permits one operation and lets a canceled waiter leave.
+type gate chan struct{}
+
+func (g gate) enter(ctx context.Context) error {
+	if g == nil {
+		return ctx.Err()
+	} // Untracked repositories have no sync pass.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case g <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (g gate) leave() {
+	if g != nil {
+		<-g
+	}
+}
+
+func (s *Syncer) withRepo(ctx context.Context, repo string, work func() error) error {
+	g := s.writes[strings.ToLower(repo)]
+	if err := g.enter(ctx); err != nil {
+		return err
+	}
+	defer g.leave()
+	return work()
 }
 
 // NewSyncer returns a Syncer.
@@ -166,7 +202,11 @@ func NewSyncer(p SyncProvider, t *core.Tickets, s store.Store, repos []SyncRepo,
 	if opts.Clock == nil {
 		opts.Clock = time.Now
 	}
-	return &Syncer{provider: p, tickets: t, store: s, repos: repos, opts: opts, updated: map[string]time.Time{}}
+	writes := make(map[string]gate, len(repos))
+	for _, repo := range repos {
+		writes[strings.ToLower(repo.Repo)] = make(gate, 1)
+	}
+	return &Syncer{provider: p, tickets: t, store: s, repos: repos, opts: opts, pass: make(gate, 1), writes: writes}
 }
 
 // Run syncs at once and then every interval until ctx ends, each sync after
@@ -197,13 +237,15 @@ func (s *Syncer) Run(ctx context.Context, every time.Duration) {
 // Sync reconciles every repository once. Errors on single tickets do not stop
 // the others; they are returned together, and the next sync repairs them.
 func (s *Syncer) Sync(ctx context.Context) (SyncReport, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if err := s.pass.enter(ctx); err != nil {
+		return SyncReport{}, err
+	}
+	defer s.pass.leave()
 	ctx = ratelimit.WithKind(ctx, ratelimit.KindSync)
 	var report SyncReport
 	var errs []error
 	for _, repo := range s.repos {
-		if err := s.syncRepo(ctx, repo, &report); err != nil {
+		if err := s.withRepo(ctx, repo.Repo, func() error { return s.syncRepo(ctx, repo, &report) }); err != nil {
 			errs = append(errs, fmt.Errorf("sync %s: %w", repo.Repo, err))
 		}
 	}
@@ -221,7 +263,7 @@ func (s *Syncer) syncRepo(ctx context.Context, repo SyncRepo, report *SyncReport
 		seen[t.Ref.String()] = true
 		err := s.reconcile(ctx, repo, t, report)
 		if err == nil {
-			err = s.closedNeeds(ctx, t.Ref.String(), report)
+			err = s.closedNeeds(ctx, t.Ref, report)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", t.Ref, err))
@@ -329,8 +371,10 @@ func lost(state core.TicketState) bool {
 // one. A ticket skipped for its label gets no journal. The tracker is not
 // changed.
 func (s *Syncer) Recover(ctx context.Context, restore func(context.Context, Ref) error) (SyncReport, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if err := s.pass.enter(ctx); err != nil {
+		return SyncReport{}, err
+	}
+	defer s.pass.leave()
 	var report SyncReport
 	self, err := s.provider.Self(ctx)
 	if err != nil {
@@ -338,43 +382,50 @@ func (s *Syncer) Recover(ctx context.Context, restore func(context.Context, Ref)
 	}
 	var errs []error
 	for _, repo := range s.repos {
-		open, err := s.provider.List(ctx, Query{Repo: repo.Repo})
-		if err != nil {
+		if err := s.withRepo(ctx, repo.Repo, func() error { return s.recoverRepo(ctx, repo, self, restore, &report) }); err != nil {
 			errs = append(errs, fmt.Errorf("recover %s: %w", repo.Repo, err))
-			continue
-		}
-		// The tickets istari worked on: only they can have been split.
-		split := map[string]bool{}
-		for _, t := range open {
-			if lost(t.State.State) {
-				split[t.Ref.String()] = true
-			}
-		}
-		for _, t := range open {
-			if !lost(t.State.State) {
-				continue
-			}
-			// A ticket istari has may lack its journal: an earlier recover
-			// can have failed to restore it, and a restore is safe to repeat.
-			if _, err := s.tickets.Get(ctx, t.Ref.String()); err != nil {
-				recovered, err := s.recoverOne(ctx, repo, t, self, split, &report)
-				if err != nil {
-					errs = append(errs, fmt.Errorf("%s: %w", t.Ref, err))
-					continue
-				}
-				if !recovered {
-					continue // skipped: istari does not have the ticket, so it gets no journal
-				}
-			}
-			if err := restore(ctx, t.Ref); err != nil {
-				errs = append(errs, fmt.Errorf("%s: the journal: %w", t.Ref, err))
-			}
-		}
-		if err := s.recoverChildren(ctx, repo, &report); err != nil {
-			errs = append(errs, fmt.Errorf("recover %s: the children: %w", repo.Repo, err))
 		}
 	}
 	return report, errors.Join(errs...)
+}
+
+func (s *Syncer) recoverRepo(ctx context.Context, repo SyncRepo, self string, restore func(context.Context, Ref) error, report *SyncReport) error {
+	var errs []error
+	open, err := s.provider.List(ctx, Query{Repo: repo.Repo})
+	if err != nil {
+		return err
+	}
+	// The tickets istari worked on: only they can have been split.
+	split := map[string]bool{}
+	for _, t := range open {
+		if lost(t.State.State) {
+			split[t.Ref.String()] = true
+		}
+	}
+	for _, t := range open {
+		if !lost(t.State.State) {
+			continue
+		}
+		// A ticket istari has may lack its journal: an earlier recover
+		// can have failed to restore it, and a restore is safe to repeat.
+		if _, err := s.tickets.Get(ctx, t.Ref.String()); err != nil {
+			recovered, err := s.recoverOne(ctx, repo, t, self, split, report)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", t.Ref, err))
+				continue
+			}
+			if !recovered {
+				continue // skipped: istari does not have the ticket, so it gets no journal
+			}
+		}
+		if err := restore(ctx, t.Ref); err != nil {
+			errs = append(errs, fmt.Errorf("%s: the journal: %w", t.Ref, err))
+		}
+	}
+	if err := s.recoverChildren(ctx, repo, report); err != nil {
+		errs = append(errs, fmt.Errorf("recover %s: the children: %w", repo.Repo, err))
+	}
+	return errors.Join(errs...)
 }
 
 // recoverChildren gives every ticket that was split its children back: the
@@ -456,7 +507,7 @@ func (s *Syncer) recoverOne(ctx context.Context, repo SyncRepo, t Ticket, self s
 	if err := s.reconcile(ctx, repo, t, report); err != nil {
 		return true, err
 	}
-	return true, s.closedNeeds(ctx, t.Ref.String(), report)
+	return true, s.closedNeeds(ctx, t.Ref, report)
 }
 
 // closedNeeds takes in the closed tickets that ticket ref needs and istari
@@ -464,8 +515,8 @@ func (s *Syncer) recoverOne(ctx context.Context, repo SyncRepo, t Ticket, self s
 // database. Each comes in as done or canceled, so the hold waiting_dependency
 // on ref can end (spec section 4.1, T3); an open need is synced on its own.
 // A ticket istari does not have is skipped.
-func (s *Syncer) closedNeeds(ctx context.Context, ref string, report *SyncReport) error {
-	tk, err := s.tickets.Get(ctx, ref)
+func (s *Syncer) closedNeeds(ctx context.Context, ref Ref, report *SyncReport) error {
+	tk, err := s.tickets.Get(ctx, ref.String())
 	var coreErr *core.Error
 	if errors.As(err, &coreErr) && coreErr.Code == core.CodeNotFound {
 		return nil // left for recover
@@ -481,32 +532,46 @@ func (s *Syncer) closedNeeds(ctx context.Context, ref string, report *SyncReport
 		if _, err := s.tickets.Get(ctx, need); err == nil {
 			continue
 		}
-		c, err := s.provider.Get(ctx, needRef)
-		if errors.Is(err, ErrNotFound) {
-			continue
+		recoverNeed := func() error { return s.closedNeed(ctx, needRef, report) }
+		if strings.EqualFold(needRef.Repo, ref.Repo) {
+			err = recoverNeed()
+		} else {
+			err = s.withRepo(ctx, needRef.Repo, recoverNeed)
 		}
 		if err != nil {
 			return err
 		}
-		if !c.Closed {
-			continue // an open need is recovered or synced on its own
-		}
-		cr, ok := s.repoOf(needRef)
-		if !ok {
-			continue
-		}
-		state := c.State.State
-		if !finished(state) {
-			state = closedState(c.ClosedAs)
-		}
-		if _, err := s.tickets.Recover(ctx, "system", core.NewTicket{Ref: need, Project: cr.Project, Title: c.Title, Author: c.Author, URL: c.URL}, state, ""); err != nil {
-			return err
-		}
-		if err := s.reconcile(ctx, cr, c, report); err != nil {
-			return err
-		}
 	}
 	return nil
+}
+
+func (s *Syncer) closedNeed(ctx context.Context, needRef Ref, report *SyncReport) error {
+	need := needRef.String()
+	if _, err := s.tickets.Get(ctx, need); err == nil {
+		return nil
+	}
+	c, err := s.provider.Get(ctx, needRef)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !c.Closed {
+		return nil // an open need is recovered or synced on its own
+	}
+	cr, ok := s.repoOf(needRef)
+	if !ok {
+		return nil
+	}
+	state := c.State.State
+	if !finished(state) {
+		state = closedState(c.ClosedAs)
+	}
+	if _, err := s.tickets.Recover(ctx, "system", core.NewTicket{Ref: need, Project: cr.Project, Title: c.Title, Author: c.Author, URL: c.URL}, state, ""); err != nil {
+		return err
+	}
+	return s.reconcile(ctx, cr, c, report)
 }
 
 // closedState is the state of a closed issue without an istari state label,
@@ -1163,7 +1228,9 @@ const commentKind = "comment"
 // work also becomes a journal entry, before its event marks it delivered.
 func (s *Syncer) comments(ctx context.Context, x *syncing) error {
 	ref := x.t.Ref.String()
-	if x.t.Comments == 0 || (!x.t.Updated.IsZero() && s.updated[ref].Equal(x.t.Updated)) {
+	cached, _ := s.updated.Load(ref)
+	last, _ := cached.(time.Time)
+	if x.t.Comments == 0 || (!x.t.Updated.IsZero() && last.Equal(x.t.Updated)) {
 		return nil
 	}
 	comments, err := s.provider.Comments(ctx, x.t.Ref)
@@ -1194,7 +1261,7 @@ func (s *Syncer) comments(ctx context.Context, x *syncing) error {
 		}
 		x.report.Comments++
 	}
-	s.updated[ref] = x.t.Updated
+	s.updated.Store(ref, x.t.Updated)
 	return nil
 }
 
@@ -1430,14 +1497,17 @@ func (s *Syncer) repoOf(ref Ref) (SyncRepo, bool) {
 // SetPriority sets a ticket's priority as core.Tickets.SetPriority does and,
 // for a ticket of a synced repository, writes its label at once.
 func (s *Syncer) SetPriority(ctx context.Context, actor, refText, priority string) (core.Ticket, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	ref, parseErr := ParseRef(refText)
+	g := s.writes[strings.ToLower(ref.Repo)]
+	if err := g.enter(ctx); err != nil {
+		return core.Ticket{}, err
+	}
+	defer g.leave()
 	tk, err := s.tickets.SetPriority(ctx, actor, refText, priority)
 	if err != nil {
 		return core.Ticket{}, err
 	}
-	ref, err := ParseRef(refText)
-	if err != nil {
+	if parseErr != nil {
 		return tk, nil // not a tracker reference: nothing to write
 	}
 	repo, ok := s.repoOf(ref)
@@ -1460,12 +1530,15 @@ func (s *Syncer) SetPriority(ctx context.Context, actor, refText, priority strin
 // the raise is not lost. A smaller size is refused; the same size changes
 // nothing.
 func (s *Syncer) RaiseSize(ctx context.Context, actor, refText, size string) (core.Ticket, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	ref, err := ParseRef(refText)
 	if err != nil {
 		return core.Ticket{}, err
 	}
+	g := s.writes[strings.ToLower(ref.Repo)]
+	if err := g.enter(ctx); err != nil {
+		return core.Ticket{}, err
+	}
+	defer g.leave()
 	if err := s.RequireTrusted(ctx, ref, strings.TrimPrefix(actor, "human:")); err != nil {
 		return core.Ticket{}, err
 	}
@@ -1495,8 +1568,6 @@ func (s *Syncer) RaiseSize(ctx context.Context, actor, refText, size string) (co
 // each is admitted when it meets the standard and shares that ticket's
 // budget (spec section 4.5: it inherits the parent's admission and budget).
 func (s *Syncer) Created(ctx context.Context, actor string, refs []Ref, budgetOf string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var parent core.Ticket
 	if budgetOf != "" {
 		var err error
@@ -1506,7 +1577,7 @@ func (s *Syncer) Created(ctx context.Context, actor string, refs []Ref, budgetOf
 	}
 	var errs []error
 	for _, ref := range refs {
-		if err := s.created(ctx, actor, ref, parent); err != nil {
+		if err := s.withRepo(ctx, ref.Repo, func() error { return s.created(ctx, actor, ref, parent) }); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", ref, err))
 		}
 	}
@@ -1575,12 +1646,15 @@ func (s *Syncer) created(ctx context.Context, actor string, ref Ref, parent core
 // creator's text, which the sync reads, and istari records them at once
 // (spec 4.4, a dependency discovered during the work).
 func (s *Syncer) Needed(ctx context.Context, creator string, refs []Ref) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	ref, err := ParseRef(creator)
 	if err != nil {
 		return err
 	}
+	g := s.writes[strings.ToLower(ref.Repo)]
+	if err := g.enter(ctx); err != nil {
+		return err
+	}
+	defer g.leave()
 	t, err := s.provider.Get(ctx, ref)
 	if err != nil {
 		return err
@@ -1636,12 +1710,15 @@ func (s *Syncer) filed(ctx context.Context, tk core.Ticket) (bool, error) {
 // filed it gives the ticket a budget of its own, in new or in any later
 // unfinished state (spec section 4.5).
 func (s *Syncer) Ready(ctx context.Context, login, refText string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	ref, err := ParseRef(refText)
 	if err != nil {
 		return &core.Error{Code: core.CodeInvalidTicket, Message: err.Error()}
 	}
+	g := s.writes[strings.ToLower(ref.Repo)]
+	if err := g.enter(ctx); err != nil {
+		return err
+	}
+	defer g.leave()
 	repo, ok := s.repoOf(ref)
 	if !ok {
 		return &core.Error{Code: core.CodeNotFound, Message: fmt.Sprintf("%s is in no synced repository", ref)}
