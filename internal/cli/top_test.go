@@ -562,25 +562,25 @@ func TestADecisionIsTheAPICallOfItsCLICommandByTheOperator(t *testing.T) {
 		keys      []string
 		want      []string
 	}{
-		{"an answer", "gh:acme/service#209", []string{"j", "a", "tenant", "enter", "y"},
+		{"an answer", "gh:acme/service#209", []string{"a", "tenant", "enter", "y"},
 			[]string{"journal.answer by human:alex", "ticket.hold_cleared by human:alex"}},
 		{"a spec approval", "gh:acme/service#205", []string{"a", "y"},
 			[]string{"journal.answer by human:alex", "ticket.hold_cleared by human:alex"}},
-		{"an unhold", "gh:acme/service#178", []string{"j", "j", "j", "j", "u", "y"},
+		{"an unhold", "gh:acme/service#178", []string{"u", "y"},
 			[]string{"ticket.hold_cleared by human:alex"}},
-		{"an unhold with the budget spent", "gh:acme/service#177", []string{"j", "j", "j", "U", "y"},
+		{"an unhold with the budget spent", "gh:acme/service#177", []string{"U", "y"},
 			[]string{"ticket.budget_waived by human:alex", "ticket.hold_cleared by human:alex"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := waitingDaemon(t)
 			before := len(eventsOf(t, s, c.ref))
-			m := decisionsTop(t, c.keys...)
+			m := decisionsTop(t, slices.Concat([]string{"B", "/", c.ref, "enter"}, c.keys)...)
 			if got := eventsOf(t, s, c.ref)[before:]; !slices.Equal(got, c.want) {
 				t.Errorf("the events of %s = %v, want %v", c.ref, got, c.want)
 			}
-			if frame := sgrRe.ReplaceAllString(m.View(), ""); !strings.Contains(frame, " 3 Decisions 4 ") {
-				t.Errorf("the frame after the decision has no Decisions tab with the number 4:\n%s", frame)
+			if frame := sgrRe.ReplaceAllString(m.View(), ""); !strings.Contains(frame, "Needs you 4") {
+				t.Errorf("the frame after the decision has no Needs you count of 4:\n%s", frame)
 			}
 		})
 	}

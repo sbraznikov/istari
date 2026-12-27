@@ -569,7 +569,7 @@ func (m Model) compare(a, b TicketRow) int {
 // filter text, in any case.
 func (m Model) matches(r TicketRow) bool {
 	f := strings.ToLower(m.filter)
-	return strings.Contains(strings.ToLower(ticketRef(r.Ref)), f) ||
+	return strings.Contains(strings.ToLower(r.Ref), f) ||
 		strings.Contains(strings.ToLower(r.Title), f) || strings.Contains(r.State, f)
 }
 
