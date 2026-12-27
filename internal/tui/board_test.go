@@ -11,6 +11,19 @@ import (
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
+func TestBoardDetailReportsUnavailableTicketContent(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 60, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Ticket content", State: "ready", URL: "https://github.com/acme/service/issues/1"},
+	}}}})
+	view := plain(press(m, "enter").View())
+	for _, want := range []string{"Description unavailable", "Acceptance criteria unavailable", "https://github.com/acme/service/issues/1", "Next step        unknown"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("detail omits %q:\n%s", want, view)
+		}
+	}
+}
+
 func TestBoardDetailPageScrollReachesTheJournal(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 12, Projects: []tui.Status{{Tickets: []tui.TicketRow{

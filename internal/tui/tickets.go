@@ -696,6 +696,12 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	if r.WorkState.Branch != "" {
 		body = append(body, fit(inner, seg{dim, "branch "}, seg{text, r.WorkState.Branch}))
 	}
+	if r.URL != "" {
+		body = append(body, m.wrapSegments(inner, seg{dim, "Tracker "}, seg{accent, r.URL})...)
+	}
+	// Ticket content needs the read API tracked in #547. Do not infer it
+	// from journal entries or fetch it from the tracker (owner decision).
+	body = append(body, dim.Render("Description unavailable"), dim.Render("Acceptance criteria unavailable"))
 
 	ws := r.WorkState
 	stage := ws.Stage
@@ -705,7 +711,7 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	body = append(body, "", dim.Bold(true).Render("WORK STATE"))
 	for _, row := range [][2]string{
 		{"Stage", stage}, {"Branch", ws.Branch}, {"PR", ws.PR}, {"Last checkpoint", ws.LastCheckpoint},
-		{"Open questions", strings.Join(ws.OpenQuestions, "; ")}, {"Next step", ws.Next},
+		{"Open questions", strings.Join(ws.OpenQuestions, "; ")}, {"Next step", cmp.Or(ws.Next, "unknown")},
 	} {
 		body = append(body, fit(inner, seg{dim, pad(row[0], workStateLabel)}, seg{text, cmp.Or(row[1], "—")}))
 	}
