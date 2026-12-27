@@ -66,9 +66,19 @@ func (m Model) drawBoard(height int, hits *[]cardHit) []string {
 	wide := m.wideBoard()
 	width := max(m.opts.Width, 1)
 	available := height
+	panelWidth := m.boardPanelWidth()
+	compact := panelWidth < 26 || height < 9
+	inset := 2
+	if compact {
+		inset = 0
+	}
 	if wide {
-		width = m.boardPanelWidth() - 4
-		available -= len(groups) - stageCount + 2
+		width = panelWidth - 2*inset
+		available -= len(groups) - stageCount + 1
+		if !compact {
+			available--
+		}
+		available = max(0, available)
 	}
 	index := 0
 	var blocks []boardBlock
@@ -99,8 +109,24 @@ func (m Model) drawBoard(height int, hits *[]cardHit) []string {
 			}
 		}
 		if panel {
-			body := m.visibleBlocks(blocks, available, width, col*(width+5)+2, 1, hits)
-			panels = append(panels, m.panel(heading, "", body, width+4, available+2, focused, fillRange{}))
+			body := m.visibleBlocks(blocks, available, width, col*(panelWidth+1)+inset, 1, hits)
+			if compact {
+				if focused {
+					role = RoleAccent
+				}
+				title := stageHeading(group, width)
+				lines := []string{m.st.fg(role).Bold(true).Render(pad(title, width))}
+				for i := range available {
+					line := ""
+					if i < len(body) {
+						line = body[i]
+					}
+					lines = append(lines, m.st.fit(line, width))
+				}
+				panels = append(panels, lines)
+			} else {
+				panels = append(panels, m.panel(heading, "", body, panelWidth, available+2, focused, fillRange{}))
+			}
 			blocks = nil
 		}
 	}
@@ -108,7 +134,7 @@ func (m Model) drawBoard(height int, hits *[]cardHit) []string {
 		return m.visibleBlocks(blocks, height, width, 0, 0, hits)
 	}
 	var out []string
-	for y := range available + 2 {
+	for y := range len(panels[0]) {
 		var parts []string
 		for _, panel := range panels {
 			parts = append(parts, panel[y])
@@ -166,8 +192,34 @@ func (m Model) visibleBlocks(blocks []boardBlock, height, width, x, y int, hits 
 	return out[:min(len(out), max(height, 0))]
 }
 
+// stageHeading keeps a distinct label for each column on small screens.
+func stageHeading(group boardGroup, width int) string {
+	name := group.name
+	count := fmt.Sprintf(" (%d)", len(group.rows))
+	if len(name)+len(count) > width {
+		switch group.state {
+		case "planning":
+			name = "Plan"
+		case "in_progress":
+			name = "Impl"
+		case "in_review":
+			name = "Rev"
+		case "awaiting_approval":
+			name = "Del"
+		}
+	}
+	if len(name)+len(count) <= width {
+		return name + count
+	}
+	return name[:min(width, len(name))]
+}
+
 func (m Model) ticketCard(row TicketRow, width int, role Role, selected bool) []string {
-	inner := max(width-4, 1)
+	margin := " "
+	if width < 20 {
+		margin = ""
+	}
+	inner := max(width-2-2*len(margin), 1)
 	mark := ""
 	if selected {
 		role = RoleAccent
@@ -178,10 +230,20 @@ func (m Model) ticketCard(row TicketRow, width int, role Role, selected bool) []
 	rule := strings.Repeat("─", max(width-2, 0))
 	out := []string{border.Render("╭" + rule + "╮")}
 	add := func(fg Role, value string, bold bool) {
-		content := m.st.on(fg, RoleSurface).Bold(bold).Render(" " + pad(cardSummary(value, inner), inner) + " ")
+		content := m.st.on(fg, RoleSurface).Bold(bold).Render(margin + pad(cardSummary(value, inner), inner) + margin)
 		out = append(out, edge+content+edge)
 	}
-	add(RoleText, mark+ticketRef(row.Ref)+" "+row.priority(), true)
+	ref := ticketRef(row.Ref)
+	if lipgloss.Width(mark+ref+" "+row.priority()) > inner {
+		if i := strings.LastIndex(ref, "#"); i >= 0 {
+			ref = ref[i:]
+		}
+	}
+	label := mark + ref
+	if lipgloss.Width(label+" "+row.priority()) <= inner {
+		label += " " + row.priority()
+	}
+	add(RoleText, label, true)
 	if row.Title != "" {
 		title := strings.Join(strings.Fields(ansi.Strip(row.Title)), " ")
 		parts := strings.SplitN(ansi.Hardwrap(ansi.Wordwrap(title, inner, ""), inner, false), "\n", 3)
@@ -198,7 +260,17 @@ func (m Model) ticketCard(row TicketRow, width int, role Role, selected bool) []
 	for _, slot := range m.opts.Agents.Slots {
 		if slot.Run != nil && slot.Run.Ref == row.Ref {
 			running = true
-			status += " · " + slot.Profile + " · " + slot.Run.Stage + " · " + slot.Run.Detail
+			for _, field := range []string{slot.Profile, slot.Run.Stage, slot.Run.Detail} {
+				if field == "" {
+					continue
+				}
+				if lipgloss.Width(status+" · "+field) > inner {
+					add(RoleTextDim, status, false)
+					status = field
+				} else {
+					status += " · " + field
+				}
+			}
 		}
 	}
 	waiting := row.waitingSummary(m.status().Waiting)
@@ -216,7 +288,7 @@ func (m Model) ticketCard(row TicketRow, width int, role Role, selected bool) []
 	if hold == "budget_exceeded" || hold == "attempts_exhausted" {
 		fg = RoleErr
 	}
-	if hold != "" && !running {
+	if hold != "" && !running && lipgloss.Width(status+" · ◐ "+hold) <= inner {
 		add(fg, status+" · ◐ "+hold, false)
 	} else {
 		add(RoleTextDim, status, false)
@@ -241,7 +313,11 @@ func (m Model) ticketCard(row TicketRow, width int, role Role, selected bool) []
 		suffix := " · " + age(item.Age)
 		add(RoleWarn, "? "+cardSummary(strings.TrimSpace(label), inner-2-lipgloss.Width(suffix))+suffix, false)
 	}
-	return append(out, border.Render("╰"+rule+"╯"))
+	out = append(out, border.Render("╰"+rule+"╯"))
+	if width < 3 {
+		return []string{m.st.fg(role).Render(pad(mark+ref, width))}
+	}
+	return out
 }
 
 func (m Model) detailSize(height int) (int, int) {
@@ -258,7 +334,7 @@ func (m Model) boardPanelWidth() int {
 }
 
 func (m Model) wideBoard() bool {
-	return m.opts.Width >= 240 && m.bodyHeight()-len(m.failureLines()) >= 6 && !m.doneOpen && !m.history && !m.needsOnly && m.filter == ""
+	return m.opts.Width >= 7 && !m.doneOpen && !m.history && !m.needsOnly && m.filter == ""
 }
 
 func (m Model) boardRows() []TicketRow {

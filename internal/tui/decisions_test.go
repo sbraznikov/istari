@@ -482,7 +482,7 @@ func TestTheFillOfTheSelectedItemCoversTheInnerWidthOfThePanel(t *testing.T) {
 	st := billing()
 	st.Waiting = waitingItems()
 	st.Tickets = []tui.TicketRow{{Ref: "gh:acme/service#205", State: "planning"}, {Ref: "gh:acme/service#209", State: "planning"}}
-	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "3", "j")
+	m := press(newModel(t, tui.Options{Width: 100, Theme: fillTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "3", "j")
 	ls := strings.Split(m.View(), "\n")
 	for ticket, want := range map[string]string{"service#209": bgOfSurface, "service#205": bgOfSurface} {
 		i := leftPanelLine(ls, ticket)
