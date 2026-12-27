@@ -24,6 +24,22 @@ func TestBoardDetailReportsUnavailableTicketContent(t *testing.T) {
 	}
 }
 
+func TestBoardNavigationSkipsCompletedTicketsOutsideTheRecentWindow(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 40, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Available work", State: "ready"},
+		{Ref: "#2", Title: "Old completed work", State: "done", Completed: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)},
+	}}}})
+	view := plain(press(m, "D", "j", "enter").View())
+	if strings.Contains(view, "Old completed work") || !strings.Contains(view, "Available work") {
+		t.Fatalf("navigation opened a hidden history card:\n%s", view)
+	}
+	view = plain(press(m, "H", "j", "enter").View())
+	if !strings.Contains(view, "Old completed work") {
+		t.Fatalf("history cannot open the completed card:\n%s", view)
+	}
+}
+
 func TestBoardDetailPageScrollReachesTheJournal(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 12, Projects: []tui.Status{{Tickets: []tui.TicketRow{

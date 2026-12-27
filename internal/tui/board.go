@@ -132,6 +132,9 @@ func (m Model) boardRows() []TicketRow {
 		if seen[row.Ref] || !m.boardMatches(row) || m.needsOnly && !needs[row.Ref] {
 			continue
 		}
+		if row.State == "done" && !m.history && !row.Completed.IsZero() && row.Completed.UTC().Format("2006-01-02") != m.now().UTC().Format("2006-01-02") {
+			continue
+		}
 		if row.State == "new" && !m.backlogOpen && !m.needsOnly || row.State == "canceled" && !m.history || row.State == "done" && !m.history && !m.doneOpen && !m.needsOnly {
 			continue
 		}
