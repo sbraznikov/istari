@@ -644,7 +644,7 @@ func TestAQuestionAndAPullRequestSummaryShowABacktickTermInTheInfoColor(t *testi
 	pr.Refusal = "the change touches `migrations/`"
 	got := markdownPanel(t, pr)
 	hasLine(t, got, "{border}│{text} Retry the {info}`webhook`{text} delivery ")
-	hasLine(t, got, "{border}│{text} the change touches `migrations/` ")
+	hasLine(t, got, "{border}│{text} the change touches `migrations/`{}")
 }
 
 func TestTheSectionsOfAHoldStayInTheTextColor(t *testing.T) {
@@ -653,7 +653,7 @@ func TestTheSectionsOfAHoldStayInTheTextColor(t *testing.T) {
 	hold.Hold = "`budget_exceeded`"
 	got := markdownPanel(t, hold)
 	hasLine(t, got, "{border}│{text} `budget_exceeded`: ")
-	hasLine(t, got, "{border}│{text} istari ticket unhold gh:acme/service#177 ")
+	hasLine(t, got, "{border}│{text} istari ticket unhold gh:acme/service#177{}")
 }
 
 func TestWithoutColorsAMarkdownSpecChangeHasTheWrappedLinesOfItsText(t *testing.T) {
