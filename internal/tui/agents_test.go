@@ -171,22 +171,20 @@ func TestTheCardOfTheSelectedRunIsFilled(t *testing.T) {
 
 func TestTheFillOfTheSelectedCardCoversTheInnerWidthOfThePanel(t *testing.T) {
 	t.Parallel()
-	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Height: 40, Agents: twoRuns(), Clock: clock}), "j")
+	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Height: 40, Agents: twoRuns(), Clock: clock, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "gh:acme/service#211", State: "in_progress", Priority: "P1"}, {Ref: "gh:o/core#57", State: "in_progress"}}}}}), "j")
 	ls := strings.Split(m.View(), "\n")
 	one, idle, two := leftPanelLine(ls, "implementer-1"), leftPanelLine(ls, "planner-1"), leftPanelLine(ls, "implementer-2")
-	if one < 0 || idle < 0 || two < 0 {
-		t.Fatalf("the Agents panel has not the three slots:\n%s", plain(m.View()))
+	if one < 0 || idle >= 0 || two < 0 {
+		t.Fatalf("the board must show busy runs and omit idle slots:\n%s", plain(m.View()))
 	}
 	cases := map[string]struct {
 		line int
 		want string
 	}{
-		"the first card line of the selected run":  {two, bgOfSurface},
-		"the second card line of the selected run": {two + 1, bgOfSurface},
-		"the blank line before the selected card":  {two - 1, bgOfScreen},
-		"the first card line of the other run":     {one, bgOfScreen},
-		"the second card line of the other run":    {one + 1, bgOfScreen},
-		"the idle slot":                            {idle, bgOfScreen},
+		"the title of the selected card": {two - 1, bgOfSurface},
+		"the status of the selected card": {two, bgOfSurface},
+		"the title of the other card": {one - 1, bgOfScreen},
+		"the status of the other card": {one, bgOfScreen},
 	}
 	for name, c := range cases {
 		if got := paddingBgs(t, ls[c.line]); got != [2]string{c.want, c.want} {
