@@ -645,6 +645,14 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 		}
 	}
 	var links []seg
+	if e.parent == "" {
+		for _, parent := range m.status().Tickets {
+			if slices.Contains(parent.Children, r.Ref) {
+				e.parent = parent.Ref
+				break
+			}
+		}
+	}
 	activity := "unknown"
 	if !r.Updated.IsZero() {
 		activity = r.Updated.UTC().Format(time.RFC3339)

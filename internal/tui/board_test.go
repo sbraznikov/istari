@@ -27,6 +27,18 @@ func TestBoardNavigationFollowsStageOrderBeforePriority(t *testing.T) {
 	}
 }
 
+func TestBoardChildDetailLinksItsParent(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Parent", State: "in_progress", Children: []string{"#2"}},
+		{Ref: "#2", Title: "Child", State: "ready"},
+	}}}})
+	view := plain(press(m, "enter").View())
+	if !strings.Contains(view, "parent #1") {
+		t.Errorf("child detail has no parent link:\n%s", view)
+	}
+}
+
 func TestBoardSortUsesLastActivityInsteadOfSpend(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
