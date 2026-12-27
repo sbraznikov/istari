@@ -35,7 +35,7 @@ var footers = [len(tabNames)][]hint{
 // helpOnly are the keys of each screen that the help lists after the
 // footer keys: the footer of the mockup has no room for them.
 var helpOnly = [len(tabNames)][]hint{
-	{{"arrows / hjkl", "navigate cards"}, {"H", "History"}, {"S", "stop active run"}, {"p", "pause ticket"}, {"l", "full log in detail"}, {"a", "answer or approve"}, {"r", "resume or reject"}, {"u / U", "unhold / unhold budget anyway"}, {"t", "retry"}, {"x", "cancel ticket"}, {"b", "change size"}, {"o", "tracker"}, {"g", "PR"}, {"ctrl+d / ctrl+u", "scroll detail"}, {"pgdown / pgup", "page detail"}},
+	{{"arrows / hjkl", "navigate cards"}, {"Tab / Shift+Tab", "next / previous column"}, {"S", "stop active run"}, {"H", "History"}, {"p", "pause ticket"}, {"l", "full log in detail"}, {"a", "answer or approve"}, {"r", "resume or reject"}, {"u / U", "unhold / unhold budget anyway"}, {"t", "retry"}, {"x", "cancel ticket"}, {"b", "change size"}, {"o", "tracker"}, {"g", "PR"}, {"ctrl+d / ctrl+u", "scroll detail"}, {"pgdown / pgup", "page detail"}},
 	{{"ctrl+d / ctrl+u", "scroll ticket preview"}, {"pgdown / pgup", "page ticket preview"}, {"j / k", "scroll full-screen preview"}},
 	{{"o", "tracker"}},
 }
