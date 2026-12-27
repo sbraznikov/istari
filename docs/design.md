@@ -1291,6 +1291,9 @@ The body includes acceptance criteria as supplied. Missing sections stay absent.
 Empty content succeeds with `body` set to an empty string. No admission check applies.
 Only the generated Work state block is removed with `journal.StripWorkState`.
 Comments are not joined to the body. Use `ticket.journal` for journal entries and `ticket.show` for state.
+Each explicit content read calls tracker `Get` for that full reference.
+The existing HTTP transport revalidates conditional reads. The daemon adds no body cache or polling loop.
+Tracker edits appear on the next successful read. A tracker failure must not return a stale success response.
 
 `istari delivery submit` submits the current direct ticket's candidate (section 4.3). CLI ticket output shows delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict.
 Direct approval uses `istari gate approve` or `istari gate reject` with a trusted human actor. Direct tickets hide PR-only actions.

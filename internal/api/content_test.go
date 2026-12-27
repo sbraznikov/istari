@@ -2,6 +2,9 @@ package api_test
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/sbraznikov/istari/internal/api"
@@ -27,6 +30,62 @@ func TestContentReturnsTheTrackerMarkdown(t *testing.T) {
 	}
 	if got.Ref != dependent || got.Body != body {
 		t.Fatalf("content = %+v, want ref %s and body %q", got, dependent, body)
+	}
+}
+
+func TestContentRefreshesOnlyTheSelectedRepository(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	bodies := map[string]string{"/repos/acme/web/issues/1": "Web", "/repos/acme/api/issues/1": "API"}
+	var paths []string
+	conditional := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		body, ok := bodies[r.URL.Path]
+		if !ok || r.Method != http.MethodGet {
+			w.WriteHeader(404)
+			return
+		}
+		etag := `"` + body + `"`
+		w.Header().Set("ETag", etag)
+		if r.Header.Get("If-None-Match") == etag {
+			conditional++
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(map[string]any{"number": 1, "body": body}); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	srv := api.NewServer(heldOnNeed(t, true), api.ServerOptions{Tracker: github.New(github.Options{BaseURL: upstream.URL, Token: "secret"}), Repos: []tickets.SyncRepo{{Repo: "acme/web", Project: "web"}, {Repo: "acme/api", Project: "api"}}})
+	t.Cleanup(srv.Close)
+	if code, raw := post(t, srv, "ticket.create", `{"actor":"human:alex","ref":"gh:acme/api#1","project":"api"}`); code != 200 {
+		t.Fatalf("create = %d: %s", code, raw)
+	}
+	for i, tc := range []struct{ ref, body string }{
+		{dependent, "Web"}, {"gh:acme/api#1", "API"}, {dependent, "Web edited"}, {"gh:acme/api#1", "API"},
+	} {
+		if i == 2 {
+			mu.Lock()
+			bodies["/repos/acme/web/issues/1"] = "Web edited"
+			mu.Unlock()
+		}
+		code, raw := post(t, srv, "ticket.content", `{"ref":"`+tc.ref+`"}`)
+		var got api.TicketContent
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatal(err)
+		}
+		if code != 200 || got.Ref != tc.ref || got.Body != tc.body {
+			t.Fatalf("content = %d %+v, want %s %q", code, got, tc.ref, tc.body)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(paths) != 4 || conditional != 1 {
+		t.Fatalf("requests = %v, conditional = %d, want four selected reads and one unchanged read", paths, conditional)
 	}
 }
 
