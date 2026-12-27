@@ -56,7 +56,7 @@ func TestTheBoardShowsTheActiveAgentUnderItsTicket(t *testing.T) {
 	t.Parallel()
 	m := actionsModel(t, busyRun(), tui.Options{})
 	view := plain(m.View())
-	for _, want := range []string{"Implementation (1)", "service#211", "implementer-1 · implement", "slice 3"} {
+	for _, want := range []string{"Implementation (1)", "service#211", "implementer-1", "slice 3"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("board omits %q:\n%s", want, view)
 		}

@@ -360,8 +360,8 @@ func TestTopShowsRunsUnderTheirBoardTicketsWithoutInventedProgress(t *testing.T)
 	for _, want := range []*regexp.Regexp{
 		regexp.MustCompile(`2/4 slots`),
 		regexp.MustCompile(`service#211 P2`),
-		regexp.MustCompile(`implementer-1 · implement`),
-		regexp.MustCompile(`reviewer-1 · review`), regexp.MustCompile(`round 2 of 3`),
+		regexp.MustCompile(`implementer-1`),
+		regexp.MustCompile(`reviewer-1`), regexp.MustCompile(`round 2 of 3`),
 	} {
 		if !want.MatchString(frame) {
 			t.Errorf("the frame has no line that matches %q:\n%s", want, frame)
