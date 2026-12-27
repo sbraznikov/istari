@@ -19,7 +19,10 @@ log=%[2]q
 case "$ISTARI_ROLE" in
 implementer)
   i=0
-  until "$istari" complete --ci-unrelated "the known ETXTBSY flake" >> "$log" 2>&1; do
+  cat > "$log.evidence" <<DATA
+{"head":"$(git rev-parse HEAD)","items":{"criterion:1":{"status":"done","evidence":"burst test"}}}
+DATA
+  until "$istari" complete --evidence "$log.evidence" --ci-unrelated "the known ETXTBSY flake" >> "$log" 2>&1; do
     i=$((i+1)); [ $i -ge 100 ] && break; sleep 0.2
   done
   ;;

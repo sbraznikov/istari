@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -51,21 +52,22 @@ const FindingReply Kind = "reply"
 // member's comment verbatim, and Link; reply uses Text and Reply; the others
 // their own part.
 type Entry struct {
-	Kind       Kind             `json:"kind"`
-	At         time.Time        `json:"at"`
-	Actor      string           `json:"actor"`
-	ID         string           `json:"id,omitempty"`       // a question's id; its answer names it
-	Text       string           `json:"text,omitempty"`     // the question, the answer verbatim, the assumption
-	Link       string           `json:"link,omitempty"`     // where the answer was given
-	Rejected   bool             `json:"rejected,omitempty"` // the answer rejects a spec change; Text is the reason (spec 4.3)
-	Comment    int64            `json:"comment,omitempty"`  // the tracker comment the entry was posted as, not in its marker; 0 without a tracker
-	Decision   *DecisionEntry   `json:"decision,omitempty"`
-	Plan       *PlanEntry       `json:"plan,omitempty"`
-	Checkpoint *CheckpointEntry `json:"checkpoint,omitempty"`
-	Review     *ReviewEntry     `json:"review,omitempty"`
-	Reply      *ReplyEntry      `json:"reply,omitempty"`
-	Transition *TransitionEntry `json:"transition,omitempty"`
-	CI         *CIEntry         `json:"ci,omitempty"`
+	Completion *CompletionRecord `json:"completion,omitempty"`
+	Kind       Kind              `json:"kind"`
+	At         time.Time         `json:"at"`
+	Actor      string            `json:"actor"`
+	ID         string            `json:"id,omitempty"`       // a question's id; its answer names it
+	Text       string            `json:"text,omitempty"`     // the question, the answer verbatim, the assumption
+	Link       string            `json:"link,omitempty"`     // where the answer was given
+	Rejected   bool              `json:"rejected,omitempty"` // the answer rejects a spec change; Text is the reason (spec 4.3)
+	Comment    int64             `json:"comment,omitempty"`  // the tracker comment the entry was posted as, not in its marker; 0 without a tracker
+	Decision   *DecisionEntry    `json:"decision,omitempty"`
+	Plan       *PlanEntry        `json:"plan,omitempty"`
+	Checkpoint *CheckpointEntry  `json:"checkpoint,omitempty"`
+	Review     *ReviewEntry      `json:"review,omitempty"`
+	Reply      *ReplyEntry       `json:"reply,omitempty"`
+	Transition *TransitionEntry  `json:"transition,omitempty"`
+	CI         *CIEntry          `json:"ci,omitempty"`
 }
 
 // CIEntry is a failed check on a pull request's head (spec 4.3): the end of
@@ -340,6 +342,15 @@ func Text(e Entry) string {
 	case Size:
 		return "**Size**" + by + "\n\n" + e.Text
 	case Note:
+		if c := e.Completion; c != nil {
+			var b strings.Builder
+			fmt.Fprintf(&b, "**Implementation evidence**%s\n\nCommit `%s`", by, c.Head)
+			for _, key := range slices.Sorted(maps.Keys(c.Items)) {
+				item := c.Items[key]
+				fmt.Fprintf(&b, "\n- %s %s — %s", key, item.Status, item.Evidence)
+			}
+			return b.String()
+		}
 		return "**Note**" + by + "\n\n" + e.Text
 	case Comment:
 		return "**Comment**" + by + "\n\n" + e.Text + linkLine(e.Link)
@@ -864,4 +875,23 @@ func (j *Journal) Read(ctx context.Context, ref tickets.Ref) ([]Entry, error) {
 		}
 	}
 	return out, errors.Join(errs...)
+}
+
+// CompletionRecord binds an implementer's progress to one task and commit.
+type CompletionRecord struct {
+	Task         string            `json:"task"`
+	Requirements map[string]string `json:"requirements"`
+	CompletionEvidence
+}
+
+// CompletionEvidence is the implementer's submission for a PR head.
+type CompletionEvidence struct {
+	Head  string                  `json:"head"`
+	Items map[string]ItemEvidence `json:"items"`
+}
+
+// ItemEvidence records the status and evidence for one required item.
+type ItemEvidence struct {
+	Status   string `json:"status"`
+	Evidence string `json:"evidence"`
 }

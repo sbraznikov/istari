@@ -30,9 +30,12 @@ PLAN
   ;;
 implementer)
 %[3]s
+  "$istari" complete "done" --evidence - >> "$log" 2>&1 <<DATA
+{"head":"$(git rev-parse HEAD)","items":{"slice:1":{"status":"done","evidence":"feature.txt"},"criterion:1":{"status":"done","evidence":"burst test"}}}
+DATA
   ;;
 esac
-"$istari" complete "done" >> "$log" 2>&1
+if [ "$ISTARI_ROLE" = planner ]; then "$istari" complete "done" >> "$log" 2>&1; fi
 echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":1,"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
 `
 

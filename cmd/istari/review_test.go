@@ -302,7 +302,9 @@ The feature file.
 
 **Blast Radius:** none
 BODY
-  "$istari" complete "implemented" >> "$log" 2>&1
+  "$istari" complete "implemented" --evidence - >> "$log" 2>&1 <<DATA
+{"head":"$(git rev-parse HEAD)","items":{"slice:1":{"status":"done","evidence":"feature.txt"},"criterion:1":{"status":"done","evidence":"burst test"}}}
+DATA
   ;;
 reviewer)
   "$istari" review submit --file - >> "$log" 2>&1 <<'REPORT'
