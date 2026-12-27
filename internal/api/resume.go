@@ -297,12 +297,20 @@ func (s *Server) recoverTickets(ctx context.Context, actor string) (tickets.Sync
 		if err := j.Restore(ctx, ref); err != nil {
 			return err
 		}
-		if s.watch == nil {
-			return nil
-		}
 		entries, err := j.Stored(ctx, ref)
 		if err != nil {
 			return err
+		}
+		for _, entry := range entries {
+			if entry.Delivery != nil {
+				if _, err := s.tickets.SelectDelivery(ctx, actor, ref.String(), *entry.Delivery); err != nil {
+					return err
+				}
+				break
+			}
+		}
+		if s.watch == nil {
+			return nil
 		}
 		pr, ok := vcs.PullRequestAt(journal.Summarize(entries).PR)
 		if !ok {

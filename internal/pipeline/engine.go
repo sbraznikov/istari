@@ -414,7 +414,28 @@ func (e *Engine) Reconcile(ctx context.Context, all []core.Ticket) error {
 	return errors.Join(errs...)
 }
 
+func (e *Engine) recordDelivery(ctx context.Context, tk core.Ticket) error {
+	if tk.Delivery.Mode == "" || e.opts.Journal == nil {
+		return nil
+	}
+	ref, err := tickets.ParseRef(tk.Ref)
+	if err != nil {
+		return err
+	}
+	entries, err := e.opts.Journal.Stored(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(entries, func(en journal.Entry) bool { return en.Delivery != nil }) {
+		return nil
+	}
+	return e.opts.Journal.Append(ctx, ref, journal.Entry{Kind: journal.Note, Actor: e.opts.Actor, Text: "Delivery settings selected", Delivery: &tk.Delivery})
+}
+
 func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task) error {
+	if err := e.recordDelivery(ctx, tk); err != nil {
+		return err
+	}
 	if tk.Delivery.Mode != "" && (tk.State == core.TicketPlanning || tk.State == core.TicketInProgress || tk.State == core.TicketInReview || tk.State == core.TicketAwaitingApproval) {
 		ref, err := tickets.ParseRef(tk.Ref)
 		if err != nil {
@@ -608,6 +629,9 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		}
 		tk, err = e.tickets.SelectDelivery(ctx, e.opts.Actor, tk.Ref, settings.Delivery)
 		if err != nil {
+			return err
+		}
+		if err := e.recordDelivery(ctx, tk); err != nil {
 			return err
 		}
 		if err := fire("start"); err != nil {

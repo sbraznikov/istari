@@ -52,6 +52,8 @@ const FindingReply Kind = "reply"
 // member's comment verbatim, and Link; reply uses Text and Reply; the others
 // their own part.
 type Entry struct {
+	Delivery *core.DeliverySettings `json:"delivery,omitempty"`
+
 	Completion *CompletionRecord `json:"completion,omitempty"`
 	Kind       Kind              `json:"kind"`
 	At         time.Time         `json:"at"`
