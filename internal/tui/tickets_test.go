@@ -454,7 +454,7 @@ func TestUnderAHundredColumnsThePreviewIsHiddenAndEnterOpensItFullScreen(t *test
 	}
 	widths(m)
 	m = press(m, "enter")
-	if has(m, "Implementation (2)") || !has(m, "WORK STATE") || !has(m, "JOURNAL") {
+	if has(m, "Implementation (2)") || !has(m, "WORK STATE") || !has(press(m, "pgdown"), "JOURNAL") {
 		t.Errorf("after enter the view has the table %v and the preview %v, want only the preview", has(m, "TICKET"), has(m, "WORK STATE"))
 	}
 	widths(m)
