@@ -248,18 +248,17 @@ func TestTheBoardCounterIsBoldWithoutColor(t *testing.T) {
 	}
 }
 
-func TestTheActiveTabHasTheAccentColor(t *testing.T) {
+func TestTheNeedsYouCounterHasTheWarningColor(t *testing.T) {
 	t.Parallel()
 	m := press(newModel(t, tui.Options{Profile: tui.ProfileTrueColor}), "3")
 	header := strings.Split(m.View(), "\n")[0]
-	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mD").FindStringSubmatch(header)
+	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mBoard").FindStringSubmatch(header)
 	if m3 == nil {
-		t.Fatalf("the header has no styled Decisions tab:\n%q", header)
+		t.Fatalf("the header has no styled Board counter:\n%q", header)
 	}
-	// accent of istari-dark is #8ab4ff; termenv shows it as 138;179;255
-	// (see TestInTrueColorTheThemeColorsAreUsedAsTheyAre).
-	if !strings.Contains(m3[1], "38;2;138;179;255") {
-		t.Errorf("the Decisions tab has the SGR %q, want the accent foreground 38;2;138;179;255", m3[1])
+	// The warning role of istari-dark is #e6c36a.
+	if !strings.Contains(m3[1], "38;2;230;195;105") {
+		t.Errorf("the Board counter has the SGR %q, want the warning foreground 38;2;230;195;105", m3[1])
 	}
 }
 
