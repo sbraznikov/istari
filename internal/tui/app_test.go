@@ -210,24 +210,19 @@ func footerOf(m tui.Model) string {
 	return ls[len(ls)-1]
 }
 
-func TestTheDigitKeysSwitchTheTab(t *testing.T) {
+func TestTheFormerTabKeysKeepTheTicketBoard(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor})
-	// Each screen has the key hints of its mockup.
-	cases := map[string]string{
-		"2": " ⏎  open   r  resume   p  pause",
-		"3": " a  approve   r  reject   g  PR",
-		"1": " ⏎  ticket   l  full log",
-	}
+	before := m.View()
 	for _, key := range []string{"2", "3", "1"} {
 		m = press(m, key)
-		if got := footerOf(m); !strings.HasPrefix(got, cases[key]) {
-			t.Errorf("after %s the footer = %q, want it to start with %q", key, got, cases[key])
+		if got := m.View(); got != before {
+			t.Errorf("after %s the board changed:\n%s", key, plain(got))
 		}
 	}
 }
 
-func TestThreeOpensDecisionsAndFourOpensNothing(t *testing.T) {
+func TestTheBoardKeepsItsControlsAfterUnusedDigitKeys(t *testing.T) {
 	t.Parallel()
 	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor}), "3")
 	before := lines(m)[0]
@@ -235,7 +230,7 @@ func TestThreeOpensDecisionsAndFourOpensNothing(t *testing.T) {
 	if got := lines(m)[0]; got != before {
 		t.Errorf("after 4 the header =\n%q, want it unchanged\n%q", got, before)
 	}
-	if got, want := footerOf(m), " a  approve   r  reject   g  PR"; !strings.HasPrefix(got, want) {
+	if got, want := footerOf(m), " ⏎  ticket   f  filter   n  Needs You"; !strings.HasPrefix(got, want) {
 		t.Errorf("after 3 and 4 the footer = %q, want it to start with %q", got, want)
 	}
 }
