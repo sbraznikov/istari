@@ -12,6 +12,7 @@ import (
 	"github.com/sbraznikov/istari/internal/exectest"
 	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/runner"
+	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
@@ -215,6 +216,71 @@ func TestCloneCleanupKeepsLocalRecoveryAfterWorktreeLoss(t *testing.T) {
 	clone := filepath.Join(f.data, "repos", "acme", "web.git")
 	if got := strings.TrimSpace(gitIn(t, clone, "show", saved.Snapshot+":src.txt")); got != "keep this recovery" {
 		t.Fatalf("retained content = %q, want saved content", got)
+	}
+}
+
+func TestEnsureRebuildsTheJournalFromCompleteLocalSnapshots(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "durable\n")
+	saved := f.checkpoint(t, "Saved durable work; resume this work")
+	fresh, err := store.Open(filepath.Join(t.TempDir(), "fresh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := fresh.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	w := runner.NewWorkspaces(fresh, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	for range 2 {
+		if _, err := w.Ensure(ctx, f.tk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := journal.New(nil, fresh, nil).Stored(ctx, ref)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("recovered journal = %v, %v, want one entry", entries, err)
+	}
+	if cp := entries[0].Checkpoint; cp == nil || cp.Snapshot != saved.Snapshot || cp.Next != "resume this work" {
+		t.Fatalf("recovered checkpoint = %+v, want complete metadata", cp)
+	}
+}
+
+func TestASaveInterruptedAtRefPersistenceCanBeRetried(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "retry content\n")
+	clone := filepath.Join(f.data, "repos", "acme", "web.git")
+	blocker := filepath.Join(clone, "refs", "istari", "recovery")
+	write(t, blocker, "ref publication unavailable\n")
+	if _, err := f.cp.Make(ctx, f.run, "Interrupted save; retry"); err == nil {
+		t.Fatal("save succeeded with unavailable ref storage")
+	}
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := journal.New(nil, f.store, nil).Stored(ctx, ref)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("journal = %v, %v, want no partial save", entries, err)
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	workspaces := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	cp := runner.NewCheckpoints(workspaces, journal.New(nil, f.store, nil), nil, "serialize")
+	e, err := cp.Make(ctx, f.run, "Retried save; continue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(gitIn(t, clone, "show", e.Checkpoint.Snapshot+":src.txt")); got != "retry content" {
+		t.Fatalf("retry content = %q, want retry content", got)
 	}
 }
 

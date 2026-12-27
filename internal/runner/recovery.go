@@ -7,9 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/sbraznikov/istari/internal/pipeline"
+	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
@@ -23,7 +25,7 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	if err != nil {
 		return journal.Entry{}, err
 	}
-	defer os.RemoveAll(indexDir)
+	defer os.RemoveAll(indexDir) //nolint:errcheck // temporary index cleanup cannot invalidate a durable snapshot
 	git := func(input string, args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsync=all"}, args...)...)
 		cmd.Dir = run.Dir
@@ -61,7 +63,7 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	if _, err := git("", "worktree", "add", "--detach", scratch, content); err != nil {
 		return journal.Entry{}, err
 	}
-	defer gitOut(context.WithoutCancel(ctx), run.Dir, "worktree", "remove", "--force", scratch)
+	defer gitOut(context.WithoutCancel(ctx), run.Dir, "worktree", "remove", "--force", scratch) //nolint:errcheck // scratch cleanup cannot invalidate saved content
 	checks, err := c.ws.checks(ctx, ws.Repo)
 	if err != nil {
 		return journal.Entry{}, err
@@ -113,12 +115,17 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 // restoreSnapshot restores a complete local save before branch integration.
 // Existing work stays in place. A missing worktree has no newer edits to lose.
 func (w *Workspaces) restoreSnapshot(ctx context.Context, ws Workspace) error {
+	return w.reconcileSnapshots(ctx, ws, true)
+}
+
+func (w *Workspaces) reconcileSnapshots(ctx context.Context, ws Workspace, restore bool) error {
 	refs, err := gitOut(ctx, ws.Dir, "for-each-ref", "--format=%(objectname)", "refs/istari/recovery/"+ws.Branch+"/")
 	if err != nil || refs == "" {
 		return err
 	}
 	var latest journal.Entry
 	var snapshot string
+	var complete []journal.Entry
 	for _, id := range strings.Fields(refs) {
 		body, err := gitOut(ctx, ws.Dir, "show", "-s", "--format=%B", id)
 		if err != nil {
@@ -131,11 +138,36 @@ func (w *Workspaces) restoreSnapshot(ctx context.Context, ws Workspace) error {
 		if entry.Checkpoint == nil || entry.Checkpoint.Content == "" {
 			return fmt.Errorf("recovery metadata missing for %s", id)
 		}
+		entry.Checkpoint.Snapshot = id
+		complete = append(complete, entry)
 		if snapshot == "" || entry.At.After(latest.At) {
 			latest, snapshot = entry, id
 		}
 	}
 	if snapshot == "" {
+		return nil
+	}
+	slices.SortFunc(complete, func(a, b journal.Entry) int { return a.At.Compare(b.At) })
+	ref, err := tickets.ParseRef(ws.Ticket)
+	if err != nil {
+		return err
+	}
+	j := journal.New(nil, w.store, w.opts.Clock)
+	stored, err := j.Stored(ctx, ref)
+	if err != nil {
+		return err
+	}
+	for _, entry := range complete {
+		found := slices.ContainsFunc(stored, func(e journal.Entry) bool {
+			return e.Checkpoint != nil && e.Checkpoint.Snapshot == entry.Checkpoint.Snapshot
+		})
+		if !found {
+			if err := j.Append(ctx, ref, entry); err != nil {
+				return err
+			}
+		}
+	}
+	if !restore {
 		return nil
 	}
 	_, err = gitOut(ctx, ws.Dir, "restore", "--source="+snapshot, "--staged", "--worktree", ".")

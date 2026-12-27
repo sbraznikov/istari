@@ -165,7 +165,7 @@ func (w *Workspaces) ensure(ctx context.Context, tk core.Ticket) (Workspace, err
 		return Workspace{}, err
 	}
 	if ws.State == WorkspaceActive && isWorktree(ctx, ws.Dir) {
-		return ws, nil
+		return ws, w.reconcileSnapshots(ctx, ws, false)
 	}
 	ws.Ticket, ws.Repo = tk.Ref, ref.Repo
 	if ws.Dir == "" {
@@ -186,6 +186,9 @@ func (w *Workspaces) ensure(ctx context.Context, tk core.Ticket) (Workspace, err
 		}
 		ws.State, ws.Reason = WorkspaceActive, ""
 		delete(w.checked, ws.Ticket)
+		if err := w.reconcileSnapshots(ctx, ws, false); err != nil {
+			return Workspace{}, err
+		}
 		return ws, w.commit(ctx, &ws, EventWorkspaceCreated, map[string]any{"dir": ws.Dir, "branch": ws.Branch, "from": "the existing worktree"})
 	}
 	clone, err := w.clone(ctx, ref.Repo)
@@ -213,7 +216,11 @@ func (w *Workspaces) ensure(ctx context.Context, tk core.Ticket) (Workspace, err
 		from = ws.Branch
 		// The remote moved on (another machine pushed): take it, unless the
 		// local branch has commits of its own.
-		if hasRef(ctx, clone, remote) && isAncestor(ctx, clone, local, remote) {
+		recovery, scanErr := gitOut(ctx, clone, "for-each-ref", "--format=%(refname)", "refs/istari/recovery/"+ws.Branch+"/")
+		if scanErr != nil {
+			return Workspace{}, scanErr
+		}
+		if recovery == "" && hasRef(ctx, clone, remote) && isAncestor(ctx, clone, local, remote) {
 			if _, err := gitOut(ctx, clone, "update-ref", local, remote); err != nil {
 				return Workspace{}, err
 			}
@@ -682,28 +689,6 @@ func redDir(ws Workspace) string { return ws.Dir + redSuffix }
 
 const redSuffix = ".red"
 
-// redCheckout returns the ticket's verify_red worktree at commit, with no
-// untracked or ignored files: what one checkpoint left there is gone at the
-// next. It is made at its first use and removed with the ticket's worktree.
-func (w *Workspaces) redCheckout(ctx context.Context, ws Workspace, commit string) (string, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	dir := redDir(ws)
-	if !isWorktree(ctx, dir) {
-		clone := w.clonePath(ws.Repo)
-		// Whatever is left of a broken one only holds previous code; if it
-		// cannot be cleared, worktree add below fails and says why.
-		os.RemoveAll(dir)                       //nolint:errcheck // as said above: worktree add fails and says why
-		gitOut(ctx, clone, "worktree", "prune") //nolint:errcheck // as said above: worktree add fails and says why
-		_, err := gitOut(ctx, clone, "worktree", "add", "--detach", dir, commit)
-		return dir, err
-	}
-	if _, err := gitOut(ctx, dir, "checkout", "-q", "--detach", "--force", commit); err != nil {
-		return "", err
-	}
-	_, err := gitOut(ctx, dir, "clean", "-q", "-fdx")
-	return dir, err
-}
 
 // PushTarget returns the repository's URL and istari's private repository
 // that pushes are made from, out of the agent's reach.

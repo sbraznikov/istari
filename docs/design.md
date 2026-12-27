@@ -470,7 +470,7 @@ Work on a ticket can be interrupted at any moment and for any reason. Another ag
 | Plan | the plan stage is complete | planner |
 | Seams | the plan is recorded and `plan_gate` is off: the seams of the plan, which no human approved (section 7.6) | istari, from the planner's plan. It is not an assumption: it does not count for `max_assumptions` and does not block auto-merge (section 4.8) |
 | Size change | the refiner or the planner changed the size of the ticket (section 4.7): the old size, the new size and the reason | istari, from the refiner's or the planner's result. It is not an assumption: it does not count for `max_assumptions` and does not block auto-merge (section 4.8) |
-| Checkpoint | a meaningful step of work is complete | implementer — `istari checkpoint`: what is done and what is next. The commit, check results and the list of changed files are added by code |
+| Checkpoint | recovery content is saved | implementer — `istari checkpoint`: what is done and what is next. Code adds the full snapshot ID, content identity, reason, available check results and changed files |
 | Review result | the review stage is complete | reviewer; details stay in the PR |
 | Reply | the implementer answers a finding of the latest review: why it is not a flaw in this place (section 7.6) | implementer — `istari review reply --finding <n> "<why>"`; code adds the review task, and refuses a number that is not a finding of the latest review |
 | Transition | the state or the hold changed | istari |
@@ -517,13 +517,15 @@ Directly, without confirmation, the agent records only assumptions (`istari assu
 - An answer from the CLI: `istari ticket answer <ref> [--question <id>] ("<text>" | --reject "<reason>")`, for a human only (an agent's actor is refused with `human_only`). It records the same entry, with the CLI's actor as its author; `--question` names the question, and an id that is not an open question is refused. `--reject` rejects a spec change (section 4.3).
 - The `needs_input` hold is lifted only after the answer is recorded in the ticket, and only once every open question has an answer. A hold of another reason stays. The next run's brief lists each question with its answer, however long the journal is; the "Work state" block lists only the questions still open.
 - The agent gets its brief only from durable sources. A Slack discussion not recorded in the ticket does not exist for agents.
-- A checkpoint is a commit, a push to the ticket branch and a journal entry. Unfinished work is pushed as is: the ticket branch is a working branch. On a failure, only what was done after the last checkpoint is lost.
+- A checkpoint is an immutable local recovery snapshot under a private Git ref in the repository clone. Saving does not move HEAD, change the worktree index or push the ticket branch. Each save has a full snapshot ID, content tree ID, completed work, remaining work, reason and available check results. Unavailable results stay unknown. A green slice requires no checkpoint, commit or push. Recovery saves are separate from TDD evidence.
+- The private ref publishes complete content and metadata together. Unreferenced objects from interrupted saves are not recovery points. Recovery rebuilds missing local journal entries from complete refs and does not duplicate entries already present.
+- Snapshots survive daemon restart, implementer change and worktree loss while the local clone remains. Machine loss or clone loss removes local snapshots. Local snapshots do not provide remote backup. Legacy journal checkpoints still name branch commits.
 - Continuing a harness session is an optimization, not a necessity. No stage relies on it.
 
 **Resuming.** The agent crashed, the lease expired, the machine rebooted, the ticket sat paused for a month, the istari database was lost — the sequence is the same:
 
 1. istari reads the ticket state and the summary from the tracker.
-2. It creates a workspace from the ticket branch and pulls the main branch into it. Conflicts become the worker's first step. A failed fetch of the remote is tried once more; when it fails again, the run starts on the branch as it is, and the journal records that the main branch was not merged and why.
+2. It creates a workspace from the ticket branch and restores the latest complete local snapshot before branch integration. Existing newer edits must stay available. Recovery conflicts name the affected paths and block destructive restoration and main integration. A failed fetch of the remote is tried once more; when it fails again, the run starts on the branch as it is, and the journal records that the main branch was not merged and why.
 3. It assembles the brief from the ticket text, the journal and the PR using a template. If the journal is long, code takes all decisions and assumptions, the last plan, the latest checkpoints, and the comments and humans' notes newer than the latest checkpoint; the model is not used to compress the journal.
 4. The new run continues from the next step of the last checkpoint.
 
@@ -844,6 +846,10 @@ For istari this session is an ordinary ticket author with no special role or per
 
 ### 7.2 Runner and workspace
 
+Recovery content and metadata live in private local Git refs in the repository clone.
+Worktree deletion does not delete these refs. A recreated worktree restores new, modified and deleted files from the latest complete save.
+The daemon retains snapshots by default. Clone cleanup must keep a clone with recovery refs, including without a live worktree.
+
 Direct mode retains an isolated branch and worktree for each ticket. Code creates them from the configured target instead of `main`.
 Candidate integration uses a separate scratch worktree (section 4.3). The agent works only in its ticket worktree.
 
@@ -854,7 +860,7 @@ For each task the Runner:
 3. issues a run token: it lives as long as the lease and is valid only for this ticket;
 4. assembles the brief only from durable sources: the ticket text, its journal, the branch, the PR (section 4.6). Slack history and past harness sessions are not part of the brief;
 5. starts the harness and reads its streaming output, turning it into `run.*` events;
-6. renews the lease while the process is alive; watches the budget and the timeout. A run the harness ends at its own spending cap counts as a budget stop (section 7.5). When stopping on timeout, budget or pause it saves a checkpoint: pushes the current work to the branch and records it in the journal. The lease is renewed until this checkpoint and the run's end are recorded; the checkpoint itself is limited by `stop_checkpoint_timeout` (section 4.2);
+6. renews the lease while the process is alive; watches the budget and the timeout. A run the harness ends at its own spending cap counts as a budget stop (section 7.5). When stopping on timeout, budget or pause it saves a local recovery checkpoint and records it in the journal. The lease is renewed until this checkpoint and the run's end are recorded; the checkpoint itself is limited by `stop_checkpoint_timeout` (section 4.2);
 7. on completion calls `complete` or `fail`. The worktree stays: it belongs to the ticket, not to the run.
 
 **Ticket worktree.** Work on each ticket happens in a separate `git worktree`. The main working copy of the repository, in which the human works, is not used or changed by agents.
@@ -867,7 +873,7 @@ For each task the Runner:
 | return for rework (T7, T9, T10) | the same worktree is used |
 | PR merged, by istari or by a human, ticket in `done` (T11) | the worktree and the local branch are deleted |
 | ticket cancelled (T13) | the worktree and the local branch are deleted; the branch in the remote repository stays until the PR is closed |
-| the worktree is lost or corrupted | recreated from the ticket branch (section 4.6) |
+| the worktree is lost or corrupted | recreated from the ticket branch and the latest complete local recovery snapshot (section 4.6) |
 
 Rules:
 
@@ -1145,7 +1151,7 @@ Review rules:
 |---|---|
 | the user confirms the seams before the first test | the planner proposes the seams in the plan, and istari records them in the ticket as a seams entry (section 4.6), not as an assumption; the implementer starts right away. If `plan_gate` is enabled in the config, the implementer waits until a human approves the plan together with the seams |
 | when something is unclear, the agent asks the user | `istari ask` or a decision card |
-| a slice is just a step of the cycle | every green slice is a checkpoint: commit, push, journal entry |
+| a slice is just a step of the cycle | a green slice requires no checkpoint, commit or push; recovery checkpoints are separate from TDD evidence |
 | the review at the end of the work is the whole review | review twice: the implementer checks itself before opening the PR, then the reviewer reads the diff afresh in a separate run |
 | the reports are shown to the user | the reviewer publishes them as a PR review and records the result in the ticket journal |
 | the reference outputs findings without a decision, and code smells in it are not violations | the verdict follows the table below: any finding, including a code smell, returns the ticket for rework |
@@ -1247,7 +1253,7 @@ Code sets the boundaries and checks the result:
 |---|---|
 | Pushing to the remote repository | only through `istari`. The agent has no GitHub token; only the branch of its own ticket can be pushed, including an overwrite after a rebase |
 | Ticket trailer in commits | added by a git hook in the worktree; the agent does not need to remember it |
-| Checkpoint | `istari checkpoint` finishes what the agent has not done itself: commits the remaining changes, runs the checks, pushes the branch, records the result in the journal |
+| Checkpoint | `istari checkpoint` captures local content and recovery metadata under a private ref, runs configured compatibility checks and records the result in the journal; it does not commit or push the ticket branch |
 | State check | at a checkpoint and before opening a PR: the branch is the right one; there are no uncommitted changes; the branch is based on the current main branch; the changes are compared against the zone |
 | Prohibitions | a short list of what goes beyond the ticket: other worktrees and the main working copy, changing the remote repository address and credentials, pushing around `istari` |
 
@@ -1260,6 +1266,9 @@ The prohibitions are enforced by a harness hook and by the token's permissions, 
 ---
 
 ## 8. Events and observability
+
+Checkpoint journal events record the full local snapshot ID, content identity, completed work, remaining work, reason and available check results.
+A missing result stays unknown. A private ref is the completion marker; partial objects do not advertise a completed save.
 
 One ordered log per installation. A record:
 
@@ -1553,6 +1562,10 @@ A role color can also be `default`: the TUI sets no color for the role, and the 
 ---
 
 ## 12. Configuration
+
+Local recovery snapshots have no expiry setting and are kept by default.
+Cleanup must protect the latest recovery point of every unfinished ticket and its owning clone, including after worktree loss.
+Event retention must keep the recovery journal. Local snapshots provide no remote backup and do not survive machine or clone storage loss.
 
 `[delivery]` is repository-only configuration in `.istari/pipeline.toml`, with the contract in section 4.3.
 Its defaults are `mode = "pull_request"` and `target_ci_timeout = "30m"`. Direct mode requires an explicit existing remote `target_branch`.

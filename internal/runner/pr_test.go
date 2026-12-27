@@ -366,15 +366,22 @@ func TestPrOpenWithoutAssumptionsSendsTheDescriptionAsWritten(t *testing.T) {
 	}
 }
 
-func TestPrOpenIsRefusedWhileTheWorktreeHasUncommittedChanges(t *testing.T) {
+func TestPrOpenCommitsAndPublishesLocallySavedWork(t *testing.T) {
 	t.Parallel()
 	f, gh, prs := prFixture(t, "[checks]\ntypecheck = \"true\"\ntest = \"true\"\nfull = \"true\"\n")
 	write(t, filepath.Join(f.ws.Dir, "cache.go"), "package cache\n")
-	if _, err := prs.Open(ctx, f.run, "Add the cache", description); err == nil || !strings.Contains(err.Error(), "istari checkpoint") {
-		t.Fatalf("pr open with uncommitted work: %v", err)
+	f.checkpoint(t, "Saved cache; deliver")
+	if _, err := prs.Open(ctx, f.run, "Add the cache", description); err != nil {
+		t.Fatalf("pr open with saved work: %v", err)
 	}
-	if gh.IssueCount() != 0 {
-		t.Fatal("a pull request was opened")
+	if gh.IssueCount() != 1 {
+		t.Fatal("a pull request was not opened")
+	}
+	if got := strings.TrimSpace(gitIn(t, f.ws.Dir, "show", "HEAD:cache.go")); got != "package cache" {
+		t.Fatalf("published content = %q, want package cache", got)
+	}
+	if f.head() != strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", "HEAD")) {
+		t.Fatal("delivery did not publish the final commit")
 	}
 }
 
