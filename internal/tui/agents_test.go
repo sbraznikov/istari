@@ -22,7 +22,7 @@ func clock() time.Time { return now }
 func oneBusyOneFree() tui.AgentsData {
 	return tui.AgentsData{Slots: []tui.Slot{
 		{Profile: "implementer-1", Run: &tui.SlotRun{
-			Ticket: "service#211", Stage: "implement", Detail: "slice 3",
+			Ticket: "service#211", Ref: "gh:acme/service#211", Stage: "implement", Detail: "slice 3",
 			Started: now.Add(-12 * time.Minute), Lease: 5 * time.Minute, LeaseUntil: now.Add(4 * time.Minute),
 		}},
 		{Profile: "planner-1"},
@@ -31,7 +31,14 @@ func oneBusyOneFree() tui.AgentsData {
 
 func agentsModel(t *testing.T, p tui.Profile, data tui.AgentsData) tui.Model {
 	t.Helper()
-	return newModel(t, tui.Options{Profile: p, Height: 40, Agents: data, Clock: clock})
+	var rows []tui.TicketRow
+	for _, slot := range data.Slots {
+		if slot.Run != nil {
+			r := slot.Run
+			rows = append(rows, tui.TicketRow{Ref: r.Ref, Title: r.Card.Title, State: "in_progress", Priority: r.Card.Priority})
+		}
+	}
+	return newModel(t, tui.Options{Profile: p, Height: 40, Agents: data, Clock: clock, Projects: []tui.Status{{Tickets: rows}}})
 }
 
 // lineWith returns the index of the first line of ls that contains s, or -1.
@@ -125,7 +132,7 @@ func twoRuns() tui.AgentsData {
 	data := oneBusyOneFree()
 	data.Slots[0].Run.Card = reportFormat()
 	data.Slots = append(data.Slots, tui.Slot{Profile: "implementer-2", Run: &tui.SlotRun{
-		Ticket: "core#57", Stage: "implement", Detail: "slice 1",
+		Ticket: "core#57", Ref: "gh:o/core#57", Stage: "implement", Detail: "slice 1",
 		Started: now.Add(-3 * time.Minute), Lease: 5 * time.Minute, LeaseUntil: now.Add(4 * time.Minute),
 		Card: tui.TicketCard{Title: "Map the export fields", State: "in_progress", Priority: "P2", Size: "S", Attempt: 1, MaxAttempts: 3},
 	}})
