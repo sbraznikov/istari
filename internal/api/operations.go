@@ -595,7 +595,15 @@ func (s *Server) operations() map[string]operation {
 				return nil, &core.Error{Code: runner.CodeTokenInvalid, Message: "istari pr open is for the implementer: it needs the run token in ISTARI_TOKEN"}
 			case run.Role != "implementer":
 				return nil, &core.Error{Code: CodeTokenForbidden, Message: "only the implementer opens a pull request, not the " + run.Role}
-			case s.prs == nil:
+			}
+			ticket, err := s.tickets.Get(ctx, run.Ticket)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return nil, err
+			}
+			if ticket.Delivery.Mode == "direct" {
+				return nil, &core.Error{Code: core.CodeInvalidState, Message: "direct mode requires istari delivery submit instead of a pull request"}
+			}
+			if s.prs == nil {
 				return nil, &core.Error{Code: core.CodeInvalidState, Message: "pull requests are off: istari has no GitHub access"}
 			}
 			pr, err := s.prs.Open(ctx, run, r.Title, r.Body)

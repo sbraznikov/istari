@@ -9,12 +9,16 @@ import (
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
+	"github.com/sbraznikov/istari/internal/vcs"
 )
 
 // Submit saves the source and records a squash candidate (spec section 4.3).
 func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.DeliverySettings) (*journal.CandidateEntry, error) {
 	ref, ws, err := c.resolve(ctx, run)
 	if err != nil {
+		return nil, err
+	}
+	if err := OnBranch(ctx, ws, run.Dir); err != nil {
 		return nil, err
 	}
 	entries, err := c.journal.Stored(ctx, ref)
@@ -39,12 +43,14 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 	}
 	last := lastCheckpoint(entries, anyCheckpoint)
 	if dirty != "" || last == nil || last.Commit != shortCommit(source) {
-		if _, err := c.Make(ctx, run, "delivery submission"); err != nil {
+		saved, err := c.Make(ctx, run, "delivery submission")
+		if err != nil {
 			return nil, err
 		}
+		last = saved.Checkpoint
 	}
-	if err := OnBranch(ctx, ws, run.Dir); err != nil {
-		return nil, err
+	if last != nil && last.Red {
+		return nil, fmt.Errorf("delivery: checkpoint checks failed: %s; fix the failure and checkpoint before submission", failedChecks(last))
 	}
 	if err := c.ws.fetch(ctx, c.ws.clonePath(ws.Repo)); err != nil {
 		return nil, err
@@ -82,7 +88,12 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 	sourceBranch := ws.Branch
 	branch := fmt.Sprintf("istari/candidates/%d/%s", ref.Number, head)
 	ws.Branch = branch
-	if err := c.push(ctx, ws, dir); err != nil {
+	push, err := c.pushSpec(ctx, ws, dir)
+	if err != nil {
+		return nil, err
+	}
+	push.Force = false
+	if err := vcs.Push(ctx, push); err != nil {
 		return nil, err
 	}
 	entry := &journal.CandidateEntry{Mode: "direct", Target: settings.TargetBranch, Base: base, SourceBranch: sourceBranch, SourceHead: source, Candidate: head, Ref: "refs/heads/" + branch, Round: run.Task}
@@ -97,6 +108,7 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 	suite := "full"
 	if !full {
 		suite = "test"
+		result.Notes = append(result.Notes, "full: no command in the pipeline; use test when configured")
 	}
 	for _, check := range checks.List {
 		if !check.RunsAt(pipeline.AtPR) && !check.RunsAt(pipeline.AtDelivery) && !(check.Name == "test" && !full) {
