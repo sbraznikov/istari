@@ -154,13 +154,13 @@ func TestJSelectsTheNextRunAndTheRightPanelsShowIt(t *testing.T) {
 	}
 }
 
-func TestTheCardOfTheSelectedRunIsFilled(t *testing.T) {
+func TestEachRunCardIsFilled(t *testing.T) {
 	t.Parallel()
 	m := press(agentsModel(t, tui.ProfileTrueColor, twoRuns()), "j")
 	ls := strings.Split(m.View(), "\n")
 	// surface of istari-dark is #262b36: 38;43;54.
 	const fill = "48;2;38;43;54"
-	for profile, filled := range map[string]bool{"implementer-1": false, "implementer-2": true} {
+	for profile, filled := range map[string]bool{"implementer-1": true, "implementer-2": true} {
 		i := lineWith(ls, profile)
 		if i < 0 {
 			t.Fatalf("the view has no card of %s", profile)
@@ -185,8 +185,8 @@ func TestTheFillOfTheSelectedCardCoversTheInnerWidthOfThePanel(t *testing.T) {
 	}{
 		"the title of the selected card":  {two - 1, bgOfSurface},
 		"the status of the selected card": {two, bgOfSurface},
-		"the title of the other card":     {one - 1, bgOfScreen},
-		"the status of the other card":    {one, bgOfScreen},
+		"the title of the other card":     {one - 1, bgOfSurface},
+		"the status of the other card":    {one, bgOfSurface},
 	}
 	for name, c := range cases {
 		if got := paddingBgs(t, ls[c.line]); got != [2]string{c.want, c.want} {
@@ -208,7 +208,7 @@ func TestUnderOneHundredColumnsTheRightPanelsAreHidden(t *testing.T) {
 			t.Errorf("at 99 columns the view has %q, want the right panels hidden:\n%s", hidden, view)
 		}
 	}
-	if top := ls[1]; !strings.Contains(top, "Backlog (0)") || len([]rune(top)) != 99 {
+	if top := ls[1]; !strings.Contains(top, "Planning (0)") || len([]rune(top)) != 99 {
 		t.Errorf("the board heading = %q, want full width at 99 columns", top)
 	}
 }

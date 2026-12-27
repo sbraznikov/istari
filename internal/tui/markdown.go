@@ -110,3 +110,41 @@ func (md *mdLine) render(s styles, wl string) string {
 	md.sign = 0
 	return b.String()
 }
+
+// description formats ticket content separately because decision text must
+// retain its Markdown signs (spec sections 10.2 and 10.3).
+func (s styles) description(text string, width int) []string {
+	var out []string
+	code := false
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "```") {
+			code = !code
+			continue
+		}
+		if code {
+			for _, part := range wrap(line, width) {
+				out = append(out, s.fg(RoleInfo).Render(part))
+			}
+			continue
+		}
+		if sign, title, ok := strings.Cut(line, " "); ok && len(sign) > 0 && len(sign) <= 6 && strings.Trim(sign, "#") == "" {
+			for _, part := range wrap(title, width) {
+				out = append(out, s.fg(RoleAccent).Bold(true).Render(part))
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "* ") {
+			line = line[2:]
+			switch {
+			case strings.HasPrefix(line, "[ ] "):
+				line = "☐ " + line[4:]
+			case strings.HasPrefix(line, "[x] "), strings.HasPrefix(line, "[X] "):
+				line = "☑ " + line[4:]
+			default:
+				line = "• " + line
+			}
+		}
+		out = append(out, s.markdown(line, width)...)
+	}
+	return out
+}

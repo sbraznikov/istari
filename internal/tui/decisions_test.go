@@ -44,7 +44,7 @@ func decisionsScreen(t *testing.T, items []tui.WaitingItem, o tui.Options) tui.M
 			continue
 		}
 		seen[item.Ticket] = true
-		row := tui.TicketRow{Ref: item.Ticket, Title: item.Title, URL: item.URL, State: "ready", Hold: item.Hold}
+		row := tui.TicketRow{Ref: item.Ticket, Title: item.Title, URL: item.URL, State: "planning", Hold: item.Hold}
 		row.WorkState.PR = item.PR
 		st.Tickets = append(st.Tickets, row)
 	}
@@ -91,15 +91,15 @@ func TestTheNeedsYouCountIncludesQuestionsAndApprovals(t *testing.T) {
 // right is the text of the right panel: the part of each body line after
 // column 56, without the borders.
 func right(m tui.Model) string {
-	next, _ := m.Update(tea.WindowSizeMsg{Width: 204, Height: 50})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 50})
 	m = press(next.(tui.Model), "enter")
 	var out []string
 	for _, l := range lines(m)[1:] {
 		r := []rune(l)
-		if len(r) <= 102 {
+		if len(r) < 111 {
 			continue
 		}
-		out = append(out, strings.Trim(string(r[102:]), " │╭╮╰╯─"))
+		out = append(out, strings.Trim(string(r[9:111]), " │╭╮╰╯─"))
 	}
 	return strings.Join(out, "\n")
 }
@@ -417,7 +417,6 @@ func fillTheme() tui.Theme {
 
 // The backgrounds of fillTheme in ProfileTrueColor.
 const (
-	bgOfScreen  = "48;2;0;0;0"
 	bgOfSurface = "48;2;128;128;128"
 )
 
@@ -457,6 +456,9 @@ func bgAt(line string, col int) string {
 func paddingBgs(t *testing.T, line string) [2]string {
 	t.Helper()
 	r := []rune(plain(line))
+	if len(r) > 1 && (r[0] == '╭' || r[0] == '╰') {
+		return [2]string{bgAt(line, 1), bgAt(line, len(r)-2)}
+	}
 	first := slices.Index(r, '│')
 	if first < 0 {
 		return [2]string{bgAt(line, 0), bgAt(line, len(r)-1)}
@@ -480,10 +482,10 @@ func TestTheFillOfTheSelectedItemCoversTheInnerWidthOfThePanel(t *testing.T) {
 	t.Parallel()
 	st := billing()
 	st.Waiting = waitingItems()
-	st.Tickets = []tui.TicketRow{{Ref: "gh:acme/service#205", State: "ready"}, {Ref: "gh:acme/service#209", State: "ready"}}
+	st.Tickets = []tui.TicketRow{{Ref: "gh:acme/service#205", State: "planning"}, {Ref: "gh:acme/service#209", State: "planning"}}
 	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "3", "j")
 	ls := strings.Split(m.View(), "\n")
-	for ticket, want := range map[string]string{"service#209": bgOfSurface, "service#205": bgOfScreen} {
+	for ticket, want := range map[string]string{"service#209": bgOfSurface, "service#205": bgOfSurface} {
 		i := leftPanelLine(ls, ticket)
 		if i < 0 {
 			t.Fatalf("the view has no item %s", ticket)
@@ -558,8 +560,8 @@ func markdownPanel(t *testing.T, item tui.WaitingItem) []string {
 	t.Helper()
 	st := billing()
 	st.Waiting = []tui.WaitingItem{item}
-	st.Tickets = []tui.TicketRow{{Ref: item.Ticket, Title: item.Title, State: "ready"}}
-	m := press(newModel(t, tui.Options{Theme: markdownTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Width: 204, Height: 40}), "enter")
+	st.Tickets = []tui.TicketRow{{Ref: item.Ticket, Title: item.Title, State: "planning"}}
+	m := press(newModel(t, tui.Options{Theme: markdownTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Width: 120, Height: 40}), "enter")
 	var out []string
 	for _, l := range strings.Split(m.View(), "\n")[1:] {
 		out = append(out, markup(l))
@@ -609,7 +611,7 @@ func TestWithoutColorsAHeadingLineStaysBold(t *testing.T) {
 	item.Text = "# Merge queue"
 	st := billing()
 	st.Waiting = []tui.WaitingItem{item}
-	st.Tickets = []tui.TicketRow{{Ref: item.Ticket, Title: item.Title, State: "ready"}}
+	st.Tickets = []tui.TicketRow{{Ref: item.Ticket, Title: item.Title, State: "planning"}}
 	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 30}), "enter")
 	var got []string
 	for _, l := range strings.Split(m.View(), "\n")[1:] {

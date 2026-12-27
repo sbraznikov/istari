@@ -145,7 +145,6 @@ type Model struct {
 	// log is the full run log that l opened; nil: none is open.
 	log         *runLog
 	history     bool
-	backlogOpen bool
 	doneOpen    bool
 	needsOnly   bool
 	boardFilter int
@@ -207,22 +206,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.help || m.prompt != nil || m.log != nil || m.fullPreview || msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionRelease {
 			return m, nil
 		}
-		lines := m.boardBody(m.bodyHeight())
-		y := msg.Y - 1 - len(m.failureLines())
-		if y < 0 || y >= len(lines) {
-			return m, nil
-		}
-		for i, row := range m.boardRows() {
-			if m.wideBoard() && y < m.bodyHeight()-1 {
-				column := msg.X / ((m.opts.Width-5)/6 + 1)
-				states := []string{"new", "ready", "planning", "in_progress", "in_review", "awaiting_approval"}
-				if column >= len(states) || row.State != states[column] {
-					continue
-				}
-			}
-			if strings.Contains(lines[y], ticketRef(row.Ref)+" ") {
-				m.row = i
-				m = m.openBoardDetail(row.Ref)
+		var hits []cardHit
+		failures := len(m.failureLines())
+		m.drawBoard(m.bodyHeight()-failures, &hits)
+		y := msg.Y - 1 - failures
+		for _, hit := range hits {
+			if msg.X >= hit.left && msg.X < hit.right && y >= hit.top && y < hit.bottom {
+				m.row = hit.index
+				m = m.openBoardDetail(hit.ref)
 				break
 			}
 		}
@@ -261,9 +252,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			case "/":
 				m.filtering = true
-				return m, nil
-			case "B":
-				m.backlogOpen = !m.backlogOpen
 				return m, nil
 			case "D":
 				m.doneOpen = !m.doneOpen
@@ -362,8 +350,6 @@ func (m Model) poll() Model {
 			continue
 		}
 		switch row.State {
-		case "new":
-			m.backlogOpen = true
 		case "done":
 			m.doneOpen = true
 			if !row.Completed.IsZero() && row.Completed.UTC().Format("2006-01-02") != m.now().UTC().Format("2006-01-02") {

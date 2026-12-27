@@ -41,7 +41,7 @@ func TestAPollReplacesTheHeaderTicketsAndDecisions(t *testing.T) {
 	st := billing()
 	st.OnHold, st.Spend = 7, &tui.Spend{Spent: 38.51}
 	st.Waiting = []tui.WaitingItem{{Kind: tui.WaitingQuestion, Ticket: "gh:acme/service#900", Text: "New daemon question"}}
-	st.Tickets = []tui.TicketRow{{Ref: "gh:acme/service#900", Title: "New daemon ticket", State: "ready"}}
+	st.Tickets = []tui.TicketRow{{Ref: "gh:acme/service#900", Title: "New daemon ticket", State: "planning"}}
 	m := newModel(t, tui.Options{Height: 30, Poll: func() (tui.PollData, error) {
 		return tui.PollData{Projects: []tui.Status{st}}, nil
 	}})
