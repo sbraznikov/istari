@@ -125,6 +125,31 @@ func TestCheckpointsSaveThreeImmutableContentsWithoutMovingTheBranchOrIndex(t *t
 	}
 }
 
+func TestACheckpointWithoutConfiguredChecksKeepsResultsUnknown(t *testing.T) {
+	t.Parallel()
+	f := newCheckpointsWith(t, "[checks]\nverify_red = false\n")
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "saved\n")
+	c := f.checkpoint(t, "Saved unchecked content; add checks")
+	if c.Checks["typecheck"] != "unknown" || c.Checks["test"] != "unknown" {
+		t.Fatalf("checks = %v, want unknown typecheck and test results", c.Checks)
+	}
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := journal.New(nil, f.store, nil).Stored(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := journal.Render(entries[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(body, "Checks (run by istari): green") {
+		t.Fatalf("journal = %s, want unknown checks", body)
+	}
+}
+
 func (f *cpFixture) checkpoint(t *testing.T, message string) *journal.CheckpointEntry {
 	t.Helper()
 	e, err := f.cp.Make(ctx, f.run, message)

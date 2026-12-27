@@ -415,8 +415,16 @@ func Text(e Entry) string {
 		if c.Commit != "" {
 			s += "\nCommit: `" + c.Commit + "`"
 		}
+		if c.Snapshot != "" {
+			s += "\nSnapshot: `" + c.Snapshot + "`\nContent: `" + c.Content + "`\nReason: " + c.Reason
+		}
 		if len(c.Checks) > 0 {
 			state := "green"
+			for _, result := range c.Checks {
+				if result != "green" {
+					state = "unknown"
+				}
+			}
 			if c.Red {
 				state = "red"
 			}
