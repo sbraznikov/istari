@@ -138,10 +138,9 @@ func TestThePreviewShowsTheSelectedItem(t *testing.T) {
 			"PULL REQUEST", "https://github.com/acme/service/pull/482",
 			"AUTO-MERGE", "the change touches migrations/",
 		}},
-		{"a hold shows its reason and the command that lifts it", 5, []string{
+		{"a hold shows its reason", 5, []string{
 			"service#177", "Export to CSV", "PENDING · 9h",
 			"HOLD", "budget_exceeded", "the ticket budget is used up",
-			"LIFT WITH", "istari ticket unhold gh:acme/service#177",
 		}},
 	}
 	for _, c := range cases {
@@ -659,8 +658,10 @@ func TestTheSectionsOfAHoldStayInTheTextColor(t *testing.T) {
 	hold := budgetHold
 	hold.Hold = "`budget_exceeded`"
 	got := markdownPanel(t, hold)
-	hasLine(t, got, "{border}│{text} `budget_exceeded`: ")
-	hasLine(t, got, "{border}│{text} istari ticket unhold gh:acme/service#177{}")
+	hasLine(t, got, "{border}│{text} `budget_exceeded`{}")
+	if strings.Contains(strings.Join(got, "\n"), "istari ticket unhold") {
+		t.Error("hold contains a command")
+	}
 }
 
 func TestWithoutColorsAMarkdownSpecChangeHasTheWrappedLinesOfItsText(t *testing.T) {

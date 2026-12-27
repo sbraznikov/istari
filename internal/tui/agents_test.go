@@ -2,7 +2,6 @@ package tui_test
 
 import (
 	"errors"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -110,8 +109,8 @@ func TestTheTicketDetailShowsTheTicketOfTheSelectedRun(t *testing.T) {
 	data.Slots[0].Run.Card = reportFormat()
 	view := plain(press(agentsModel(t, tui.ProfileNoColor, data), "enter").View())
 	want := []string{
-		"╭─ service#211 ", "P1 · size M · $4.10 / $15",
-		"Use new report format", "istari/service-211/report-format", "needs core#57",
+		"╭─ service#211 ", "implementer-1",
+		"Use new report format",
 	}
 	for _, w := range want {
 		if !strings.Contains(view, w) {
@@ -255,46 +254,11 @@ func TestAFailedPollIsShownUntilAPollSucceeds(t *testing.T) {
 	}
 }
 
-// leaseBar returns the lease bar on the second line of the card of
-// implementer-1.
-func leaseBar(t *testing.T, m tui.Model) string {
-	t.Helper()
-	ls := lines(press(m, "enter"))
-	i := lineWith(ls, "Lease ")
-	if i < 0 {
-		t.Fatalf("the view has no card of implementer-1:\n%s", strings.Join(ls, "\n"))
-	}
-	bar := regexp.MustCompile(`Lease ([━─]+)`).FindStringSubmatch(ls[i])
-	if bar == nil {
-		t.Fatalf("the second card line = %q, want a lease bar", ls[i+1])
-	}
-	return bar[1]
-}
-
-func TestTheLeaseBarDecreasesAndIsFullAgainAfterARenewal(t *testing.T) {
+func TestTicketDetailOmitsLeaseRenewals(t *testing.T) {
 	t.Parallel()
-	at := now
-	data := oneBusyOneFree()
-	data.Slots[0].Run.LeaseUntil = now.Add(5 * time.Minute)
-	polled := data
-	projects := []tui.Status{{Tickets: []tui.TicketRow{{Ref: "gh:acme/service#211", State: "in_progress"}}}}
-	m := newModel(t, tui.Options{
-		Profile: tui.ProfileNoColor, Height: 40, Agents: data, Projects: projects,
-		Clock: func() time.Time { return at },
-		Poll:  func() (tui.PollData, error) { return tui.PollData{Agents: polled, Projects: projects}, nil },
-	})
-	if got, want := leaseBar(t, m), "━━━━━━━━"; got != want {
-		t.Errorf("with the full lease left the bar = %q, want %q", got, want)
-	}
-	at = now.Add(150 * time.Second)
-	if got, want := leaseBar(t, m), "━━━━────"; got != want {
-		t.Errorf("with half the lease left the bar = %q, want %q", got, want)
-	}
-	polled = oneBusyOneFree()
-	polled.Slots[0].Run.LeaseUntil = at.Add(5 * time.Minute)
-	next, _ := m.Update(tui.PollMsg{})
-	if got, want := leaseBar(t, next.(tui.Model)), "━━━━━━━━"; got != want {
-		t.Errorf("after the renewal the bar = %q, want %q", got, want)
+	m := agentsModel(t, tui.ProfileNoColor, oneBusyOneFree())
+	if strings.Contains(plain(press(m, "enter").View()), "Lease ") {
+		t.Error("lease details appeared in the summary")
 	}
 }
 

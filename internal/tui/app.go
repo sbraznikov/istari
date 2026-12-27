@@ -78,9 +78,6 @@ type Options struct {
 	// RunLog gives the lines of the full log of a run, for l on the Agents
 	// screen (spec section 10.4); nil: l shows nothing.
 	RunLog func(run string) ([]string, error)
-	// TicketContent reads the selected ticket body through the daemon.
-	// Nil means that content is unavailable.
-	TicketContent func(ref string) (string, error)
 }
 
 // PollMsg asks the model to call Options.Poll. The model sends it to
@@ -108,15 +105,12 @@ type Model struct {
 	// row is the selected line of the Tickets table.
 	row int
 	// previewTop is the first preview line for previewRef.
-	previewTop    int
-	previewRef    string
-	contentRef    string
-	content       string
-	contentOK     bool
-	runsOpen      bool
-	runSelection  int
-	journalClosed bool
-	answersOpen   bool
+	previewTop   int
+	previewRef   string
+	runsOpen     bool
+	runSelection int
+	journalOpen  bool
+	answersOpen  bool
 	// filter is the text that the Tickets rows must contain; filtering
 	// reports whether its line takes the keys.
 	filter    string
