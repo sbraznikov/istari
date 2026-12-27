@@ -59,8 +59,28 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 		return nil, err
 	}
 	entry := &journal.CandidateEntry{Mode: "direct", Target: settings.TargetBranch, Base: base, SourceBranch: sourceBranch, SourceHead: source, Candidate: head, Ref: "refs/heads/" + branch, Round: run.Task}
+	checks, err := c.ws.checks(ctx, ws.Repo)
+	if err != nil {
+		return nil, err
+	}
+	result := &journal.CheckpointEntry{Done: "candidate checks", Commit: head, Checks: map[string]string{}}
+	candidateRun := run
+	candidateRun.Dir = dir
+	for _, check := range prChecks(checks) {
+		if check.TakesTests() {
+			result.Notes = append(result.Notes, check.Name+": skipped because the command needs slice test files")
+			continue
+		}
+		if _, _, err := c.ws.recordCheck(ctx, candidateRun, "delivery", result, check.Name, check.Run); err != nil {
+			return nil, err
+		}
+	}
+	entry.Results = result
 	if err := c.journal.Append(ctx, ref, journal.Entry{Kind: journal.Note, Actor: run.Agent(), Text: "Integration candidate submitted", Candidate: entry}); err != nil {
 		return nil, err
+	}
+	if result.Red {
+		return nil, fmt.Errorf("delivery: checks failed: %s; fix the failure and submit again", failedChecks(result))
 	}
 	return entry, nil
 }

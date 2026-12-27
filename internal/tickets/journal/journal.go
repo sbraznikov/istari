@@ -75,6 +75,8 @@ type Entry struct {
 
 // CandidateEntry identifies an immutable direct integration candidate.
 type CandidateEntry struct {
+	Results *CheckpointEntry
+
 	Mode         string
 	Target       string
 	Base         string

@@ -26,20 +26,25 @@ import (
 
 func TestDeliverySubmitRecordsASquashCandidateWithoutAPullRequest(t *testing.T) {
 	t.Parallel()
-	testDeliverySubmit(t, false, false)
+	testDeliverySubmit(t, false, false, false)
 }
 
 func TestDeliverySubmitIntegratesAnAdvancedTargetWithoutChangingTheSource(t *testing.T) {
 	t.Parallel()
-	testDeliverySubmit(t, true, false)
+	testDeliverySubmit(t, true, false, false)
 }
 
 func TestDeliverySubmitRefusesConflictsWithoutChangingTheSourceOrTarget(t *testing.T) {
 	t.Parallel()
-	testDeliverySubmit(t, true, true)
+	testDeliverySubmit(t, true, true, false)
 }
 
-func testDeliverySubmit(t *testing.T, advance, conflict bool) {
+func TestDeliverySubmitRunsFullChecksOnTheCandidate(t *testing.T) {
+	t.Parallel()
+	testDeliverySubmit(t, false, false, true)
+}
+
+func testDeliverySubmit(t *testing.T, advance, conflict, full bool) {
 	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
@@ -56,6 +61,18 @@ func testDeliverySubmit(t *testing.T, advance, conflict bool) {
 	git(root, "init", "--bare", "-b", "main", remote)
 	git(root, "clone", remote, seed)
 	git(seed, "commit", "--allow-empty", "-m", "main")
+	artifact := filepath.Join(root, "checked")
+	if full {
+		if err := os.MkdirAll(filepath.Join(seed, ".istari"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		config := "[checks]\nfull = \"git rev-parse HEAD > '" + artifact + "'; pwd >> '" + artifact + "'\"\n"
+		if err := os.WriteFile(filepath.Join(seed, ".istari", "pipeline.toml"), []byte(config), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(seed, "add", ".istari/pipeline.toml")
+		git(seed, "commit", "-m", "checks")
+	}
 	git(seed, "push", "origin", "main")
 	git(seed, "checkout", "-b", "dev")
 	git(seed, "commit", "--allow-empty", "-m", "dev")
@@ -149,6 +166,16 @@ func testDeliverySubmit(t *testing.T, advance, conflict bool) {
 	}
 	if got.Mode != "direct" || got.Target != "dev" || got.Base != base || got.SourceBranch != ws.Branch || got.SourceHead != source || got.Candidate == "" || got.Round != "implement" {
 		t.Fatalf("submission = %+v", got)
+	}
+	if full {
+		data, err := os.ReadFile(artifact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Fields(string(data))
+		if len(lines) != 2 || lines[0] != got.Candidate || lines[1] == ws.Dir {
+			t.Fatalf("checked head and directory = %s", data)
+		}
 	}
 	if parents := git(remote, "rev-list", "--parents", "-n", "1", got.Ref); parents != got.Candidate+" "+base {
 		t.Fatalf("candidate parents = %s", parents)
