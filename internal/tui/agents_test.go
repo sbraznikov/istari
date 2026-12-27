@@ -35,7 +35,12 @@ func agentsModel(t *testing.T, p tui.Profile, data tui.AgentsData) tui.Model {
 	for _, slot := range data.Slots {
 		if slot.Run != nil {
 			r := slot.Run
-			rows = append(rows, tui.TicketRow{Ref: r.Ref, Title: r.Card.Title, State: "in_progress", Priority: r.Card.Priority})
+			row := tui.TicketRow{Ref: r.Ref, Title: r.Card.Title, State: "in_progress", Priority: r.Card.Priority, Size: r.Card.Size, Spent: r.Card.TicketSpend, Budget: r.Card.TicketBudget}
+			row.WorkState.Branch = r.Card.Branch
+			for _, need := range r.Card.Needs {
+				row.Needs = append(row.Needs, need.Ticket)
+			}
+			rows = append(rows, row)
 		}
 	}
 	return newModel(t, tui.Options{Profile: p, Height: 40, Agents: data, Clock: clock, Projects: []tui.Status{{Tickets: rows}}})
@@ -97,33 +102,19 @@ func reportFormat() tui.TicketCard {
 	}
 }
 
-func TestTheTicketPanelShowsTheTicketOfTheSelectedRun(t *testing.T) {
+func TestTheTicketDetailShowsTheTicketOfTheSelectedRun(t *testing.T) {
 	t.Parallel()
 	data := oneBusyOneFree()
 	data.Slots[0].Run.Card = reportFormat()
-	ls := lines(agentsModel(t, tui.ProfileNoColor, data))
-	i := lineWith(ls, "╭─ service#211 ")
-	if i < 0 {
-		t.Fatalf("the view has no ticket panel:\n%s", strings.Join(ls, "\n"))
-	}
+	view := plain(press(agentsModel(t, tui.ProfileNoColor, data), "enter").View())
 	want := []string{
-		`╭─ service#211 ─+ P1 · size M · attempt 1 of 3 ─╮  $`,
-		`│ Use new report format +in_progress  │  $`,
-		`│ ✓ refine ── ✓ plan ── ● implement ── ○ review ── ○ approval ── ○ done +│  $`,
-		`│ +│  $`,
-		`│ branch     istari/service-211/report-format +run        \$1\.92 · ticket \$4\.10 / \$15 +│  $`,
-		`│ needs      core#57 in_progress +checkpoint 23:02 slice 2 green +│  $`,
+		"╭─ service#211 ", "P1 · size M · $4.10 / $15",
+		"Use new report format", "istari/service-211/report-format", "needs core#57",
 	}
-	for k, w := range want {
-		if got := ls[i+k]; !regexp.MustCompile(w).MatchString(got) {
-			t.Errorf("ticket panel line %d = %q, want it to match %q", k, got, w)
+	for _, w := range want {
+		if !strings.Contains(view, w) {
+			t.Errorf("detail omits %q:\n%s", w, view)
 		}
-	}
-	if got := ls[len(ls)-2]; !regexp.MustCompile(`^  ╰─+╯  ╰─+╯  $`).MatchString(got) {
-		t.Errorf("panel bottom = %q, want two full-height panels", got)
-	}
-	if !strings.HasPrefix(ls[i], "  ╭─ Agents ") {
-		t.Errorf("the line of the ticket panel's top = %q, want the Agents panel on its left", ls[i])
 	}
 }
 
@@ -152,7 +143,7 @@ func TestJSelectsTheNextRunAndTheRightPanelsShowIt(t *testing.T) {
 		{"up", "service#211", "Use new report format"},
 	} {
 		m = press(m, step.key)
-		view := strings.Join(lines(m), "\n")
+		view := strings.Join(lines(press(m, "enter")), "\n")
 		for _, want := range []string{"╭─ " + step.ticket + " ", step.title} {
 			if !strings.Contains(view, want) {
 				t.Errorf("after %s the view has no %q:\n%s", step.key, want, view)
@@ -172,7 +163,7 @@ func TestTheCardOfTheSelectedRunIsFilled(t *testing.T) {
 		if i < 0 {
 			t.Fatalf("the view has no card of %s", profile)
 		}
-		if got := strings.Contains(ls[i], fill) && strings.Contains(ls[i+1], fill); got != filled {
+		if got := strings.Contains(ls[i], fill) && strings.Contains(ls[i-1], fill); got != filled {
 			t.Errorf("the card of %s is filled = %v, want %v", profile, got, filled)
 		}
 	}

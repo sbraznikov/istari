@@ -93,17 +93,17 @@ func (m Model) boardBody(height int) []string {
 			out = append(out, m.st.on(RoleText, bg).Render(pad(line, max(m.opts.Width, 1))))
 			for _, slot := range m.opts.Agents.Slots {
 				if slot.Run != nil && slot.Run.Ref == row.Ref {
-					out = append(out, m.st.fit("  "+slot.Profile+" · "+slot.Run.Stage+" · "+slot.Run.Detail, m.opts.Width))
+					out = append(out, m.st.on(RoleText, bg).Render(pad("  "+slot.Profile+" · "+slot.Run.Stage+" · "+slot.Run.Detail, m.opts.Width)))
 				}
 			}
 			if len(row.Children) > 0 {
-				out = append(out, fmt.Sprintf("  %d/%d children done", row.CompletedChildren, len(row.Children)))
+				out = append(out, m.st.on(RoleText, bg).Render(pad(fmt.Sprintf("  %d/%d children done", row.CompletedChildren, len(row.Children)), m.opts.Width)))
 			}
 			if row.Hold != "" {
-				out = append(out, m.st.fg(RoleWarn).Render("  ◐ "+row.Hold))
+				out = append(out, m.st.on(RoleWarn, bg).Render(pad("  ◐ "+row.Hold, m.opts.Width)))
 			}
 			if row.Waiting != "" && row.Waiting != "-" {
-				out = append(out, m.st.fit("  "+row.Waiting, m.opts.Width))
+				out = append(out, m.st.on(RoleText, bg).Render(pad("  "+row.Waiting, m.opts.Width)))
 			}
 			for _, item := range m.status().Waiting {
 				if item.Ticket == row.Ref && actionable(item) {
@@ -111,7 +111,7 @@ func (m Model) boardBody(height int) []string {
 					if item.Kind == WaitingPullRequest {
 						label = "Approval"
 					}
-					out = append(out, m.st.fg(RoleWarn).Render("  ? "+label+" · "+age(item.Age)))
+					out = append(out, m.st.on(RoleWarn, bg).Render(pad("  ? "+label+" · "+age(item.Age), m.opts.Width)))
 				}
 			}
 		}
