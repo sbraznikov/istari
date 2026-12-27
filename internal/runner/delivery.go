@@ -36,8 +36,14 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 	if dirty == "" {
 		for i := len(entries) - 1; i >= 0; i-- {
 			candidate := entries[i].Candidate
-			if candidate != nil && candidate.SourceHead == source && candidate.Round == run.Task && candidate.Target == settings.TargetBranch && candidate.Results != nil && !candidate.Results.Red {
-				return candidate, nil
+			if candidate != nil && candidate.Mode == "direct" && candidate.SourceBranch == ws.Branch && candidate.SourceHead == source && candidate.Round == run.Task && candidate.Target == settings.TargetBranch && candidate.Results != nil {
+				if !candidate.Results.Red {
+					return candidate, nil
+				}
+				if !mainRed(candidate.Results) {
+					return nil, fmt.Errorf("delivery: checks already failed on %s; change the source and checkpoint before submission", source)
+				}
+				break
 			}
 		}
 	}
@@ -75,7 +81,7 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 	if _, err := gitOut(ctx, dir, "merge", "--squash", source); err != nil {
 		return nil, fmt.Errorf("delivery: resolve integration conflicts and submit again: %w", err)
 	}
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-m", "Integrate ticket\n\nTicket: "+run.Ticket)
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Integrate ticket\n\nTicket: "+run.Ticket)
 	cmd.Dir = dir
 	cmd.Env = append(checkEnv(), "GIT_AUTHOR_NAME=istari", "GIT_AUTHOR_EMAIL=istari@localhost", "GIT_COMMITTER_NAME=istari", "GIT_COMMITTER_EMAIL=istari@localhost")
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -111,7 +117,8 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 		result.Notes = append(result.Notes, "full: no command in the pipeline; use test when configured")
 	}
 	for _, check := range checks.List {
-		if !check.RunsAt(pipeline.AtPR) && !check.RunsAt(pipeline.AtDelivery) && !(check.Name == "test" && !full) {
+		runs := check.RunsAt(pipeline.AtPR) || check.RunsAt(pipeline.AtDelivery) || (check.Name == "test" && !full)
+		if !runs {
 			continue
 		}
 		if check.TakesTests() {

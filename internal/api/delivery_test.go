@@ -83,7 +83,7 @@ type deliveryScenario struct {
 
 func TestDeliverySubmitRestoresCandidatesFromTheTrackerAndRemote(t *testing.T) {
 	t.Parallel()
-	testDeliverySubmit(t, deliveryScenario{recover: true})
+	testDeliverySubmit(t, deliveryScenario{recover: true, full: true})
 }
 
 func TestDeliverySubmitFallsBackToTestWithoutFull(t *testing.T) {
@@ -118,7 +118,7 @@ func TestDirectCompletionAcceptsACheckedCandidateWithEvidenceWithoutAPullRequest
 
 func TestDirectCompletionRefusesChangedSourceAndIncompleteEvidence(t *testing.T) {
 	t.Parallel()
-	for _, state := range []string{"dirty", "stale", "incomplete"} {
+	for _, state := range []string{"dirty", "stale", "incomplete", "round"} {
 		t.Run(state, func(t *testing.T) {
 			t.Parallel()
 			testDeliverySubmit(t, deliveryScenario{completion: state})
@@ -138,6 +138,7 @@ func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 	git := func(dir string, args ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-c", "user.name=test", "-c", "user.email=test@example.com", "-C", dir}, args...)...)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + root, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"}
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
@@ -162,8 +163,15 @@ func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 		}
 		if scenario.baseline != "" {
 			config = "[checks]\nfull = \"test ! -f second\"\n"
+			if scenario.baseline == "green" {
+				config = "[checks]\nfull = \"test ! -f main-only && test ! -f second\"\n"
+				if err := os.WriteFile(filepath.Join(seed, "main-only"), []byte("main fails"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				git(seed, "add", "main-only")
+			}
 			if scenario.baseline == "red" {
-				config = "[checks]\nfull = \"echo baseline-failed; exit 1\"\n"
+				config = "[checks]\nfull = \"echo checked >> '" + artifact + "'; echo baseline-failed; exit 1\"\n"
 			}
 			if scenario.baseline == "flaky" {
 				command := "if test -f '" + artifact + ".retry'; then exit 0; fi; if test -f '" + artifact + "'; then touch '" + artifact + ".retry'; else touch '" + artifact + "'; fi; exit 1"
@@ -190,6 +198,13 @@ func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 	git(seed, "push", "origin", "main")
 	git(seed, "checkout", "-b", "dev")
 	git(seed, "commit", "--allow-empty", "-m", "dev")
+	if scenario.baseline == "green" {
+		if err := os.Remove(filepath.Join(seed, "main-only")); err != nil {
+			t.Fatal(err)
+		}
+		git(seed, "add", "-u")
+		git(seed, "commit", "-m", "target baseline passes")
+	}
 	base := git(seed, "rev-parse", "HEAD")
 	git(seed, "push", "origin", "dev")
 	s := withRuns(t)
@@ -248,7 +263,8 @@ func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 	if _, err := tasks.Create(ctx, "system", core.NewTask{ID: "implement", Ticket: ticketRef, Role: "implementer"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tasks.Claim(ctx, "agent:implementer-1", "implement"); err != nil {
+	lease, err := tasks.Claim(ctx, "agent:implementer-1", "implement")
+	if err != nil {
 		t.Fatal(err)
 	}
 	run := runner.Run{ID: "run", Task: "implement", Ticket: ticketRef, Role: "implementer", Profile: "implementer-1", Dir: ws.Dir, State: runner.RunRunning, Started: time.Now()}
@@ -350,6 +366,47 @@ func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 		if last == nil || last.Results == nil || last.Results.Main == nil || last.Results.Main.Commit != base || last.Results.Main.Result != want {
 			t.Fatalf("base diagnosis = %+v", last)
 		}
+		if want == "green" {
+			ticket, err := tickets.Get(ctx, ticketRef)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ticket.Hold != "" {
+				t.Errorf("ticket hold = %s, want none", ticket.Hold)
+			}
+		}
+		if scenario.baseline == "red" {
+			if last.Results.Main.Output != "baseline-failed" {
+				t.Errorf("base output = %q, want baseline-failed", last.Results.Main.Output)
+			}
+			data, err := os.ReadFile(artifact)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != "checked\nchecked\nchecked\n" {
+				t.Fatalf("initial suite runs = %q, want candidate and two baseline runs", data)
+			}
+			unhold := httptest.NewRequest(http.MethodPost, "/v1/ticket.unhold", strings.NewReader(`{"actor":"human:alex","ref":"`+ticketRef+`","reason":"needs_input"}`))
+			cleared := httptest.NewRecorder()
+			srv.ServeHTTP(cleared, unhold)
+			if cleared.Code != http.StatusOK {
+				t.Fatalf("unhold = %d: %s", cleared.Code, cleared.Body)
+			}
+			repeat := httptest.NewRequest(http.MethodPost, "/v1/delivery.submit", strings.NewReader(`{"actor":"agent:implementer-1"}`))
+			repeat.Header.Set("Authorization", "Bearer token")
+			response := httptest.NewRecorder()
+			srv.ServeHTTP(response, repeat)
+			if response.Code != http.StatusConflict {
+				t.Fatalf("repeat red submission = %d: %s", response.Code, response.Body)
+			}
+			data, err = os.ReadFile(artifact)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != "checked\nchecked\nchecked\nchecked\n" {
+				t.Errorf("repeat suite runs = %q, want one new candidate run", data)
+			}
+		}
 		return
 	}
 	if scenario.fail {
@@ -374,6 +431,27 @@ func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 		}
 		if task.State != core.TaskClaimed {
 			t.Errorf("implementation state = %s, want claimed", task.State)
+		}
+		completion := httptest.NewRequest(http.MethodPost, "/v1/run.complete", strings.NewReader(`{"actor":"agent:implementer-1","evidence":{"head":"`+source+`","items":{"criterion:1":{"status":"done","evidence":"checked"}}}}`))
+		completion.Header.Set("Authorization", "Bearer token")
+		blocked := httptest.NewRecorder()
+		srv.ServeHTTP(blocked, completion)
+		if blocked.Code != http.StatusConflict || !strings.Contains(blocked.Body.String(), "delivery submit") {
+			t.Fatalf("failed candidate completion = %d: %s", blocked.Code, blocked.Body)
+		}
+		repeat := httptest.NewRequest(http.MethodPost, "/v1/delivery.submit", strings.NewReader(`{"actor":"agent:implementer-1"}`))
+		repeat.Header.Set("Authorization", "Bearer token")
+		response := httptest.NewRecorder()
+		srv.ServeHTTP(response, repeat)
+		if response.Code != http.StatusConflict {
+			t.Fatalf("repeat failed submission = %d: %s", response.Code, response.Body)
+		}
+		data, err := os.ReadFile(artifact + ".delivery")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != "checked\n" {
+			t.Errorf("unchanged failed candidate checks = %q, want one run", data)
 		}
 		return
 	}
@@ -404,6 +482,11 @@ func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 	}
 	if got.Mode != "direct" || got.Target != "dev" || got.Base != base || got.SourceBranch != ws.Branch || got.SourceHead != source || got.Candidate == "" || got.Round != "implement" {
 		t.Fatalf("submission = %+v", got)
+	}
+	for _, value := range []string{base, got.Candidate, "direct", "dev"} {
+		if !strings.Contains(gh.Issue(1).Body, value) {
+			t.Errorf("work state does not contain %s", value)
+		}
 	}
 	if scenario.checkName == "placeholder" {
 		if got.Results == nil || !strings.Contains(strings.Join(got.Results.Notes, "\n"), "skipped") {
@@ -514,9 +597,56 @@ func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 		if rec.Code != http.StatusOK || candidate.Candidate != got.Candidate || len(gh.Issue(1).Comments) != before {
 			t.Fatalf("restored submission = %d: %s; comments = %d, want %d", rec.Code, rec.Body, len(gh.Issue(1).Comments), before)
 		}
+		if err := os.WriteFile(filepath.Join(restoredWorkspace.Dir, "third"), []byte("third"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		req = httptest.NewRequest(http.MethodPost, "/v1/delivery.submit", strings.NewReader(`{"actor":"agent:implementer-1"}`))
+		req.Header.Set("Authorization", "Bearer token")
+		updated := httptest.NewRecorder()
+		restoredServer.ServeHTTP(updated, req)
+		var fresh journal.CandidateEntry
+		if err := json.Unmarshal(updated.Body.Bytes(), &fresh); err != nil {
+			t.Fatal(err)
+		}
+		if updated.Code != http.StatusOK || fresh.SourceHead == source || fresh.Candidate == got.Candidate {
+			t.Fatalf("changed source submission = %d: %s", updated.Code, updated.Body)
+		}
+		if old := git(remote, "rev-parse", got.Ref); old != got.Candidate {
+			t.Errorf("previous candidate = %s, want %s", old, got.Candidate)
+		}
+		data, err := os.ReadFile(artifact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lines := strings.Fields(string(data)); len(lines) != 2 || lines[0] != fresh.Candidate {
+			t.Errorf("fresh candidate checks = %s", data)
+		}
 		return
 	}
 	if scenario.completion != "" {
+		completionToken := "token"
+		if scenario.completion == "round" {
+			if err := tasks.Complete(ctx, lease); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tasks.Create(ctx, "system", core.NewTask{ID: "next", Ticket: ticketRef, Role: "implementer"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tasks.Claim(ctx, "agent:implementer-1", "next"); err != nil {
+				t.Fatal(err)
+			}
+			next := run
+			next.ID, next.Task = "next-run", "next"
+			raw, err := json.Marshal(next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			completionToken = "next-token"
+			sum := sha256.Sum256([]byte(completionToken))
+			if _, err := s.Append(ctx, store.Event{Type: "run.started", Actor: "system"}, store.Change{Kind: "run", ID: next.ID, Data: raw}, store.Change{Kind: "run_token", ID: hex.EncodeToString(sum[:]), Data: json.RawMessage(`{"run":"next-run"}`)}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		body := `{"actor":"agent:implementer-1"}`
 		want := http.StatusConflict
 		if scenario.completion == "dirty" || scenario.completion == "stale" {
@@ -538,7 +668,7 @@ func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 			body = `{"actor":"agent:implementer-1","evidence":{"head":"` + source + `","items":{"criterion:1":{"status":"open","evidence":"still needs work"}}}}`
 		}
 		req := httptest.NewRequest(http.MethodPost, "/v1/run.complete", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer token")
+		req.Header.Set("Authorization", "Bearer "+completionToken)
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
 		if rec.Code != want {

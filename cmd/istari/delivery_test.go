@@ -21,7 +21,7 @@ func TestDeliverySubmitUsesTheRunTokenAndRecordsACandidateWithoutAPullRequest(t 
 	}
 	var recorded bool
 	for _, comment := range gh.Issue(n).Comments {
-		if strings.Contains(comment.Body, `"candidate":`) && strings.Contains(comment.Body, `"Mode":"direct"`) {
+		if strings.Contains(comment.Body, `"candidate":`) && strings.Contains(comment.Body, `"mode":"direct"`) {
 			recorded = true
 		}
 	}
