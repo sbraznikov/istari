@@ -342,7 +342,11 @@ func TestTopReadsTheTranscriptOnlyWhenTheOperatorOpensTheLog(t *testing.T) {
 	if err := os.Symlink("loop", path); err != nil {
 		t.Fatal(err)
 	}
-	serveDaemonWith(t, api.ServerOptions{}, runner.Run{ID: "r_1", Project: "billing", Ticket: "gh:acme/service#211", Role: "implementer", Profile: "implementer-1", State: runner.RunRunning, Transcript: path, Started: time.Now().UTC()})
+	serveDaemonSeeded(t, api.ServerOptions{}, func(ctx context.Context, k *core.Tickets) {
+		if _, err := k.Recover(ctx, "system", core.NewTicket{Ref: "gh:acme/service#211", Project: "billing"}, core.TicketInProgress, ""); err != nil {
+			t.Fatal(err)
+		}
+	}, runner.Run{ID: "r_1", Project: "billing", Ticket: "gh:acme/service#211", Role: "implementer", Profile: "implementer-1", State: runner.RunRunning, Transcript: path, Started: time.Now().UTC()})
 	t.Setenv("NO_COLOR", "1")
 	m, err := cli.TopModel(context.Background(), &cli.Options{Config: themeInstall(t, billingConfig, nil)}, "", io.Discard)
 	if err != nil {
@@ -354,6 +358,7 @@ func TestTopReadsTheTranscriptOnlyWhenTheOperatorOpensTheLog(t *testing.T) {
 	if strings.Contains(before, "daemon not available") {
 		t.Errorf("Agents poll read the transcript: %s", before)
 	}
+	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})
 	after := sgrRe.ReplaceAllString(next.(tui.Model).View(), "")
 	if after == before || strings.Contains(after, "Log r_1") {
@@ -370,7 +375,9 @@ func TestTopOpensTheFullRunLogOnDemand(t *testing.T) {
 		t.Fatal(err)
 	}
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 31})
-	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})
+	for _, key := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune("B")}, {Type: tea.KeyRunes, Runes: []rune("/")}, {Type: tea.KeyRunes, Runes: []rune("#211")}, {Type: tea.KeyEnter}, {Type: tea.KeyEnter}, {Type: tea.KeyRunes, Runes: []rune("l")}} {
+		next, _ = next.Update(key)
+	}
 	view := sgrRe.ReplaceAllString(next.(tui.Model).View(), "")
 	for _, want := range []string{"Log r_1", "Reading the report format.", "Writing the format test."} {
 		if !strings.Contains(view, want) {
@@ -378,8 +385,8 @@ func TestTopOpensTheFullRunLogOnDemand(t *testing.T) {
 		}
 	}
 	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if view := sgrRe.ReplaceAllString(next.(tui.Model).View(), ""); !strings.Contains(view, "╭─ Agents ") {
-		t.Errorf("esc did not return to Agents: %s", view)
+	if view := sgrRe.ReplaceAllString(next.(tui.Model).View(), ""); !strings.Contains(view, "╭─ service#211 ") {
+		t.Errorf("esc did not return to ticket detail: %s", view)
 	}
 }
 
