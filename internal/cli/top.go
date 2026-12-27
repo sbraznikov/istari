@@ -55,7 +55,7 @@ func newTopCommand(opts *Options) *cobra.Command {
 				_, err := fmt.Fprintln(out, next.View())
 				return err
 			}
-			_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithOutput(f), tea.WithContext(cmd.Context())).Run()
+			_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(f), tea.WithContext(cmd.Context())).Run()
 			return err
 		},
 	}

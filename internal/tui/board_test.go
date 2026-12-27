@@ -127,3 +127,14 @@ func TestBoardEnterOpensDetailAndEscapeReturnsToTheCard(t *testing.T) {
 		t.Errorf("Escape did not restore the board:\n%s", plain(got))
 	}
 }
+
+func TestMouseAndEnterOpenTheSameBoardCard(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Selected ticket", State: "ready"},
+	}}}})
+	clicked, _ := m.Update(tea.MouseMsg{X: 4, Y: 3, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
+	if got, want := clicked.View(), press(m, "enter").View(); got != want {
+		t.Errorf("mouse detail differs from Enter:\n%s", plain(got))
+	}
+}

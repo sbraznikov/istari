@@ -175,6 +175,21 @@ func (m Model) Init() tea.Cmd {
 // Update handles a key or a window size message.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tea.MouseMsg:
+		if m.help || m.prompt != nil || m.log != nil || m.fullPreview || msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionRelease {
+			return m, nil
+		}
+		lines := m.boardBody(m.bodyHeight())
+		y := msg.Y - 1
+		if y < 0 || y >= len(lines) {
+			return m, nil
+		}
+		for i, row := range m.boardRows() {
+			if strings.Contains(lines[y], ticketRef(row.Ref)+" ") {
+				m.row, m.fullPreview = i, true
+				break
+			}
+		}
 	case PollMsg:
 		m = m.poll()
 		m.frame++
