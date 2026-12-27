@@ -141,6 +141,40 @@ func TestLoadRefusesInvalidDeliverySettings(t *testing.T) {
 	}
 }
 
+func TestActiveDeliveryChangesRequireAHumanDecision(t *testing.T) {
+	t.Parallel()
+	for _, body := range []string{
+		"mode = 'pull_request'",
+		"mode = 'direct'\ntarget_branch = 'main'",
+		"mode = 'direct'\ntarget_branch = 'dev'\ntarget_ci_timeout = '1h'",
+	} {
+		t.Run(body, func(t *testing.T) {
+			t.Parallel()
+			f := newEngine(t, config.Defaults{}, files{"acme/web": "[delivery]\nmode = 'direct'\ntarget_branch = 'dev'"})
+			f.readyTicket(t, ref)
+			f.reconcile(t)
+			before, err := f.tickets.Get(ctx, ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			j := journal.New(nil, f.store, nil)
+			f.engine = pipeline.NewEngine(f.tasks, f.tickets, pipeline.EngineOptions{Files: files{"acme/web": "[delivery]\n" + body}, Journal: j})
+			f.reconcile(t)
+			after, err := f.tickets.Get(ctx, ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.Delivery != before.Delivery || after.Hold != "needs_input" {
+				t.Fatalf("ticket = %+v, want recorded delivery and needs_input", after)
+			}
+			entries, err := j.Stored(ctx, tickets.Ref{Provider: "gh", Repo: "acme/web", Number: 1})
+			if err != nil || len(journal.Summarize(entries).OpenQuestions) != 1 {
+				t.Fatalf("journal = %+v, %v; want one open question", entries, err)
+			}
+		})
+	}
+}
+
 func TestAReadyTicketStartsAndGetsTheTasksOfItsPipeline(t *testing.T) {
 	t.Parallel()
 	f := newEngine(t, config.Defaults{}, nil)

@@ -413,6 +413,32 @@ func (e *Engine) Reconcile(ctx context.Context, all []core.Ticket) error {
 }
 
 func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task) error {
+	if tk.Delivery.Mode != "" && (tk.State == core.TicketPlanning || tk.State == core.TicketInProgress || tk.State == core.TicketInReview || tk.State == core.TicketAwaitingApproval) {
+		ref, err := tickets.ParseRef(tk.Ref)
+		if err != nil {
+			return err
+		}
+		settings, err := e.SettingsOf(ctx, ref.Repo)
+		if err != nil {
+			return err
+		}
+		if settings.Delivery != tk.Delivery {
+			if e.opts.Journal != nil {
+				entries, err := e.opts.Journal.Stored(ctx, ref)
+				if err != nil {
+					return err
+				}
+				id := "delivery-settings-change"
+				if !slices.ContainsFunc(entries, func(en journal.Entry) bool { return en.Kind == journal.Question && en.ID == id }) {
+					if err := e.opts.Journal.Append(ctx, ref, journal.Entry{Kind: journal.Question, ID: id, Actor: e.opts.Actor, Text: "Delivery settings changed. Restore the recorded settings or make an explicit human decision before replacement. Replacement requires a new candidate."}); err != nil {
+						return err
+					}
+				}
+			}
+			_, err := e.tickets.SetHold(ctx, e.opts.Actor, tk.Ref, "needs_input")
+			return err
+		}
+	}
 	// Active tickets without a selection predate direct delivery (spec section 4.3).
 	if tk.Delivery.Mode == "" && (tk.State == core.TicketPlanning || tk.State == core.TicketInProgress || tk.State == core.TicketInReview || tk.State == core.TicketAwaitingApproval) {
 		var err error

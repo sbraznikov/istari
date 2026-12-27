@@ -104,6 +104,43 @@ func TestAnActiveLegacyTicketRetainsItsPullRequestWorktree(t *testing.T) {
 	}
 }
 
+func TestTwoDirectTicketsKeepTheirWorktreesIsolated(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	first := f.ticket(t, 529, "First direct ticket")
+	second := f.ticket(t, 530, "Second direct ticket")
+	first.Delivery = core.DeliverySettings{Mode: "direct", TargetBranch: "main", TargetCITimeout: 30 * time.Minute}
+	second.Delivery = first.Delivery
+	a, err := f.ws.Ensure(ctx, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.ws.Ensure(ctx, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := strings.TrimSpace(gitIn(t, b.Dir, "rev-parse", "HEAD"))
+	write(t, filepath.Join(a.Dir, "first.txt"), "first ticket\n")
+	gitIn(t, a.Dir, "add", "first.txt")
+	gitIn(t, a.Dir, "commit", "-m", "First ticket change")
+	if a.Dir == b.Dir || a.Branch == b.Branch {
+		t.Fatalf("workspaces share a path or branch: %+v, %+v", a, b)
+	}
+	if exists(filepath.Join(b.Dir, "first.txt")) {
+		t.Fatal("second worktree contains the first ticket change")
+	}
+	if got := strings.TrimSpace(gitIn(t, b.Dir, "rev-parse", "HEAD")); got != base {
+		t.Fatalf("second HEAD = %s, want %s", got, base)
+	}
+	remote := filepath.Join(f.root, "remotes", "acme", "web.git")
+	if got := strings.TrimSpace(gitIn(t, remote, "rev-parse", "refs/heads/main")); got != base {
+		t.Fatalf("remote target = %s, want %s", got, base)
+	}
+	if got, err := f.ws.Get(ctx, second.Ref); err != nil || got.Dir != b.Dir {
+		t.Fatalf("Get = %+v, %v; want second workspace", got, err)
+	}
+}
+
 func assertDeliveryTarget(t *testing.T, target, remoteHead string) {
 	t.Helper()
 	f := newWorkspaces(t)
