@@ -332,6 +332,7 @@ const (
 )
 
 // Settings resolves the pipeline's values over the installation's defaults.
+// The pipeline must pass Validate before Settings is called.
 func (p Pipeline) Settings(global config.Defaults) Settings {
 	s := Settings{MaxSize: "L", SelfReview: p.Limits.SelfReview == nil || *p.Limits.SelfReview, PlanGate: global.PlanGate, MaxReviewRounds: global.MaxReviewRounds, MaxAttempts: global.MaxAttempts}
 	s.Delivery = core.DeliverySettings{Mode: "pull_request", TargetBranch: p.Delivery.TargetBranch, TargetCITimeout: 30 * time.Minute}
@@ -339,6 +340,7 @@ func (p Pipeline) Settings(global config.Defaults) Settings {
 		s.Delivery.Mode = p.Delivery.Mode
 	}
 	if p.Delivery.TargetCITimeout != "" {
+		// Validate has checked the positive duration (spec section 4.3), so parsing cannot fail.
 		s.Delivery.TargetCITimeout, _ = time.ParseDuration(p.Delivery.TargetCITimeout)
 	}
 	if p.Limits.MaxSize != "" {

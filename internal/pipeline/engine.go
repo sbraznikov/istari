@@ -445,7 +445,8 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		if err != nil {
 			return err
 		}
-		if settings.Delivery != tk.Delivery {
+		// PR tickets retain their selected mode when the repository adopts direct delivery (spec section 4.3).
+		if tk.Delivery.Mode == "direct" && settings.Delivery != tk.Delivery {
 			if e.opts.Journal != nil {
 				entries, err := e.opts.Journal.Stored(ctx, ref)
 				if err != nil {

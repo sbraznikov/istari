@@ -14,6 +14,8 @@ import (
 	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
 var ctx = context.Background()
@@ -83,7 +85,8 @@ func TestAnActiveLegacyTicketRetainsItsPullRequestWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := pipeline.NewEngine(core.NewTasks(f.store, core.TaskOptions{}), f.tickets, pipeline.EngineOptions{Files: deliveryFile("[delivery]\nmode = 'direct'\ntarget_branch = 'dev'\n")})
+	j := journal.New(nil, f.store, nil)
+	e := pipeline.NewEngine(core.NewTasks(f.store, core.TaskOptions{}), f.tickets, pipeline.EngineOptions{Files: deliveryFile("[delivery]\nmode = 'direct'\ntarget_branch = 'dev'\n"), Journal: j})
 	all, err := f.tickets.List(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +100,26 @@ func TestAnActiveLegacyTicketRetainsItsPullRequestWorktree(t *testing.T) {
 	}
 	if tk.Delivery.Mode != "pull_request" {
 		t.Fatalf("delivery = %+v, want pull_request", tk.Delivery)
+	}
+	if err := e.Reconcile(ctx, []core.Ticket{tk}); err != nil {
+		t.Fatal(err)
+	}
+	tk, err = f.tickets.Get(ctx, tk.Ref)
+	if err != nil || tk.Hold != "" {
+		t.Fatalf("ticket = %+v, %v, want no hold", tk, err)
+	}
+	ref, err := tickets.ParseRef(tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := j.Stored(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Kind == journal.Question && entry.ID == "delivery-settings-change" {
+			t.Fatal("legacy PR ticket has a delivery settings question")
+		}
 	}
 	after, err := f.ws.Ensure(ctx, tk)
 	if err != nil || after.Dir != before.Dir || after.Branch != before.Branch {
