@@ -29,7 +29,7 @@ func TestAnAbsentDirectTargetPreventsPlanning(t *testing.T) {
 	}
 	tasks := core.NewTasks(f.store, core.TaskOptions{})
 	e := pipeline.NewEngine(tasks, f.tickets, pipeline.EngineOptions{
-		Files: deliveryFile("[delivery]\nmode = 'direct'\ntarget_branch = 'absent'\n"),
+		Files:            deliveryFile("[delivery]\nmode = 'direct'\ntarget_branch = 'absent'\n"),
 		ValidateDelivery: f.ws.ValidateDelivery,
 	})
 	if _, err := e.Load(ctx, "acme/web"); err != nil {
@@ -72,6 +72,36 @@ func TestDirectDeliveryStartsAtMainWhileRemoteHeadNamesDev(t *testing.T) {
 func TestOmittedDeliveryModeUsesPullRequestAndTheRemoteDefault(t *testing.T) {
 	t.Parallel()
 	assertDeliveryTarget(t, "", "dev")
+}
+
+func TestAnActiveLegacyTicketRetainsItsPullRequestWorktree(t *testing.T) {
+	t.Parallel()
+	f := newWorkspaces(t)
+	tk := f.ticket(t, 528, "Legacy ticket")
+	f.fire(t, tk.Ref, "accept", "start")
+	before, err := f.ws.Ensure(ctx, tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := pipeline.NewEngine(core.NewTasks(f.store, core.TaskOptions{}), f.tickets, pipeline.EngineOptions{Files: deliveryFile("[delivery]\nmode = 'direct'\ntarget_branch = 'dev'\n")})
+	all, err := f.tickets.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Reconcile(ctx, all); err != nil {
+		t.Fatal(err)
+	}
+	tk, err = f.tickets.Get(ctx, tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tk.Delivery.Mode != "pull_request" {
+		t.Fatalf("delivery = %+v, want pull_request", tk.Delivery)
+	}
+	after, err := f.ws.Ensure(ctx, tk)
+	if err != nil || after.Dir != before.Dir || after.Branch != before.Branch {
+		t.Fatalf("workspace = %+v, %v; want %+v", after, err, before)
+	}
 }
 
 func assertDeliveryTarget(t *testing.T, target, remoteHead string) {

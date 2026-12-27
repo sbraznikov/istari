@@ -297,7 +297,7 @@ func (p Pipeline) Validate() error {
 // Settings are the values that decide how a ticket goes through the
 // pipeline: the repository's, else the installation's defaults.
 type Settings struct {
-	Delivery core.DeliverySettings
+	Delivery        core.DeliverySettings
 	MaxSize         string // tickets larger than this are split before T4; "L" by default
 	SelfReview      bool   // the implementer reviews its own work before the pull request; true by default
 	PlanGate        bool

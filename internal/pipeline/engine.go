@@ -31,9 +31,9 @@ type Files interface {
 type EngineOptions struct {
 	// ValidateDelivery checks the exact remote target before T3.
 	ValidateDelivery func(context.Context, string, core.DeliverySettings) error
-	Defaults config.Defaults
-	Files    Files // nil: every repository has the default pipeline
-	Actor    string
+	Defaults         config.Defaults
+	Files            Files // nil: every repository has the default pipeline
+	Actor            string
 	// NeedsRefine tells whether a new ticket falls short of the ticket
 	// standard and needs the refiner (spec section 4.5); nil: no refining.
 	NeedsRefine func(ctx context.Context, tk core.Ticket) (bool, error)
@@ -413,6 +413,14 @@ func (e *Engine) Reconcile(ctx context.Context, all []core.Ticket) error {
 }
 
 func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task) error {
+	// Active tickets without a selection predate direct delivery (spec section 4.3).
+	if tk.Delivery.Mode == "" && (tk.State == core.TicketPlanning || tk.State == core.TicketInProgress || tk.State == core.TicketInReview || tk.State == core.TicketAwaitingApproval) {
+		var err error
+		tk, err = e.tickets.SelectDelivery(ctx, e.opts.Actor, tk.Ref, core.DeliverySettings{Mode: "pull_request", TargetCITimeout: 30 * time.Minute})
+		if err != nil {
+			return err
+		}
+	}
 	if e.opts.ResolvePlan != nil {
 		if handled, err := e.opts.ResolvePlan(ctx, tk.Ref); handled || err != nil {
 			return err
