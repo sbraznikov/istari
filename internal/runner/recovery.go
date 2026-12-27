@@ -1,0 +1,111 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/sbraznikov/istari/internal/pipeline"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
+)
+
+// saveSnapshot captures content with a separate index (spec sections 4.6 and 7.2).
+// The private ref publishes the content and its complete metadata together.
+func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, message string) (journal.Entry, error) {
+	if err := OnBranch(ctx, ws, run.Dir); err != nil {
+		return journal.Entry{}, err
+	}
+	indexDir, err := os.MkdirTemp("", "istari-snapshot-index-")
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	defer os.RemoveAll(indexDir)
+	git := func(input string, args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsync=all"}, args...)...)
+		cmd.Dir = run.Dir
+		cmd.Env = append(checkEnv(), "GIT_INDEX_FILE="+filepath.Join(indexDir, "index"), "GIT_AUTHOR_NAME=istari", "GIT_AUTHOR_EMAIL=istari@localhost", "GIT_COMMITTER_NAME=istari", "GIT_COMMITTER_EMAIL=istari@localhost")
+		cmd.Stdin = strings.NewReader(input)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return "", fmt.Errorf("snapshot git %s: %v: %s", args[0], err, out)
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	if _, err := git("", "read-tree", "HEAD"); err != nil {
+		return journal.Entry{}, err
+	}
+	if _, err := git("", "add", "-A"); err != nil {
+		return journal.Entry{}, err
+	}
+	tree, err := git("", "write-tree")
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	head, err := git("", "rev-parse", "HEAD")
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	done, next, _ := strings.Cut(message, ";")
+	cp := &journal.CheckpointEntry{Done: strings.TrimSpace(done), Next: strings.TrimSpace(next), Reason: "explicit recovery save", Content: tree, Branch: ws.Branch, Checks: map[string]string{"typecheck": "unknown", "test": "unknown"}}
+	entry := journal.Entry{Kind: journal.Checkpoint, Actor: run.Agent(), Checkpoint: cp}
+	// An unreferenced commit allows checks to run against the exact saved tree.
+	content, err := git("recovery content\n", "commit-tree", tree, "-p", head)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	scratch := filepath.Join(indexDir, "checks")
+	if _, err := git("", "worktree", "add", "--detach", scratch, content); err != nil {
+		return journal.Entry{}, err
+	}
+	defer gitOut(context.WithoutCancel(ctx), run.Dir, "worktree", "remove", "--force", scratch)
+	checks, err := c.ws.checks(ctx, ws.Repo)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	files, err := git("", "diff", "--name-only", head, content)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	var tests []string
+	if files != "" {
+		cp.Files = strings.Split(files, "\n")
+		for _, file := range cp.Files {
+			if checks.IsTest(file) {
+				tests = append(tests, file)
+			}
+		}
+	}
+	checked := run
+	checked.Dir = scratch
+	for _, check := range checks.List {
+		if !check.RunsAt(pipeline.AtCheckpoint) {
+			continue
+		}
+		cp.Checks[check.Name] = "unknown"
+		if command, ok := check.CommandFor(tests); ok {
+			if _, _, err := c.ws.recordCheck(ctx, checked, MomentCheckpoint, cp, check.Name, command); err != nil {
+				return journal.Entry{}, err
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return journal.Entry{}, err
+	}
+	metadata, err := json.Marshal(entry)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	snapshot, err := git(string(metadata), "commit-tree", tree, "-p", head)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	if _, err := git("", "update-ref", "refs/istari/recovery/"+ws.Branch+"/"+snapshot, snapshot, ""); err != nil {
+		return journal.Entry{}, err
+	}
+	cp.Snapshot = snapshot
+	return entry, nil
+}

@@ -67,6 +67,64 @@ func write(t *testing.T, path, body string) {
 	exectest.Write(t, path, body)
 }
 
+func TestCheckpointsSaveThreeImmutableContentsWithoutMovingTheBranchOrIndex(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	head := gitIn(t, f.ws.Dir, "rev-parse", "HEAD")
+	remote := gitIn(t, f.ws.Dir, "ls-remote", "origin", "refs/heads/"+f.ws.Branch)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "staged\n")
+	gitIn(t, f.ws.Dir, "add", "src.txt")
+	index := gitIn(t, f.ws.Dir, "write-tree")
+	var snapshots []string
+	for _, content := range []string{"first\n", "second\n", "third\n"} {
+		write(t, filepath.Join(f.ws.Dir, "src.txt"), content)
+		c := f.checkpoint(t, "Saved content; continue work")
+		if len(c.Snapshot) != 40 || c.Content == "" || c.Reason == "" || c.Done != "Saved content" || c.Next != "continue work" || len(c.Checks) == 0 {
+			t.Fatalf("checkpoint metadata = %+v, want complete snapshot metadata", c)
+		}
+		for _, previous := range snapshots {
+			if previous == c.Snapshot {
+				t.Fatalf("snapshot = %s, want a distinct ID", c.Snapshot)
+			}
+		}
+		snapshots = append(snapshots, c.Snapshot)
+		if got := gitIn(t, f.ws.Dir, "rev-parse", "HEAD"); got != head {
+			t.Fatalf("HEAD = %s, want %s", got, head)
+		}
+		if got := gitIn(t, f.ws.Dir, "write-tree"); got != index {
+			t.Fatalf("index = %s, want %s", got, index)
+		}
+		if got := gitIn(t, f.ws.Dir, "ls-remote", "origin", "refs/heads/"+f.ws.Branch); got != remote {
+			t.Fatalf("remote = %s, want %s", got, remote)
+		}
+	}
+	for i, want := range []string{"first", "second", "third"} {
+		private := "refs/istari/recovery/" + f.ws.Branch + "/" + snapshots[i]
+		if got := strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", private)); got != snapshots[i] {
+			t.Fatalf("private ref = %s, want %s", got, snapshots[i])
+		}
+		if got := strings.TrimSpace(gitIn(t, f.ws.Dir, "show", snapshots[i]+":src.txt")); got != want {
+			t.Fatalf("snapshot content = %q, want %q", got, want)
+		}
+	}
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := journal.New(nil, f.store, nil).Stored(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("journal entries = %d, want 3", len(entries))
+	}
+	for i, entry := range entries {
+		if entry.Checkpoint == nil || entry.Checkpoint.Snapshot != snapshots[i] || entry.Checkpoint.Content == "" || entry.Checkpoint.Reason == "" || entry.Checkpoint.Checks["test"] != "green" {
+			t.Fatalf("journal entry = %+v, want complete metadata for %s", entry, snapshots[i])
+		}
+	}
+}
+
 func (f *cpFixture) checkpoint(t *testing.T, message string) *journal.CheckpointEntry {
 	t.Helper()
 	e, err := f.cp.Make(ctx, f.run, message)

@@ -53,11 +53,8 @@ func (c *Checkpoints) Make(ctx context.Context, run Run, message string) (journa
 	if err != nil {
 		return journal.Entry{}, err
 	}
-	e, err := c.check(ctx, run, ref, ws, message)
+	e, err := c.saveSnapshot(ctx, run, ws, message)
 	if err != nil {
-		return journal.Entry{}, err
-	}
-	if err := c.push(ctx, ws, run.Dir); err != nil {
 		return journal.Entry{}, err
 	}
 	if err := c.journal.Append(ctx, ref, e); err != nil {
