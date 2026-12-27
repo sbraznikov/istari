@@ -10,6 +10,20 @@ import (
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
+func TestBoardHelpShowsTheBoardControls(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 180, Height: 100})
+	view := plain(press(m, "?").View())
+	for _, want := range []string{"Needs You", "History", "stop active run", "hjkl", "sort"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("help has no %q", want)
+		}
+	}
+	if strings.Contains(view, "switch tab") {
+		t.Error("help still lists tab navigation")
+	}
+}
+
 func TestBoardRefreshKeepsTheOpenTicketWhenItsStageChanges(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 120, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{

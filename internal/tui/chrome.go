@@ -27,7 +27,7 @@ type hint struct{ key, label string }
 
 // footers are the key hints of each screen, from docs/tui/mockups.html.
 var footers = [len(tabNames)][]hint{
-	{{"⏎", "ticket"}, {"l", "full log"}, {"s", "stop run"}, {"p", "pause ticket"}, {"/", "filter"}, {"P", "project"}},
+	{{"⏎", "ticket"}, {"f", "filter"}, {"n", "Needs You"}, {"s", "sort"}, {"/", "search"}, {"P", "project"}},
 	{{"⏎", "open"}, {"r", "resume"}, {"p", "pause"}, {"t", "retry"}, {"x", "cancel"}, {"o", "tracker"}, {"g", "PR"}, {"/", "filter"}, {"s", "sort"}},
 	{{"a", "approve"}, {"r", "reject"}, {"g", "PR"}, {"u", "unhold"}, {"t", "retry"}, {"esc", "cancel"}, {"/", "filter"}},
 }
@@ -35,7 +35,7 @@ var footers = [len(tabNames)][]hint{
 // helpOnly are the keys of each screen that the help lists after the
 // footer keys: the footer of the mockup has no room for them.
 var helpOnly = [len(tabNames)][]hint{
-	{{"o", "tracker"}, {"g", "PR"}},
+	{{"arrows / hjkl", "navigate cards"}, {"H", "History"}, {"S", "stop active run"}, {"p", "pause ticket"}, {"l", "full log in detail"}, {"a", "answer or approve"}, {"r", "resume or reject"}, {"u / U", "unhold / unhold budget anyway"}, {"t", "retry"}, {"x", "cancel ticket"}, {"b", "change size"}, {"o", "tracker"}, {"g", "PR"}, {"ctrl+d / ctrl+u", "scroll detail"}, {"pgdown / pgup", "page detail"}},
 	{{"ctrl+d / ctrl+u", "scroll ticket preview"}, {"pgdown / pgup", "page ticket preview"}, {"j / k", "scroll full-screen preview"}},
 	{{"o", "tracker"}},
 }
@@ -201,7 +201,7 @@ func (m Model) footer() string {
 
 // globalKeys work on every screen (spec section 10).
 var globalKeys = []hint{
-	{"1-3", "switch tab"}, {"P", "switch project"}, {"T", "next theme"},
+	{"P", "switch project"}, {"T", "next theme"},
 	{"?", "help"}, {"esc", "close help"}, {"q", "quit"},
 }
 
@@ -217,7 +217,7 @@ func (m Model) helpLines() []string {
 	for _, h := range globalKeys {
 		out = append(out, key(h))
 	}
-	out = append(out, "", title(tabNames[m.tab]))
+	out = append(out, "", title("Board"))
 	for _, h := range append(slices.Clone(footers[m.tab]), helpOnly[m.tab]...) {
 		out = append(out, key(h))
 	}
