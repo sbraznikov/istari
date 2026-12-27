@@ -485,9 +485,6 @@ func (tr topRows) fill(st *tui.Status, tickets []api.TicketView) error {
 			continue
 		}
 		refs = append(refs, tk.Ref)
-		if tk.State == core.TicketDone && sameDay(tk.Updated, tr.now) {
-			st.DoneToday++
-		}
 	}
 	for _, ref := range refs {
 		row, err := tr.row(tr.byRef[ref].Ticket)
@@ -495,6 +492,9 @@ func (tr topRows) fill(st *tui.Status, tickets []api.TicketView) error {
 			return err
 		}
 		st.Tickets = append(st.Tickets, row)
+		if row.State == string(core.TicketDone) && sameDay(row.Completed, tr.now) {
+			st.DoneToday++
+		}
 	}
 	return nil
 }

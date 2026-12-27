@@ -142,6 +142,25 @@ func TestTopHelpDescribesTheTicketBoard(t *testing.T) {
 	}
 }
 
+func TestBoardCompletedTodayUsesTheRecordedCompletionRatherThanMetadataActivity(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	s := serveStore(t, api.ServerOptions{})
+	const ref = "gh:acme/service#1"
+	if _, err := core.NewTickets(s, core.TicketOptions{}).Recover(context.Background(), "system", core.NewTicket{Ref: ref, Project: "billing"}, core.TicketDone, ""); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := tickets.ParseRef(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.New(nil, s, nil).Append(context.Background(), parsed, journal.Entry{Kind: journal.Transition, Actor: "system", At: time.Now().UTC().AddDate(0, 0, -1), Transition: &journal.TransitionEntry{From: "in_progress", To: "done"}}); err != nil {
+		t.Fatal(err)
+	}
+	if frame := sgrRe.ReplaceAllString(topOn(t, "1").View(), ""); !strings.Contains(frame, "0 done today") || !strings.Contains(frame, "Done (0)") {
+		t.Errorf("board treats metadata activity as completion:\n%s", frame)
+	}
+}
+
 func TestBoardDetailExpandsRecordedRunHistory(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	reportFormatDaemon(t)
