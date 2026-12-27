@@ -708,6 +708,11 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	for _, slot := range m.opts.Agents.Slots {
 		if slot.Run != nil && slot.Run.Ref == r.Ref {
 			operation = slot.Profile + " · " + slot.Run.Stage + " · " + cmp.Or(slot.Run.Detail, "unknown")
+			if slot.Run.Lease > 0 && !slot.Run.LeaseUntil.IsZero() {
+				remaining := max(slot.Run.LeaseUntil.Sub(m.now()), 0)
+				cells := min(int(remaining*8/slot.Run.Lease), 8)
+				body = append(body, dim.Render("Lease "+strings.Repeat("━", cells)+strings.Repeat("─", 8-cells)))
+			}
 			if !slot.Run.Started.IsZero() {
 				elapsed = age(max(m.now().Sub(slot.Run.Started), 0))
 			}

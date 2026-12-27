@@ -255,12 +255,12 @@ func TestAFailedPollIsShownUntilAPollSucceeds(t *testing.T) {
 // implementer-1.
 func leaseBar(t *testing.T, m tui.Model) string {
 	t.Helper()
-	ls := lines(m)
-	i := lineWith(ls, "implementer-1")
+	ls := lines(press(m, "enter"))
+	i := lineWith(ls, "Lease ")
 	if i < 0 {
 		t.Fatalf("the view has no card of implementer-1:\n%s", strings.Join(ls, "\n"))
 	}
-	bar := regexp.MustCompile(`lease ([━─]+) │`).FindStringSubmatch(ls[i+1])
+	bar := regexp.MustCompile(`Lease ([━─]+)`).FindStringSubmatch(ls[i])
 	if bar == nil {
 		t.Fatalf("the second card line = %q, want a lease bar", ls[i+1])
 	}
@@ -273,10 +273,11 @@ func TestTheLeaseBarDecreasesAndIsFullAgainAfterARenewal(t *testing.T) {
 	data := oneBusyOneFree()
 	data.Slots[0].Run.LeaseUntil = now.Add(5 * time.Minute)
 	polled := data
+	projects := []tui.Status{{Tickets: []tui.TicketRow{{Ref: "gh:acme/service#211", State: "in_progress"}}}}
 	m := newModel(t, tui.Options{
-		Profile: tui.ProfileNoColor, Height: 40, Agents: data,
+		Profile: tui.ProfileNoColor, Height: 40, Agents: data, Projects: projects,
 		Clock: func() time.Time { return at },
-		Poll:  func() (tui.PollData, error) { return tui.PollData{Agents: polled}, nil },
+		Poll:  func() (tui.PollData, error) { return tui.PollData{Agents: polled, Projects: projects}, nil },
 	})
 	if got, want := leaseBar(t, m), "━━━━━━━━"; got != want {
 		t.Errorf("with the full lease left the bar = %q, want %q", got, want)
