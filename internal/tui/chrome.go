@@ -196,6 +196,9 @@ func (m Model) footer() string {
 	}
 	left := m.actionFooter(strings.Join(hints, s.space(2)))
 	right := m.hint(hint{"?", "help"})
+	if lipgloss.Width(left)+lipgloss.Width(right) > m.opts.Width {
+		left = lipgloss.NewStyle().MaxWidth(max(m.opts.Width-lipgloss.Width(right), 0)).Render(left)
+	}
 	return left + s.space(m.opts.Width-lipgloss.Width(left)-lipgloss.Width(right)) + right
 }
 

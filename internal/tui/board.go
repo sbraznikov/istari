@@ -83,12 +83,14 @@ func (m Model) boardBody(height int) []string {
 		}
 		for _, row := range rows {
 			mark := "  "
+			bg := RoleBg
 			selected := m.boardRows()
 			if len(selected) > 0 && selected[min(m.row, len(selected)-1)].Ref == row.Ref {
 				mark = "> "
+				bg = RoleSurface
 			}
 			line := fmt.Sprintf("%s%s %s %s · %s", mark, ticketRef(row.Ref), row.priority(), row.Title, age(row.Age))
-			out = append(out, m.st.fg(RoleText).Render(pad(line, max(m.opts.Width-2, 1))))
+			out = append(out, m.st.on(RoleText, bg).Render(pad(line, max(m.opts.Width, 1))))
 			for _, slot := range m.opts.Agents.Slots {
 				if slot.Run != nil && slot.Run.Ref == row.Ref {
 					out = append(out, m.st.fit("  "+slot.Profile+" · "+slot.Run.Stage+" · "+slot.Run.Detail, m.opts.Width))

@@ -134,7 +134,7 @@ func TestTheBoardFeedIncludesHistoryAndOnlyProjectCards(t *testing.T) {
 	}
 }
 
-func TestTopOnTheTicketsTabShowsTheRowsAndThePreviewFromTheDaemon(t *testing.T) {
+func TestTopBoardAndDetailShowProjectTicketsAndRecordedCheckpoint(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	reportFormatDaemon(t)
 	t.Setenv("NO_COLOR", "1")
@@ -148,28 +148,22 @@ func TestTopOnTheTicketsTabShowsTheRowsAndThePreviewFromTheDaemon(t *testing.T) 
 	}
 	frame := sgrRe.ReplaceAllString(m.View(), "")
 	for _, want := range []string{
-		"─ 5 open · 1 done today ─",
-		"new refining",
-		"service#210       L   New report format",
-		"├ service#211",
-		"└ core#57         ·   Add format to component",
-		"in_review 2/3",
-		"in_progress",
+		"Board · Needs you",
+		"Backlog (1)",
+		"Implementation (2)",
+		"Review (1)",
+		"service#210 P2 New report format",
+		"service#211 P1 Use new report format",
+		"0/2 children done",
 		"service#198",
-		"╭─ service#210 ",
-		"P2 · size L · $4.10 / $30",
-		"branch istari/210/report-format",
-		"Last checkpoint  slice 1 green (77b0f13)",
-		"● checkpoint slice 1 green · 77b0f13",
-		"● ready → in_progress",
 	} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("the frame has no %q:\n%s", want, frame)
 		}
 	}
-	for _, row := range []struct{ ref, age, spend string }{
-		{"service#210", " 3h ", " 4.10 "},
-		{"service#211", " 35m ", " 0.00 "},
+	for _, row := range []struct{ ref, age string }{
+		{"service#210", "3h"},
+		{"service#211", "35m"},
 	} {
 		line := ""
 		for l := range strings.SplitSeq(frame, "\n") {
@@ -178,8 +172,17 @@ func TestTopOnTheTicketsTabShowsTheRowsAndThePreviewFromTheDaemon(t *testing.T) 
 				break
 			}
 		}
-		if !strings.Contains(line, row.age) || !strings.Contains(line, row.spend) {
-			t.Errorf("the row of %s = %q, want the age%sand the spend%s", row.ref, line, row.age, row.spend)
+		if !strings.Contains(line, row.age) {
+			t.Errorf("the card of %s = %q, want stage age %s", row.ref, line, row.age)
+		}
+	}
+	if strings.Contains(frame, "Add format to component") {
+		t.Errorf("board includes a child from another project:\n%s", frame)
+	}
+	frame = sgrRe.ReplaceAllString(topOn(t, "1", "/", "#210", "enter", "enter").View(), "")
+	for _, want := range []string{"New report format", "istari/210/report-format", "slice 1 green", "77b0f13", "core#57", "$4.10 / $30"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("detail omits %q:\n%s", want, frame)
 		}
 	}
 }

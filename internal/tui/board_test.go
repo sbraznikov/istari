@@ -32,6 +32,32 @@ func TestBlockedBoardIncludesKnownUnfinishedDependenciesWithoutRequestingAnAnswe
 	}
 }
 
+func TestSelectedBoardCardHasSurfaceFillAndLongTitlesFitTheTerminal(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Profile: tui.ProfileTrueColor, Width: 60, Height: 20, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: strings.Repeat("Long title ", 20), State: "ready"},
+		{Ref: "#2", Title: "Next ticket", State: "ready"},
+	}}}})
+	for _, key := range []string{"", "j"} {
+		m = press(m, key)
+		found := false
+		for _, line := range strings.Split(m.View(), "\n") {
+			if strings.Contains(plain(line), "> ") {
+				found = true
+				if !strings.Contains(line, "48;2;38;43;54") {
+					t.Errorf("selected card has no surface fill: %q", line)
+				}
+			}
+			if len([]rune(plain(line))) > 60 {
+				t.Errorf("line exceeds terminal width: %q", plain(line))
+			}
+		}
+		if !found {
+			t.Fatal("board has no selection mark")
+		}
+	}
+}
+
 func TestBoardDetailShowsTheRecordedPlan(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 60, Projects: []tui.Status{{Tickets: []tui.TicketRow{
