@@ -398,24 +398,31 @@ func TestSlashFiltersTheRowsByReferenceTitleOrStateAndEscapeClearsIt(t *testing.
 	}
 }
 
-func TestSCyclesTheSortThroughPriorityAgeAndSpend(t *testing.T) {
+func TestSCyclesBoardSortThroughPriorityAgeAndLastActivity(t *testing.T) {
 	t.Parallel()
-	m := ticketsScreen(t, sortRows()...)
+	rows := sortRows()
+	for i := range rows {
+		rows[i].State = "ready"
+	}
+	rows[0].Updated = time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
+	rows[1].Updated = time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC)
+	rows[2].Updated = time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	m := ticketsScreen(t, rows...)
 	steps := []struct {
 		title string
 		want  []string
 	}{
-		{"╭─ Tickets ─", []string{"service#1", "core#3", "service#2"}},
-		{"╭─ Tickets by age ─", []string{"service#2", "core#3", "service#1"}},
-		{"╭─ Tickets by spend ─", []string{"core#3", "service#2", "service#1"}},
-		{"╭─ Tickets ─", []string{"service#1", "core#3", "service#2"}},
+		{"sort priority", []string{"service#1", "core#3", "service#2"}},
+		{"sort age", []string{"service#2", "core#3", "service#1"}},
+		{"sort last activity", []string{"core#3", "service#2", "service#1"}},
+		{"sort priority", []string{"service#1", "core#3", "service#2"}},
 	}
 	for i, s := range steps {
 		if i > 0 {
 			m = press(m, "s")
 		}
-		if got := lines(m)[1]; !strings.Contains(got, s.title) {
-			t.Errorf("after %d presses of s the top border = %q, want %q", i, got, s.title)
+		if got := footerOf(m); !strings.Contains(got, s.title) {
+			t.Errorf("after %d presses of s the footer = %q, want %q", i, got, s.title)
 		}
 		if got := tableRefs(m); !slices.Equal(got, s.want) {
 			t.Errorf("after %d presses of s the rows = %v, want %v", i, got, s.want)

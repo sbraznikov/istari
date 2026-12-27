@@ -192,6 +192,14 @@ func (m Model) footer() string {
 	s := m.st
 	var hints []string
 	for _, h := range footers[m.tab] {
+		if m.tab == tabAgents {
+			switch h.key {
+			case "s":
+				h.label = "sort " + []string{"priority", "age", "last activity"}[m.sortBy]
+			case "f":
+				h.label = "filter " + []string{"All", "Running", "Needs You", "Blocked", "Paused"}[m.boardFilter]
+			}
+		}
 		hints = append(hints, m.hint(h))
 	}
 	left := m.actionFooter(strings.Join(hints, s.space(2)))
