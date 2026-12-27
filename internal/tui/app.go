@@ -42,6 +42,7 @@ type Spend struct {
 type PollData struct {
 	Agents   AgentsData
 	Projects []Status
+
 	// EndedRuns contains run IDs with an explicitly recorded end.
 	EndedRuns []string
 }
@@ -130,11 +131,14 @@ type Model struct {
 	// "": none.
 	refusal string
 	// log is the full run log that l opened; nil: none is open.
-	log      *runLog
-	pending  bool
-	polling  bool
+	log *runLog
+
+	pending bool
+	polling bool
+
 	feedback string
-	action   Decision
+
+	action Decision
 }
 
 type decisionResult struct {

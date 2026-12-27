@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -60,6 +61,28 @@ func TestPendingStopAndPollKeepTheTerminalResponsive(t *testing.T) {
 			t.Errorf("requests = %d writes, %d reads, want 1 each", writes, reads)
 		}
 	})
+}
+
+func TestFailedActionsKeepTheTargetAndPermitRetry(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"s", "p"} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			m := actionsModel(t, busyRun(), tui.Options{Decide: func(tui.Decision) ([]tui.Status, error) {
+				calls++
+				return nil, errors.New("request refused: retry the action")
+			}})
+			m = press(m, key, "y")
+			if got := footerOf(m); !strings.Contains(got, "request refused") || strings.Contains(got, "accepted") {
+				t.Errorf("refused footer = %q, want refusal", got)
+			}
+			m = press(m, key, "y")
+			if calls != 2 || !strings.Contains(plain(m.View()), "service#211") {
+				t.Errorf("retry calls = %d, want 2 with selected service#211", calls)
+			}
+		})
+	}
 }
 
 func TestAcceptedStopNeedsExplicitRunEndAndRetainsCheckpointFeedback(t *testing.T) {
