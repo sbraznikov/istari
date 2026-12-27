@@ -449,36 +449,26 @@ func TestUnderAHundredColumnsThePreviewIsHiddenAndEnterOpensItFullScreen(t *test
 			}
 		}
 	}
-	if !has(m, "TICKET") || has(m, "WORK STATE") {
+	if !has(m, "Implementation (2)") || has(m, "WORK STATE") {
 		t.Errorf("at 99 columns the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "WORK STATE"))
 	}
 	widths(m)
 	m = press(m, "enter")
-	if has(m, "TICKET") || !has(m, "WORK STATE") || !has(m, "JOURNAL") {
+	if has(m, "Implementation (2)") || !has(m, "WORK STATE") || !has(m, "JOURNAL") {
 		t.Errorf("after enter the view has the table %v and the preview %v, want only the preview", has(m, "TICKET"), has(m, "WORK STATE"))
 	}
 	widths(m)
-	if m = press(m, "esc"); !has(m, "TICKET") || has(m, "WORK STATE") {
+	if m = press(m, "esc"); !has(m, "Implementation (2)") || has(m, "WORK STATE") {
 		t.Errorf("after esc the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "WORK STATE"))
 	}
 }
 
-func TestTheTicketsTableHasTheColumnsOfTheMockup(t *testing.T) {
+func TestTheBoardCardShowsReferencePriorityTitleAndStageAge(t *testing.T) {
 	t.Parallel()
 	m := ticketsScreen(t, tui.TicketRow{
 		Ref: "gh:acme/service#214", Size: "S", Title: "Export audit log", State: "ready", Age: 10 * time.Minute,
 	})
-	var header string
-	for _, l := range lines(m) {
-		if strings.Contains(l, "TICKET") {
-			header = l
-		}
-	}
-	re := regexp.MustCompile(`TICKET +SZ +TITLE +STAGE +HOLD +AGE +\$`)
-	if !re.MatchString(header) {
-		t.Errorf("column titles = %q, want TICKET SZ TITLE STAGE HOLD AGE $", header)
-	}
-	row := regexp.MustCompile(`service#214 +S +Export audit log +\S+ ready +— +10m +0\.00`)
+	row := regexp.MustCompile(`Ready \(1\)[\s\S]*service#214 P2 Export audit log · 10m`)
 	if view := strings.Join(lines(m), "\n"); !row.MatchString(view) {
 		t.Errorf("the view has no row %q:\n%s", row, view)
 	}
