@@ -331,6 +331,7 @@ func (s *Server) operations() map[string]operation {
 		"task.cancel":   write(okAgain, func(ctx context.Context, r TaskActRequest) (any, error) { return ok(t.Cancel(ctx, r.Actor, r.ID)) }),
 		"task.retry":    write(okAgain, func(ctx context.Context, r TaskActRequest) (any, error) { return ok(t.Retry(ctx, r.Actor, r.ID)) }),
 
+		"ticket.content": read(s.ticketContent),
 		"ticket.list": read(func(ctx context.Context, _ Empty) (any, error) {
 			all, err := k.List(ctx)
 			if err != nil {
