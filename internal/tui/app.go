@@ -270,6 +270,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if msg.String() == "n" {
 				m.needsOnly = !m.needsOnly
+				m.boardFilter = 0
+				if m.needsOnly {
+					m.boardFilter = 2
+				}
 				return m, nil
 			}
 			if msg.String() == "H" {

@@ -73,6 +73,18 @@ func TestBoardDetailShowsTheRecordedPlan(t *testing.T) {
 	}
 }
 
+func TestNeedsYouShortcutReplacesThePausedFilter(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 180, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Paused work", State: "in_progress", Hold: "paused"},
+		{Ref: "#2", Title: "Question work", State: "new"},
+	}, Waiting: []tui.WaitingItem{{Ticket: "#2", Kind: tui.WaitingQuestion, Text: "Which target?"}}}}})
+	view := plain(press(m, "f", "f", "f", "f", "n").View())
+	if !strings.Contains(view, "Question work") || strings.Contains(view, "Paused work") || !strings.Contains(view, "filter Needs You") {
+		t.Errorf("Needs You does not replace the previous filter:\n%s", view)
+	}
+}
+
 func TestWideBoardPlacesStagesBesideEachOtherAndMouseOpensTheClickedColumn(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 260, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
