@@ -312,7 +312,7 @@ func TestBoardSortUsesLastActivityInsteadOfSpend(t *testing.T) {
 		{Ref: "#2", Title: "Recent work", State: "planning", Updated: time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)},
 	}}}})
 	view := plain(press(m, "s", "s").View())
-	if strings.Index(view, "Recent work") > strings.Index(view, "Old expensive work") {
+	if !strings.Contains(view, "#2 ") || strings.Index(view, "#2 ") > strings.Index(view, "#1 ") {
 		t.Errorf("last activity sort puts old work first:\n%s", view)
 	}
 }
@@ -797,10 +797,7 @@ func TestRunningTicketsLeadEachStageAndRefreshPreservesSelection(t *testing.T) {
 		t.Error("a new run changed the selected ticket")
 	}
 	for _, want := range []string{"#3 #2 #1 #5 #4", "#2 #3 #1 #5 #4", "#2 #3 #1 #5 #4"} {
-		var refs []string
-		for _, match := range regexp.MustCompile(`(#[0-9]+) P[0-3]`).FindAllStringSubmatch(plain(m.View()), -1) {
-			refs = append(refs, match[1])
-		}
+		refs := tableRefs(m)
 		if got := strings.Join(refs, " "); got != want {
 			t.Errorf("card order = %q, want %q", got, want)
 		}

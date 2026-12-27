@@ -1404,8 +1404,8 @@ Review (`in_review`), Delivery (`awaiting_approval`).
 Keep empty stage columns visible. Omit new and ready tickets from the board and History.
 Needs You and search list matching new and ready tickets in a separate group without adding stage columns.
 Use stage colors for card borders. Show a hold and its blocking references on one line. Do not repeat the hold.
-At 240 columns or more, stages appear beside each other in panels. Smaller terminals stack the stage groups.
-History, expanded Done and Needs You use stacked groups so that expanded cards remain reachable.
+Keep the four stage columns side by side when the terminal changes size. On narrow screens, remove the outer panel borders and shorten stage names and ticket references as necessary.
+History, expanded Done, search and Needs You use stacked groups so that expanded cards remain reachable.
 Done contains tickets completed today in UTC and starts collapsed with its count.
 History includes older done tickets and all canceled tickets.
 A hold never moves a card out of its stage.

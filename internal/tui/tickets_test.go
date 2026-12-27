@@ -27,13 +27,15 @@ func ticketsScreen(t *testing.T, rows ...tui.TicketRow) tui.Model {
 
 // tableRefs returns the ticket reference of each visible board card.
 func tableRefs(m tui.Model) []string {
-	var out []string
-	for _, l := range lines(m) {
-		if ref := regexp.MustCompile(`^[╭│ >]*([a-z]+#[0-9]+) P[0-3] `).FindStringSubmatch(l); ref != nil {
-			out = append(out, ref[1])
+	var columns [4][]string
+	pattern := regexp.MustCompile(`([a-z]*#[0-9]+) P[0-3] `)
+	for _, line := range lines(m) {
+		for _, match := range pattern.FindAllStringSubmatchIndex(line, -1) {
+			col := 4 * lipgloss.Width(line[:match[0]]) / lipgloss.Width(line)
+			columns[col] = append(columns[col], line[match[2]:match[3]])
 		}
 	}
-	return out
+	return slices.Concat(columns[:]...)
 }
 
 func TestTheTicketsTableIsSortedByPriorityThenOldestFirst(t *testing.T) {
@@ -184,22 +186,11 @@ func TestBoardColumnsAndHoldsUseTheColorRoles(t *testing.T) {
 	st.Tickets[2].Hold = "needs_input"
 	m := newModel(t, tui.Options{Theme: signalTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30})
 	view := m.View()
-	cases := map[string][]string{
-		"Planning":       {"text"},
-		"Implementation": {"accent"}, "Review": {"review"}, "Delivery": {"warn"},
+	if got := runeRoles(lineOf(t, view, "Planning "), "−"); !slices.Equal(got, []string{"text", "accent", "review", "warn"}) {
+		t.Errorf("stage colors = %v, want text, accent, review, warn", got)
 	}
-	for ref, want := range cases {
-		if got := runeRoles(lineOf(t, view, ref+" "), "−"); !slices.Equal(got, want) {
-			t.Errorf("column %s = %v, want %v", ref, got, want)
-		}
-	}
-	if got := runeRoles(lineOf(t, view, "◐ needs_input"), "◐"); !slices.Equal(got, []string{"warn"}) {
-		t.Errorf("the hold sign of needs_input = %v, want warn", got)
-	}
-	// The budget hold and the spend that reached it are a limit: err.
-	// The row has a "1" only in the spend 15.00.
-	if got := runeRoles(lineOf(t, view, "◐ budget_exceeded"), "◐"); !slices.Equal(got, []string{"err"}) {
-		t.Errorf("the budget hold and the spend 15.00 = %v, want err", got)
+	if got := runeRoles(lineOf(t, view, "◐ needs_input"), "◐"); !slices.Equal(got, []string{"warn", "err"}) {
+		t.Errorf("hold colors = %v, want warn for needs_input and err for budget_exceeded", got)
 	}
 }
 
@@ -464,7 +455,7 @@ func TestTheFillOfTheSelectedRowCoversTheInnerWidthOfThePanel(t *testing.T) {
 	}
 	st := billing()
 	st.Tickets = rows
-	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "2")
+	m := press(newModel(t, tui.Options{Width: 100, Theme: fillTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "2")
 	cases := map[string]struct {
 		keys []string
 		bgs  map[string]string

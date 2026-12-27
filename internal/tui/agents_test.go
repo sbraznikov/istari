@@ -56,7 +56,7 @@ func TestTheBoardShowsTheActiveAgentUnderItsTicket(t *testing.T) {
 	t.Parallel()
 	m := actionsModel(t, busyRun(), tui.Options{})
 	view := plain(m.View())
-	for _, want := range []string{"Implementation (1)", "service#211", "implementer-1 · implement · slice 3"} {
+	for _, want := range []string{"Implementation (1)", "service#211", "implementer-1 · implement", "slice 3"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("board omits %q:\n%s", want, view)
 		}
@@ -172,7 +172,7 @@ func TestEachRunCardIsFilled(t *testing.T) {
 
 func TestTheFillOfTheSelectedCardCoversTheInnerWidthOfThePanel(t *testing.T) {
 	t.Parallel()
-	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Height: 40, Agents: twoRuns(), Clock: clock, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "gh:acme/service#211", State: "in_progress", Priority: "P1"}, {Ref: "gh:o/core#57", State: "in_progress"}}}}}), "j")
+	m := press(newModel(t, tui.Options{Width: 100, Theme: fillTheme(), Profile: tui.ProfileTrueColor, Height: 40, Agents: twoRuns(), Clock: clock, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "gh:acme/service#211", State: "in_progress", Priority: "P1"}, {Ref: "gh:o/core#57", State: "in_progress"}}}}}), "j")
 	ls := strings.Split(m.View(), "\n")
 	one, idle, two := leftPanelLine(ls, "implementer-1"), leftPanelLine(ls, "planner-1"), leftPanelLine(ls, "implementer-2")
 	if one < 0 || idle >= 0 || two < 0 {
