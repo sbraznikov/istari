@@ -191,7 +191,11 @@ func money(v float64) string {
 func (m Model) footer() string {
 	s := m.st
 	var hints []string
-	for _, h := range footers[m.tab] {
+	keys := footers[m.tab]
+	if m.fullPreview && m.log == nil && !m.help {
+		keys = []hint{{"esc", "board"}, {"J", "journal"}, {"o", "ticket"}, {"l", "log"}, {"a", "answer"}, {"A", "answers"}, {"R", "runs"}}
+	}
+	for _, h := range keys {
 		if m.tab == tabAgents {
 			switch h.key {
 			case "s":
@@ -235,7 +239,7 @@ func (m Model) helpLines() []string {
 	out = append(out, key(hint{"R", "expand run history in detail"}))
 	out = append(out, key(hint{"[ / ]", "select a recorded run; l opens its log"}))
 	out = append(out, key(hint{"d", "open PR diff"}))
-	out = append(out, key(hint{"J / A", "collapse journal / expand previous answers"}))
+	out = append(out, key(hint{"J / A", "toggle journal / previous answers"}))
 	return append(out, m.legendLines()...)
 }
 

@@ -366,6 +366,7 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 		switch msg.String() {
 		case "R":
 			m.runsOpen = !m.runsOpen
+			m.journalOpen, m.answersOpen, m.previewTop = false, false, 0
 			return m, true
 		case "[", "]":
 			if len(rows) > 0 {
@@ -377,10 +378,12 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 			}
 			return m, true
 		case "J":
-			m.journalClosed = !m.journalClosed
+			m.journalOpen = !m.journalOpen
+			m.answersOpen, m.runsOpen, m.previewTop = false, false, 0
 			return m, true
 		case "A":
 			m.answersOpen = !m.answersOpen
+			m.journalOpen, m.runsOpen, m.previewTop = false, false, 0
 			return m, true
 		case "ctrl+d":
 			m.previewTop += max(page/2, 1)
@@ -496,15 +499,7 @@ func (m Model) openBoardDetail(ref string) Model {
 	m.fullPreview = true
 	m.previewRef, m.previewTop = ref, 0
 	m.runSelection = 0
-	m.contentRef, m.content, m.contentOK = ref, "", false
-	if m.opts.TicketContent != nil {
-		body, err := m.opts.TicketContent(ref)
-		if err != nil {
-			m.refusal = err.Error()
-		} else {
-			m.content, m.contentOK = body, true
-		}
-	}
+	m.journalOpen, m.answersOpen, m.runsOpen = false, false, false
 	return m
 }
 

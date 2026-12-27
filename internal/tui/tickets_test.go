@@ -254,7 +254,7 @@ func reportFormatRows() []tui.TicketRow {
 
 // previewOf opens detail and returns the overlay at 160 columns.
 func previewOf(m tui.Model) []string {
-	m = press(m, "enter")
+	m = press(m, "enter", "J")
 	var out []string
 	for _, l := range lines(m) {
 		if r := []rune(l); len(r) > 0 {
@@ -264,24 +264,14 @@ func previewOf(m tui.Model) []string {
 	return out
 }
 
-func TestTheSelectedTicketsPreviewShowsItsLinksWorkStateAndJournalNewestFirst(t *testing.T) {
+func TestJShowsTheSelectedTicketJournalNewestFirst(t *testing.T) {
 	t.Parallel()
 	m := press(ticketsScreen(t, reportFormatRows()...), "/", "#211", "enter")
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 80})
 	m = next.(tui.Model)
 	preview := strings.Join(previewOf(m), "\n")
 	want := []string{
-		"service#211", "P1 · size M · $4.10 / $15",
-		"Use new report format",
-		"parent service#210 · needs core#57 soft",
-		"branch istari/service-211/report-format",
-		"WORK STATE",
-		"Stage            in_progress",
-		"Branch           istari/service-211/report-format",
-		"PR               —",
-		"Last checkpoint  slice 2 green (a41c9e2)",
-		"Open questions   —",
-		"Next step        slice 3 export v2",
+		"service#211", "Use new report format",
 		"JOURNAL",
 		"22:47 ● checkpoint slice 2 green · a41c9e2",
 		"22:40 ● assumption cache size from config",
@@ -441,17 +431,17 @@ func TestUnderAHundredColumnsThePreviewIsHiddenAndEnterOpensItFullScreen(t *test
 			}
 		}
 	}
-	if !has(m, "Implementation (2)") || has(m, "WORK STATE") {
-		t.Errorf("at 99 columns the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "WORK STATE"))
+	if !has(m, "Implementation (2)") || has(m, "╭─ service#211 ") {
+		t.Errorf("at 99 columns the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "╭─ service#211 "))
 	}
 	widths(m)
 	m = press(m, "enter")
-	if has(m, "Implementation (2)") || !has(m, "WORK STATE") || !has(press(m, "pgdown"), "JOURNAL") {
-		t.Errorf("after enter the view has the table %v and the preview %v, want only the preview", has(m, "TICKET"), has(m, "WORK STATE"))
+	if has(m, "Implementation (2)") || !has(m, "╭─ service#211 ") || !has(press(m, "J"), "JOURNAL") {
+		t.Errorf("after enter the view has the table %v and the preview %v, want only the preview", has(m, "TICKET"), has(m, "╭─ service#211 "))
 	}
 	widths(m)
-	if m = press(m, "esc"); !has(m, "Implementation (2)") || has(m, "WORK STATE") {
-		t.Errorf("after esc the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "WORK STATE"))
+	if m = press(m, "esc"); !has(m, "Implementation (2)") || has(m, "╭─ service#211 ") {
+		t.Errorf("after esc the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "╭─ service#211 "))
 	}
 }
 
@@ -665,7 +655,7 @@ func TestTheTicketPreviewScrollsWithoutChangingTheSelectedTicket(t *testing.T) {
 				{Ref: "gh:acme/service#1", Title: "First ticket", State: "planning", Journal: []journal.Entry{{Kind: journal.Comment, Text: strings.Join(text, "\n")}}},
 				{Ref: "gh:acme/service#2", Title: "Second ticket", State: "planning"},
 			}
-			m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Width: width, Height: 20}), "2", "enter")
+			m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Width: width, Height: 20}), "2", "enter", "J")
 			for range 20 {
 				m = press(m, "ctrl+d")
 			}
@@ -673,7 +663,7 @@ func TestTheTicketPreviewScrollsWithoutChangingTheSelectedTicket(t *testing.T) {
 				t.Fatalf("scroll did not reach the journal end: %s", view)
 			}
 			next, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 80})
-			if view := plain(next.(tui.Model).View()); !strings.Contains(view, "WORK STATE") || !strings.Contains(view, "Journal line 39") {
+			if view := plain(next.(tui.Model).View()); !strings.Contains(view, "JOURNAL") || !strings.Contains(view, "Journal line 39") {
 				t.Errorf("resize did not clamp the preview: %s", view)
 			}
 			next, _ = next.Update(tea.WindowSizeMsg{Width: width, Height: 20})
@@ -681,21 +671,21 @@ func TestTheTicketPreviewScrollsWithoutChangingTheSelectedTicket(t *testing.T) {
 			for range 20 {
 				m = press(m, "ctrl+u")
 			}
-			if view := plain(m.View()); !strings.Contains(view, "WORK STATE") {
+			if view := plain(m.View()); !strings.Contains(view, "JOURNAL") {
 				t.Errorf("scroll did not return to the start: %s", view)
 			}
 			m = press(m, "pgdown")
-			if view := plain(m.View()); strings.Contains(view, "WORK STATE") {
+			if view := plain(m.View()); strings.Contains(view, "JOURNAL") {
 				t.Errorf("page down did not scroll: %s", view)
 			}
 			m = press(m, "pgup")
-			if view := plain(m.View()); !strings.Contains(view, "WORK STATE") {
+			if view := plain(m.View()); !strings.Contains(view, "JOURNAL") {
 				t.Errorf("page up did not return to the start: %s", view)
 			}
 			m = press(m, "ctrl+d", "ctrl+d")
 			m = press(m, "j", "k", "esc")
 			m = press(m, "j", "enter")
-			if view := plain(m.View()); !strings.Contains(view, "Second ticket") || !strings.Contains(view, "WORK STATE") {
+			if view := plain(m.View()); !strings.Contains(view, "Second ticket") || strings.Contains(view, "JOURNAL") {
 				t.Errorf("ticket change did not reset the preview: %s", view)
 			}
 		})
