@@ -73,6 +73,24 @@ func TestBoardDetailShowsTheRecordedPlan(t *testing.T) {
 	}
 }
 
+func TestWideBoardPlacesStagesBesideEachOtherAndMouseOpensTheClickedColumn(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 260, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Ready work", State: "ready"},
+		{Ref: "#2", Title: "Planning work", State: "planning"},
+	}}}})
+	heading := strings.Split(plain(m.View()), "\n")[1]
+	for _, want := range []string{"Backlog", "Ready", "Planning", "Implementation", "Review", "Delivery"} {
+		if !strings.Contains(heading, want) {
+			t.Errorf("wide heading omits %q: %s", want, heading)
+		}
+	}
+	next, _ := m.Update(tea.MouseMsg{X: 90, Y: 2, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
+	if view := plain(next.View()); !strings.Contains(view, "WORK STATE") || !strings.Contains(view, "Planning work") {
+		t.Errorf("mouse did not open the Planning column:\n%s", view)
+	}
+}
+
 func TestBoardDiffShortcutOpensPullRequestFilesAndIgnoresDirectDelivery(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"pull_request", "direct"} {

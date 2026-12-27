@@ -52,8 +52,10 @@ func (m Model) boardBody(height int) []string {
 		columns = append(columns, struct{ name, state string }{"Canceled", "canceled"})
 	}
 	var out []string
+	var starts []int
 	seen := map[string]bool{}
 	for _, column := range columns {
+		starts = append(starts, len(out))
 		var rows []TicketRow
 		for _, row := range m.status().Tickets {
 			if !m.boardMatches(row) {
@@ -126,6 +128,37 @@ func (m Model) boardBody(height int) []string {
 			}
 		}
 	}
+	if m.wideBoard() {
+		starts = append(starts, len(out))
+		width := (m.opts.Width - 5) / 6
+		panelHeight := height - (len(columns) - 6)
+		panels := make([][]string, 6)
+		for i := range panels {
+			section := out[starts[i]:starts[i+1]]
+			body := section[1:]
+			selected := -1
+			for j, line := range body {
+				if strings.Contains(line, "> ") {
+					selected = j
+					break
+				}
+			}
+			from := max(selected-(panelHeight-2)+1, 0)
+			panels[i] = m.panel(section[0], "", body[from:], width, panelHeight, selected >= 0, fillRange{})
+		}
+		var wide []string
+		for y := range panelHeight {
+			var parts []string
+			for _, panel := range panels {
+				parts = append(parts, panel[y])
+			}
+			wide = append(wide, strings.Join(parts, m.st.space(1)))
+		}
+		for i := 6; i < len(columns); i++ {
+			wide = append(wide, out[starts[i]:starts[i+1]]...)
+		}
+		return wide[:min(len(wide), height)]
+	}
 	from := 0
 	for i, line := range out {
 		if strings.Contains(line, "> ") {
@@ -134,6 +167,10 @@ func (m Model) boardBody(height int) []string {
 		}
 	}
 	return out[from:min(len(out), from+max(height, 0))]
+}
+
+func (m Model) wideBoard() bool {
+	return m.opts.Width >= 240 && m.bodyHeight()-len(m.failureLines()) >= 6 && !m.doneOpen && !m.history && !m.needsOnly
 }
 
 func (m Model) boardRows() []TicketRow {

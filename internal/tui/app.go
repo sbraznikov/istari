@@ -207,11 +207,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		lines := m.boardBody(m.bodyHeight())
-		y := msg.Y - 1
+		y := msg.Y - 1 - len(m.failureLines())
 		if y < 0 || y >= len(lines) {
 			return m, nil
 		}
 		for i, row := range m.boardRows() {
+			if m.wideBoard() && y < m.bodyHeight()-1 {
+				column := msg.X / ((m.opts.Width-5)/6 + 1)
+				states := []string{"new", "ready", "planning", "in_progress", "in_review", "awaiting_approval"}
+				if column >= len(states) || row.State != states[column] {
+					continue
+				}
+			}
 			if strings.Contains(lines[y], ticketRef(row.Ref)+" ") {
 				m.row = i
 				m = m.openBoardDetail(row.Ref)

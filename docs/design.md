@@ -1402,6 +1402,8 @@ Each ticket in the selected project has one card. Columns follow ticket state, i
 Backlog (`new`), Ready (`ready`), Planning (`planning`), Implementation (`in_progress`),
 Review (`in_review`), Delivery (`awaiting_approval`).
 Keep empty columns visible. Backlog starts collapsed with its count.
+At 240 columns or more, stages appear beside each other in panels. Smaller terminals stack the stage groups.
+History, expanded Done and Needs You use stacked groups so that expanded cards remain reachable.
 Done contains tickets completed today in UTC and starts collapsed with its count.
 History includes older done tickets and all canceled tickets.
 A hold never moves a card out of its stage.

@@ -24,9 +24,6 @@ func ticketsScreen(t *testing.T, rows ...tui.TicketRow) tui.Model {
 	return press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 30}), "B")
 }
 
-// refRe matches a short ticket reference: service#210.
-var refRe = regexp.MustCompile(`[a-z]+#[0-9]+`)
-
 // tableRefs returns the ticket reference of each visible board card.
 func tableRefs(m tui.Model) []string {
 	var out []string
