@@ -1377,90 +1377,118 @@ The API operation `ticket.size` takes `actor`, `ref` and `size` and returns the 
 
 ## 10. TUI (`istari top`)
 
-Direct ticket panels show delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict, as Work state and journal do.
-Direct approval appears as **Delivery** in Decisions. A trusted human uses gate approve/reject through the normal confirmation flow.
-Hide PR-only actions for direct tickets, including opening a PR in the browser. Show recoverable errors and next actions.
-
-The TUI is for monitoring and operator actions. It has no chat with agents. The operator answers questions, approves or rejects, and lifts holds in it (section 10.3). Slack is one more channel for the same decisions, not the only one. It connects to the daemon through the same API as the CLI, so it works both over SSH and remotely.
-
-**Common elements.** Top line: project, number of active runs, tickets on hold and ready tasks, spend for the day against the daily budget. The second line holds the tabs; the number next to Decisions shows how many items are waiting for a human. The bottom line shows the keys for the current screen. `P` switches the project, `1`–`3` switch tabs. When the TUI loses its connection to the daemon, the top line shows `daemon not available` and the time of the last data. The TUI tries to connect again, and after a new connection it reads all data again.
-
-**Symbols.** `●` run in progress, `○` slot free, `◐` ticket on hold, `·` task in the queue, `★` recommended option. The stage bar shows how far a ticket is in the pipeline; the lease bar shows how much of an agent's lease remains.
+The TUI shows one ticket board for the selected project. It uses the existing daemon API for monitoring and operator actions.
+It has no chat with agents. Opening a ticket changes no daemon state.
 
 ### 10.0 Visual language
 
-The mockups in this section are part of the specification: the implementation must reproduce their content, panel layout, color meanings and key hints. The mockup source is `docs/tui/mockups.html` (opens in a browser); the screenshots are `docs/tui/*.png`.
+The mandatory mockups are `docs/tui/agents.png` (board), `tickets.png` (wide detail), and `decisions.png` (narrow detail).
+Their source is `docs/tui/mockups.html`. Keep the three frame names and regenerate all PNGs with `sh scripts/mockups.sh`.
+Use rounded panels, embedded titles, whitespace between panels, and no outer screen border.
+Focus uses an accent border and a visible selection mark. Selected cards have a surface fill.
+Colors use section 10.5 roles. State and hold labels remain readable without color.
+Only a running agent has an animated indicator. Raw logs do not appear on the board.
 
-| Rule | Taken from | How it looks in istari |
-|---|---|---|
-| Panels with a rounded border and a title embedded in the border | lazygit, btop | each panel has its name on the left of the border and a counter on the right |
-| Focus is shown by the border color, not by an extra line | lazygit | the active panel's border is in the accent color, the others are dimmed |
-| List on the left, preview of the selection on the right | gh-dash, yazi | on Tickets the right side shows the summary and the ticket journal, on Decisions the decision card |
-| No outer border around the whole screen | Charm apps | the top and bottom lines have no borders, there is whitespace between panels |
-| Color carries meaning, it does not decorate | k9s | green — in progress or done, yellow — waiting for a human, red — failure or limit, purple — review, accent — tickets and focus |
-| Secondary content is dimmed | helix, gh-dash | times, paths, field labels are in the dimmed color; only names and titles are bold |
-| State is visible without reading | btop | stage bar in the ticket table, remaining-lease bar for an agent, budget spend indicator |
-| Key hints are always on screen | lazygit, k9s | bottom line: a key on a background chip and a label; `?` opens the keys of the current screen and a legend; `?` or `esc` closes it |
-| The selected row is a fill, not a cursor | gh-dash | the row background is slightly lighter than the screen background |
+The header shows project, occupied and total configured slots, blocked tickets, Needs you, completed today in UTC, and daily spend.
+Counts apply to the selected project before filters. Count each ticket once.
+A lost connection shows `daemon not available` and the last data time. Reconnect reads all data again.
+The footer shows keys. Help explains keys, states, holds, symbols and color roles; `j` and `k` scroll help.
 
-**Help.** The help that `?` opens shows the global keys, the keys of the current screen and a legend. The legend explains, in one line each: each ticket state (4.1); each hold and who removes it (4.1, hold table); each symbol: `●`, `○`, `◐`, `·`, `★`, the stage bar and the lease bar; each color role that carries a meaning: `ok`, `warn`, `err`, `review` and `accent`. When the help is taller than the screen, `j`/`k` scroll it.
+### 10.1 Board
 
-**Colors.** Defined by the theme (section 10.5). The mockups show the built-in `istari-dark` theme.
+![Board](tui/agents.png)
 
-**Motion.** Only what is actually running is animated: the indicator of a working agent. Everything else is static.
+Each ticket in the selected project has one card. Columns follow ticket state, in this order:
+Backlog (`new`), Ready (`ready`), Planning (`planning`), Implementation (`in_progress`),
+Review (`in_review`), Delivery (`awaiting_approval`).
+Keep empty columns visible. Backlog starts collapsed with its count.
+At 240 columns or more, stages appear beside each other in panels. Smaller terminals stack the stage groups.
+History, expanded Done and Needs You use stacked groups so that expanded cards remain reachable.
+Done contains tickets completed today in UTC and starts collapsed with its count.
+History includes older done tickets and all canceled tickets.
+A hold never moves a card out of its stage.
 
-**Narrow terminal.** When the width is under 100 columns the right panel is hidden and opens full-screen on `⏎`.
+Cards show reference, priority, title, time in stage and a short status.
+Show the actual agent and operation when recorded, queue reason or blocker, and a known blocking reference.
+A queued task has no active agent. A paused ticket can still have a run saving a checkpoint: show both facts.
+Do not infer progress, an operation or a next step. Unknown fields show unknown.
+Parent progress is completed children out of all children. Link children from other projects in detail without adding their cards.
+Delivery distinguishes approval, merge waiting and direct publication when API data permits.
 
-### 10.1 Agents
+All, Running, Needs You, Blocked and Paused filters compose with project selection and search.
+Blocked means an unfinished ticket with a hold other than paused, or an unresolved dependency reported by the API.
+Sort by priority, stage age or last activity, with full reference as the final tie break.
+Needs You exposes matching cards even in collapsed columns.
+Arrow keys and `hjkl` move selection; mouse users select the same cards.
+Enter or a click opens detail. Refresh preserves focus by full reference, including stage changes.
+When a filter removes a card, select the nearest remaining card.
 
-The default screen.
+### 10.2 Ticket detail
 
-![Agents](tui/agents.png)
+![Wide detail](tui/tickets.png)
 
-- **Agents** (left). A card per slot: activity indicator, name, ticket, run time; the second line shows the stage and the remaining lease as a bar. Free slots are dimmed.
-- **Ticket of the selected run** (right). Title, state, stage stepper, branch, dependencies, spend, last checkpoint.
+At 100 columns or more, open a side panel. Below 100 columns, open full-screen detail.
+Escape returns to the same card and board scroll position.
+Pending questions and decisions come first. Show current operation, last activity, recorded next step and blockers.
+Include description, acceptance criteria, plan, parent, children, dependencies, checks, review findings, branch,
+PR or direct candidate, last checkpoint, spend and budget when available.
+Direct detail includes mode, target, base, candidate, published SHA, step, check results, findings and verdict.
+Hide PR-only actions for direct tickets.
+Show change summary, changed files, commits and access to the diff when available.
+Show usage, cost and elapsed time. Missing metadata stays unknown.
+Group journal, previous answers and run history in expandable sections.
+Wrap journal text and retain line breaks. Open full logs only on demand.
+Use `ctrl+d`/`ctrl+u` for half-page scrolling and `pgdown`/`pgup` for pages.
 
-Both panels use the full body height. The screen has no Activity or Queue panel. Use `l` to open the full run log on demand.
+### 10.3 Needs you
 
-### 10.2 Tickets
+![Narrow detail](tui/decisions.png)
 
-![Tickets](tui/tickets.png)
-
-- **Tickets** (left). Counters by state and a table of unfinished tickets sorted by priority; the priority itself is shown in the ticket panel on the right. The table shows: stage bar, state, hold, age in state, spend. Child tickets are shown under their parent, including those from a neighboring repository. Next to `in_review` is the review round number.
-- **Selected ticket** (right). Links, branch, the "Work state" summary and the journal as a timeline: checkpoints, assumptions, decisions, questions with answers, plan, transitions. This is the same content that is written in the ticket itself in the tracker (section 4.6). There is no separate ticket screen.
-
-  Journal text wraps to the panel width and keeps line breaks. Long words also wrap. Use `ctrl+d` and `ctrl+u` to scroll the preview by half a page. Use `pgdown` and `pgup` to scroll by a page. In the full-screen preview, `j` and `k` scroll one line.
-
-### 10.3 Decisions
-
-![Decisions](tui/decisions.png)
-
-- **Waiting for you** (left). Everything that waits for a human, in groups with a count and the age of each item: Questions (the spec approval is marked "spec"), Pull requests (in `awaiting_approval` with an open approve task: a pull request whose approval is done waits for the merge, not for a human), Holds (the holds that a human lifts). Each item shows the ticket reference and title. The number on the tab is the sum across the groups.
-- **Selected item** (right). A question: its text; for the spec approval also the spec change. A pull request: the ticket summary and the reason auto-merge did not merge it. A hold: its reason and the command that lifts it. The TUI shows the text of a question, of a spec change and the pull request summary with Markdown highlighting, with color roles only (section 10.5): code in backticks is `info`; a heading line (it starts with `#`) is bold; a list sign (`-`, `*`, `1.`) and a quote sign (`>`) are `text_dim`; a table separator `|` is `border`. The TUI does not remove the Markdown signs: the text, its line wrap and the characters of each line stay the same as in the ticket.
-- **Actions.** Each is the API call of its CLI command, with the operator as the actor. Question: `a` answer (`istari ticket answer`); spec approval: `a` approve, `r` reject with a reason (`--reject`). Pull request: `a` approve (`istari gate approve`), `r` reject with a reason (`istari gate reject`), `g` open the pull request in the browser. Hold: `u` unhold, `U` unhold `--anyway` for `budget_exceeded` (`istari ticket unhold`), `t` retry for `attempts_exhausted` (`istari ticket retry`), `r` resume for `paused` (`istari ticket resume`).
-- Each action that writes asks for confirmation (`y`). A text is one line in the footer area. `esc` cancels the text or the confirmation and changes nothing. When the API refuses an action, the footer shows the reason.
-- On a `budget_exceeded` hold, `b` asks for the new size, then for confirmation with `y`. It calls `ticket.size`, as `istari ticket size` does, with the operator as actor. The hold stays set.
-- Decision cards (section 4.6) get their own group when they exist.
+Needs you counts unique tickets with actionable items. Multiple questions on one ticket count once.
+Cards show a distinct question or approval prompt and its age. Detail lists every pending item first.
+Keep the existing decision eligibility: open questions, spec approvals, ready approval tasks and holds a human can lift.
+A completed approval waits for merge and requests no further approval.
+A dependency or manual pause alone requests no answer.
+Keep the approval restrictions of sections 4.3 and 4.8.
+Question and decision text keeps Markdown signs and wrapping. Use theme roles for highlighting.
+Reserve the footer input area for the current single-line answer prompt. The answer editor in #544 is separate.
 
 ### 10.4 Operator actions
 
-| Key | Action | Where |
-|---|---|---|
-| `s` | stop a run | Agents |
-| `p` | pause or unpause a ticket | Agents, Tickets |
-| `r` | resume work on a ticket | Tickets, Decisions |
-| `a` | answer a question, approve a spec change or a pull request | Decisions |
-| `r` | reject a spec change or a pull request, with a reason | Decisions |
-| `u`, `U` | lift a hold, `U` with the budget spent (`--anyway`) | Decisions |
-| `t` | restart a task after its attempts are exhausted | Tickets, Decisions |
-| `x` | cancel a ticket (with confirmation) | Tickets |
-| `b` | raise the size label and ticket budget (`istari ticket size`) | Decisions, `budget_exceeded` holds |
-| `o`, `g` | open the ticket in the tracker, the PR in the browser | everywhere |
-| `l` | full run log | Agents, ticket |
-| `ctrl+d`, `ctrl+u` | scroll the ticket preview by half a page | Tickets |
-| `pgdown`, `pgup` | scroll the ticket preview by a page | Tickets |
+Use the existing API and operator identity. Preserve confirmations, prompt cancellation, authorization and refusal messages.
+Actions give pending feedback before their API command completes, then success or refusal, including pause and stop.
 
-Each action that changes daemon state uses an ordinary API call and goes into the log with the operator's name.
+| Key | Action |
+|---|---|
+| `P` | switch project |
+| `/` | search |
+| `f` | cycle All, Running, Needs You, Blocked, Paused |
+| `n` | Needs You |
+| `H` | toggle History |
+| `s` | cycle sort |
+| `S` | stop the active run of the selected ticket |
+| `enter`, click | open ticket |
+| `esc` | close detail, help or prompt |
+| `p` | pause or unpause ticket |
+| `r` | resume, or reject a pending spec or gate with a reason |
+| `a` | answer question or approve pending spec or gate |
+| `u`, `U` | unhold; U uses --anyway for budget hold |
+| `t` | retry |
+| `x` | cancel ticket |
+| `b` | change size on budget hold |
+| `o`, `g` | tracker, PR |
+| `d` | PR diff, when available |
+| `l` | full run log |
+| `R` | expand or collapse run history in detail |
+| `[`, `]` | select a recorded run; `l` opens its log when history is expanded |
+| `J`, `A` | collapse journal, expand previous answers in detail |
+| `T` | next theme |
+| `?` | help |
+
+Each write asks for confirmation with `y`. Escape cancels without a write.
+Stop targets the selected ticket's active run and asks for confirmation.
+The log has its own scrolling and Escape returns to detail.
+Recoverable errors state the next action. No action changes scheduling, delivery policy or approval rules.
 
 ### 10.5 Themes
 

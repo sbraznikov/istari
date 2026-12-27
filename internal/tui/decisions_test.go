@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
@@ -36,8 +38,18 @@ func decisionsScreen(t *testing.T, items []tui.WaitingItem, o tui.Options) tui.M
 	t.Helper()
 	st := billing()
 	st.Waiting = items
+	seen := map[string]bool{}
+	for _, item := range items {
+		if seen[item.Ticket] {
+			continue
+		}
+		seen[item.Ticket] = true
+		row := tui.TicketRow{Ref: item.Ticket, Title: item.Title, URL: item.URL, State: "ready", Hold: item.Hold}
+		row.WorkState.PR = item.PR
+		st.Tickets = append(st.Tickets, row)
+	}
 	o.Profile, o.Projects, o.Height = tui.ProfileNoColor, []tui.Status{st}, 30
-	return press(newModel(t, o), "3")
+	return newModel(t, o)
 }
 
 // left is the part of each line of the view in the left panel: before
@@ -51,62 +63,43 @@ func left(m tui.Model) []string {
 	return out
 }
 
-func TestTheDecisionsScreenShowsTheGroupsWithCountsAndAges(t *testing.T) {
+func TestTheBoardShowsDecisionTicketsWithCountsAndAges(t *testing.T) {
 	t.Parallel()
 	m := decisionsScreen(t, waitingItems(), tui.Options{})
-	want := []string{
-		"  ╭─ Waiting for you ────────────────────── 6 items ─╮",
-		"  │ ◆ QUESTIONS                                    2 │",
-		"  │ service#205 spec                              5h │",
-		"  │ Merge through the queue                          │",
-		"  │ service#209                                   3h │",
-		"  │ Rate limits                                      │",
-		"  │                                                  │",
-		"  │ ◆ PULL REQUESTS                                3 │",
-		"  │ service#190 PR #482                           6h │",
-		"  │ Retry webhook delivery                           │",
-		"  │ core#55 PR #91                                2h │",
-		"  │ Drop legacy codec                                │",
-		"  │ service#187 PR #479                           1h │",
-		"  │ Paginate invoices                                │",
-		"  │                                                  │",
-		"  │ ◆ HOLDS                                        1 │",
-		"  │ service#177                                   9h │",
-		"  │ Export to CSV                                    │",
+	if header := lines(m)[0]; !strings.Contains(header, "Needs you 6") {
+		t.Errorf("header = %q, want six tickets that need the operator", header)
 	}
-	got := left(m)
-	for i, w := range want {
-		if got[i] != w {
-			t.Errorf("left line %d =\n%q, want\n%q", i, got[i], w)
+	for i, item := range waitingItems() {
+		view := plain(press(m, "/", item.Ticket, "enter").View())
+		for _, want := range []string{item.Title, []string{"5h", "3h", "6h", "2h", "1h", "9h"}[i]} {
+			if !strings.Contains(view, want) {
+				t.Errorf("decision card omits %q:\n%s", want, view)
+			}
 		}
-	}
-	if header := lines(m)[0]; !strings.Contains(header, " 3 Decisions 6 ") {
-		t.Errorf("header = %q, want the Decisions tab with the number 6", header)
 	}
 }
 
-func TestTheDecisionsTabNumberIsTheSumOfTheGroups(t *testing.T) {
+func TestTheNeedsYouCountIncludesQuestionsAndApprovals(t *testing.T) {
 	t.Parallel()
 	items := waitingItems()[1:4] // a question and two pull requests
 	m := decisionsScreen(t, items, tui.Options{})
-	if header := lines(m)[0]; !strings.Contains(header, " 3 Decisions 3 ") {
-		t.Errorf("header = %q, want the Decisions tab with the number 3", header)
-	}
-	if got := left(m)[0]; !strings.Contains(got, " 3 items ") {
-		t.Errorf("panel title = %q, want 3 items", got)
+	if header := lines(m)[0]; !strings.Contains(header, "Needs you 3") {
+		t.Errorf("header = %q, want three tickets that need the operator", header)
 	}
 }
 
 // right is the text of the right panel: the part of each body line after
 // column 56, without the borders.
 func right(m tui.Model) string {
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 204, Height: 50})
+	m = press(next.(tui.Model), "enter")
 	var out []string
 	for _, l := range lines(m)[1:] {
 		r := []rune(l)
-		if len(r) <= 56 {
+		if len(r) <= 102 {
 			continue
 		}
-		out = append(out, strings.Trim(string(r[56:]), " │╭╮╰╯─"))
+		out = append(out, strings.Trim(string(r[102:]), " │╭╮╰╯─"))
 	}
 	return strings.Join(out, "\n")
 }
@@ -133,20 +126,20 @@ func TestThePreviewShowsTheSelectedItem(t *testing.T) {
 		want []string
 	}{
 		{"a spec approval shows the spec change", 0, []string{
-			"Spec approval", "service#205", "Merge through the queue", "waiting 5h",
+			"service#205", "Merge through the queue", "PENDING · 5h",
 			"SPEC CHANGE", "spec approval: docs/design.md", "- 7.4: the merge waits for the checks of the merge queue.",
 		}},
 		{"a question shows its text", 1, []string{
-			"Question", "service#209", "Rate limits", "waiting 3h",
+			"service#209", "Rate limits", "PENDING · 3h",
 			"QUESTION", "Rate limit key: tenant or API key?",
 		}},
 		{"a pull request shows the summary and the auto-merge reason", 2, []string{
-			"Pull request", "service#190", "Retry webhook delivery", "waiting 6h",
+			"service#190", "Retry webhook delivery", "PENDING · 6h",
 			"PULL REQUEST", "https://github.com/acme/service/pull/482",
 			"AUTO-MERGE", "the change touches migrations/",
 		}},
 		{"a hold shows its reason and the command that lifts it", 5, []string{
-			"Hold", "service#177", "Export to CSV", "waiting 9h",
+			"service#177", "Export to CSV", "PENDING · 9h",
 			"HOLD", "budget_exceeded", "the ticket budget is used up",
 			"LIFT WITH", "istari ticket unhold gh:acme/service#177",
 		}},
@@ -154,10 +147,7 @@ func TestThePreviewShowsTheSelectedItem(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			m := decisionsScreen(t, waitingItems(), tui.Options{})
-			for range c.down {
-				m = press(m, "j")
-			}
+			m := decisionsScreen(t, []tui.WaitingItem{waitingItems()[c.down]}, tui.Options{})
 			inOrder(t, right(m), c.want...)
 		})
 	}
@@ -179,8 +169,8 @@ func (d *decided) decide(dec tui.Decision) ([]tui.Status, error) {
 func TestAnAnswerIsALineInTheFooterThatYConfirms(t *testing.T) {
 	t.Parallel()
 	d := &decided{}
-	m := decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide})
-	m = press(m, "j", "a", "API", " ", "key")
+	m := decisionsScreen(t, []tui.WaitingItem{waitingItems()[1]}, tui.Options{Decide: d.decide})
+	m = press(m, "a", "API", " ", "key")
 	if got, want := footerOf(m), "answer service#209: API key"; !strings.HasPrefix(got, want) {
 		t.Fatalf("footer while typing = %q, want it to start with %q", got, want)
 	}
@@ -286,7 +276,7 @@ func TestAKeyThatDoesNotFitTheItemKindDoesNothing(t *testing.T) {
 			t.Parallel()
 			d := &decided{}
 			m := press(decisionsScreen(t, []tui.WaitingItem{c.item}, tui.Options{Decide: d.decide}), c.key)
-			if got, want := footerOf(m), " a  approve"; !strings.HasPrefix(got, want) {
+			if got, want := footerOf(m), " ⏎  ticket"; !strings.HasPrefix(got, want) {
 				t.Errorf("footer = %q, want the key hints %q", got, want)
 			}
 			press(m, "y")
@@ -325,7 +315,7 @@ func TestARefusedDecisionShowsTheReasonInTheFooterAndChangesNothing(t *testing.T
 	t.Parallel()
 	reason := errors.New("invalid_state: ticket gh:acme/service#177 is held for budget_exceeded: raise its size first, or use --anyway")
 	d := &decided{err: reason}
-	m := press(decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide}), "j", "j", "j", "j", "j")
+	m := press(decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide}), "/", "#177", "enter")
 	body := func(m tui.Model) []string { ls := lines(m); return ls[1 : len(ls)-1] }
 	before := body(m)
 	m = press(m, "u", "y")
@@ -335,7 +325,7 @@ func TestARefusedDecisionShowsTheReasonInTheFooterAndChangesNothing(t *testing.T
 	if got := body(m); !slices.Equal(got, before) {
 		t.Errorf("the items after the refusal =\n%s\nwant them unchanged\n%s", strings.Join(got, "\n"), strings.Join(before, "\n"))
 	}
-	if got, want := footerOf(press(m, "j")), " a  approve"; !strings.HasPrefix(got, want) {
+	if got, want := footerOf(press(m, "j")), "/ #177"; !strings.HasPrefix(got, want) {
 		t.Errorf("footer after the next key = %q, want the key hints %q", got, want)
 	}
 }
@@ -345,9 +335,9 @@ func TestADecisionShowsTheItemsOfTheDaemonAfterIt(t *testing.T) {
 	after := billing()
 	after.Waiting = waitingItems()[:5] // the hold is lifted
 	d := &decided{statuses: []tui.Status{after}}
-	m := press(decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide}), "j", "j", "j", "j", "j", "u", "y")
-	if header := lines(m)[0]; !strings.Contains(header, " 3 Decisions 5 ") {
-		t.Errorf("header = %q, want the Decisions tab with the number 5", header)
+	m := press(decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide}), "/", "#177", "enter", "u", "y")
+	if header := lines(m)[0]; !strings.Contains(header, "Needs you 5") {
+		t.Errorf("header = %q, want five tickets that need the operator", header)
 	}
 }
 
@@ -396,18 +386,18 @@ func TestOOpensTheTicketOfTheItemInTheTracker(t *testing.T) {
 func TestEscInTheTextOrInTheConfirmationChangesNothing(t *testing.T) {
 	t.Parallel()
 	cases := map[string][]string{
-		"in the text":              {"j", "a", "API key", "esc"},
-		"in the confirmation":      {"j", "a", "API key", "enter", "esc"},
-		"in the size":              {"j", "j", "j", "j", "j", "b", "M", "esc"},
-		"in the size confirmation": {"j", "j", "j", "j", "j", "b", "M", "enter", "esc"},
+		"in the text":              {"/", "#209", "enter", "a", "API key", "esc"},
+		"in the confirmation":      {"/", "#209", "enter", "a", "API key", "enter", "esc"},
+		"in the size":              {"/", "#177", "enter", "b", "M", "esc"},
+		"in the size confirmation": {"/", "#177", "enter", "b", "M", "enter", "esc"},
 	}
 	for name, keys := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			d := &decided{}
 			m := press(decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide}), keys...)
-			if got, want := footerOf(m), " a  approve"; !strings.HasPrefix(got, want) {
-				t.Errorf("footer after esc = %q, want the key hints %q", got, want)
+			if got, want := footerOf(m), "/ #"; !strings.HasPrefix(got, want) {
+				t.Errorf("footer after esc = %q, want the board search %q", got, want)
 			}
 			press(m, "y")
 			if len(d.got) != 0 {
@@ -468,6 +458,9 @@ func paddingBgs(t *testing.T, line string) [2]string {
 	t.Helper()
 	r := []rune(plain(line))
 	first := slices.Index(r, '│')
+	if first < 0 {
+		return [2]string{bgAt(line, 0), bgAt(line, len(r)-1)}
+	}
 	if first < 0 || slices.Index(r[first+1:], '│') < 0 {
 		t.Fatalf("the line %q has no two borders", plain(line))
 	}
@@ -479,7 +472,7 @@ func paddingBgs(t *testing.T, line string) [2]string {
 // in ls that holds text, or -1.
 func leftPanelLine(ls []string, text string) int {
 	return slices.IndexFunc(ls, func(l string) bool {
-		return strings.HasPrefix(plain(l), "  │ ") && strings.Contains(plain(l), text)
+		return strings.Contains(plain(l), text)
 	})
 }
 
@@ -487,6 +480,7 @@ func TestTheFillOfTheSelectedItemCoversTheInnerWidthOfThePanel(t *testing.T) {
 	t.Parallel()
 	st := billing()
 	st.Waiting = waitingItems()
+	st.Tickets = []tui.TicketRow{{Ref: "gh:acme/service#205", State: "ready"}, {Ref: "gh:acme/service#209", State: "ready"}}
 	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "3", "j")
 	ls := strings.Split(m.View(), "\n")
 	for ticket, want := range map[string]string{"service#209": bgOfSurface, "service#205": bgOfScreen} {
@@ -564,7 +558,8 @@ func markdownPanel(t *testing.T, item tui.WaitingItem) []string {
 	t.Helper()
 	st := billing()
 	st.Waiting = []tui.WaitingItem{item}
-	m := press(newModel(t, tui.Options{Theme: markdownTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "3")
+	st.Tickets = []tui.TicketRow{{Ref: item.Ticket, Title: item.Title, State: "ready"}}
+	m := press(newModel(t, tui.Options{Theme: markdownTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Width: 204, Height: 40}), "enter")
 	var out []string
 	for _, l := range strings.Split(m.View(), "\n")[1:] {
 		out = append(out, markup(l))
@@ -614,7 +609,8 @@ func TestWithoutColorsAHeadingLineStaysBold(t *testing.T) {
 	item.Text = "# Merge queue"
 	st := billing()
 	st.Waiting = []tui.WaitingItem{item}
-	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 30}), "3")
+	st.Tickets = []tui.TicketRow{{Ref: item.Ticket, Title: item.Title, State: "ready"}}
+	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 30}), "enter")
 	var got []string
 	for _, l := range strings.Split(m.View(), "\n")[1:] {
 		got = append(got, markup(l))
@@ -653,7 +649,7 @@ func TestAQuestionAndAPullRequestSummaryShowABacktickTermInTheInfoColor(t *testi
 	pr.Refusal = "the change touches `migrations/`"
 	got := markdownPanel(t, pr)
 	hasLine(t, got, "{border}│{text} Retry the {info}`webhook`{text} delivery ")
-	hasLine(t, got, "{border}│{text} the change touches `migrations/` ")
+	hasLine(t, got, "{border}│{text} the change touches `migrations/`{}")
 }
 
 func TestTheSectionsOfAHoldStayInTheTextColor(t *testing.T) {
@@ -662,7 +658,7 @@ func TestTheSectionsOfAHoldStayInTheTextColor(t *testing.T) {
 	hold.Hold = "`budget_exceeded`"
 	got := markdownPanel(t, hold)
 	hasLine(t, got, "{border}│{text} `budget_exceeded`: ")
-	hasLine(t, got, "{border}│{text} istari ticket unhold gh:acme/service#177 ")
+	hasLine(t, got, "{border}│{text} istari ticket unhold gh:acme/service#177{}")
 }
 
 func TestWithoutColorsAMarkdownSpecChangeHasTheWrappedLinesOfItsText(t *testing.T) {

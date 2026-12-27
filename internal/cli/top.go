@@ -41,7 +41,7 @@ func newTopCommand(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "top",
 		Short: "monitor the daemon in the terminal (spec section 10)",
-		Long:  "istari top shows the agents, tickets and decisions of the daemon.\nWithout a terminal it prints one frame and exits.",
+		Long:  "istari top shows one ticket board for the selected project.\nUse Enter or click to open ticket detail; Escape returns to the board.\nUse f for filters, n for Needs You, s for sort, P for project and ? for help.\nWithout a terminal it prints one frame and exits.",
 		Args:  Args(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
@@ -55,7 +55,7 @@ func newTopCommand(opts *Options) *cobra.Command {
 				_, err := fmt.Fprintln(out, next.View())
 				return err
 			}
-			_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithOutput(f), tea.WithContext(cmd.Context())).Run()
+			_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(f), tea.WithContext(cmd.Context())).Run()
 			return err
 		},
 	}
@@ -139,6 +139,13 @@ func topModel(ctx context.Context, opts *Options, theme string, out io.Writer, c
 		},
 		OpenURL: func(url string) error { return openURL(ctx, url) },
 		RunLog:  func(run string) ([]string, error) { return runLog(ctx, c, run) },
+		TicketContent: func(ref string) (string, error) {
+			var content api.TicketContent
+			if err := c.call(ctx, "ticket.content", "", api.TicketShowRequest{Ref: ref}, &content); err != nil {
+				return "", err
+			}
+			return content.Body, nil
+		},
 	}), nil
 }
 
@@ -219,6 +226,7 @@ type agentsFeed struct {
 	after store.Cursor
 	// checkpoints are the checkpoints of each ticket, the last one last.
 	checkpoints map[string][]checkpointEvent
+	operations  map[string]string
 }
 
 // checkpointEvent is a journal.checkpoint event.
@@ -229,7 +237,7 @@ type checkpointEvent struct {
 
 func newAgentsFeed(c *client, cfg *config.Config) *agentsFeed {
 	return &agentsFeed{
-		c: c, cfg: cfg, checkpoints: map[string][]checkpointEvent{},
+		c: c, cfg: cfg, checkpoints: map[string][]checkpointEvent{}, operations: map[string]string{},
 	}
 }
 
@@ -295,8 +303,6 @@ func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]a
 		sr.PR = cmp.Or(cp.Checkpoint.PR, sr.PR)
 	}
 	switch r.Role {
-	case "implementer":
-		sr.Detail = fmt.Sprintf("slice %d", len(cps)+1)
 	case "reviewer":
 		if round := pipeline.RoundOf(task); round > 0 {
 			// The limit of the default pipeline settings: the client does
@@ -319,13 +325,16 @@ func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]a
 		card.Branch = cmp.Or(last.Checkpoint.Branch, card.Branch)
 	}
 	sr.Card = card
+	if operation := f.operations[r.ID]; operation != "" {
+		sr.Detail = operation
+	}
 	return sr
 }
 
 // readCheckpoints reads new checkpoint events for the ticket cards.
 func (f *agentsFeed) readCheckpoints(ctx context.Context) error {
 	for {
-		page, err := f.c.events(ctx, f.after, store.Filter{TypePrefix: journal.EventPrefix + string(journal.Checkpoint)})
+		page, err := f.c.events(ctx, f.after, store.Filter{})
 		if err != nil {
 			return err
 		}
@@ -334,6 +343,20 @@ func (f *agentsFeed) readCheckpoints(ctx context.Context) error {
 		}
 		f.after = page[len(page)-1].Cursor
 		for _, e := range page {
+			if e.Type == runner.EventCheckStarted || e.Type == runner.EventCheckEnded {
+				var check runner.CheckEvent
+				if json.Unmarshal(e.Payload, &check) == nil {
+					if e.Type == runner.EventCheckStarted {
+						f.operations[e.Run] = check.Moment + ": " + check.Check + " running"
+					} else {
+						delete(f.operations, e.Run)
+					}
+				}
+				continue
+			}
+			if e.Type != journal.EventPrefix+string(journal.Checkpoint) {
+				continue
+			}
 			var cp checkpointEvent
 			if json.Unmarshal(e.Payload, &cp) != nil || cp.Checkpoint == nil {
 				continue
@@ -401,6 +424,7 @@ func topStatus(ctx context.Context, c *client, cfg *config.Config, now time.Time
 	for _, r := range runs {
 		rows.spent[r.Ticket] += r.Usage.CostUSD
 	}
+	rows.runs = runs
 	for _, task := range tasks {
 		rows.round[task.Ticket] = max(rows.round[task.Ticket], pipeline.RoundOf(task))
 		if task.Role == "refiner" && !finished(task.State) {
@@ -448,9 +472,10 @@ type topRows struct {
 	now      time.Time
 	byRef    map[string]api.TicketView
 	spent    map[string]float64 // spend of the runs, by ticket
-	round    map[string]int     // the latest round of the tasks, by ticket
-	refining map[string]bool    // the tickets with an open refiner task
-	approve  map[string]string  // the ready approve task, by ticket
+	runs     []runner.Run
+	round    map[string]int    // the latest round of the tasks, by ticket
+	refining map[string]bool   // the tickets with an open refiner task
+	approve  map[string]string // the ready approve task, by ticket
 	// journals are the journals read so far, by ticket: the Tickets and
 	// the Decisions screens read each journal once.
 	journals map[string]api.TicketJournal
@@ -477,20 +502,7 @@ func (tr topRows) fill(st *tui.Status, tickets []api.TicketView) error {
 		if tk.Project != st.Project {
 			continue
 		}
-		if !tk.State.Finished() {
-			refs = append(refs, tk.Ref)
-		} else if tk.State == core.TicketDone && sameDay(tk.Updated, tr.now) {
-			st.DoneToday++
-		}
-	}
-	// A child of another project shows under its parent (spec section
-	// 10.2); refs grows while it is read, so children of children come too.
-	for i := 0; i < len(refs); i++ {
-		for _, c := range tr.byRef[refs[i]].Children {
-			if child, ok := tr.byRef[c]; ok && !child.State.Finished() && !slices.Contains(refs, c) {
-				refs = append(refs, c)
-			}
-		}
+		refs = append(refs, tk.Ref)
 	}
 	for _, ref := range refs {
 		row, err := tr.row(tr.byRef[ref].Ticket)
@@ -498,6 +510,9 @@ func (tr topRows) fill(st *tui.Status, tickets []api.TicketView) error {
 			return err
 		}
 		st.Tickets = append(st.Tickets, row)
+		if row.State == string(core.TicketDone) && sameDay(row.Completed, tr.now) {
+			st.DoneToday++
+		}
 	}
 	return nil
 }
@@ -508,11 +523,43 @@ func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
 	if err != nil {
 		return tui.TicketRow{}, err
 	}
+	completedChildren := 0
+	for _, ref := range tk.Children {
+		if tr.byRef[ref].State == core.TicketDone {
+			completedChildren++
+		}
+	}
+	completed := time.Time{}
+	if tk.State == core.TicketDone {
+		completed = inStateSince(tk, j.Entries)
+	}
+	var history []tui.TicketRun
+	activity := tk.Updated
+	for _, entry := range j.Entries {
+		if entry.At.After(activity) {
+			activity = entry.At
+		}
+	}
+	for _, run := range tr.runs {
+		if run.Ticket == tk.Ref {
+			if run.Started.After(activity) {
+				activity = run.Started
+			}
+			if run.Ended.After(activity) {
+				activity = run.Ended
+			}
+			history = append(history, tui.TicketRun{ID: run.ID, Profile: run.Profile, State: run.State, Started: run.Started, Ended: run.Ended, Cost: run.Usage.CostUSD, InputTokens: run.Usage.InputTokens, OutputTokens: run.Usage.OutputTokens})
+		}
+	}
 	return tui.TicketRow{
-		Ref: tk.Ref, Title: tk.Title, URL: tk.URL, Priority: tk.Priority, Size: tk.Size, State: string(tk.State), Hold: tk.Hold,
+		Runs: history,
+		Ref:  tk.Ref, Title: tk.Title, URL: tk.URL, Priority: tk.Priority, Size: tk.Size, State: string(tk.State), Hold: tk.Hold,
 		Round: tr.round[tk.Ref], Rounds: tr.cfg.Defaults.MaxReviewRounds + tk.GrantedRounds, Refining: tr.refining[tk.Ref],
 		Age: tr.now.Sub(inStateSince(tk, j.Entries)), Spent: tr.spent[tk.Ref], Budget: tr.cfg.Defaults.BudgetUSD[tk.Size],
-		Needs: tk.Needs, Children: tk.Children, Journal: j.Entries, WorkState: j.WorkState,
+		Needs: tk.Needs, Soft: tk.Soft, Children: tk.Children, Journal: j.Entries, WorkState: j.WorkState,
+		CompletedChildren: completedChildren, Updated: activity, Completed: completed,
+		Waiting:      tr.byRef[tk.Ref].Waiting,
+		DeliveryMode: tk.Delivery.Mode, TargetBranch: tk.Delivery.TargetBranch,
 	}, nil
 }
 

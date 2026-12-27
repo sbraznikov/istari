@@ -78,11 +78,19 @@ type Options struct {
 	// RunLog gives the lines of the full log of a run, for l on the Agents
 	// screen (spec section 10.4); nil: l shows nothing.
 	RunLog func(run string) ([]string, error)
+	// TicketContent reads the selected ticket body through the daemon.
+	// Nil means that content is unavailable.
+	TicketContent func(ref string) (string, error)
 }
 
 // PollMsg asks the model to call Options.Poll. The model sends it to
 // itself every pollEvery.
 type PollMsg struct{}
+
+type decisionResult struct {
+	statuses []Status
+	err      error
+}
 
 // Model is the Bubble Tea model of istari top.
 type Model struct {
@@ -100,8 +108,15 @@ type Model struct {
 	// row is the selected line of the Tickets table.
 	row int
 	// previewTop is the first preview line for previewRef.
-	previewTop int
-	previewRef string
+	previewTop    int
+	previewRef    string
+	contentRef    string
+	content       string
+	contentOK     bool
+	runsOpen      bool
+	runSelection  int
+	journalClosed bool
+	answersOpen   bool
 	// filter is the text that the Tickets rows must contain; filtering
 	// reports whether its line takes the keys.
 	filter    string
@@ -128,7 +143,14 @@ type Model struct {
 	// "": none.
 	refusal string
 	// log is the full run log that l opened; nil: none is open.
-	log *runLog
+	log         *runLog
+	history     bool
+	backlogOpen bool
+	doneOpen    bool
+	needsOnly   bool
+	boardFilter int
+	pending     bool
+	feedback    string
 }
 
 // runLog is the full log of a run, full-screen on the Agents screen.
@@ -170,6 +192,40 @@ func (m Model) Init() tea.Cmd {
 // Update handles a key or a window size message.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case decisionResult:
+		m.pending = false
+		if msg.err != nil {
+			m.feedback = ""
+			m.refusal = msg.err.Error()
+			return m, nil
+		}
+		m.opts.Projects = msg.statuses
+		m.project = min(m.project, max(len(msg.statuses)-1, 0))
+		m.feedback = "action completed"
+		return m, nil
+	case tea.MouseMsg:
+		if m.help || m.prompt != nil || m.log != nil || m.fullPreview || msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionRelease {
+			return m, nil
+		}
+		lines := m.boardBody(m.bodyHeight())
+		y := msg.Y - 1 - len(m.failureLines())
+		if y < 0 || y >= len(lines) {
+			return m, nil
+		}
+		for i, row := range m.boardRows() {
+			if m.wideBoard() && y < m.bodyHeight()-1 {
+				column := msg.X / ((m.opts.Width-5)/6 + 1)
+				states := []string{"new", "ready", "planning", "in_progress", "in_review", "awaiting_approval"}
+				if column >= len(states) || row.State != states[column] {
+					continue
+				}
+			}
+			if strings.Contains(lines[y], ticketRef(row.Ref)+" ") {
+				m.row = i
+				m = m.openBoardDetail(row.Ref)
+				break
+			}
+		}
 	case PollMsg:
 		m = m.poll()
 		m.frame++
@@ -177,14 +233,57 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.opts.Width, m.opts.Height = msg.Width, msg.Height
 	case tea.KeyMsg:
+		if m.pending {
+			return m, nil
+		}
 		// The refusal of the last action shows until the next key.
 		m.refusal = ""
 		if m.prompt != nil && !m.help {
+			if !m.prompt.typing && msg.String() == "y" && m.opts.Decide != nil {
+				d, decide := m.prompt.d, m.opts.Decide
+				m.prompt, m.pending, m.feedback = nil, true, "action pending"
+				return m, func() tea.Msg {
+					statuses, err := decide(d)
+					return decisionResult{statuses: statuses, err: err}
+				}
+			}
 			// While a prompt is open, every key goes to it.
 			return m.promptKey(msg), nil
 		}
+		if !m.help {
+			if m.filtering {
+				return m.ticketsFilterKey(msg), nil
+			}
+			switch msg.String() {
+			case "f":
+				m.boardFilter = (m.boardFilter + 1) % 5
+				m.needsOnly = m.boardFilter == 2
+				return m, nil
+			case "/":
+				m.filtering = true
+				return m, nil
+			case "B":
+				m.backlogOpen = !m.backlogOpen
+				return m, nil
+			case "D":
+				m.doneOpen = !m.doneOpen
+				return m, nil
+			}
+			if msg.String() == "n" {
+				m.needsOnly = !m.needsOnly
+				m.boardFilter = 0
+				if m.needsOnly {
+					m.boardFilter = 2
+				}
+				return m, nil
+			}
+			if msg.String() == "H" {
+				m.history = !m.history
+				return m, nil
+			}
+		}
 		if m.tab == tabAgents && !m.help {
-			if next, ok := m.agentsKey(msg); ok {
+			if next, ok := m.boardKey(msg); ok {
 				return next, nil
 			}
 		}
@@ -232,11 +331,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// ticketsFilterKey sends text input to the existing search editor.
+func (m Model) ticketsFilterKey(msg tea.KeyMsg) Model {
+	next, _ := m.ticketsKey(msg)
+	return next
+}
+
 // poll takes the data of all screens from Options.Poll. When it
 // fails, the screen keeps the content it has and shows the failure.
 func (m Model) poll() Model {
 	if m.opts.Poll == nil {
 		return m
+	}
+	selected := ""
+	rows := m.boardRows()
+	if len(rows) > 0 {
+		selected = rows[min(m.row, len(rows)-1)].Ref
 	}
 	data, err := m.opts.Poll()
 	if err != nil {
@@ -247,7 +357,30 @@ func (m Model) poll() Model {
 	m.lastData = m.now()
 	m.project = min(m.project, max(len(m.opts.Projects)-1, 0))
 	m.sel = min(m.sel, max(m.busy()-1, 0))
-	m.row = min(m.row, max(len(m.entries())-1, 0))
+	for _, row := range m.status().Tickets {
+		if row.Ref != selected || !m.boardMatches(row) {
+			continue
+		}
+		switch row.State {
+		case "new":
+			m.backlogOpen = true
+		case "done":
+			m.doneOpen = true
+			if !row.Completed.IsZero() && row.Completed.UTC().Format("2006-01-02") != m.now().UTC().Format("2006-01-02") {
+				m.history = true
+			}
+		case "canceled":
+			m.history = true
+		}
+	}
+	rows = m.boardRows()
+	m.row = min(m.row, max(len(rows)-1, 0))
+	for i, row := range rows {
+		if row.Ref == selected {
+			m.row = i
+			break
+		}
+	}
 	m.item = min(m.item, max(len(m.waiting())-1, 0))
 	return m
 }
@@ -279,7 +412,7 @@ func (m Model) View() string {
 	case m.help:
 		body = append(body, m.helpLines()[min(m.helpTop, m.helpBottom()):]...)
 	case m.tab == 0:
-		body = append(body, m.agentsBody(height-len(body))...)
+		body = append(body, m.boardBody(height-len(body))...)
 	case m.tab == tabTickets:
 		body = append(body, m.ticketsScreen(height-len(body))...)
 	case m.tab == tabDecisions:

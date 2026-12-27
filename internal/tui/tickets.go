@@ -2,6 +2,8 @@ package tui
 
 import (
 	"cmp"
+	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
@@ -26,8 +29,13 @@ type TicketRow struct {
 	// Size is XS…XL; "": not sized, the table shows "·".
 	Size  string
 	State string
+	// DeliveryMode and TargetBranch are the recorded delivery selection.
+	// Empty fields mean that the selection is not known.
+	DeliveryMode, TargetBranch string
 	// Hold is the hold reason; "": no hold.
 	Hold string
+	// Waiting is the queue reason or blocker reported by ticket.list.
+	Waiting string
 	// Round is the review round and Rounds the rounds the ticket may have
 	// (spec section 7.6); the table shows them next to in_review.
 	Round, Rounds int
@@ -43,14 +51,30 @@ type TicketRow struct {
 	Budget float64
 	// Needs are the tickets this one waits for, as its text names them.
 	Needs []string
+	// Soft are dependencies that permit work before delivery.
+	Soft []string
 	// Children are the references of the tickets a split made of this one
 	// (spec section 4.5); the table shows them under it.
 	Children []string
+	// CompletedChildren counts children in done, including other projects.
+	CompletedChildren int
+	// Updated is the last recorded activity. Completed is the completion time.
+	Updated, Completed time.Time
 	// Journal is the ticket journal in order, and WorkState the work state
 	// it gives: the preview shows what the ticket in the tracker shows
 	// (spec sections 4.6 and 10.2).
 	Journal   []journal.Entry
 	WorkState journal.WorkState
+	// Runs are the recorded attempts for this ticket, in feed order.
+	Runs []TicketRun
+}
+
+// TicketRun is the run metadata shown in expandable run history.
+type TicketRun struct {
+	ID, Profile, State        string
+	Started, Ended            time.Time
+	Cost                      float64
+	InputTokens, OutputTokens int64
 }
 
 // entry is a line of the table: a ticket, its depth in the tree of
@@ -521,7 +545,15 @@ func (m Model) ticketAction(key string) (_ Model, ok bool) {
 	case "o":
 		return m.open(r.URL), true
 	case "g":
+		if r.DeliveryMode == "direct" {
+			return m, true
+		}
 		return m.open(r.WorkState.PR), true
+	case "d":
+		if r.DeliveryMode == "direct" || r.WorkState.PR == "" {
+			return m, true
+		}
+		return m.open(strings.TrimRight(r.WorkState.PR, "/") + "/files"), true
 	default:
 		return m, false
 	}
@@ -536,7 +568,7 @@ const (
 )
 
 // sortNames name the orders in the panel title; the default has none.
-var sortNames = [...]string{sortPriority: "", sortAge: "by age", sortSpend: "by spend"}
+var sortNames = [...]string{sortPriority: "", sortAge: "by age", sortSpend: "by last activity"}
 
 // compare orders two rows in the order of m.sortBy: by priority, then the
 // oldest first (spec section 10.2); or the oldest first; or the highest
@@ -549,7 +581,7 @@ func (m Model) compare(a, b TicketRow) int {
 	case sortAge:
 		return cmp.Or(byAge, byPriority, ref)
 	case sortSpend:
-		return cmp.Or(cmp.Compare(b.Spent, a.Spent), byPriority, byAge, ref)
+		return cmp.Or(b.Updated.Compare(a.Updated), byPriority, byAge, ref)
 	}
 	return cmp.Or(byPriority, byAge, ref)
 }
@@ -558,7 +590,7 @@ func (m Model) compare(a, b TicketRow) int {
 // filter text, in any case.
 func (m Model) matches(r TicketRow) bool {
 	f := strings.ToLower(m.filter)
-	return strings.Contains(strings.ToLower(ticketRef(r.Ref)), f) ||
+	return strings.Contains(strings.ToLower(r.Ref), f) ||
 		strings.Contains(strings.ToLower(r.Title), f) || strings.Contains(r.State, f)
 }
 
@@ -633,7 +665,79 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	note := r.priority() + " · size " + cmp.Or(r.Size, "—") + " · $" + strconv.FormatFloat(r.Spent, 'f', 2, 64) + " / " + budget
 
 	body := []string{fit(inner, seg{text.Bold(true), r.Title})}
+	for _, it := range m.waiting() {
+		if it.Ticket == r.Ref && actionable(it) {
+			body = append(body, dim.Bold(true).Render("PENDING · "+age(it.Age)))
+			switch it.Kind {
+			case WaitingPullRequest:
+				body = append(body, dim.Bold(true).Render("PULL REQUEST"))
+				body = append(body, s.markdown(cmp.Or(it.PR, "unknown"), inner)...)
+				body = append(body, dim.Bold(true).Render("AUTO-MERGE"))
+				body = append(body, m.wrapSegments(inner, seg{text, cmp.Or(it.Refusal, "unknown")})...)
+			case WaitingHold:
+				body = append(body, dim.Bold(true).Render("HOLD"))
+				body = append(body, m.wrapSegments(inner, seg{text, it.Hold + ": " + core.HoldText(it.Hold)})...)
+				body = append(body, dim.Bold(true).Render("LIFT WITH"))
+				for _, command := range liftCommands(it) {
+					body = append(body, m.wrapSegments(inner, seg{text, command})...)
+				}
+			default:
+				label := "QUESTION"
+				if it.Spec {
+					label = "SPEC CHANGE"
+				}
+				body = append(body, dim.Bold(true).Render(label))
+				body = append(body, s.markdown(it.Text, inner)...)
+			}
+		}
+	}
 	var links []seg
+	if e.parent == "" {
+		for _, parent := range m.status().Tickets {
+			if slices.Contains(parent.Children, r.Ref) {
+				e.parent = parent.Ref
+				break
+			}
+		}
+	}
+	activity := "unknown"
+	if !r.Updated.IsZero() {
+		activity = r.Updated.UTC().Format(time.RFC3339)
+	}
+	body = append(body, fit(inner, seg{dim, "Last activity "}, seg{text, activity}))
+	operation := "unknown"
+	elapsed := "unknown"
+	for _, slot := range m.opts.Agents.Slots {
+		if slot.Run != nil && slot.Run.Ref == r.Ref {
+			operation = slot.Profile + " · " + slot.Run.Stage + " · " + cmp.Or(slot.Run.Detail, "unknown")
+			if slot.Run.Lease > 0 && !slot.Run.LeaseUntil.IsZero() {
+				remaining := max(slot.Run.LeaseUntil.Sub(m.now()), 0)
+				cells := min(int(remaining*8/slot.Run.Lease), 8)
+				body = append(body, dim.Render("Lease "+strings.Repeat("━", cells)+strings.Repeat("─", 8-cells)))
+			}
+			if !slot.Run.Started.IsZero() {
+				elapsed = age(max(m.now().Sub(slot.Run.Started), 0))
+			}
+		}
+	}
+	body = append(body, m.wrapSegments(inner, seg{dim, "Operation "}, seg{text, operation})...)
+	body = append(body, fit(inner, seg{dim, "Elapsed "}, seg{text, elapsed}))
+	if r.DeliveryMode != "" {
+		body = append(body, fit(inner, seg{dim, "Delivery "}, seg{text, r.DeliveryMode}))
+	}
+	if r.TargetBranch != "" {
+		body = append(body, m.wrapSegments(inner, seg{dim, "Target "}, seg{text, r.TargetBranch})...)
+	}
+	if r.Waiting != "" && r.Waiting != "-" {
+		body = append(body, m.wrapSegments(inner, seg{dim, "Waiting "}, seg{text, r.Waiting})...)
+	}
+	if r.Hold != "" {
+		body = append(body, fit(inner, seg{dim, "Hold "}, seg{text, r.Hold}))
+	}
+	if len(r.Children) > 0 {
+		body = append(body, fit(inner, seg{text, fmt.Sprintf("%d/%d children done", r.CompletedChildren, len(r.Children))}))
+		body = append(body, m.wrapSegments(inner, seg{dim, "Children "}, seg{accent, strings.Join(r.Children, ", ")})...)
+	}
 	if e.parent != "" {
 		links = append(links, seg{dim, "parent "}, seg{accent, ticketRef(e.parent)})
 	}
@@ -653,6 +757,19 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	if r.WorkState.Branch != "" {
 		body = append(body, fit(inner, seg{dim, "branch "}, seg{text, r.WorkState.Branch}))
 	}
+	if r.URL != "" {
+		body = append(body, m.wrapSegments(inner, seg{dim, "Tracker "}, seg{accent, r.URL})...)
+	}
+	if m.contentRef == r.Ref && m.contentOK {
+		body = append(body, "", dim.Bold(true).Render("TICKET CONTENT"))
+		if m.content == "" {
+			body = append(body, dim.Render("Tracker description is empty"))
+		} else {
+			body = append(body, s.markdown(m.content, inner)...)
+		}
+	} else {
+		body = append(body, dim.Render("Description unavailable"), dim.Render("Acceptance criteria unavailable"))
+	}
 
 	ws := r.WorkState
 	stage := ws.Stage
@@ -662,13 +779,89 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	body = append(body, "", dim.Bold(true).Render("WORK STATE"))
 	for _, row := range [][2]string{
 		{"Stage", stage}, {"Branch", ws.Branch}, {"PR", ws.PR}, {"Last checkpoint", ws.LastCheckpoint},
-		{"Open questions", strings.Join(ws.OpenQuestions, "; ")}, {"Next step", ws.Next},
+		{"Open questions", strings.Join(ws.OpenQuestions, "; ")}, {"Next step", cmp.Or(ws.Next, "unknown")},
 	} {
 		body = append(body, fit(inner, seg{dim, pad(row[0], workStateLabel)}, seg{text, cmp.Or(row[1], "—")}))
 	}
 
-	body = append(body, "", dim.Bold(true).Render("JOURNAL"))
-	body = append(body, m.timeline(r.Journal, inner)...)
+	// The latest plan replaces earlier plans (spec section 10.2).
+	for i := len(r.Journal) - 1; i >= 0; i-- {
+		p := r.Journal[i].Plan
+		if r.Journal[i].Kind != journal.Plan || p == nil {
+			continue
+		}
+		body = append(body, "", dim.Bold(true).Render("PLAN"))
+		body = append(body, m.wrapSegments(inner, seg{text, p.Summary})...)
+		for i, slice := range p.Slices {
+			body = append(body, m.wrapSegments(inner, seg{text, fmt.Sprintf("%d. %s", i+1, slice)})...)
+		}
+		for _, seam := range p.Seams {
+			body = append(body, m.wrapSegments(inner, seg{dim, "Seam "}, seg{text, seam})...)
+		}
+		break
+	}
+	for i := len(r.Journal) - 1; i >= 0; i-- {
+		cp := r.Journal[i].Checkpoint
+		if r.Journal[i].Kind != journal.Checkpoint || cp == nil {
+			continue
+		}
+		body = append(body, "", dim.Bold(true).Render("CHECKPOINT EVIDENCE"))
+		body = append(body, m.wrapSegments(inner, seg{text, cp.Done})...)
+		body = append(body, m.wrapSegments(inner, seg{dim, "Commit "}, seg{text, cmp.Or(cp.Commit, "unknown")})...)
+		for _, file := range cp.Files {
+			body = append(body, m.wrapSegments(inner, seg{dim, "File "}, seg{text, file})...)
+		}
+		for _, name := range slices.Sorted(maps.Keys(cp.Checks)) {
+			body = append(body, m.wrapSegments(inner, seg{text, name + ": " + cp.Checks[name]})...)
+		}
+		break
+	}
+	for i := len(r.Journal) - 1; i >= 0; i-- {
+		review := r.Journal[i].Review
+		if r.Journal[i].Kind != journal.Review || review == nil {
+			continue
+		}
+		body = append(body, "", dim.Bold(true).Render("REVIEW · "+review.Verdict))
+		body = append(body, m.wrapSegments(inner, seg{text, review.Summary})...)
+		for _, finding := range review.Findings {
+			body = append(body, m.wrapSegments(inner, seg{text, finding})...)
+		}
+		break
+	}
+	body = append(body, "", dim.Bold(true).Render("RUN HISTORY [R]"))
+	if m.runsOpen {
+		for i, run := range r.Runs {
+			elapsed := "unknown"
+			if !run.Started.IsZero() {
+				end := run.Ended
+				if end.IsZero() && run.State == "running" {
+					end = m.now()
+				}
+				if !end.IsZero() {
+					elapsed = age(end.Sub(run.Started))
+				}
+			}
+			mark := "  "
+			if i == min(m.runSelection, len(r.Runs)-1) {
+				mark = "> "
+			}
+			body = append(body, m.wrapSegments(inner, seg{text, fmt.Sprintf("%s%s %s %s · $%.2f · elapsed %s · tokens %d in / %d out", mark, run.ID, run.Profile, run.State, run.Cost, elapsed, run.InputTokens, run.OutputTokens)})...)
+		}
+	}
+	body = append(body, "", dim.Bold(true).Render("PREVIOUS ANSWERS [A]"))
+	if m.answersOpen {
+		var answers []journal.Entry
+		for _, entry := range r.Journal {
+			if entry.Kind == journal.Answer {
+				answers = append(answers, entry)
+			}
+		}
+		body = append(body, m.timeline(answers, inner)...)
+	}
+	body = append(body, "", dim.Bold(true).Render("JOURNAL [J]"))
+	if !m.journalClosed {
+		body = append(body, m.timeline(r.Journal, inner)...)
+	}
 	return body, note
 }
 
