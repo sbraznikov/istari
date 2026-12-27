@@ -8,8 +8,24 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/tui"
 )
+
+func TestBoardDetailShowsTheRecordedPlan(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 60, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Planned work", State: "ready", Journal: []journal.Entry{
+			{Kind: journal.Plan, Plan: &journal.PlanEntry{Summary: "Replace the ticket screens", Slices: []string{"Add the board", "Add ticket detail"}, Seams: []string{"Public Model Update and View"}}},
+		}},
+	}}}})
+	view := plain(press(m, "enter").View())
+	for _, want := range []string{"Replace the ticket screens", "Add the board", "Add ticket detail", "Public Model Update and View"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("detail omits plan content %q:\n%s", want, view)
+		}
+	}
+}
 
 func TestBoardDetailReportsUnavailableTicketContent(t *testing.T) {
 	t.Parallel()

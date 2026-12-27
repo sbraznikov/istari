@@ -721,6 +721,22 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 		body = append(body, fit(inner, seg{dim, pad(row[0], workStateLabel)}, seg{text, cmp.Or(row[1], "—")}))
 	}
 
+	// The latest plan replaces earlier plans (spec section 10.2).
+	for i := len(r.Journal) - 1; i >= 0; i-- {
+		p := r.Journal[i].Plan
+		if r.Journal[i].Kind != journal.Plan || p == nil {
+			continue
+		}
+		body = append(body, "", dim.Bold(true).Render("PLAN"))
+		body = append(body, m.wrapSegments(inner, seg{text, p.Summary})...)
+		for i, slice := range p.Slices {
+			body = append(body, m.wrapSegments(inner, seg{text, fmt.Sprintf("%d. %s", i+1, slice)})...)
+		}
+		for _, seam := range p.Seams {
+			body = append(body, m.wrapSegments(inner, seg{dim, "Seam "}, seg{text, seam})...)
+		}
+		break
+	}
 	body = append(body, "", dim.Bold(true).Render("JOURNAL"))
 	body = append(body, m.timeline(r.Journal, inner)...)
 	return body, note
