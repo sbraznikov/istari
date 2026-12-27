@@ -16,37 +16,23 @@ import (
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
-// ticketsScreen is the TUI on the Tickets tab with the open tickets rows of
-// the project billing, 160 columns wide and 30 lines high.
+// ticketsScreen is the project board with Backlog expanded.
 func ticketsScreen(t *testing.T, rows ...tui.TicketRow) tui.Model {
 	t.Helper()
 	st := billing()
 	st.Tickets = rows
-	return press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 30}), "2")
+	return press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 30}), "B")
 }
 
 // refRe matches a short ticket reference: service#210.
 var refRe = regexp.MustCompile(`[a-z]+#[0-9]+`)
 
-// tableRefs returns the first ticket reference of each table line of the
-// view, from the line under the column titles on.
+// tableRefs returns the ticket reference of each visible board card.
 func tableRefs(m tui.Model) []string {
 	var out []string
-	table := false
 	for _, l := range lines(m) {
-		if strings.Contains(l, "TICKET") {
-			table = true
-			continue
-		}
-		if !table {
-			continue
-		}
-		// The left panel ends before column 108.
-		if left := []rune(l); len(left) > 108 {
-			l = string(left[:108])
-		}
-		if ref := refRe.FindString(l); ref != "" {
-			out = append(out, ref)
+		if ref := regexp.MustCompile(`^[ >]*([a-z]+#[0-9]+) P[0-3] `).FindStringSubmatch(l); ref != nil {
+			out = append(out, ref[1])
 		}
 	}
 	return out
@@ -407,8 +393,8 @@ func TestSlashFiltersTheRowsByReferenceTitleOrStateAndEscapeClearsIt(t *testing.
 			t.Errorf("after %q the rows = %v, want %v", c.keys, refs, c.want)
 		}
 	}
-	if got := lines(press(m, "/", "cache"))[3]; !strings.Contains(got, "│ / cache") {
-		t.Errorf("the line under the counters = %q, want the filter / cache", got)
+	if got := footerOf(press(m, "/", "cache")); !strings.Contains(got, "/ cache") {
+		t.Errorf("footer = %q, want the search text / cache", got)
 	}
 }
 
