@@ -10,6 +10,25 @@ import (
 // boardBody groups tickets by state. Holds do not change their column
 // (spec sections 4.1 and 10.1).
 func (m Model) boardBody(height int) []string {
+	if m.fullPreview && m.opts.Width >= 100 {
+		rows := m.boardRows()
+		if len(rows) > 0 {
+			left := m
+			left.fullPreview = false
+			left.opts.Width = m.opts.Width / 2
+			board := left.boardBody(height)
+			detail := m.preview(entry{row: rows[min(m.row, len(rows)-1)]}, m.opts.Width-left.opts.Width, height)
+			out := make([]string, height)
+			for i := range height {
+				line := ""
+				if i < len(board) {
+					line = board[i]
+				}
+				out[i] = m.st.fit(line, left.opts.Width) + detail[i]
+			}
+			return out
+		}
+	}
 	if m.log != nil {
 		return m.logPanel(height)
 	}
@@ -59,7 +78,12 @@ func (m Model) boardBody(height int) []string {
 			continue
 		}
 		for _, row := range rows {
-			line := fmt.Sprintf("  %s %s %s · %s", ticketRef(row.Ref), row.priority(), row.Title, age(row.Age))
+			mark := "  "
+			selected := m.boardRows()
+			if len(selected) > 0 && selected[min(m.row, len(selected)-1)].Ref == row.Ref {
+				mark = "> "
+			}
+			line := fmt.Sprintf("%s%s %s %s · %s", mark, ticketRef(row.Ref), row.priority(), row.Title, age(row.Age))
 			out = append(out, m.st.fg(RoleText).Render(pad(line, max(m.opts.Width-2, 1))))
 			if len(row.Children) > 0 {
 				out = append(out, fmt.Sprintf("  %d/%d children done", row.CompletedChildren, len(row.Children)))

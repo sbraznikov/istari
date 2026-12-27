@@ -4,8 +4,37 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/sbraznikov/istari/internal/tui"
 )
+
+func TestBoardRefreshKeepsTheOpenTicketWhenItsStageChanges(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 120, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "First ticket", State: "ready"},
+		{Ref: "#2", Title: "Selected ticket", State: "planning"},
+	}}}, Poll: func() (tui.PollData, error) {
+		return tui.PollData{Projects: []tui.Status{{Tickets: []tui.TicketRow{
+			{Ref: "#2", Title: "Selected ticket", State: "in_review", Priority: "P0"},
+			{Ref: "#1", Title: "First ticket", State: "ready"},
+		}}}}, nil
+	}})
+	m = press(m, "j", "enter")
+	next, _ := m.Update(tui.PollMsg{})
+	view := plain(next.View())
+	for _, want := range []string{"Backlog (0)", "WORK STATE", "Selected ticket"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("wide detail has no %q:\n%s", want, view)
+		}
+	}
+	model := next.(tui.Model)
+	model = press(model, "esc", "enter")
+	narrow, _ := model.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
+	if view := plain(narrow.View()); !strings.Contains(view, "Selected ticket") || strings.Contains(view, "First ticket") {
+		t.Errorf("refresh selected another ticket:\n%s", view)
+	}
+}
 
 func TestTheBoardKeepsEveryTicketInItsStage(t *testing.T) {
 	t.Parallel()

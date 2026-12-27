@@ -277,6 +277,11 @@ func (m Model) poll() Model {
 	if m.opts.Poll == nil {
 		return m
 	}
+	selected := ""
+	rows := m.boardRows()
+	if len(rows) > 0 {
+		selected = rows[min(m.row, len(rows)-1)].Ref
+	}
 	data, err := m.opts.Poll()
 	if err != nil {
 		m.pollFailure = fmt.Sprintf("poll: %v", err)
@@ -286,7 +291,14 @@ func (m Model) poll() Model {
 	m.lastData = m.now()
 	m.project = min(m.project, max(len(m.opts.Projects)-1, 0))
 	m.sel = min(m.sel, max(m.busy()-1, 0))
-	m.row = min(m.row, max(len(m.entries())-1, 0))
+	rows = m.boardRows()
+	m.row = min(m.row, max(len(rows)-1, 0))
+	for i, row := range rows {
+		if row.Ref == selected {
+			m.row = i
+			break
+		}
+	}
 	m.item = min(m.item, max(len(m.waiting())-1, 0))
 	return m
 }
