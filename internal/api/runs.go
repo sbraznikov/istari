@@ -12,6 +12,7 @@ import (
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
 // CodeTrackerUnavailable answers a submit whose tracker write met an outage:
@@ -45,11 +46,34 @@ func (s *Server) rejectOrYield(ctx context.Context, run runner.Run, err error) e
 // requirePullRequest refuses completion without a tracked PR and keeps the
 // run active so the implementer can finish its work (spec section 4.3).
 // Without GitHub access there are no pull requests to require.
-func (s *Server) requirePullRequest(ctx context.Context, run runner.Run) error {
+func (s *Server) requirePullRequest(ctx context.Context, run runner.Run, evidence *journal.CompletionEvidence) error {
 	if s.watch == nil {
 		return nil
 	}
-	_, err := s.watch.PullRequestOf(ctx, run.Ticket)
+	pr, err := s.watch.PullRequestOf(ctx, run.Ticket)
+	if err == nil {
+		if s.prs == nil {
+			return &core.Error{Code: core.CodeInvalidState, Message: "cannot check implementation evidence. Restore the PR workspace before completion"}
+		}
+		if err := s.prs.RequirePublished(ctx, run, pr); err != nil {
+			return err
+		}
+		ref, err := tickets.ParseRef(run.Ticket)
+		if err != nil {
+			return err
+		}
+		if s.tracker == nil {
+			return &core.Error{Code: core.CodeInvalidState, Message: "cannot read the ticket criteria. Restore tracker access before completion"}
+		}
+		ticket, err := s.tracker.Get(ctx, ref)
+		if err == nil {
+			err = s.prs.RequireEvidence(ctx, run, ref, ticket.Body, evidence)
+		}
+		if errors.Is(err, tickets.ErrUnavailable) {
+			return s.rejectOrYield(ctx, run, err)
+		}
+		return err
+	}
 	if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}

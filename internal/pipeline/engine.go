@@ -75,6 +75,8 @@ type EngineOptions struct {
 	// of a review task; submitted is false while it has none (spec 7.6:
 	// the verdict is code's). nil: the review task's completion passes.
 	Review func(ctx context.Context, ref, task string) (findings int, submitted bool, err error)
+	// Unpublished reports a PR head that has not passed pr open.
+	Unpublished func(ctx context.Context, ref string) (bool, error)
 	// Merged tells whether the PR watch saw the ticket's pull request merged:
 	// a human may merge it before istari's own merge stage, and the ticket
 	// then finishes through T11 (spec 4.8). nil: only istari merges.
@@ -542,6 +544,17 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 	if tk.State == core.TicketInReview || tk.State == core.TicketAwaitingApproval {
 		if handled, err := e.conflict(ctx, tk, r); handled || err != nil {
 			return err
+		}
+	}
+	// Older daemons could complete implementation after a checkpoint
+	// without updating the PR. Return that work to the implementer.
+	if e.opts.Unpublished != nil && !r.done("review") && (tk.State == core.TicketInReview || (tk.State == core.TicketInProgress && r.done("implement"))) {
+		stale, err := e.opts.Unpublished(ctx, tk.Ref)
+		if err != nil {
+			return err
+		}
+		if stale {
+			return e.reviewRework(ctx, tk, fire)
 		}
 	}
 	switch tk.State {

@@ -240,3 +240,27 @@ func needsRefs(prose, word, repo string) []ref {
 	}
 	return out
 }
+
+// Criteria returns the acceptance items in ticket order. A continuation
+// belongs to its list item. A paragraph without a list is one criterion.
+func Criteria(src string) []string {
+	var items []string
+	var current string
+	for line := range strings.Lines(parse(src).sections["Acceptance criteria"]) {
+		line = strings.TrimSpace(line)
+		if line == "" || criterionStart.MatchString(line) {
+			if current != "" {
+				items = append(items, current)
+			}
+			current = line
+		} else {
+			current = strings.TrimSpace(current + " " + line)
+		}
+	}
+	if current != "" {
+		items = append(items, current)
+	}
+	return items
+}
+
+var criterionStart = regexp.MustCompile(`^([-*+]|[0-9]+[.)])\s+`)

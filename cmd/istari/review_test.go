@@ -302,7 +302,9 @@ The feature file.
 
 **Blast Radius:** none
 BODY
-  "$istari" complete "implemented" >> "$log" 2>&1
+  "$istari" complete "implemented" --evidence - >> "$log" 2>&1 <<DATA
+{"head":"$(git rev-parse HEAD)","items":{"slice:1":{"status":"done","evidence":"feature.txt"},"criterion:1":{"status":"done","evidence":"burst test"}}}
+DATA
   ;;
 reviewer)
   "$istari" review submit --file - >> "$log" 2>&1 <<'REPORT'
@@ -682,5 +684,161 @@ func TestTheImplementerRepliesToAFindingOfTheLatestReview(t *testing.T) {
 	want := "**Reply** to finding 1 of review " + review + " — agent:"
 	if len(replies) == 0 || !strings.HasPrefix(replies[0], want) || !strings.Contains(replies[0], "The proxy in front refuses a burst already.") {
 		t.Fatalf("reply entries = %q, want one starting %q with the text\nagent log:\n%s", replies, want, out)
+	}
+}
+
+func TestCheckpointOnOpenPRRequiresPublicationBeforeReview(t *testing.T) {
+	t.Parallel()
+	const cfg = `[merge]
+require_ci = false
+[checks]
+test = "true"
+full = "true"
+verify_red = false
+`
+	d, gh, n, log := pipelineDaemon(t, cfg, func(log string) string {
+		script := fmt.Sprintf(earlyReviewAgent, binary, log, validReport)
+		update := `  echo second > feature.txt
+  "$istari" checkpoint "second; update PR" >> "$log" 2>&1
+  git rev-parse HEAD > "$log.head"
+  while [ ! -e "$log.watch" ]; do sleep 0.05; done
+  "$istari" complete "premature" >> "$log" 2>&1 && exit 0
+` + implementerOpens[strings.Index(implementerOpens, "  \"$istari\" pr open"):] + "\n"
+		return strings.Replace(script, `  "$istari" complete "implemented"`, update+`  "$istari" complete "implemented"`, 1)
+	})
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	d.releaseImplementer(t, ref, log)
+	var head string
+	waitFor(t, d, log, "second checkpoint", func() bool {
+		b, _ := os.ReadFile(log + ".head")
+		head = strings.TrimSpace(string(b))
+		return len(head) == 40
+	})
+	pr := findPull(gh)
+	gh.SetHeadSHA(pr, head)
+	d.step(t, "watch")
+	if err := os.WriteFile(log+".watch", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	endedRuns(t, d, log, "implementer", 1)
+	if got := d.eventTypes(t, ref, "vcs.pushed"); len(got) != 2 || gh.IssueCount() != pr {
+		out, _ := os.ReadFile(log)
+		t.Fatalf("want two publications on one PR, got %v: %s", got, out)
+	}
+	d.step(t, "watch")
+	d.step(t, "pipeline")
+	endedReviews(t, d, log, 1)
+	d.step(t, "pipeline")
+	d.step(t, "pipeline")
+	var tk struct{ State string }
+	d.mustCLI(t, &tk, "ticket", "show", ref)
+	var reports []struct {
+		Payload struct{ Review struct{ Head string } }
+	}
+	d.mustCLI(t, &reports, "tail", "--ticket", ref, "--type", "journal.review")
+	if tk.State != "awaiting_approval" || len(reports) != 1 || reports[0].Payload.Review.Head != head {
+		out, _ := os.ReadFile(log)
+		t.Fatalf("state %s, reports %+v, want one review of %s before approval: %s", tk.State, reports, head, out)
+	}
+}
+
+func TestRedCheckpointCannotUpdateAnExistingPullRequest(t *testing.T) {
+	t.Parallel()
+	const cfg = `[merge]
+require_ci = false
+[checks]
+test = "grep feature feature.txt"
+full = "true"
+verify_red = false
+`
+	d, gh, n, log := pipelineDaemon(t, cfg, func(log string) string {
+		script := fmt.Sprintf(earlyReviewAgent, binary, log, validReport)
+		open := implementerOpens[strings.Index(implementerOpens, "  \"$istari\" pr open"):]
+		update := `  echo broken > feature.txt
+  "$istari" checkpoint "broken; fix" >> "$log" 2>&1
+` + strings.Replace(open, "|| exit 0", "&& exit 0", 1) + `
+  "$istari" complete "premature" >> "$log" 2>&1 && exit 0
+  echo "fixed feature" > feature.txt
+  "$istari" checkpoint "fixed; update" >> "$log" 2>&1
+` + open + "\n"
+		return strings.Replace(script, `  "$istari" complete "implemented"`, update+`  "$istari" complete "implemented"`, 1)
+	})
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	d.releaseImplementer(t, ref, log)
+	endedRuns(t, d, log, "implementer", 1)
+	out, _ := os.ReadFile(log)
+	if !strings.Contains(string(out), "failed checkpoint checks: test") || len(d.eventTypes(t, ref, "vcs.pushed")) != 2 || gh.IssueCount() != 2 {
+		t.Fatalf("want a named failure and a successful update on the same PR: %s", out)
+	}
+}
+
+func TestHeldReviewOfAnUnpublishedHeadReturnsToImplementationOnce(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log := pipelineDaemon(t, "[merge]\nrequire_ci = false\n", func(log string) string {
+		agent := fmt.Sprintf(earlyReviewAgent, binary, log, validReport)
+		return strings.Replace(agent, "reviewer)\n", `reviewer)
+  "$istari" ask "The tracked head differs. How do I proceed?" >> "$log" 2>&1
+  exit 0
+`, 1)
+	})
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	d.releaseImplementer(t, ref, log)
+	endedRuns(t, d, log, "implementer", 1)
+	d.step(t, "pipeline")
+	endedReviews(t, d, log, 1)
+	d.mustCLI(t, nil, "pause", "--all")
+	gh.SetHeadSHA(findPull(gh), strings.Repeat("b", 40))
+	d.step(t, "watch")
+	d.step(t, "pipeline")
+	d.mustCLI(t, nil, "ticket", "answer", ref, "Update this PR and run the checks.")
+	d.step(t, "pipeline")
+	d.step(t, "pipeline")
+	var tk struct{ State, Hold string }
+	d.mustCLI(t, &tk, "ticket", "show", ref)
+	var tasks []struct {
+		Role, State string
+		Attempts    int
+	}
+	d.mustCLI(t, &tasks, "task", "list")
+	var ready int
+	for _, task := range tasks {
+		if task.Role == "implementer" && task.State == "ready" {
+			ready++
+		}
+		if task.Role == "reviewer" && (task.Attempts != 0 || task.State == "ready") {
+			t.Fatalf("unexpected reviewer task %+v", task)
+		}
+	}
+	if tk.State != "in_progress" || tk.Hold != "" || ready != 1 || len(d.eventTypes(t, ref, "journal.review")) != 0 {
+		t.Fatalf("want one implementer and no report, got %+v %+v", tk, tasks)
+	}
+}
+
+func TestLiveHeadAdvanceDuringReviewSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
+	d, gh, n, log := pipelineDaemon(t, "[merge]\nrequire_ci = false\n", func(log string) string {
+		agent := fmt.Sprintf(earlyReviewAgent, binary, log, validReport)
+		return strings.Replace(agent, "reviewer)\n", `reviewer)
+  touch "$log.review"
+  while [ ! -e "$log.submit" ]; do sleep 0.05; done
+`, 1)
+	})
+	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
+	d.releaseImplementer(t, ref, log)
+	endedRuns(t, d, log, "implementer", 1)
+	d.step(t, "pipeline")
+	waitFor(t, d, log, "reviewer", func() bool { _, err := os.Stat(log + ".review"); return err == nil })
+	d.mustCLI(t, nil, "pause", "--all")
+	gh.SetHeadSHA(findPull(gh), strings.Repeat("c", 40))
+	if err := os.WriteFile(log+".submit", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := endedReviews(t, d, log, 1)[0]
+	if task := showTask(t, d, run.Task); task.Attempts != 0 || len(d.eventTypes(t, ref, "journal.review")) != 0 {
+		t.Fatalf("stale review spent an attempt or recorded a report: %+v", task)
+	}
+	d.step(t, "pipeline")
+	if taskState(t, d, ref, "implementer") != "ready" {
+		t.Fatal("the new head needs an implementer")
 	}
 }

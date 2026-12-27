@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -153,7 +154,7 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 			return render(cmd.OutOrStdout(), opts, w, []string{"WHAT", "VALUE"}, rows)
 		},
 	}
-	var ciUnrelated string
+	var ciUnrelated, evidence string
 	complete := writeCommand(opts, &cobra.Command{
 		Use: "complete [message]", Short: "For an agent: say the work of the task is done", Args: Args(cobra.MaximumNArgs(1)),
 	}, func(cmd *cobra.Command, args []string, key string) error {
@@ -162,6 +163,21 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 			return err
 		}
 		req := api.RunCompleteRequest{Actor: actor, CIUnrelated: ciUnrelated}
+		if evidence != "" {
+			data, err := readFileOrStdin(cmd, evidence)
+			if err != nil {
+				return err
+			}
+			req.Evidence = new(journal.CompletionEvidence)
+			dec := json.NewDecoder(bytes.NewReader(data))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(req.Evidence); err != nil {
+				return fmt.Errorf("complete: read evidence JSON: %w", err)
+			}
+			if err := dec.Decode(new(any)); err != io.EOF {
+				return errors.New("complete: supply exactly one evidence object")
+			}
+		}
 		switch {
 		case len(args) == 1:
 			req.Message = args[0]
@@ -174,6 +190,7 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 		}
 		return render(cmd.OutOrStdout(), opts, res, []string{"OK"}, [][]string{{"the task completes when the run ends"}})
 	})
+	complete.Flags().StringVar(&evidence, "evidence", "", "implementer evidence JSON file or - for stdin: head and items keyed by slice:N, criterion:N and finding:N with status and evidence")
 	complete.Flags().StringVar(&ciUnrelated, "ci-unrelated", "", "for the implementer: the red CI is not caused by the change, and why; istari reruns the failed jobs, at most twice per head")
 	checkpoint := writeCommand(opts, &cobra.Command{
 		Use:   "checkpoint \"<done>; <next>\"",
