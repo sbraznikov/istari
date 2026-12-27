@@ -27,7 +27,7 @@ import (
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
-func TestBoardDetailReadsTrackerContentThroughTheDaemonWithoutChangingTheTicket(t *testing.T) {
+func TestBoardDetailOmitsTrackerContentAndDoesNotChangeTheTicket(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	gh := githubtest.New(t, githubtest.Siblings("acme/service"))
 	gh.SeedIn("acme/service", "Content", "Description from tracker\n\n## Acceptance criteria\n- [ ] Show the board", "alex")
@@ -38,9 +38,12 @@ func TestBoardDetailReadsTrackerContentThroughTheDaemonWithoutChangingTheTicket(
 	}
 	before := eventsOf(t, s, ref)
 	view := sgrRe.ReplaceAllString(topOn(t, "1", "enter").View(), "")
-	for _, want := range []string{"Description from tracker", "Acceptance criteria", "Show the board"} {
-		if !strings.Contains(view, want) {
-			t.Errorf("detail omits %q:\n%s", want, view)
+	if !strings.Contains(view, "Content") {
+		t.Fatal("detail lost the ticket title")
+	}
+	for _, hidden := range []string{"Description from tracker", "Acceptance criteria", "Show the board"} {
+		if strings.Contains(view, hidden) {
+			t.Errorf("detail shows %q", hidden)
 		}
 	}
 	if after := eventsOf(t, s, ref); !slices.Equal(after, before) {
@@ -249,7 +252,7 @@ func TestTopBoardAndDetailShowProjectTicketsAndRecordedCheckpoint(t *testing.T) 
 		t.Errorf("board includes a child from another project:\n%s", frame)
 	}
 	frame = sgrRe.ReplaceAllString(topOn(t, "1", "/", "#210", "enter", "enter").View(), "")
-	for _, want := range []string{"New report format", "istari/210/report-format", "slice 1 green", "77b0f13", "core#57", "$4.10 / $30"} {
+	for _, want := range []string{"New report format", "slice 1 green", "core#57", "CHILDREN"} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("detail omits %q:\n%s", want, frame)
 		}
@@ -357,8 +360,8 @@ func TestTopShowsRunsUnderTheirBoardTicketsWithoutInventedProgress(t *testing.T)
 	for _, want := range []*regexp.Regexp{
 		regexp.MustCompile(`2/4 slots`),
 		regexp.MustCompile(`service#211 P2`),
-		regexp.MustCompile(`implementer-1 · implement ·`),
-		regexp.MustCompile(`reviewer-1 · review · round 2 of 3`),
+		regexp.MustCompile(`implementer-1`),
+		regexp.MustCompile(`reviewer-1`), regexp.MustCompile(`round 2 of 3`),
 	} {
 		if !want.MatchString(frame) {
 			t.Errorf("the frame has no line that matches %q:\n%s", want, frame)

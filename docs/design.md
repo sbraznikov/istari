@@ -1416,8 +1416,8 @@ Review (`in_review`), Delivery (`awaiting_approval`).
 Keep empty stage columns visible. Omit new and ready tickets from the board and History.
 Needs You and search list matching new and ready tickets in a separate group without adding stage columns.
 Use stage colors for card borders. Show a hold and its blocking references on one line. Do not repeat the hold.
-At 240 columns or more, stages appear beside each other in panels. Smaller terminals stack the stage groups.
-History, expanded Done and Needs You use stacked groups so that expanded cards remain reachable.
+Keep the four stage columns side by side when the terminal changes size. On narrow screens, remove the outer panel borders and shorten stage names and ticket references as necessary.
+History, expanded Done, search and Needs You use stacked groups so that expanded cards remain reachable.
 Done contains tickets completed today in UTC and starts collapsed with its count.
 History includes older done tickets and all canceled tickets.
 A hold never moves a card out of its stage.
@@ -1446,16 +1446,16 @@ When a filter removes a card, select the nearest remaining card.
 
 At 100 columns or more, center ticket detail over the board. Use 85% of its width and height.
 Keep the board layout behind the overlay. Use full-screen detail below 100 columns or eight body rows.
-Format description headings, bullet lists, checklists and fenced code. Keep decision text separate.
-Escape returns to the same card and board scroll position.
-Pending questions and decisions come first. Show current operation, last activity, recorded next step and blockers.
-Include description, acceptance criteria, plan, parent, children, dependencies, checks, review findings, branch,
-PR or direct candidate, last checkpoint, spend and budget when available.
-Direct detail includes mode, target, base, candidate, published SHA, step, check results, findings and verdict.
-Hide PR-only actions for direct tickets.
-Show change summary, changed files, commits and access to the diff when available.
-Show usage, cost and elapsed time. Missing metadata stays unknown.
-Group journal, previous answers and run history in expandable sections.
+Enter and click open the same view. Escape restores the selected card and the board scroll position.
+Show the ticket title and stage. Show pending questions and decisions first, followed by recorded work, blockers and delivery links.
+Use the active agent, current operation and elapsed time when available. Keep direct delivery separate from PR actions.
+Show up to eight recent outcomes in reverse journal order with UTC timestamps. Combine consecutive duplicates.
+Use stage milestones, plan summaries, answers, decisions, checkpoints, review results and CI failures.
+Show the latest checkpoint checks and the child tickets with their recorded states and titles.
+Omit missing fields, empty sections, commands, raw events and technical notes from the summary.
+Do not request the tracker description or acceptance criteria. The operator can open the tracker with o.
+J switches between the summary and journal. A shows previous answers. R shows run history.
+Opening another ticket starts with the summary.
 Wrap journal text and retain line breaks. Open full logs only on demand.
 Use `ctrl+d`/`ctrl+u` for half-page scrolling and `pgdown`/`pgup` for pages.
 
@@ -1501,7 +1501,7 @@ Actions give pending feedback before their API command completes, then success o
 | `l` | full run log |
 | `R` | expand or collapse run history in detail |
 | `[`, `]` | select a recorded run; `l` opens its log when history is expanded |
-| `J`, `A` | collapse journal, expand previous answers in detail |
+| `J`, `A` | toggle journal or previous answers in detail |
 | `T` | next theme |
 | `?` | help |
 

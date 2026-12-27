@@ -27,13 +27,15 @@ func ticketsScreen(t *testing.T, rows ...tui.TicketRow) tui.Model {
 
 // tableRefs returns the ticket reference of each visible board card.
 func tableRefs(m tui.Model) []string {
-	var out []string
-	for _, l := range lines(m) {
-		if ref := regexp.MustCompile(`^[╭│ >]*([a-z]+#[0-9]+) P[0-3] `).FindStringSubmatch(l); ref != nil {
-			out = append(out, ref[1])
+	var columns [4][]string
+	pattern := regexp.MustCompile(`([a-z]*#[0-9]+) P[0-3] `)
+	for _, line := range lines(m) {
+		for _, match := range pattern.FindAllStringSubmatchIndex(line, -1) {
+			col := 4 * lipgloss.Width(line[:match[0]]) / lipgloss.Width(line)
+			columns[col] = append(columns[col], line[match[2]:match[3]])
 		}
 	}
-	return out
+	return slices.Concat(columns[:]...)
 }
 
 func TestTheTicketsTableIsSortedByPriorityThenOldestFirst(t *testing.T) {
@@ -184,22 +186,11 @@ func TestBoardColumnsAndHoldsUseTheColorRoles(t *testing.T) {
 	st.Tickets[2].Hold = "needs_input"
 	m := newModel(t, tui.Options{Theme: signalTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30})
 	view := m.View()
-	cases := map[string][]string{
-		"Planning":       {"text"},
-		"Implementation": {"accent"}, "Review": {"review"}, "Delivery": {"warn"},
+	if got := runeRoles(lineOf(t, view, "Planning "), "−"); !slices.Equal(got, []string{"text", "accent", "review", "warn"}) {
+		t.Errorf("stage colors = %v, want text, accent, review, warn", got)
 	}
-	for ref, want := range cases {
-		if got := runeRoles(lineOf(t, view, ref+" "), "−"); !slices.Equal(got, want) {
-			t.Errorf("column %s = %v, want %v", ref, got, want)
-		}
-	}
-	if got := runeRoles(lineOf(t, view, "◐ needs_input"), "◐"); !slices.Equal(got, []string{"warn"}) {
-		t.Errorf("the hold sign of needs_input = %v, want warn", got)
-	}
-	// The budget hold and the spend that reached it are a limit: err.
-	// The row has a "1" only in the spend 15.00.
-	if got := runeRoles(lineOf(t, view, "◐ budget_exceeded"), "◐"); !slices.Equal(got, []string{"err"}) {
-		t.Errorf("the budget hold and the spend 15.00 = %v, want err", got)
+	if got := runeRoles(lineOf(t, view, "◐ needs_input"), "◐"); !slices.Equal(got, []string{"warn", "err"}) {
+		t.Errorf("hold colors = %v, want warn for needs_input and err for budget_exceeded", got)
 	}
 }
 
@@ -254,7 +245,7 @@ func reportFormatRows() []tui.TicketRow {
 
 // previewOf opens detail and returns the overlay at 160 columns.
 func previewOf(m tui.Model) []string {
-	m = press(m, "enter")
+	m = press(m, "enter", "J")
 	var out []string
 	for _, l := range lines(m) {
 		if r := []rune(l); len(r) > 0 {
@@ -264,24 +255,14 @@ func previewOf(m tui.Model) []string {
 	return out
 }
 
-func TestTheSelectedTicketsPreviewShowsItsLinksWorkStateAndJournalNewestFirst(t *testing.T) {
+func TestJShowsTheSelectedTicketJournalNewestFirst(t *testing.T) {
 	t.Parallel()
 	m := press(ticketsScreen(t, reportFormatRows()...), "/", "#211", "enter")
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 80})
 	m = next.(tui.Model)
 	preview := strings.Join(previewOf(m), "\n")
 	want := []string{
-		"service#211", "P1 · size M · $4.10 / $15",
-		"Use new report format",
-		"parent service#210 · needs core#57 soft",
-		"branch istari/service-211/report-format",
-		"WORK STATE",
-		"Stage            in_progress",
-		"Branch           istari/service-211/report-format",
-		"PR               —",
-		"Last checkpoint  slice 2 green (a41c9e2)",
-		"Open questions   —",
-		"Next step        slice 3 export v2",
+		"service#211", "Use new report format",
 		"JOURNAL",
 		"22:47 ● checkpoint slice 2 green · a41c9e2",
 		"22:40 ● assumption cache size from config",
@@ -441,17 +422,17 @@ func TestUnderAHundredColumnsThePreviewIsHiddenAndEnterOpensItFullScreen(t *test
 			}
 		}
 	}
-	if !has(m, "Implementation (2)") || has(m, "WORK STATE") {
-		t.Errorf("at 99 columns the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "WORK STATE"))
+	if !has(m, "Implementation (2)") || has(m, "╭─ service#211 ") {
+		t.Errorf("at 99 columns the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "╭─ service#211 "))
 	}
 	widths(m)
 	m = press(m, "enter")
-	if has(m, "Implementation (2)") || !has(m, "WORK STATE") || !has(press(m, "pgdown"), "JOURNAL") {
-		t.Errorf("after enter the view has the table %v and the preview %v, want only the preview", has(m, "TICKET"), has(m, "WORK STATE"))
+	if has(m, "Implementation (2)") || !has(m, "╭─ service#211 ") || !has(press(m, "J"), "JOURNAL") {
+		t.Errorf("after enter the view has the table %v and the preview %v, want only the preview", has(m, "TICKET"), has(m, "╭─ service#211 "))
 	}
 	widths(m)
-	if m = press(m, "esc"); !has(m, "Implementation (2)") || has(m, "WORK STATE") {
-		t.Errorf("after esc the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "WORK STATE"))
+	if m = press(m, "esc"); !has(m, "Implementation (2)") || has(m, "╭─ service#211 ") {
+		t.Errorf("after esc the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "╭─ service#211 "))
 	}
 }
 
@@ -474,7 +455,7 @@ func TestTheFillOfTheSelectedRowCoversTheInnerWidthOfThePanel(t *testing.T) {
 	}
 	st := billing()
 	st.Tickets = rows
-	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "2")
+	m := press(newModel(t, tui.Options{Width: 100, Theme: fillTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "2")
 	cases := map[string]struct {
 		keys []string
 		bgs  map[string]string
@@ -665,7 +646,7 @@ func TestTheTicketPreviewScrollsWithoutChangingTheSelectedTicket(t *testing.T) {
 				{Ref: "gh:acme/service#1", Title: "First ticket", State: "planning", Journal: []journal.Entry{{Kind: journal.Comment, Text: strings.Join(text, "\n")}}},
 				{Ref: "gh:acme/service#2", Title: "Second ticket", State: "planning"},
 			}
-			m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Width: width, Height: 20}), "2", "enter")
+			m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Width: width, Height: 20}), "2", "enter", "J")
 			for range 20 {
 				m = press(m, "ctrl+d")
 			}
@@ -673,7 +654,7 @@ func TestTheTicketPreviewScrollsWithoutChangingTheSelectedTicket(t *testing.T) {
 				t.Fatalf("scroll did not reach the journal end: %s", view)
 			}
 			next, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 80})
-			if view := plain(next.(tui.Model).View()); !strings.Contains(view, "WORK STATE") || !strings.Contains(view, "Journal line 39") {
+			if view := plain(next.(tui.Model).View()); !strings.Contains(view, "JOURNAL") || !strings.Contains(view, "Journal line 39") {
 				t.Errorf("resize did not clamp the preview: %s", view)
 			}
 			next, _ = next.Update(tea.WindowSizeMsg{Width: width, Height: 20})
@@ -681,21 +662,21 @@ func TestTheTicketPreviewScrollsWithoutChangingTheSelectedTicket(t *testing.T) {
 			for range 20 {
 				m = press(m, "ctrl+u")
 			}
-			if view := plain(m.View()); !strings.Contains(view, "WORK STATE") {
+			if view := plain(m.View()); !strings.Contains(view, "JOURNAL") {
 				t.Errorf("scroll did not return to the start: %s", view)
 			}
 			m = press(m, "pgdown")
-			if view := plain(m.View()); strings.Contains(view, "WORK STATE") {
+			if view := plain(m.View()); strings.Contains(view, "JOURNAL") {
 				t.Errorf("page down did not scroll: %s", view)
 			}
 			m = press(m, "pgup")
-			if view := plain(m.View()); !strings.Contains(view, "WORK STATE") {
+			if view := plain(m.View()); !strings.Contains(view, "JOURNAL") {
 				t.Errorf("page up did not return to the start: %s", view)
 			}
 			m = press(m, "ctrl+d", "ctrl+d")
 			m = press(m, "j", "k", "esc")
 			m = press(m, "j", "enter")
-			if view := plain(m.View()); !strings.Contains(view, "Second ticket") || !strings.Contains(view, "WORK STATE") {
+			if view := plain(m.View()); !strings.Contains(view, "Second ticket") || strings.Contains(view, "JOURNAL") {
 				t.Errorf("ticket change did not reset the preview: %s", view)
 			}
 		})

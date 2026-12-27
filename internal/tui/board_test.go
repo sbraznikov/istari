@@ -96,7 +96,7 @@ func TestBoardDetailShowsTheRecordedPlan(t *testing.T) {
 		}},
 	}}}})
 	view := plain(press(m, "enter").View())
-	for _, want := range []string{"Replace the ticket screens", "Add the board", "Add ticket detail", "Public Model Update and View"} {
+	for _, want := range []string{"Plan · Replace the ticket screens"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("detail omits plan content %q:\n%s", want, view)
 		}
@@ -139,7 +139,7 @@ func TestWideBoardPlacesStagesBesideEachOtherAndMouseOpensTheClickedColumn(t *te
 		}
 	}
 	next, _ := m.Update(tea.MouseMsg{X: 10, Y: 2, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
-	if view := plain(next.View()); !strings.Contains(view, "WORK STATE") || !strings.Contains(view, "Planning work") {
+	if view := plain(next.View()); !strings.Contains(view, "╭─ #2 ") || !strings.Contains(view, "Planning work") {
 		t.Errorf("mouse did not open the Planning column:\n%s", view)
 	}
 }
@@ -176,9 +176,9 @@ func TestBoardDetailCanCollapseJournalAndExpandPreviousAnswers(t *testing.T) {
 			{Kind: journal.Answer, ID: "q1", Text: "Use the release branch", Actor: "human:alex"},
 		}},
 	}}}})
-	m = press(m, "enter", "J")
-	if view := plain(m.View()); strings.Contains(view, "Use the release branch") {
-		t.Fatalf("collapsed journal still shows its answer:\n%s", view)
+	m = press(m, "enter", "J", "J")
+	if view := plain(m.View()); !strings.Contains(view, "Use the release branch") || strings.Contains(view, "JOURNAL") {
+		t.Fatalf("summary should show only the answer:\n%s", view)
 	}
 	m = press(m, "A")
 	if view := plain(m.View()); !strings.Contains(view, "PREVIOUS ANSWERS") || !strings.Contains(view, "Use the release branch") {
@@ -195,7 +195,7 @@ func TestBoardDetailShowsCheckpointEvidenceAndReviewFindings(t *testing.T) {
 		}},
 	}}}})
 	view := plain(press(m, "enter").View())
-	for _, want := range []string{"abcdef1234567890", "internal/tui/board.go", "test: red", "typecheck: green", "Keep the selected card visible", "Restore focus after refresh"} {
+	for _, want := range []string{"Add the board", "✗ test", "✓ typecheck", "Keep the selected card visible", "rework"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("detail omits evidence %q:\n%s", want, view)
 		}
@@ -213,15 +213,15 @@ func TestBoardPendingQuestionKeepsMarkdownHighlightingWithoutColor(t *testing.T)
 	}
 }
 
-func TestBoardDetailReportsUnavailableTicketContent(t *testing.T) {
+func TestBoardDetailOmitsEmptySections(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 60, Projects: []tui.Status{{Tickets: []tui.TicketRow{
 		{Ref: "#1", Title: "Ticket content", State: "planning", URL: "https://github.com/acme/service/issues/1"},
 	}}}})
 	view := plain(press(m, "enter").View())
-	for _, want := range []string{"Description unavailable", "Acceptance criteria unavailable", "https://github.com/acme/service/issues/1", "Next step        unknown"} {
-		if !strings.Contains(view, want) {
-			t.Errorf("detail omits %q:\n%s", want, view)
+	for _, want := range []string{"unavailable", "unknown", "HISTORY", "CHECKS", "CHILDREN", "Tracker "} {
+		if strings.Contains(view, want) {
+			t.Errorf("detail includes %q:\n%s", want, view)
 		}
 	}
 }
@@ -257,10 +257,10 @@ func TestBoardNavigationSkipsCompletedTicketsOutsideTheRecentWindow(t *testing.T
 func TestBoardDetailPageScrollReachesTheJournal(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 12, Projects: []tui.Status{{Tickets: []tui.TicketRow{
-		{Ref: "#1", Title: "Long detail", State: "planning"},
+		{Ref: "#1", Title: "Long detail", State: "planning", Journal: []journal.Entry{{Kind: journal.Note, Text: strings.Repeat("Long text\n", 12) + "journal end"}}},
 	}}}})
-	m = press(m, "enter", "pgdown", "pgdown", "pgdown")
-	if view := plain(m.View()); !strings.Contains(view, "JOURNAL") {
+	m = press(m, "enter", "J", "pgdown", "pgdown", "pgdown")
+	if view := plain(m.View()); !strings.Contains(view, "journal end") {
 		t.Errorf("page scrolling does not reach the journal:\n%s", view)
 	}
 }
@@ -281,15 +281,15 @@ func TestBoardNavigationFollowsStageOrderBeforePriority(t *testing.T) {
 	}
 }
 
-func TestBoardChildDetailLinksItsParent(t *testing.T) {
+func TestBoardShowsChildrenInTheParentDetail(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
 		{Ref: "#1", Title: "Parent", State: "in_progress", Children: []string{"#2"}},
 		{Ref: "#2", Title: "Child", State: "planning"},
 	}}}})
-	view := plain(press(m, "enter").View())
-	if !strings.Contains(view, "parent #1") {
-		t.Errorf("child detail has no parent link:\n%s", view)
+	view := plain(press(m, "j", "enter").View())
+	if !strings.Contains(view, "#2  Planning  Child") {
+		t.Errorf("parent detail has no child:\n%s", view)
 	}
 }
 
@@ -312,7 +312,7 @@ func TestBoardSortUsesLastActivityInsteadOfSpend(t *testing.T) {
 		{Ref: "#2", Title: "Recent work", State: "planning", Updated: time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)},
 	}}}})
 	view := plain(press(m, "s", "s").View())
-	if strings.Index(view, "Recent work") > strings.Index(view, "Old expensive work") {
+	if !strings.Contains(view, "#2 ") || strings.Index(view, "#2 ") > strings.Index(view, "#1 ") {
 		t.Errorf("last activity sort puts old work first:\n%s", view)
 	}
 }
@@ -323,7 +323,7 @@ func TestBoardDetailShowsRecordedActivityAndFamily(t *testing.T) {
 		{Ref: "#1", Title: "Parent", State: "in_progress", Children: []string{"#2", "#3"}, CompletedChildren: 1},
 	}}}, Agents: tui.AgentsData{Slots: []tui.Slot{{Profile: "implementer-1", Run: &tui.SlotRun{Ref: "#1", Stage: "implement", Detail: "saving checkpoint"}}}}})
 	view := plain(press(m, "enter").View())
-	for _, want := range []string{"saving checkpoint", "implementer-1", "1/2 children", "#2", "Last activity", "unknown"} {
+	for _, want := range []string{"saving checkpoint", "implementer-1", "CHILDREN · 1/2 done", "#2"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("detail has no %q:\n%s", want, view)
 		}
@@ -358,7 +358,7 @@ func TestBoardRefreshKeepsTheOpenTicketWhenItsStageChanges(t *testing.T) {
 	m = press(m, "j", "enter")
 	next, _ := m.Update(tui.PollMsg{})
 	view := plain(next.View())
-	for _, want := range []string{"Planning (", "WORK STATE", "Selected ticket"} {
+	for _, want := range []string{"Planning (", "╭─ #2 ", "Selected ticket"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("wide detail has no %q:\n%s", want, view)
 		}
@@ -455,7 +455,7 @@ func TestBoardEnterOpensDetailAndEscapeReturnsToTheCard(t *testing.T) {
 	}}}})
 	before := m.View()
 	view := plain(press(m, "enter").View())
-	if !strings.Contains(view, "WORK STATE") || strings.Contains(view, "Planning (") {
+	if !strings.Contains(view, "╭─ #1 ") || strings.Contains(view, "Planning (") {
 		t.Errorf("Enter did not open narrow detail:\n%s", view)
 	}
 	if got := press(m, "enter", "esc").View(); got != before {
@@ -601,17 +601,17 @@ func TestBoardOmitsUnstartedStagesAndKeepsQuestionsAccessible(t *testing.T) {
 	}
 }
 
-func TestTicketDetailOverlaysTheBoardAndFormatsTheDescription(t *testing.T) {
+func TestTicketDetailOverlaysTheBoardWithoutTheDescription(t *testing.T) {
 	t.Parallel()
-	m := newModel(t, tui.Options{Width: 260, Height: 40, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", State: "planning", Title: "Selected"}}}}, TicketContent: func(string) (string, error) { return "## Context\n- [x] Read the file\n- [ ] Check the result", nil }})
+	m := newModel(t, tui.Options{Width: 260, Height: 40, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", State: "planning", Title: "Selected"}}}}})
 	before := lines(m)
 	opened := press(m, "enter")
 	view := plain(opened.View())
 	if lines(opened)[1] != before[1] || !strings.Contains(view, "╭─ #1") || !strings.Contains(view, strings.Repeat("─", 190)) {
 		t.Error("detail must cover the center of the board and leave its headings in place")
 	}
-	if strings.Contains(view, "## Context") || !strings.Contains(view, "☑ Read the file") || !strings.Contains(view, "☐ Check the result") {
-		t.Error("description must format headings and checklists")
+	if !strings.Contains(view, "Selected") || strings.Contains(view, "TICKET CONTENT") {
+		t.Error("expected only the ticket title above the activity")
 	}
 	if press(opened, "esc").View() != m.View() {
 		t.Error("Escape changed the board")
@@ -669,8 +669,8 @@ func TestWorkStateLinesStayInsideTicketDetail(t *testing.T) {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			t.Parallel()
 			row := tui.TicketRow{Ref: "#1", State: "planning", Title: "Plan"}
-			row.WorkState.Next = "First step\nSecond step\n" + strings.Repeat("Long text ", 35) + "last step"
-			row.WorkState.OpenQuestions = []string{"Choose a branch\nor a tag?"}
+			question := "First step\nSecond step\n" + strings.Repeat("Long text ", 35) + "last step"
+			row.WorkState.OpenQuestions = []string{question, "Choose a branch\nor a tag?"}
 			m := newModel(t, tui.Options{Width: width, Height: 45, Projects: []tui.Status{{Tickets: []tui.TicketRow{row}}}})
 			detail := lines(press(m, "enter"))
 			if len(detail) != 45 {
@@ -797,10 +797,7 @@ func TestRunningTicketsLeadEachStageAndRefreshPreservesSelection(t *testing.T) {
 		t.Error("a new run changed the selected ticket")
 	}
 	for _, want := range []string{"#3 #2 #1 #5 #4", "#2 #3 #1 #5 #4", "#2 #3 #1 #5 #4"} {
-		var refs []string
-		for _, match := range regexp.MustCompile(`(#[0-9]+) P[0-3]`).FindAllStringSubmatch(plain(m.View()), -1) {
-			refs = append(refs, match[1])
-		}
+		refs := tableRefs(m)
 		if got := strings.Join(refs, " "); got != want {
 			t.Errorf("card order = %q, want %q", got, want)
 		}
