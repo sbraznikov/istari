@@ -1,0 +1,133 @@
+package api_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sbraznikov/istari/internal/api"
+	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/runner"
+	"github.com/sbraznikov/istari/internal/store"
+	ticketpkg "github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/github"
+	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
+)
+
+func TestDeliverySubmitRecordsASquashCandidateWithoutAPullRequest(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=test", "-c", "user.email=test@example.com", "-C", dir}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	remote, seed := filepath.Join(root, "remote.git"), filepath.Join(root, "seed")
+	git(root, "init", "--bare", "-b", "main", remote)
+	git(root, "clone", remote, seed)
+	git(seed, "commit", "--allow-empty", "-m", "main")
+	git(seed, "push", "origin", "main")
+	git(seed, "checkout", "-b", "dev")
+	git(seed, "commit", "--allow-empty", "-m", "dev")
+	base := git(seed, "rev-parse", "HEAD")
+	git(seed, "push", "origin", "dev")
+	s := withRuns(t)
+	gh := githubtest.New(t)
+	gh.Seed("Direct ticket", checkedSplitBody, "alex", "istari:in_progress")
+	tracker := github.New(github.Options{BaseURL: gh.URL, Token: gh.Token})
+	tickets := core.NewTickets(s, core.TicketOptions{})
+	tk, err := tickets.Recover(ctx, "system", core.NewTicket{Ref: ticketRef, Title: "Direct ticket"}, core.TicketInProgress, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err = tickets.SelectDelivery(ctx, "system", tk.Ref, core.DeliverySettings{Mode: "direct", TargetBranch: "dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := runner.WorkspaceOptions{DataDir: t.TempDir(), Remote: func(string) string { return remote }}
+	ws, err := runner.NewWorkspaces(s, opts).Ensure(ctx, tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"first", "second"} {
+		if err := os.WriteFile(filepath.Join(ws.Dir, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(ws.Dir, "add", name)
+		git(ws.Dir, "commit", "-m", name)
+	}
+	source := git(ws.Dir, "rev-parse", "HEAD")
+	tasks := core.NewTasks(s, core.TaskOptions{})
+	if _, err := tasks.Create(ctx, "system", core.NewTask{ID: "implement", Ticket: ticketRef, Role: "implementer"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tasks.Claim(ctx, "agent:implementer-1", "implement"); err != nil {
+		t.Fatal(err)
+	}
+	run := runner.Run{ID: "run", Task: "implement", Ticket: ticketRef, Role: "implementer", Profile: "implementer-1", Dir: ws.Dir, State: runner.RunRunning, Started: time.Now()}
+	raw, err := json.Marshal(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("token"))
+	if _, err := s.Append(ctx, store.Event{Type: "run.started", Actor: "system"}, store.Change{Kind: "run", ID: run.ID, Data: raw}, store.Change{Kind: "run_token", ID: hex.EncodeToString(sum[:]), Data: json.RawMessage(`{"run":"run"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	srv := api.NewServer(s, api.ServerOptions{Tracker: tracker, Workspaces: opts})
+	t.Cleanup(srv.Close)
+	req := httptest.NewRequest(http.MethodPost, "/v1/delivery.submit", strings.NewReader(`{"actor":"agent:implementer-1"}`))
+	req.Header.Set("Authorization", "Bearer token")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("submit = %d: %s", rec.Code, rec.Body)
+	}
+	var got struct{ Mode, Target, Base, SourceBranch, SourceHead, Candidate, Ref, Round string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Mode != "direct" || got.Target != "dev" || got.Base != base || got.SourceBranch != ws.Branch || got.SourceHead != source || got.Candidate == "" || got.Round != "implement" {
+		t.Fatalf("submission = %+v", got)
+	}
+	if parents := git(remote, "rev-list", "--parents", "-n", "1", got.Ref); parents != got.Candidate+" "+base {
+		t.Fatalf("candidate parents = %s", parents)
+	}
+	if tree := git(remote, "rev-parse", got.Ref+"^{tree}"); tree != git(ws.Dir, "rev-parse", "HEAD^{tree}") {
+		t.Fatalf("candidate tree = %s", tree)
+	}
+	if message := git(remote, "show", "-s", "--format=%B", got.Ref); !strings.Contains(message, "Ticket: "+ticketRef) {
+		t.Fatalf("message = %s", message)
+	}
+	ref, err := ticketpkg.ParseRef(ticketRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := journal.New(tracker, s, nil).Stored(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{source, got.Candidate, base, ws.Branch, "checkpoint"} {
+		if !strings.Contains(string(encoded), value) {
+			t.Errorf("journal does not contain %s: %s", value, encoded)
+		}
+	}
+}

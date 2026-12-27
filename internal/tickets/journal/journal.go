@@ -52,7 +52,8 @@ const FindingReply Kind = "reply"
 // member's comment verbatim, and Link; reply uses Text and Reply; the others
 // their own part.
 type Entry struct {
-	Delivery *core.DeliverySettings `json:"delivery,omitempty"`
+	Delivery  *core.DeliverySettings `json:"delivery,omitempty"`
+	Candidate *CandidateEntry        `json:"candidate,omitempty"`
 
 	Completion *CompletionRecord `json:"completion,omitempty"`
 	Kind       Kind              `json:"kind"`
@@ -70,6 +71,18 @@ type Entry struct {
 	Reply      *ReplyEntry       `json:"reply,omitempty"`
 	Transition *TransitionEntry  `json:"transition,omitempty"`
 	CI         *CIEntry          `json:"ci,omitempty"`
+}
+
+// CandidateEntry identifies an immutable direct integration candidate.
+type CandidateEntry struct {
+	Mode         string
+	Target       string
+	Base         string
+	SourceBranch string
+	SourceHead   string
+	Candidate    string
+	Ref          string
+	Round        string
 }
 
 // CIEntry is a failed check on a pull request's head (spec 4.3): the end of
