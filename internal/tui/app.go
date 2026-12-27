@@ -155,7 +155,9 @@ type DecisionRefreshError struct {
 }
 
 // Error returns the refresh failure.
-func (e *DecisionRefreshError) Error() string { return "refresh after accepted decision: " + e.Err.Error() }
+func (e *DecisionRefreshError) Error() string {
+	return "refresh after accepted decision: " + e.Err.Error()
+}
 
 // Unwrap returns the read error.
 func (e *DecisionRefreshError) Unwrap() error { return e.Err }
