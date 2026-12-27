@@ -664,7 +664,7 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	}
 	note := r.priority() + " · size " + cmp.Or(r.Size, "—") + " · $" + strconv.FormatFloat(r.Spent, 'f', 2, 64) + " / " + budget
 
-	body := []string{fit(inner, seg{text.Bold(true), r.Title})}
+	body := m.wrapSegments(inner, seg{text.Bold(true), r.Title})
 	for _, it := range m.waiting() {
 		if it.Ticket == r.Ref && actionable(it) {
 			body = append(body, dim.Bold(true).Render("PENDING · "+age(it.Age)))
@@ -728,8 +728,8 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	if r.TargetBranch != "" {
 		body = append(body, m.wrapSegments(inner, seg{dim, "Target "}, seg{text, r.TargetBranch})...)
 	}
-	if r.Waiting != "" && r.Waiting != "-" {
-		body = append(body, m.wrapSegments(inner, seg{dim, "Waiting "}, seg{text, r.Waiting})...)
+	if waiting := r.waitingSummary(m.waiting()); waiting != "" && waiting != "-" {
+		body = append(body, m.wrapSegments(inner, seg{dim, "Waiting "}, seg{text, waiting})...)
 	}
 	if r.Hold != "" {
 		body = append(body, fit(inner, seg{dim, "Hold "}, seg{text, r.Hold}))
@@ -781,7 +781,15 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 		{"Stage", stage}, {"Branch", ws.Branch}, {"PR", ws.PR}, {"Last checkpoint", ws.LastCheckpoint},
 		{"Open questions", strings.Join(ws.OpenQuestions, "; ")}, {"Next step", cmp.Or(ws.Next, "unknown")},
 	} {
-		body = append(body, fit(inner, seg{dim, pad(row[0], workStateLabel)}, seg{text, cmp.Or(row[1], "—")}))
+		label := pad(row[0], workStateLabel)
+		if inner <= workStateLabel {
+			body = append(body, m.wrapSegments(inner, seg{dim, row[0]})...)
+			label = ""
+		}
+		for _, line := range m.wrapSegments(inner-len(label), seg{text, cmp.Or(row[1], "—")}) {
+			body = append(body, dim.Render(label)+line)
+			label = strings.Repeat(" ", len(label))
+		}
 	}
 
 	// The latest plan replaces earlier plans (spec section 10.2).

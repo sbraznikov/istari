@@ -662,3 +662,49 @@ func TestBoardFramesCardsAndShowsEachHoldOnce(t *testing.T) {
 		t.Errorf("unexpected card borders or blockers:\n%s", view)
 	}
 }
+
+func TestWorkStateLinesStayInsideTicketDetail(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{80, 300} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			t.Parallel()
+			row := tui.TicketRow{Ref: "#1", State: "planning", Title: "Plan"}
+			row.WorkState.Next = "First step\nSecond step\n" + strings.Repeat("Long text ", 35) + "last step"
+			row.WorkState.OpenQuestions = []string{"Choose a branch\nor a tag?"}
+			m := newModel(t, tui.Options{Width: width, Height: 45, Projects: []tui.Status{{Tickets: []tui.TicketRow{row}}}})
+			detail := lines(press(m, "enter"))
+			if len(detail) != 45 {
+				t.Errorf("frame height = %d, want 45", len(detail))
+			}
+			for _, want := range []string{"Second step", "last step", "or a tag?"} {
+				found := false
+				for _, line := range detail {
+					if strings.Contains(line, want) && strings.Count(line, "│") >= 2 {
+						found = true
+					}
+				}
+				if !found {
+					t.Errorf("detail omits %q inside the frame", want)
+				}
+			}
+		})
+	}
+}
+
+func TestBoardShowsTheInputQuestionOnceAndKeepsTheFallback(t *testing.T) {
+	t.Parallel()
+	row := tui.TicketRow{Ref: "#1", State: "planning", Hold: "needs_input", Waiting: "hold: needs_input (Which branch?)"}
+	for _, items := range [][]tui.WaitingItem{nil, {{Ticket: "#1", Kind: tui.WaitingQuestion, Text: "Which branch?\nChoose one.", Age: 2 * time.Hour}}} {
+		m := newModel(t, tui.Options{Width: 260, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{row}, Waiting: items}}})
+		view := plain(m.View())
+		if got := strings.Count(view, "Which branch?"); got != 1 {
+			t.Errorf("question count = %d, want 1", got)
+		}
+		if got := strings.Count(view, "needs_input"); got != 1 {
+			t.Errorf("hold count = %d, want 1", got)
+		}
+		if len(items) > 0 && !strings.Contains(view, "· 2h") {
+			t.Error("question age is missing")
+		}
+	}
+}

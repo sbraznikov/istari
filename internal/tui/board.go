@@ -92,7 +92,7 @@ func (m Model) boardBody(height int) []string {
 			if len(row.Children) > 0 {
 				out = append(out, m.st.on(RoleText, bg).Render(pad(fmt.Sprintf("  %d/%d children done", row.CompletedChildren, len(row.Children)), cardWidth)))
 			}
-			waiting := row.Waiting
+			waiting := row.waitingSummary(m.status().Waiting)
 			if row.Hold != "" {
 				hold := row.Hold
 				prefix := "hold: " + hold
@@ -480,4 +480,24 @@ func cardSummary(text string, width int) string {
 		text = strings.TrimRight(text[:i], " \t") + "…"
 	}
 	return ansi.Truncate(strings.ReplaceAll(text, "\t", " "), width, "…")
+}
+
+// waitingSummary keeps the first line from the daemon only when the full
+// question is absent from the ticket's pending items (spec section 10.3).
+func (r TicketRow) waitingSummary(items []WaitingItem) string {
+	const prefix = "hold: needs_input ("
+	if r.Hold != "needs_input" || !strings.HasPrefix(r.Waiting, prefix) || !strings.HasSuffix(r.Waiting, ")") {
+		return r.Waiting
+	}
+	question := strings.TrimSuffix(strings.TrimPrefix(r.Waiting, prefix), ")")
+	for _, item := range items {
+		if item.Ticket != r.Ref || item.Kind != WaitingQuestion {
+			continue
+		}
+		first, _, _ := strings.Cut(strings.TrimSpace(item.Text), "\n")
+		if strings.TrimSpace(first) == question {
+			return ""
+		}
+	}
+	return "? " + question
 }
