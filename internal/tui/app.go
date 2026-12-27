@@ -128,10 +128,11 @@ type Model struct {
 	// "": none.
 	refusal string
 	// log is the full run log that l opened; nil: none is open.
-	log *runLog
+	log      *runLog
 	pending  bool
 	polling  bool
 	feedback string
+	action   Decision
 }
 
 type decisionResult struct {
@@ -204,8 +205,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.refusal = msg.err.Error()
 			return m, nil
 		}
-		m.opts.Projects = msg.projects
-		m.project = min(m.project, max(len(msg.projects)-1, 0))
+		switch m.action.Action {
+		case DecisionPause:
+			m.feedback = "paused " + ticketRef(m.action.Item.Ticket)
+		case DecisionResume:
+			m.feedback = "resumed " + ticketRef(m.action.Item.Ticket)
+		case DecisionStop:
+			m.feedback = "stopping " + m.action.Run + " of " + ticketRef(m.action.Item.Ticket)
+		default:
+			m.feedback = "accepted " + ticketRef(m.action.Item.Ticket)
+		}
+		if msg.projects != nil {
+			m.opts.Projects = msg.projects
+			m.project = min(m.project, max(len(msg.projects)-1, 0))
+		}
 		return m, nil
 	case tea.WindowSizeMsg:
 		m.opts.Width, m.opts.Height = msg.Width, msg.Height

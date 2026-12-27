@@ -402,7 +402,14 @@ func (m Model) decide(d Decision) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.pending = true
+	m.action = d
 	m.feedback = "request pending: " + ticketRef(d.Item.Ticket)
+	if d.Action == DecisionPause {
+		m.feedback = "pause pending: " + ticketRef(d.Item.Ticket)
+	}
+	if d.Action == DecisionResume {
+		m.feedback = "resume pending: " + ticketRef(d.Item.Ticket)
+	}
 	if d.Action == DecisionStop {
 		m.feedback = "stop " + d.Run + " pending: " + ticketRef(d.Item.Ticket)
 	}

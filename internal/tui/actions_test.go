@@ -61,3 +61,38 @@ func TestPendingStopAndPollKeepTheTerminalResponsive(t *testing.T) {
 		}
 	})
 }
+
+func TestPauseAndResumeShowTheTicketAndKeepTheRunActive(t *testing.T) {
+	t.Parallel()
+	for _, tab := range []string{"1", "2"} {
+		for _, hold := range []string{"", "paused"} {
+			t.Run(tab+hold, func(t *testing.T) {
+				t.Parallel()
+				data := busyRun()
+				data.Slots[0].Run.Hold = hold
+				m := actionsModel(t, data, tui.Options{
+					Projects: []tui.Status{{Project: "service", Tickets: []tui.TicketRow{{Ref: "gh:acme/service#211", Hold: hold}}}},
+					Decide: func(tui.Decision) ([]tui.Status, error) { return nil, nil },
+				})
+				m = press(m, tab, "p")
+				next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+				m = next.(tui.Model)
+				want, done := "pause", "paused"
+				if hold != "" {
+					want, done = "resume", "resumed"
+				}
+				if got := footerOf(m); !strings.Contains(got, want) || !strings.Contains(got, "service#211") {
+					t.Errorf("pending footer = %q, want %s and service#211", got, want)
+				}
+				next, _ = m.Update(cmd())
+				m = next.(tui.Model)
+				if got := footerOf(m); !strings.Contains(got, done) || !strings.Contains(got, "service#211") {
+					t.Errorf("accepted footer = %q, want %s and service#211", got, done)
+				}
+				if got := plain(press(m, "1").View()); !strings.Contains(got, "implementer-1") || strings.Contains(got, "stopped") {
+					t.Errorf("active run view = %s, want active implementer-1", got)
+				}
+			})
+		}
+	}
+}
