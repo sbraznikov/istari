@@ -644,7 +644,7 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	for _, it := range m.waiting() {
 		if it.Ticket == r.Ref && actionable(it) {
 			body = append(body, dim.Bold(true).Render("PENDING · "+age(it.Age)))
-			body = append(body, m.wrapSegments(inner, seg{text, it.Text})...)
+			body = append(body, s.markdown(it.Text, inner)...)
 		}
 	}
 	var links []seg

@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +41,17 @@ func TestBoardDetailShowsCheckpointEvidenceAndReviewFindings(t *testing.T) {
 		if !strings.Contains(view, want) {
 			t.Errorf("detail omits evidence %q:\n%s", want, view)
 		}
+	}
+}
+
+func TestBoardPendingQuestionKeepsMarkdownHighlightingWithoutColor(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Width: 80, Height: 40, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Question", State: "planning"},
+	}, Waiting: []tui.WaitingItem{{Ticket: "#1", Kind: tui.WaitingQuestion, Text: "# Choose the scope\n\nUse `tenant`?"}}}}})
+	view := press(m, "enter").View()
+	if !regexp.MustCompile("\x1b\\[[0-9;]*1[0-9;]*m# Choose the scope").MatchString(view) || !strings.Contains(plain(view), "Use `tenant`?") {
+		t.Errorf("pending question lost Markdown text or heading emphasis:\n%s", view)
 	}
 }
 
