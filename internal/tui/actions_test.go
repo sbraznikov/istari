@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
@@ -94,6 +95,39 @@ func TestAnAcceptedPauseWithAFailedRefreshStillShowsSuccess(t *testing.T) {
 	got := plain(m.View())
 	if !strings.Contains(got, "paused service#211") || !strings.Contains(got, "connection lost") {
 		t.Errorf("accepted pause view = %s, want paused service#211 and refresh error", got)
+	}
+}
+
+func TestStopCheckpointFeedbackFitsNormalAndNarrowPreviews(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{160, 90} {
+		data := busyRun()
+		data.Slots[0].Run.StopCheckpoint = "checks passed"
+		m := actionsModel(t, data, tui.Options{
+			Decide: func(tui.Decision) ([]tui.Status, error) { return nil, nil },
+			Poll:   func() (tui.PollData, error) { return tui.PollData{Agents: data}, nil },
+		})
+		m = press(m, "s", "y")
+		m = updateWithCommand(m, tui.PollMsg{}).(tui.Model)
+		next, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 24})
+		m = next.(tui.Model)
+		for _, preview := range []bool{false, true} {
+			if preview {
+				next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+				m = next.(tui.Model)
+			}
+			footer := footerOf(m)
+			for _, want := range []string{"stopping r_5e1", "service#211", "checks passed", "help"} {
+				if !strings.Contains(footer, want) {
+					t.Errorf("width %d preview %v footer = %q, want %q", width, preview, footer, want)
+				}
+			}
+			for _, line := range strings.Split(m.View(), "\n") {
+				if got := lipgloss.Width(line); got > width {
+					t.Errorf("line width = %d, want at most %d: %s", got, width, plain(line))
+				}
+			}
+		}
 	}
 }
 

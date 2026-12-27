@@ -331,7 +331,7 @@ func (m Model) poll(data PollData, err error) Model {
 		} else {
 			for _, slot := range data.Agents.Slots {
 				if slot.Run != nil && slot.Run.ID == m.action.Run && slot.Run.StopCheckpoint != "" {
-					m.feedback = "stopping " + m.action.Run + ": " + slot.Run.StopCheckpoint
+					m.feedback = "stopping " + m.action.Run + " of " + ticketRef(m.action.Item.Ticket) + ": " + slot.Run.StopCheckpoint
 				}
 			}
 		}
