@@ -21,9 +21,32 @@ import (
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/github"
+	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/tui"
 )
+
+func TestBoardDetailReadsTrackerContentThroughTheDaemonWithoutChangingTheTicket(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	gh := githubtest.New(t, githubtest.Siblings("acme/service"))
+	gh.SeedIn("acme/service", "Content", "Description from tracker\n\n## Acceptance criteria\n- [ ] Show the board", "alex")
+	s := serveStore(t, api.ServerOptions{Tracker: github.New(github.Options{BaseURL: gh.URL, Token: gh.Token}), Repos: []tickets.SyncRepo{{Repo: "acme/service", Project: "billing"}}})
+	const ref = "gh:acme/service#1"
+	if _, err := core.NewTickets(s, core.TicketOptions{}).Recover(context.Background(), "system", core.NewTicket{Ref: ref, Project: "billing", Title: "Content"}, core.TicketReady, ""); err != nil {
+		t.Fatal(err)
+	}
+	before := eventsOf(t, s, ref)
+	view := sgrRe.ReplaceAllString(topOn(t, "1", "enter").View(), "")
+	for _, want := range []string{"Description from tracker", "Acceptance criteria", "Show the board"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("detail omits %q:\n%s", want, view)
+		}
+	}
+	if after := eventsOf(t, s, ref); !slices.Equal(after, before) {
+		t.Errorf("opening content changed events: %v, want %v", after, before)
+	}
+}
 
 // reportFormatDaemon serves the project billing of docs/tui/tickets.png:
 // service#210 split into service#211 and core#57 of another project, with

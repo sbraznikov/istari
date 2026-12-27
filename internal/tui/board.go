@@ -210,9 +210,8 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 			m.row = max(m.row-1, 0)
 		}
 	case "enter":
-		m.fullPreview = len(rows) > 0
 		if len(rows) > 0 {
-			m.previewRef, m.previewTop = rows[min(m.row, len(rows)-1)].Ref, 0
+			m = m.openBoardDetail(rows[min(m.row, len(rows)-1)].Ref)
 		}
 	case "esc":
 		m.fullPreview = false
@@ -252,6 +251,21 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 		return m, false
 	}
 	return m, true
+}
+
+func (m Model) openBoardDetail(ref string) Model {
+	m.fullPreview = true
+	m.previewRef, m.previewTop = ref, 0
+	m.contentRef, m.content, m.contentOK = ref, "", false
+	if m.opts.TicketContent != nil {
+		body, err := m.opts.TicketContent(ref)
+		if err != nil {
+			m.refusal = err.Error()
+		} else {
+			m.content, m.contentOK = body, true
+		}
+	}
+	return m
 }
 
 // needsYou counts tickets, not the questions on each ticket (spec 10.3).

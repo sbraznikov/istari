@@ -714,9 +714,16 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	if r.URL != "" {
 		body = append(body, m.wrapSegments(inner, seg{dim, "Tracker "}, seg{accent, r.URL})...)
 	}
-	// Ticket content needs the read API tracked in #547. Do not infer it
-	// from journal entries or fetch it from the tracker (owner decision).
-	body = append(body, dim.Render("Description unavailable"), dim.Render("Acceptance criteria unavailable"))
+	if m.contentRef == r.Ref && m.contentOK {
+		body = append(body, "", dim.Bold(true).Render("TICKET CONTENT"))
+		if m.content == "" {
+			body = append(body, dim.Render("Tracker description is empty"))
+		} else {
+			body = append(body, s.markdown(m.content, inner)...)
+		}
+	} else {
+		body = append(body, dim.Render("Description unavailable"), dim.Render("Acceptance criteria unavailable"))
+	}
 
 	ws := r.WorkState
 	stage := ws.Stage
