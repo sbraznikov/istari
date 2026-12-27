@@ -164,10 +164,7 @@ func (c *Checkpoints) check(ctx context.Context, run Run, ref tickets.Ref, ws Wo
 			entry.Notes = append(entry.Notes, name+": no command in the main branch's "+pipeline.Path)
 		}
 	}
-	for _, check := range checks.List {
-		if !check.RunsAt(pipeline.AtCheckpoint) {
-			continue
-		}
+	for _, check := range checkPlan(checks, pipeline.AtCheckpoint) {
 		command, ok := check.CommandFor(tests)
 		if !ok {
 			entry.Notes = append(entry.Notes, check.Name+": not run, the slice has no test change to fill {files} or {dirs}")

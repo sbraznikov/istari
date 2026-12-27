@@ -1169,6 +1169,13 @@ Any finding returns the ticket for rework. For a code smell the implementer eith
 
 ### 7.7 The boundary between the model and code
 
+The Istari project runs affected tests during each TDD step. Checkpoints run
+formatting and fast affected-package tests. Each step retains verify_red against
+the previous snapshot and its baseline preflight. Before PR opening or update,
+code runs full, vet, lint, module, race and flaky checks. Checkpoints run no
+race or flaky checks. Check selection has no Git side effects; callers retain
+Git operations and checkpoint persistence.
+
 **Direct final checks.** Code runs full checks and checks configured at `pr` on the immutable candidate at submission.
 `delivery` is an additional moment for direct final checks. Code runs the union of `pr` and `delivery` sets once per check.
 The full-to-test fallback remains. Checkpoint and red-first checks remain unchanged. A failing local check prevents publication.
@@ -1545,6 +1552,11 @@ A role color can also be `default`: the TUI sets no color for the role, and the 
 ---
 
 ## 12. Configuration
+
+For the Istari project, explicit `at` lists select formatting and fast
+affected-package tests at checkpoint. Full, vet, lint, module, race and flaky
+checks run at `pr`. The scheduling boundary does not change legacy defaults
+or custom commands. Each step retains previous-snapshot verify_red evidence.
 
 `[delivery]` is repository-only configuration in `.istari/pipeline.toml`, with the contract in section 4.3.
 Its defaults are `mode = "pull_request"` and `target_ci_timeout = "30m"`. Direct mode requires an explicit existing remote `target_branch`.
