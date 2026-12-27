@@ -86,6 +86,11 @@ func (m Model) boardBody(height int) []string {
 			}
 			line := fmt.Sprintf("%s%s %s %s · %s", mark, ticketRef(row.Ref), row.priority(), row.Title, age(row.Age))
 			out = append(out, m.st.fg(RoleText).Render(pad(line, max(m.opts.Width-2, 1))))
+			for _, slot := range m.opts.Agents.Slots {
+				if slot.Run != nil && slot.Run.Ref == row.Ref {
+					out = append(out, m.st.fit("  "+slot.Profile+" · "+slot.Run.Stage+" · "+slot.Run.Detail, m.opts.Width))
+				}
+			}
 			if len(row.Children) > 0 {
 				out = append(out, fmt.Sprintf("  %d/%d children done", row.CompletedChildren, len(row.Children)))
 			}
@@ -136,6 +141,15 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 		return m.logKey(msg)
 	}
 	rows := m.boardRows()
+	if m.fullPreview && msg.String() == "l" && len(rows) > 0 {
+		ref := rows[min(m.row, len(rows)-1)].Ref
+		for _, slot := range m.opts.Agents.Slots {
+			if slot.Run != nil && slot.Run.Ref == ref {
+				return m.openLog(slot.Run.ID), true
+			}
+		}
+		return m, true
+	}
 	switch msg.String() {
 	case "1", "2", "3":
 	case "j", "down", "l", "right":

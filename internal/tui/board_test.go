@@ -186,3 +186,21 @@ func TestBoardScrollKeepsTheSelectedCardVisible(t *testing.T) {
 		t.Errorf("selected card is outside the viewport:\n%s", view)
 	}
 }
+
+func TestPausedBoardTicketKeepsItsActiveRunAndFullLog(t *testing.T) {
+	t.Parallel()
+	var opened string
+	m := newModel(t, tui.Options{Width: 80, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", Title: "Paused work", State: "in_progress", Hold: "paused"}}}}, Agents: tui.AgentsData{Slots: []tui.Slot{{Profile: "implementer-1", Run: &tui.SlotRun{ID: "run-1", Ref: "#1", Stage: "implement", Detail: "saving checkpoint"}}}}, RunLog: func(run string) ([]string, error) {
+		opened = run
+		return []string{"Full transcript"}, nil
+	}})
+	for _, want := range []string{"paused", "implementer-1", "saving checkpoint"} {
+		if view := plain(m.View()); !strings.Contains(view, want) {
+			t.Errorf("board omits %q:\n%s", want, view)
+		}
+	}
+	m = press(m, "enter", "l")
+	if view := plain(m.View()); opened != "run-1" || !strings.Contains(view, "Full transcript") {
+		t.Errorf("full log = %q:\n%s", opened, view)
+	}
+}
