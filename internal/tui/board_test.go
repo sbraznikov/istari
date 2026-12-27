@@ -74,6 +74,17 @@ func TestBoardDetailShowsTheRecordedPlan(t *testing.T) {
 	}
 }
 
+func TestNarrowBoardHeaderKeepsProjectAndRequiredCounts(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 20, Agents: tui.AgentsData{Slots: make([]tui.Slot, 4)}, Projects: []tui.Status{{Project: "billing", Running: 1, DoneToday: 2, Tickets: []tui.TicketRow{{Ref: "#1", State: "ready", Hold: "needs_input"}}, Waiting: []tui.WaitingItem{{Ticket: "#1", Kind: tui.WaitingQuestion, Text: "Which target?"}}}}})
+	header := strings.Split(plain(m.View()), "\n")[0]
+	for _, want := range []string{"billing", "1/4 slots", "1 blocked", "Needs you 1", "2 done today"} {
+		if !strings.Contains(header, want) {
+			t.Errorf("narrow header omits %q: %s", want, header)
+		}
+	}
+}
+
 func TestNeedsYouShortcutReplacesThePausedFilter(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 180, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{
