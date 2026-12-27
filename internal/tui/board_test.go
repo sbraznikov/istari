@@ -320,9 +320,8 @@ func TestBoardDetailAnswersTheSelectedTicketsQuestion(t *testing.T) {
 	m = press(m, "a", "stable", "enter")
 	next, command := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
 	if command != nil {
-		next, _ = next.Update(command())
+		next.Update(command())
 	}
-	m = next.(tui.Model)
 	if len(decisions) != 1 || decisions[0].Item.Question != "q1" || decisions[0].Text != "stable" {
 		t.Errorf("answer decisions = %+v, want q1 answered with stable", decisions)
 	}
