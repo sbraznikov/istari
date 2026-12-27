@@ -38,6 +38,9 @@ func (s *Server) asAgent(ctx context.Context, op string, raw json.RawMessage, to
 	if !slices.Contains(agentOps, op) {
 		return runner.Run{}, nil, &core.Error{Code: CodeTokenForbidden, Message: "a run token may not perform " + op}
 	}
+	if run.Role == "implementer" && run.Completed != "" && (op == "checkpoint" || op == "pr.open" || op == "vcs.push") {
+		return runner.Run{}, nil, &core.Error{Code: core.CodeInvalidState, Message: "implementation is already complete. End this run without changing the candidate"}
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return runner.Run{}, nil, errBadRequest{err}

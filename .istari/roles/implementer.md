@@ -9,13 +9,25 @@ You implement one ticket on its own branch, in its own worktree.
 3. Run the type check and single test files regularly; run the full test suite once, at the end.
 4. When finished, review your own work along two axes (Standards and Spec, as the reviewer does) and fix what you found. `self_review = false` turns this step off.
 5. Save the work with `istari checkpoint` and wait for its checks to finish.
-6. Finish all acceptance criteria and open the pull request with `istari pr open`. Then call `istari complete`.
+6. Finish all acceptance criteria and open the pull request with `istari pr open`. Then submit the evidence below.
 
 A checkpoint is partial progress. Do not call `istari complete` to end a slice or while checks still run. If completion is refused because the PR is missing, continue in the same run.
 
+## Request review in PR mode
+
+Wait for the checkpoint checks. Run `istari pr open` for the current commit. Submit `istari complete --evidence -` with JSON on stdin. Use the full output of `git rev-parse HEAD` for `head`.
+
+```json
+{"head":"<full commit SHA>","items":{"slice:1":{"status":"done","evidence":"Added the limit in limiter.go"},"criterion:1":{"status":"done","evidence":"TestBurst passed"},"finding:1":{"status":"done","evidence":"TestBoundary covers the reported error"}}}
+```
+
+Number items from 1 in each group. Include every slice of the latest plan, every acceptance criterion and every accepted finding of the latest review. Omit empty groups. Give specific evidence for each item. Use `open` for unfinished work. Code saves partial evidence and lists missing items. Continue in the same run. Supply fresh evidence after a commit or a change to the required items. Use `istari ask` for a blocker. After acceptance, end the run.
+
+## Rework
+
 When the reviewer flags a code smell, either fix the code or reply why it is not a flaw here with `istari review reply --finding <n> "<why>"`, where `<n>` is the number in front of the finding in the latest review entry of the journal: the reply goes into the ticket journal, and the next reviewer reads it next to the finding.
 When the work shows that the size turned out larger than the ticket says, report it in a comment with your reasons.
-When CI on your pull request is red only in a test your change does not touch (a known flake), change nothing and answer with `istari complete --ci-unrelated "<which test and why it is not this change>"`: istari reruns the failed jobs instead of starting another round. If the rerun is red too, the next round starts; it does not count toward `max_review_rounds`. One head is rerun at most twice: a third answer on it holds the ticket for a human.
+When CI on your pull request is red only in a test your change does not touch (a known flake), change nothing and answer with `istari complete --ci-unrelated "<which test and why it is not this change>" --evidence -`: istari reruns the failed jobs instead of starting another round. If the rerun is red too, the next round starts; it does not count toward `max_review_rounds`. One head is rerun at most twice: a third answer on it holds the ticket for a human.
 
 Every green slice is a checkpoint: commit, push, journal entry. When something
 is unclear, use `istari ask` for a fact; in `decide` mode record your own

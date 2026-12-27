@@ -126,8 +126,9 @@ type (
 		Message string `json:"message"` // "<done>; <next>"
 	}
 	RunCompleteRequest struct {
-		Actor   string `json:"actor"`
-		Message string `json:"message,omitempty"`
+		Evidence *journal.CompletionEvidence `json:"evidence,omitempty"`
+		Actor    string                      `json:"actor"`
+		Message  string                      `json:"message,omitempty"`
 		// CIUnrelated is an implementer's answer that the red CI of its pull
 		// request is not caused by the change, and why (spec 4.3).
 		CIUnrelated string `json:"ci_unrelated,omitempty"`
@@ -522,6 +523,14 @@ func (s *Server) operations() map[string]operation {
 			if !isAgent {
 				return nil, &core.Error{Code: runner.CodeTokenInvalid, Message: "istari complete is for an agent: it needs the run token in ISTARI_TOKEN"}
 			}
+			if run.Role == "implementer" {
+				if run.Completed != "" {
+					return ok(nil)
+				}
+				if err := s.requirePullRequest(ctx, run, r.Evidence); err != nil {
+					return nil, err
+				}
+			}
 			if r.CIUnrelated != "" {
 				if err := s.ciUnrelated(ctx, run, r.CIUnrelated); err != nil {
 					return nil, err
@@ -534,11 +543,6 @@ func (s *Server) operations() map[string]operation {
 					return nil, err
 				} else if !submitted {
 					return nil, &core.Error{Code: core.CodeInvalidState, Message: "submit the review with istari review submit before istari complete"}
-				}
-			}
-			if run.Role == "implementer" {
-				if err := s.requirePullRequest(ctx, run); err != nil {
-					return nil, err
 				}
 			}
 			if run.Role == "planner" {
