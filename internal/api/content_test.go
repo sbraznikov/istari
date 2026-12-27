@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
+	"strings"
 	"testing"
 
 	"github.com/sbraznikov/istari/internal/api"
@@ -39,10 +41,15 @@ func TestContentRefreshesOnlyTheSelectedRepository(t *testing.T) {
 	bodies := map[string]string{"/repos/acme/web/issues/1": "Web", "/repos/acme/api/issues/1": "API"}
 	var paths []string
 	conditional := 0
+	fail := false
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		paths = append(paths, r.Method+" "+r.URL.Path)
+		if fail {
+			w.WriteHeader(502)
+			return
+		}
 		body, ok := bodies[r.URL.Path]
 		if !ok || r.Method != http.MethodGet {
 			w.WriteHeader(404)
@@ -83,9 +90,68 @@ func TestContentRefreshesOnlyTheSelectedRepository(t *testing.T) {
 		}
 	}
 	mu.Lock()
-	defer mu.Unlock()
 	if len(paths) != 4 || conditional != 1 {
 		t.Fatalf("requests = %v, conditional = %d, want four selected reads and one unchanged read", paths, conditional)
+	}
+	fail = true
+	mu.Unlock()
+	if code, raw := post(t, srv, "ticket.content", `{"ref":"gh:acme/web#1"}`); code != 503 {
+		t.Fatalf("failed refresh = %d: %s, want 503 without stale content", code, raw)
+	}
+}
+
+func TestContentErrorsKeepTrackerDetailsPrivate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, ref, code string
+		upstream, status int
+		noTracker, transport bool
+	}{
+		{name: "malformed", ref: "#1", status: 400, code: "bad_request"},
+		{name: "unknown", ref: "gh:acme/web#99", status: 404, code: "not_found"},
+		{name: "outside configuration", ref: dependent, status: 404, code: "not_found", upstream: -1},
+		{name: "missing", ref: dependent, upstream: 404, status: 404, code: "not_found"},
+		{name: "deleted", ref: dependent, upstream: 410, status: 404, code: "not_found"},
+		{name: "no tracker", ref: dependent, noTracker: true, status: 503, code: "tracker_unavailable"},
+		{name: "server error", ref: dependent, upstream: 502, status: 503, code: "tracker_unavailable"},
+		{name: "rate limit", ref: dependent, upstream: 429, status: 409, code: "rate_limited"},
+		{name: "transport", ref: dependent, transport: true, status: 503, code: "tracker_unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var calls atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(tc.upstream)
+				if _, err := w.Write([]byte(`{"message":"secret credential Authorization"}`)); err != nil {
+					t.Error(err)
+				}
+			}))
+			t.Cleanup(upstream.Close)
+			if tc.transport {
+				upstream.Close()
+			}
+			opts := api.ServerOptions{Repos: []tickets.SyncRepo{{Repo: "acme/web", Project: "web"}}}
+			if !tc.noTracker {
+				opts.Tracker = github.New(github.Options{BaseURL: upstream.URL, Token: "secret"})
+			}
+			if tc.upstream == -1 {
+				opts.Repos = nil
+			}
+			srv := api.NewServer(heldOnNeed(t, true), opts)
+			t.Cleanup(srv.Close)
+			status, raw := post(t, srv, "ticket.content", `{"ref":"`+tc.ref+`"}`)
+			var got api.ErrorBody
+			if err := json.Unmarshal([]byte(raw), &got); err != nil {
+				t.Fatal(err)
+			}
+			if status != tc.status || got.Code != tc.code || strings.Contains(raw, "secret") || strings.Contains(raw, "Authorization") {
+				t.Fatalf("error = %d %s, want %d %s without tracker details", status, raw, tc.status, tc.code)
+			}
+			if tc.upstream <= 0 && calls.Load() != 0 {
+				t.Fatalf("tracker requests = %d, want none", calls.Load())
+			}
+		})
 	}
 }
 

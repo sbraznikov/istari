@@ -1294,6 +1294,13 @@ Comments are not joined to the body. Use `ticket.journal` for journal entries an
 Each explicit content read calls tracker `Get` for that full reference.
 The existing HTTP transport revalidates conditional reads. The daemon adds no body cache or polling loop.
 Tracker edits appear on the next successful read. A tracker failure must not return a stale success response.
+Content errors use these HTTP status/code pairs: malformed reference `400/bad_request`;
+unknown local ticket, unconfigured repository, or missing/deleted tracker ticket `404/not_found`;
+no tracker or failed upstream read `503/tracker_unavailable`; quota refusal `409/rate_limited`.
+Error messages do not include upstream response bodies or credentials.
+The board client fetches content only when the operator selects a ticket.
+It keeps content, ticket state and journal entries separate. Empty content is a successful read.
+After a read failure, show content as unavailable and offer a retry. Retry quota failures later.
 
 `istari delivery submit` submits the current direct ticket's candidate (section 4.3). CLI ticket output shows delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict.
 Direct approval uses `istari gate approve` or `istari gate reject` with a trusted human actor. Direct tickets hide PR-only actions.
