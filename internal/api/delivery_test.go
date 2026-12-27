@@ -26,25 +26,30 @@ import (
 
 func TestDeliverySubmitRecordsASquashCandidateWithoutAPullRequest(t *testing.T) {
 	t.Parallel()
-	testDeliverySubmit(t, false, false, false)
+	testDeliverySubmit(t, false, false, false, false)
 }
 
 func TestDeliverySubmitIntegratesAnAdvancedTargetWithoutChangingTheSource(t *testing.T) {
 	t.Parallel()
-	testDeliverySubmit(t, true, false, false)
+	testDeliverySubmit(t, true, false, false, false)
 }
 
 func TestDeliverySubmitRefusesConflictsWithoutChangingTheSourceOrTarget(t *testing.T) {
 	t.Parallel()
-	testDeliverySubmit(t, true, true, false)
+	testDeliverySubmit(t, true, true, false, false)
 }
 
 func TestDeliverySubmitRunsFullChecksOnTheCandidate(t *testing.T) {
 	t.Parallel()
-	testDeliverySubmit(t, false, false, true)
+	testDeliverySubmit(t, false, false, true, false)
 }
 
-func testDeliverySubmit(t *testing.T, advance, conflict, full bool) {
+func TestDeliverySubmitRecordsFailedFinalChecksWithoutAdvancingImplementation(t *testing.T) {
+	t.Parallel()
+	testDeliverySubmit(t, false, false, true, true)
+}
+
+func testDeliverySubmit(t *testing.T, advance, conflict, full, fail bool) {
 	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
@@ -73,6 +78,9 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full bool) {
 				at = `"pr", "delivery"`
 			}
 			config += "[checks." + moment + "]\nrun = \"echo checked >> '" + artifact + "." + moment + "'\"\nat = [" + at + "]\n"
+		}
+		if fail {
+			config += "[checks.reject]\nrun = \"echo final-check-failed; exit 1\"\nat = [\"delivery\"]\n"
 		}
 		if err := os.WriteFile(filepath.Join(seed, ".istari", "pipeline.toml"), []byte(config), 0o644); err != nil {
 			t.Fatal(err)
@@ -146,6 +154,31 @@ func testDeliverySubmit(t *testing.T, advance, conflict, full bool) {
 	req.Header.Set("Authorization", "Bearer token")
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
+	if fail {
+		if rec.Code == http.StatusOK {
+			t.Fatalf("failed checks submission = %d: %s", rec.Code, rec.Body)
+		}
+		ref, err := ticketpkg.ParseRef(ticketRef)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries, err := journal.New(tracker, s, nil).Stored(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := entries[len(entries)-1].Candidate
+		if last == nil || last.Results == nil || !last.Results.Red || last.Results.Failures["reject"] != "final-check-failed" {
+			t.Fatalf("failed candidate = %+v", last)
+		}
+		task, err := tasks.Get(ctx, "implement")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if task.State != core.TaskClaimed {
+			t.Errorf("implementation state = %s, want claimed", task.State)
+		}
+		return
+	}
 	if conflict {
 		if rec.Code == http.StatusOK {
 			t.Fatalf("conflicting submission = %d: %s", rec.Code, rec.Body)
