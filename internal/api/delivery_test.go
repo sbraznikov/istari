@@ -26,6 +26,21 @@ import (
 
 func TestDeliverySubmitRecordsASquashCandidateWithoutAPullRequest(t *testing.T) {
 	t.Parallel()
+	testDeliverySubmit(t, false, false)
+}
+
+func TestDeliverySubmitIntegratesAnAdvancedTargetWithoutChangingTheSource(t *testing.T) {
+	t.Parallel()
+	testDeliverySubmit(t, true, false)
+}
+
+func TestDeliverySubmitRefusesConflictsWithoutChangingTheSourceOrTarget(t *testing.T) {
+	t.Parallel()
+	testDeliverySubmit(t, true, true)
+}
+
+func testDeliverySubmit(t *testing.T, advance, conflict bool) {
+	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
 	git := func(dir string, args ...string) string {
@@ -72,6 +87,19 @@ func TestDeliverySubmitRecordsASquashCandidateWithoutAPullRequest(t *testing.T) 
 		git(ws.Dir, "commit", "-m", name)
 	}
 	source := git(ws.Dir, "rev-parse", "HEAD")
+	if advance {
+		name := "target"
+		if conflict {
+			name = "first"
+		}
+		if err := os.WriteFile(filepath.Join(seed, name), []byte("target change"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(seed, "add", name)
+		git(seed, "commit", "-m", "advance target")
+		base = git(seed, "rev-parse", "HEAD")
+		git(seed, "push", "origin", "dev")
+	}
 	tasks := core.NewTasks(s, core.TaskOptions{})
 	if _, err := tasks.Create(ctx, "system", core.NewTask{ID: "implement", Ticket: ticketRef, Role: "implementer"}); err != nil {
 		t.Fatal(err)
@@ -94,6 +122,24 @@ func TestDeliverySubmitRecordsASquashCandidateWithoutAPullRequest(t *testing.T) 
 	req.Header.Set("Authorization", "Bearer token")
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
+	if conflict {
+		if rec.Code == http.StatusOK {
+			t.Fatalf("conflicting submission = %d: %s", rec.Code, rec.Body)
+		}
+		if refs := git(remote, "for-each-ref", "refs/heads/istari/candidates"); refs != "" {
+			t.Errorf("candidate refs = %s, want none", refs)
+		}
+		if head := git(ws.Dir, "rev-parse", "HEAD"); head != source {
+			t.Errorf("source = %s, want %s", head, source)
+		}
+		if status := git(ws.Dir, "status", "--porcelain"); status != "" {
+			t.Errorf("source status = %s, want clean", status)
+		}
+		if target := git(remote, "rev-parse", "refs/heads/dev"); target != base {
+			t.Errorf("target = %s, want %s", target, base)
+		}
+		return
+	}
 	if rec.Code != http.StatusOK {
 		t.Fatalf("submit = %d: %s", rec.Code, rec.Body)
 	}
@@ -107,8 +153,26 @@ func TestDeliverySubmitRecordsASquashCandidateWithoutAPullRequest(t *testing.T) 
 	if parents := git(remote, "rev-list", "--parents", "-n", "1", got.Ref); parents != got.Candidate+" "+base {
 		t.Fatalf("candidate parents = %s", parents)
 	}
-	if tree := git(remote, "rev-parse", got.Ref+"^{tree}"); tree != git(ws.Dir, "rev-parse", "HEAD^{tree}") {
-		t.Fatalf("candidate tree = %s", tree)
+	if !advance {
+		if tree := git(remote, "rev-parse", got.Ref+"^{tree}"); tree != git(ws.Dir, "rev-parse", "HEAD^{tree}") {
+			t.Fatalf("candidate tree = %s", tree)
+		}
+	}
+	if advance {
+		for _, name := range []string{"target", "first", "second"} {
+			if content := git(remote, "show", got.Ref+":"+name); content == "" {
+				t.Errorf("candidate file %s is empty", name)
+			}
+		}
+		if head := git(ws.Dir, "rev-parse", "HEAD"); head != source {
+			t.Errorf("source = %s, want %s", head, source)
+		}
+		if status := git(ws.Dir, "status", "--porcelain"); status != "" {
+			t.Errorf("source status = %s, want clean", status)
+		}
+		if target := git(remote, "rev-parse", "refs/heads/dev"); target != base {
+			t.Errorf("target = %s, want %s", target, base)
+		}
 	}
 	if message := git(remote, "show", "-s", "--format=%B", got.Ref); !strings.Contains(message, "Ticket: "+ticketRef) {
 		t.Fatalf("message = %s", message)
