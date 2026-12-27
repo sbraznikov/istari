@@ -108,14 +108,14 @@ type Model struct {
 	// row is the selected line of the Tickets table.
 	row int
 	// previewTop is the first preview line for previewRef.
-	previewTop int
-	previewRef string
-	contentRef string
-	content string
-	contentOK bool
-	runsOpen bool
+	previewTop    int
+	previewRef    string
+	contentRef    string
+	content       string
+	contentOK     bool
+	runsOpen      bool
 	journalClosed bool
-	answersOpen bool
+	answersOpen   bool
 	// filter is the text that the Tickets rows must contain; filtering
 	// reports whether its line takes the keys.
 	filter    string

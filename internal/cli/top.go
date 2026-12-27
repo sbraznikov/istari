@@ -454,10 +454,10 @@ type topRows struct {
 	now      time.Time
 	byRef    map[string]api.TicketView
 	spent    map[string]float64 // spend of the runs, by ticket
-	runs []runner.Run
-	round    map[string]int     // the latest round of the tasks, by ticket
-	refining map[string]bool    // the tickets with an open refiner task
-	approve  map[string]string  // the ready approve task, by ticket
+	runs     []runner.Run
+	round    map[string]int    // the latest round of the tasks, by ticket
+	refining map[string]bool   // the tickets with an open refiner task
+	approve  map[string]string // the ready approve task, by ticket
 	// journals are the journals read so far, by ticket: the Tickets and
 	// the Decisions screens read each journal once.
 	journals map[string]api.TicketJournal
@@ -535,7 +535,7 @@ func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
 	}
 	return tui.TicketRow{
 		Runs: history,
-		Ref: tk.Ref, Title: tk.Title, URL: tk.URL, Priority: tk.Priority, Size: tk.Size, State: string(tk.State), Hold: tk.Hold,
+		Ref:  tk.Ref, Title: tk.Title, URL: tk.URL, Priority: tk.Priority, Size: tk.Size, State: string(tk.State), Hold: tk.Hold,
 		Round: tr.round[tk.Ref], Rounds: tr.cfg.Defaults.MaxReviewRounds + tk.GrantedRounds, Refining: tr.refining[tk.Ref],
 		Age: tr.now.Sub(inStateSince(tk, j.Entries)), Spent: tr.spent[tk.Ref], Budget: tr.cfg.Defaults.BudgetUSD[tk.Size],
 		Needs: tk.Needs, Soft: tk.Soft, Children: tk.Children, Journal: j.Entries, WorkState: j.WorkState,

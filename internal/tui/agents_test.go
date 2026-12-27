@@ -183,10 +183,10 @@ func TestTheFillOfTheSelectedCardCoversTheInnerWidthOfThePanel(t *testing.T) {
 		line int
 		want string
 	}{
-		"the title of the selected card": {two - 1, bgOfSurface},
+		"the title of the selected card":  {two - 1, bgOfSurface},
 		"the status of the selected card": {two, bgOfSurface},
-		"the title of the other card": {one - 1, bgOfScreen},
-		"the status of the other card": {one, bgOfScreen},
+		"the title of the other card":     {one - 1, bgOfScreen},
+		"the status of the other card":    {one, bgOfScreen},
 	}
 	for name, c := range cases {
 		if got := paddingBgs(t, ls[c.line]); got != [2]string{c.want, c.want} {

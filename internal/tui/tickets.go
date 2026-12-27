@@ -71,9 +71,9 @@ type TicketRow struct {
 
 // TicketRun is the run metadata shown in expandable run history.
 type TicketRun struct {
-	ID, Profile, State string
-	Started, Ended time.Time
-	Cost float64
+	ID, Profile, State        string
+	Started, Ended            time.Time
+	Cost                      float64
 	InputTokens, OutputTokens int64
 }
 

@@ -397,4 +397,3 @@ func (m Model) blocked(row TicketRow) bool {
 	}
 	return false
 }
-
