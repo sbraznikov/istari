@@ -822,6 +822,8 @@ func writeError(w http.ResponseWriter, err error) {
 		switch coreErr.Code {
 		case core.CodeNotFound:
 			status = http.StatusNotFound
+		case CodeTrackerUnavailable:
+			status = http.StatusServiceUnavailable
 		case runner.CodeTokenInvalid:
 			status = http.StatusUnauthorized
 		case runner.CodeTokenScope, CodeTokenForbidden, vcs.CodePushRefused:
