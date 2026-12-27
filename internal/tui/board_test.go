@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -168,5 +169,20 @@ func TestBoardHeaderShowsProjectSlotsBlockedAndCompletedTickets(t *testing.T) {
 		if view := plain(m.View()); !strings.Contains(view, want) {
 			t.Errorf("header has no %q:\n%s", want, view)
 		}
+	}
+}
+
+func TestBoardScrollKeepsTheSelectedCardVisible(t *testing.T) {
+	t.Parallel()
+	var rows []tui.TicketRow
+	for i := range 20 {
+		rows = append(rows, tui.TicketRow{Ref: fmt.Sprintf("#%02d", i), Title: fmt.Sprintf("Ticket %02d", i), State: "ready"})
+	}
+	m := newModel(t, tui.Options{Width: 80, Height: 10, Projects: []tui.Status{{Tickets: rows}}})
+	for range 19 {
+		m = press(m, "j")
+	}
+	if view := plain(m.View()); !strings.Contains(view, "> #19") {
+		t.Errorf("selected card is outside the viewport:\n%s", view)
 	}
 }

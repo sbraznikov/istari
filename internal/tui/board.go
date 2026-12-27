@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -102,7 +103,14 @@ func (m Model) boardBody(height int) []string {
 			}
 		}
 	}
-	return out[:min(len(out), max(height, 0))]
+	from := 0
+	for i, line := range out {
+		if strings.Contains(line, "> ") {
+			from = max(i-height+1, 0)
+			break
+		}
+	}
+	return out[from:min(len(out), from+max(height, 0))]
 }
 
 func (m Model) boardRows() []TicketRow {
