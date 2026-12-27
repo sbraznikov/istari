@@ -395,8 +395,8 @@ func TestEscInTheTextOrInTheConfirmationChangesNothing(t *testing.T) {
 			t.Parallel()
 			d := &decided{}
 			m := press(decisionsScreen(t, waitingItems(), tui.Options{Decide: d.decide}), keys...)
-			if got, want := footerOf(m), " ⏎  ticket"; !strings.HasPrefix(got, want) {
-				t.Errorf("footer after esc = %q, want the key hints %q", got, want)
+			if got, want := footerOf(m), "/ #"; !strings.HasPrefix(got, want) {
+				t.Errorf("footer after esc = %q, want the board search %q", got, want)
 			}
 			press(m, "y")
 			if len(d.got) != 0 {

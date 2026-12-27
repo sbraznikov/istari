@@ -166,7 +166,7 @@ func TestANarrowHeaderShortensALongProjectName(t *testing.T) {
 func TestTheFooterHasTheKeyHintsOfTheAgentsMockupAndHelpOnTheRight(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor})
-	want := " ⏎  ticket   f  filter   n  Needs You   s  sort   /  search   P  project"
+	want := " ⏎  ticket   f  filter All   n  Needs You   s  sort priority   /  search   P  project"
 	ls := lines(m)
 	if got := ls[len(ls)-1]; !strings.HasPrefix(got, want) || !strings.HasSuffix(got, "?  help") || len([]rune(got)) != 160 {
 		t.Errorf("footer =\n%q, want\n%q", got, want)
@@ -230,7 +230,7 @@ func TestTheBoardKeepsItsControlsAfterUnusedDigitKeys(t *testing.T) {
 	if got := lines(m)[0]; got != before {
 		t.Errorf("after 4 the header =\n%q, want it unchanged\n%q", got, before)
 	}
-	if got, want := footerOf(m), " ⏎  ticket   f  filter   n  Needs You"; !strings.HasPrefix(got, want) {
+	if got, want := footerOf(m), " ⏎  ticket   f  filter All   n  Needs You"; !strings.HasPrefix(got, want) {
 		t.Errorf("after 3 and 4 the footer = %q, want it to start with %q", got, want)
 	}
 }
