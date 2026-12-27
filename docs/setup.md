@@ -432,7 +432,12 @@ istari: pushes and pull requests are off: …
 istari: runner: harness claude-code cannot run here, its roles get no slots: …
 ```
 
-The data directory holds `istari.db` (SQLite), `daemon.lock`, the socket `istari.sock`, istari's clones in `repos/`, the ticket worktrees in `workspaces/<project>/<repo>/<issue>`, and run transcripts in `runs/`. The tracker syncs every 5 minutes; `istari sync` syncs now.
+The data directory holds `istari.db` (SQLite), `daemon.lock`, the socket `istari.sock`, istari's clones in `repos/`, the ticket worktrees in `workspaces/<project>/<repo>/<issue>`, and run transcripts in `runs/`. The daemon schedules a tracker sync every 5 minutes. Use `istari sync` to request a manual pass.
+
+Scheduled sync, manual sync and recovery run one pass at a time. A manual pass waits for an active pass to finish.
+Each pass locks only the repository it processes. To recover a closed dependency, the pass can also lock the repository of that dependency.
+Ticket creation, admission, priority and size updates wait for writes to the same repository. A slow sync in an unrelated repository does not block these writes.
+If a request stops while it waits for the lock, check the tracker before you retry. GitHub can already have the issue. Reuse the same idempotency key for the same creation request.
 
 ### Starting paused, on a repository with many open issues
 
