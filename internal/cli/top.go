@@ -513,6 +513,7 @@ func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
 		Needs: tk.Needs, Children: tk.Children, Journal: j.Entries, WorkState: j.WorkState,
 		CompletedChildren: completedChildren, Updated: tk.Updated, Completed: completed,
 		Waiting: tr.byRef[tk.Ref].Waiting,
+		DeliveryMode: tk.Delivery.Mode, TargetBranch: tk.Delivery.TargetBranch,
 	}, nil
 }
 

@@ -92,6 +92,25 @@ func reportFormatDaemon(t *testing.T) {
 	}
 }
 
+func TestBoardDetailShowsTheRecordedDirectDeliverySelection(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	s := serveStore(t, api.ServerOptions{})
+	k := core.NewTickets(s, core.TicketOptions{})
+	const ref = "gh:acme/service#10"
+	if _, err := k.Recover(context.Background(), "system", core.NewTicket{Ref: ref, Project: "billing", Title: "Direct delivery"}, core.TicketAwaitingApproval, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.SelectDelivery(context.Background(), "system", ref, core.DeliverySettings{Mode: "direct", TargetBranch: "release"}); err != nil {
+		t.Fatal(err)
+	}
+	view := sgrRe.ReplaceAllString(topOn(t, "1", "enter").View(), "")
+	for _, want := range []string{"Delivery direct", "Target release"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("detail omits %q:\n%s", want, view)
+		}
+	}
+}
+
 func TestTopHelpDescribesTheTicketBoard(t *testing.T) {
 	t.Parallel()
 	code, stdout, stderr := run(t, "top", "--help")

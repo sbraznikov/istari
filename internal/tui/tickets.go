@@ -28,6 +28,9 @@ type TicketRow struct {
 	// Size is XS…XL; "": not sized, the table shows "·".
 	Size  string
 	State string
+	// DeliveryMode and TargetBranch are the recorded delivery selection.
+	// Empty fields mean that the selection is not known.
+	DeliveryMode, TargetBranch string
 	// Hold is the hold reason; "": no hold.
 	Hold string
 	// Waiting is the queue reason or blocker reported by ticket.list.
@@ -673,6 +676,12 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	}
 	body = append(body, m.wrapSegments(inner, seg{dim, "Operation "}, seg{text, operation})...)
 	body = append(body, fit(inner, seg{dim, "Elapsed "}, seg{text, elapsed}))
+	if r.DeliveryMode != "" {
+		body = append(body, fit(inner, seg{dim, "Delivery "}, seg{text, r.DeliveryMode}))
+	}
+	if r.TargetBranch != "" {
+		body = append(body, m.wrapSegments(inner, seg{dim, "Target "}, seg{text, r.TargetBranch})...)
+	}
 	if r.Waiting != "" && r.Waiting != "-" {
 		body = append(body, m.wrapSegments(inner, seg{dim, "Waiting "}, seg{text, r.Waiting})...)
 	}
