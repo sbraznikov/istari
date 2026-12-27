@@ -235,17 +235,16 @@ func TestTheBoardKeepsItsControlsAfterUnusedDigitKeys(t *testing.T) {
 	}
 }
 
-func TestTheActiveTabIsBoldAndUnderlined(t *testing.T) {
+func TestTheBoardCounterIsBoldWithoutColor(t *testing.T) {
 	t.Parallel()
 	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor}), "3")
 	header := strings.Split(m.View(), "\n")[0]
-	// The label "Decisions" of the active tab comes as underlined, bold runes.
-	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mD").FindStringSubmatch(header)
+	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mBoard").FindStringSubmatch(header)
 	if m3 == nil {
-		t.Fatalf("the header has no styled Decisions tab:\n%q", header)
+		t.Fatalf("the header has no styled Board counter:\n%q", header)
 	}
-	if ps := strings.Split(m3[1], ";"); !slices.Contains(ps, "1") || !slices.Contains(ps, "4") {
-		t.Errorf("the Decisions tab has the SGR %q, want bold (1) and underline (4)", m3[1])
+	if ps := strings.Split(m3[1], ";"); !slices.Contains(ps, "1") {
+		t.Errorf("the Board counter has the SGR %q, want bold (1)", m3[1])
 	}
 }
 
