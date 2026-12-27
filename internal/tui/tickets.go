@@ -3,6 +3,7 @@ package tui
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -734,6 +735,34 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 		}
 		for _, seam := range p.Seams {
 			body = append(body, m.wrapSegments(inner, seg{dim, "Seam "}, seg{text, seam})...)
+		}
+		break
+	}
+	for i := len(r.Journal) - 1; i >= 0; i-- {
+		cp := r.Journal[i].Checkpoint
+		if r.Journal[i].Kind != journal.Checkpoint || cp == nil {
+			continue
+		}
+		body = append(body, "", dim.Bold(true).Render("CHECKPOINT EVIDENCE"))
+		body = append(body, m.wrapSegments(inner, seg{text, cp.Done})...)
+		body = append(body, m.wrapSegments(inner, seg{dim, "Commit "}, seg{text, cmp.Or(cp.Commit, "unknown")})...)
+		for _, file := range cp.Files {
+			body = append(body, m.wrapSegments(inner, seg{dim, "File "}, seg{text, file})...)
+		}
+		for _, name := range slices.Sorted(maps.Keys(cp.Checks)) {
+			body = append(body, m.wrapSegments(inner, seg{text, name + ": " + cp.Checks[name]})...)
+		}
+		break
+	}
+	for i := len(r.Journal) - 1; i >= 0; i-- {
+		review := r.Journal[i].Review
+		if r.Journal[i].Kind != journal.Review || review == nil {
+			continue
+		}
+		body = append(body, "", dim.Bold(true).Render("REVIEW · "+review.Verdict))
+		body = append(body, m.wrapSegments(inner, seg{text, review.Summary})...)
+		for _, finding := range review.Findings {
+			body = append(body, m.wrapSegments(inner, seg{text, finding})...)
 		}
 		break
 	}

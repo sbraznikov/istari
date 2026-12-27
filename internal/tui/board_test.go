@@ -27,6 +27,22 @@ func TestBoardDetailShowsTheRecordedPlan(t *testing.T) {
 	}
 }
 
+func TestBoardDetailShowsCheckpointEvidenceAndReviewFindings(t *testing.T) {
+	t.Parallel()
+	m := newModel(t, tui.Options{Width: 80, Height: 70, Projects: []tui.Status{{Tickets: []tui.TicketRow{
+		{Ref: "#1", Title: "Reviewed work", State: "in_review", Journal: []journal.Entry{
+			{Kind: journal.Checkpoint, Checkpoint: &journal.CheckpointEntry{Done: "Add the board", Commit: "abcdef1234567890", Files: []string{"internal/tui/board.go"}, Checks: map[string]string{"typecheck": "green", "test": "red"}}},
+			{Kind: journal.Review, Review: &journal.ReviewEntry{Verdict: "rework", Summary: "Keep the selected card visible", Findings: []string{"Restore focus after refresh"}}},
+		}},
+	}}}})
+	view := plain(press(m, "enter").View())
+	for _, want := range []string{"abcdef1234567890", "internal/tui/board.go", "test: red", "typecheck: green", "Keep the selected card visible", "Restore focus after refresh"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("detail omits evidence %q:\n%s", want, view)
+		}
+	}
+}
+
 func TestBoardDetailReportsUnavailableTicketContent(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Width: 80, Height: 60, Projects: []tui.Status{{Tickets: []tui.TicketRow{
