@@ -39,11 +39,16 @@ type scheduledResult struct {
 	took                 float64
 }
 
+type checkScheduler struct {
+	mu         sync.Mutex        // serializes plans, the cache and shared baseline worktrees
+	successful map[string]string // disposable successful results; only the collector writes
+}
+
 // schedule owns all result collection. Separate invocations share one admission
 // lock, so their combined activity cannot exceed a configured limit.
 func (w *Workspaces) schedule(ctx context.Context, run Run, moment string, checks pipeline.Checks, tests []string, base string, entry *journal.CheckpointEntry) error {
-	w.checkMu.Lock()
-	defer w.checkMu.Unlock()
+	w.scheduler.mu.Lock()
+	defer w.scheduler.mu.Unlock()
 	limited, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -114,7 +119,7 @@ func (w *Workspaces) schedule(ctx context.Context, run Run, moment string, check
 			pending = append(pending[:i], pending[i+1:]...)
 			running[check.Name], exclusive = true, check.Exclusive
 			key := localCheckIdentity(limited, run.Dir, check, command, checks, tests, base)
-			provenance := w.checkCache[key]
+			provenance := w.scheduler.successful[key]
 			wg.Go(func() {
 				result := w.executeOrReuse(limited, run, moment, check.Name, command, key, provenance)
 				if result.status == "green" && key != "" {
@@ -143,10 +148,10 @@ func (w *Workspaces) schedule(ctx context.Context, run Run, moment string, check
 			entry.Notes = append(entry.Notes, result.name+": local reuse "+result.cached)
 		}
 		if result.key != "" && result.status == "green" && result.err == nil {
-			if w.checkCache == nil {
-				w.checkCache = map[string]string{}
+			if w.scheduler.successful == nil {
+				w.scheduler.successful = map[string]string{}
 			}
-			w.checkCache[result.key] = run.ID + "/" + moment
+			w.scheduler.successful[result.key] = run.ID + "/" + moment
 		}
 		errs = errors.Join(errs, result.err)
 		if result.status != "green" || result.err != nil {

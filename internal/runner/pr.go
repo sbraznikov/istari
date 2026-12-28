@@ -332,8 +332,8 @@ const mainSuffix = ".main"
 // commit: a result the journal has for the tip is used again; otherwise the
 // command runs in a scratch checkout of the tip, and a red run once more.
 func (p *PullRequests) onMain(ctx context.Context, ticket string, ws Workspace, main, name, cmd string, entries []journal.Entry) (*journal.MainCheck, error) {
-	p.cp.ws.checkMu.Lock()
-	defer p.cp.ws.checkMu.Unlock()
+	p.cp.ws.scheduler.mu.Lock()
+	defer p.cp.ws.scheduler.mu.Unlock()
 	tip, err := gitOut(ctx, p.cp.ws.clonePath(ws.Repo), "rev-parse", "refs/remotes/origin/"+main)
 	if err != nil {
 		return nil, err

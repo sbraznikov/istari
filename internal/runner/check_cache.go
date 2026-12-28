@@ -56,7 +56,7 @@ func localCheckIdentity(ctx context.Context, dir string, check pipeline.Check, c
 		return ""
 	}
 	for _, file := range strings.Split(files, "\n") {
-		if strings.HasPrefix(file, "120000 ") {
+		if file != "" && !strings.HasPrefix(file, "100644 ") && !strings.HasPrefix(file, "100755 ") {
 			return ""
 		}
 	}

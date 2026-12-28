@@ -93,8 +93,7 @@ type Workspaces struct {
 
 	fetches fetches
 
-	checkMu    sync.Mutex        // serializes scheduling invocations and their shared scratch work
-	checkCache map[string]string // successful reproducible results; protected by checkMu
+	scheduler checkScheduler
 }
 
 // fetches are the git fetches running, one per clone at most.
