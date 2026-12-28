@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -29,10 +30,12 @@ func TestCanceledChecksStopTheirChildProcessesAndEmitTerminalEvents(t *testing.T
 			bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
 			done := make(chan error, 1)
-			go func() {
+			var checks sync.WaitGroup
+			defer checks.Wait()
+			checks.Go(func() {
 				_, err := f.cp.Make(bounded, f.run, "Cancel checks")
 				done <- err
-			}()
+			})
 			waitForCheckFile(t, bounded, filepath.Join(dir, "child"))
 			if mode == "cancel" {
 				cancel()
@@ -135,13 +138,15 @@ func TestIndependentChecksOverlapWithinTheLimitAndExclusiveChecksWait(t *testing
 	bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() {
+	var checks sync.WaitGroup
+	defer checks.Wait()
+	checks.Go(func() {
 		entry, err := f.cp.Make(bounded, f.run, "Overlap")
 		if err == nil && entry.Checkpoint.Red {
 			err = fmt.Errorf("overlap checks = %v, want green", entry.Checkpoint.Checks)
 		}
 		done <- err
-	}()
+	})
 	defer func() {
 		if t.Failed() {
 			cancel()

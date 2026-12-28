@@ -48,7 +48,7 @@ func CheckDescription(body string) error {
 // prChecks are the checks that run before istari pr open: every check at pr,
 // and the tests when there is no full suite.
 func prChecks(checks pipeline.Checks) []pipeline.Check {
-	return checkPlan(checks, pipeline.AtPR)
+	return checks.Plan(pipeline.AtPR)
 }
 
 // ErrMainRed is the error of a pr open whose full checks fail on the main

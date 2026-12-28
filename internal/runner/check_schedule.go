@@ -26,11 +26,6 @@ func proposalTests(ctx context.Context, dir, base, head string, checks pipeline.
 	return tests, nil
 }
 
-// checkPlan selects commands without Git operations (spec sections 7.7 and 12).
-func checkPlan(checks pipeline.Checks, moment string) []pipeline.Check {
-	return checks.Plan(moment)
-}
-
 type scheduledResult struct {
 	name, status, output string
 	err                  error

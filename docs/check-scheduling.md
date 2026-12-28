@@ -90,3 +90,21 @@ Its required checks passed. Vet took 1.865869167 seconds. Fast affected-package
 tests took 92.730201459 seconds. Flaky took 99.955725833 seconds. Formatting
 took 0.073482958 seconds. The daemon reads check configuration from main;
 this ticket's configuration cannot change its own required check schedule.
+
+## Integration diagnostics
+
+After integration with main `b4f617a`, `go test ./...` failed in the pending
+and failure cases of `TestOptionalCIVerifiesARecoveredPullRequest`.
+Both cases reported `no_ready_task`. The runner package passed in 391.282
+seconds. The recovered-PR fixture manually claimed a task while automatic
+runner slots could claim the same task. The fixture now makes the harness
+unavailable, so only its explicit task commands can claim work.
+The three cases then passed in an isolated run.
+
+The targeted runner schedule passed without race in 14.874 seconds.
+The schedule under race passed in 80.037 seconds while other verification
+processes ran. An isolated 45-second diagnostic of the reuse test timed out
+at its explicit `git fetch` in the proposal-base change. Its stack showed
+a child-process wait, not a scheduler lock wait. This diagnostic changed no
+required check limit. These failures remain evidence; they do not establish
+twenty successful race repetitions.
