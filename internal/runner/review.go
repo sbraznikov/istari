@@ -408,7 +408,14 @@ func diffBetween(ctx context.Context, dir, base, candidate string) (reviewDiff, 
 	for _, line := range strings.Split(out, "\n") {
 		switch {
 		case strings.HasPrefix(line, "+++ "):
-			file = strings.TrimPrefix(strings.TrimPrefix(line, "+++ "), "b/")
+			file, _, _ = strings.Cut(strings.TrimPrefix(line, "+++ "), "\t")
+			if strings.HasPrefix(file, "\"") {
+				file, err = strconv.Unquote(file)
+				if err != nil {
+					return reviewDiff{}, fmt.Errorf("review: decode diff path: %w", err)
+				}
+			}
+			file = strings.TrimPrefix(file, "b/")
 			if file == "/dev/null" {
 				file = ""
 			} else {
@@ -476,13 +483,16 @@ func (w *Workspaces) reviewInput(ctx context.Context, ticket, dir string, zone [
 	in := ReviewInput{Base: d.base, Files: d.order}
 	if identity != nil {
 		in.Candidate, in.Round = identity.Candidate, identity.Round
-		out, err := gitOut(ctx, dir, "diff", "--name-only", "--no-renames", identity.Base, identity.Candidate, "--")
+		// NUL records keep exact paths. Status precedes the first path so
+		// gitOut's whitespace trim cannot remove a leading space in it.
+		out, err := gitOut(ctx, dir, "diff", "--name-status", "-z", "--no-renames", identity.Base, identity.Candidate, "--")
 		if err != nil {
 			return ReviewInput{}, err
 		}
-		in.Files = strings.Split(out, "\n")
-		if out == "" {
-			in.Files = nil
+		in.Files = nil
+		records := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
+		for i := 1; i < len(records); i += 2 {
+			in.Files = append(in.Files, records[i])
 		}
 	}
 	if reviewed != "" {

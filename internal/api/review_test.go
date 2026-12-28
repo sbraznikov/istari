@@ -151,6 +151,30 @@ func TestDirectReviewAcceptsOnlyLocationsInTheCandidateDiff(t *testing.T) {
 	}
 }
 
+func TestDirectReviewKeepsExactCandidatePathsWhenItChecksLocations(t *testing.T) {
+	t.Parallel()
+	for _, file := range []string{"two words.go", "имя.go", "tab\tname.go", "line\nname.go", " trailing .go "} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+			f := newDirectReviewFixture(t)
+			for _, tc := range []struct{ line, accepted int }{{5, 1}, {1, 0}} {
+				raw, err := json.Marshal(runner.ReviewResult{Standards: "Checked.", Spec: "Checked.", Findings: []runner.Finding{{Axis: "spec", Kind: "missing", File: file, Line: tc.line, Source: "ticket", Quote: "Candidate behavior is required.", Text: "Missing behavior."}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				code, body := f.submit(t, string(raw))
+				var answer api.ReviewAnswer
+				if err := json.Unmarshal([]byte(body), &answer); err != nil || code != http.StatusOK {
+					t.Fatalf("review.submit = %d: %s (%v)", code, body, err)
+				}
+				if answer.Accepted != tc.accepted || answer.Dropped != 1-tc.accepted {
+					t.Errorf("review.submit for %q:%d = %+v, want accepted %d", file, tc.line, answer, tc.accepted)
+				}
+			}
+		})
+	}
+}
+
 func TestDirectReviewRefusesAReportWhenItsPreparedIdentityChanges(t *testing.T) {
 	t.Parallel()
 	for _, change := range []string{"base", "candidate", "round", "missing identity"} {
@@ -425,7 +449,7 @@ func TestARebuiltDirectCandidateGetsACompleteReviewerBriefEvenInAConflictRound(t
 	}
 	f.step(t)
 	brief, instructions, run := f.captureReviewer(t)
-	for _, want := range []string{f.candidate.Base, f.candidate.Candidate, implement, "candidate.txt", "context.txt", "deleted.txt", "requirements.md", "CODING_STANDARDS.md", ".istari/roles/reviewer.md", "outside the plan's zone", "base-check"} {
+	for _, want := range []string{f.candidate.Base, f.candidate.Candidate, implement, "candidate.txt", "context.txt", "deleted.txt", "requirements.md", "CODING_STANDARDS.md", ".istari/roles/reviewer.md", "outside the plan's zone", "base-check", "two words.go", "имя.go", "tab\tname.go", "line\nname.go", " trailing .go "} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("reviewer brief misses %q:\n%s", want, brief)
 		}
@@ -823,6 +847,9 @@ func newDirectReviewFixture(t *testing.T, modes ...string) *directReviewFixture 
 	f.write(t, "unchanged.txt", "unchanged\n")
 	f.write(t, "deleted.txt", "deleted by the candidate\n")
 	f.write(t, "context.txt", "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n")
+	for _, file := range []string{"two words.go", "имя.go", "tab\tname.go", "line\nname.go", " trailing .go "} {
+		f.write(t, file, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n")
+	}
 	f.git(t, seed, "add", ".")
 	f.git(t, seed, "commit", "-m", "main")
 	f.git(t, seed, "push", "origin", "main")
@@ -863,6 +890,9 @@ func newDirectReviewFixture(t *testing.T, modes ...string) *directReviewFixture 
 		t.Fatal(err)
 	}
 	f.write(t, "context.txt", "one\ntwo\nthree\nfour\nchanged\nsix\nseven\neight\nnine\n")
+	for _, file := range []string{"two words.go", "имя.go", "tab\tname.go", "line\nname.go", " trailing .go "} {
+		f.write(t, file, "one\ntwo\nthree\nfour\nchanged\nsix\nseven\neight\nnine\n")
+	}
 	f.write(t, "candidate.txt", "candidate change\n")
 	f.git(t, f.dir, "add", ".")
 	f.git(t, f.dir, "commit", "-m", "candidate")
