@@ -54,6 +54,74 @@ func TestRedRecordsTheExpectedFailureWithoutSavingRecoveryContent(t *testing.T) 
 	}
 }
 
+func TestRecoveryChecksCannotUseContentChangedByAnEarlierCheck(t *testing.T) {
+	t.Parallel()
+	f := newCheckpointsWith(t, "[checks]\nverify_red = false\ntypecheck = 'printf changed > src.txt'\ntest = 'read value < src.txt; test \"$value\" = changed'\n")
+	for range 2 {
+		saved := f.checkpoint(t, "save recovery; continue")
+		if !saved.Red || saved.Checks["typecheck"] != "error" || saved.Checks["test"] != "red" {
+			t.Fatalf("checks = %v, want content mutation error and test failure on original content", saved.Checks)
+		}
+	}
+}
+
+func TestBaselineCommandOutputCannotMakeANewTestVerifyRed(t *testing.T) {
+	t.Parallel()
+	f := newCheckpointsWith(t, "[checks]\ntest = 'if test -f tests/feature.sh; then test ! -f artifact; else touch artifact; fi'\n")
+	write(t, filepath.Join(f.ws.Dir, "tests", "feature.sh"), "exit 0\n")
+	red, err := runner.NewCycles(f.cp).Red(ctx, f.run)
+	if err != nil || red.Result != "not_red" {
+		t.Fatalf("red = %+v, %v, want not_red with baseline output removed", red, err)
+	}
+}
+
+func TestReplacingAQuotedExecutableInvalidatesCycleEvidence(t *testing.T) {
+	t.Parallel()
+	tool := filepath.Join(t.TempDir(), "quoted checker")
+	write(t, tool, "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(tool, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := newCheckpointsWith(t, "[checks]\nverify_red = false\ntest = \"'"+tool+"' {files}\"\n")
+	write(t, filepath.Join(f.ws.Dir, "tests", "feature.sh"), "exit 0\n")
+	service := runner.NewCycles(f.cp)
+	red, err := service.Red(ctx, f.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if green, err := service.Green(ctx, f.run, red.Cycle); err != nil || green.Result != "accepted_green" {
+		t.Fatalf("green = %+v, %v, want accepted_green", green, err)
+	}
+	write(t, tool, "#!/bin/sh\nexit 1\n")
+	if _, err := service.Green(ctx, f.run, red.Cycle); err == nil {
+		t.Fatal("green reused evidence after the quoted executable changed")
+	}
+	if err := service.Require(ctx, f.run, "pull_request"); err == nil {
+		t.Fatal("final gate accepted evidence after the quoted executable changed")
+	}
+}
+
+func TestTheFirstTestCycleChecksBaselineHealthWithoutExistingTests(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{"test -s src.txt && sh run-tests.sh {dirs}", "test -s src.txt; for f in {files}; do sh \"$f\" || exit $?; done"} {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+			f := newCheckpointsWith(t, "[checks]\ntest = '"+command+"'\n")
+			write(t, filepath.Join(f.ws.Dir, "tests", "feature.sh"), "read value < src.txt\ntest \"$value\" = new\n")
+			service := runner.NewCycles(f.cp)
+			red, err := service.Red(ctx, f.run)
+			if err != nil || red.Result != "verified_red" {
+				t.Fatalf("first red = %+v, %v, want verified_red", red, err)
+			}
+			write(t, filepath.Join(f.ws.Dir, "src.txt"), "new\n")
+			green, err := service.Green(ctx, f.run, red.Cycle)
+			if err != nil || green.Result != "accepted_green" {
+				t.Fatalf("first green = %+v, %v, want accepted_green", green, err)
+			}
+		})
+	}
+}
+
 func TestTheSharedEvidenceGateRejectsMissingFailedPartialAndStaleRecordsInBothModes(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"pull_request", "direct"} {

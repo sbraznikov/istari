@@ -1263,12 +1263,15 @@ A previous failure does not authorize a gate and is not reused as a successful r
 Only accepted green advances the implementation baseline. The first cycle uses the branch integration base.
 Red freezes that baseline before execution. Later cycles use the previous accepted green, even when HEAD and recovery content have not changed.
 Code first checks baseline health, then overlays selected test changes and deletions in the isolated verify_red worktree.
+If the baseline has no test files, the health command uses the repository root for `{dirs}` and no files for `{files}`.
 An expected test failure verifies red. Passing tests, missing tests, an unhealthy baseline and execution errors do not verify red.
 Actual exit status and output remain separate from this verdict. `verify_red = false` explicitly disables the red requirement.
 Green requires applicable red when enabled, unchanged red-phase test inputs and successful affected tests on captured implementation content.
 
 Evidence identifies the complete captured tree, selected test paths and bytes, baseline, check name, command template and expansion.
 It also identifies trusted effective configuration, execution context, executor environment, tool bytes and configured repetitions.
+The daemon resolves shell quotes when it identifies tool bytes. Each command starts with the captured content.
+A command that changes captured content cannot supply successful evidence. Later commands start with the original captured content.
 Commit metadata and recovery snapshot IDs are excluded. Only complete successful results for identical relevant inputs are reused.
 Failed and incomplete attempts remain history and are not reused. Configured repetitions remain part of the command and must all pass.
 Changed implementation, tests, commands, test_files, verify_red or relevant configuration invalidate applicable evidence.

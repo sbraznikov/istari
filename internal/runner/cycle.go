@@ -19,6 +19,8 @@ import (
 	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // Cycles records daemon-owned red and green evidence independently of recovery.
@@ -171,7 +173,9 @@ func (c *Cycles) Red(ctx context.Context, run Run) (*journal.CycleEntry, error) 
 		}
 		baselineCommand, ok = test.CommandFor(baselineTests)
 		if !ok {
-			return finish("missing_baseline_tests")
+			// With no existing tests, check the repository root without
+			// supplying test files that do not exist on the baseline.
+			baselineCommand = strings.NewReplacer(pipeline.FilesPlaceholder, "", pipeline.DirsPlaceholder, ".").Replace(test.Run)
 		}
 	}
 	baselineCheck, err := c.execute(ctx, run, scratch, checks, phase, "baseline", baseline, test, baselineCommand)
@@ -180,6 +184,11 @@ func (c *Cycles) Red(ctx context.Context, run Run) (*journal.CycleEntry, error) 
 	}
 	if baselineCheck.Result != "green" {
 		return finish("unhealthy_baseline")
+	}
+	// Baseline command output must not become part of the red test content.
+	scratch, err = c.cp.ws.redCheckout(ctx, ws, base)
+	if err != nil {
+		return phase, err
 	}
 	for _, file := range tests {
 		args := []string{"restore", "--source=" + commit, "--worktree", "--", file.Path}
@@ -379,7 +388,34 @@ func executionInputs(checks pipeline.Checks) (string, error) {
 	slices.Sort(env)
 	tools := map[string]string{}
 	for _, command := range append([]pipeline.Check{{Run: "sh"}}, checks.List...) {
-		for _, word := range strings.Fields(command.Run) {
+		file, err := syntax.NewParser(syntax.Variant(syntax.LangPOSIX)).Parse(strings.NewReader(command.Run), "")
+		if err != nil {
+			return "", fmt.Errorf("cycle: parse check command: %w", err)
+		}
+		var words []string
+		var expansionErr error
+		syntax.Walk(file, func(node syntax.Node) bool {
+			if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) > 0 {
+				if _, err := expand.Literal(&expand.Config{Env: expand.ListEnviron(env...)}, call.Args[0]); err != nil {
+					expansionErr = err
+				}
+			}
+			word, ok := node.(*syntax.Word)
+			if !ok {
+				return true
+			}
+			text, err := expand.Literal(&expand.Config{Env: expand.ListEnviron(env...)}, word)
+			if err != nil {
+				// Visit commands inside argument substitutions separately.
+				return true
+			}
+			words = append(words, text)
+			return true
+		})
+		if expansionErr != nil {
+			return "", fmt.Errorf("cycle: cannot identify check inputs; use an explicit executable: %w", expansionErr)
+		}
+		for _, word := range words {
 			path, err := exec.LookPath(word)
 			if err != nil {
 				continue // shell syntax and builtins have no executable file
@@ -391,7 +427,7 @@ func executionInputs(checks pipeline.Checks) (string, error) {
 			tools[path] = fmt.Sprintf("%x", sha256.Sum256(data))
 		}
 	}
-	data, err := json.Marshal([]any{checks, env, tools, runtime.GOOS, runtime.GOARCH})
+	data, err := json.Marshal([]any{"executor-v2", checks, env, tools, runtime.GOOS, runtime.GOARCH})
 	if err != nil {
 		return "", err
 	}
@@ -411,6 +447,20 @@ func (c *Cycles) checkRecord(run Run, dir string, checks pipeline.Checks, phase 
 }
 
 func (c *Cycles) execute(ctx context.Context, run Run, dir string, checks pipeline.Checks, phase *journal.CycleEntry, intent, content string, check pipeline.Check, command string) (*journal.CheckEntry, error) {
+	// Each command starts with the captured content, including after a cache hit.
+	if _, err := gitOut(ctx, dir, "read-tree", "--reset", "-u", content); err != nil {
+		return nil, err
+	}
+	if _, err := gitOut(ctx, dir, "clean", "-q", "-fdx"); err != nil {
+		return nil, err
+	}
+	actual, err := captureRecoveryContent(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	if actual != content {
+		return nil, fmt.Errorf("cycle: check content differs from captured content; capture and run checks again")
+	}
 	record, err := c.checkRecord(run, dir, checks, phase, intent, content, check, command)
 	if err != nil {
 		return nil, err
@@ -462,6 +512,13 @@ func (c *Cycles) execute(ctx context.Context, run Run, dir string, checks pipeli
 				record.Result = "red"
 			}
 		}
+	}
+	// Untracked command output is permitted and removed before the next check.
+	// Files in the captured tree must remain unchanged.
+	_, contentErr := gitOut(context.WithoutCancel(ctx), dir, "diff", "--exit-code", content, "--")
+	if contentErr != nil {
+		record.Result = "error"
+		record.Output += "\nistari: check changed captured content or content could not be verified; fix the check and run it again\n"
 	}
 	took := record.Ended.Sub(record.Started).Seconds()
 	event.Result, event.Took = record.Result, &took
