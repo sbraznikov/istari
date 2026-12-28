@@ -63,14 +63,15 @@ BODY`
 // full and whose agent's implementer runs implementer; it returns, with the
 // ticket's number and the agent's log, once the ticket is in_progress and
 // its implementer may run. Any later pass is the caller's.
-func implementFixture(t *testing.T, full, implementer string) (d *daemon, gh *githubtest.Server, n int, log string) {
+func implementFixture(t *testing.T, full, implementer string, delivery ...string) (d *daemon, gh *githubtest.Server, n int, log string) {
 	t.Helper()
 	server := gitServer(t)
 	seed := filepath.Join(server, "seed")
 	if err := os.MkdirAll(filepath.Join(seed, ".istari"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(seed, ".istari", "pipeline.toml"), []byte("[checks]\ntypecheck = \"true\"\ntest = \"true\"\nfull = \""+full+"\"\nverify_red = false\n"), 0o644); err != nil {
+	pipelineText := "[checks]\ntypecheck = \"true\"\ntest = \"true\"\nfull = \"" + full + "\"\nverify_red = false\n" + strings.Join(delivery, "\n")
+	if err := os.WriteFile(filepath.Join(seed, ".istari", "pipeline.toml"), []byte(pipelineText), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	git(t, seed, "add", ".")
@@ -79,6 +80,9 @@ func implementFixture(t *testing.T, full, implementer string) (d *daemon, gh *gi
 
 	gh = githubtest.New(t)
 	gh.SetFile("go.mod", "module x\n")
+	if len(delivery) > 0 {
+		gh.SetFile(".istari/pipeline.toml", pipelineText)
+	}
 	n = gh.Seed("Add rate limits", strings.SplitN(conforming, "\n", 2)[1], "alex") // alex may write: trusted
 	dataDir := newDataDir(t)
 	log = filepath.Join(t.TempDir(), "agent.log")
