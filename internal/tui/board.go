@@ -469,9 +469,15 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 		return m, true
 	}
 	rows := m.boardRows()
+	bottom := 0
 	if m.fullPreview {
-		_, height := m.detailSize(m.bodyHeight() - len(m.failureLines()))
+		width, height := m.detailSize(m.bodyHeight() - len(m.failureLines()))
 		page := max(height-2, 1)
+		if len(rows) > 0 {
+			body, _, history := m.previewContent(entry{row: rows[min(m.row, len(rows)-1)]}, width)
+			bottom = previewBottom(len(body), max(height-2, 0), history)
+			m.previewTop = min(m.previewTop, bottom)
+		}
 		switch msg.String() {
 		case "R":
 			m.runsOpen = !m.runsOpen
@@ -495,13 +501,13 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 			m.journalOpen, m.runsOpen, m.previewTop = false, false, 0
 			return m, true
 		case "ctrl+d":
-			m.previewTop += max(page/2, 1)
+			m.previewTop = min(m.previewTop+max(page/2, 1), bottom)
 			return m, true
 		case "ctrl+u":
 			m.previewTop = max(m.previewTop-max(page/2, 1), 0)
 			return m, true
 		case "pgdown":
-			m.previewTop += page
+			m.previewTop = min(m.previewTop+page, bottom)
 			return m, true
 		case "pgup":
 			m.previewTop = max(m.previewTop-page, 0)
@@ -538,7 +544,7 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 	case "1", "2", "3":
 	case "j", "down", "l", "right":
 		if m.fullPreview {
-			m.previewTop++
+			m.previewTop = min(m.previewTop+1, bottom)
 		} else {
 			m.row = min(m.row+1, max(len(rows)-1, 0))
 		}

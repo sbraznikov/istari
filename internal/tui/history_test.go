@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -209,5 +210,73 @@ func TestDefaultHistoryKeepsPendingItemsAndOnDemandJournalAndRunAccess(t *testin
 	m = press(m, "l", "esc", "]", "l")
 	if strings.Join(opened, ",") != "attempt-1,attempt-2" || !strings.Contains(plain(m.View()), "Full transcript") {
 		t.Errorf("recorded run logs = %v, want both attempts", opened)
+	}
+}
+
+func TestHistoryScrollsByLinesAndPagesAndKeepsLogicalEntryRanges(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{90, 150} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			t.Parallel()
+			row := tui.TicketRow{Ref: "#1", Title: "History navigation", State: "planning"}
+			for i := 1; i <= 20; i++ {
+				row.Journal = append(row.Journal, journal.Entry{Kind: journal.Comment, Text: fmt.Sprintf("Entry %02d\ncontinued work\nlast line %02d", i, i)})
+			}
+			m := newModel(t, tui.Options{Width: width, Height: 20, Projects: []tui.Status{{Tickets: []tui.TicketRow{row, {Ref: "#2", Title: "Next ticket", State: "planning", Journal: []journal.Entry{{Kind: journal.Comment, Text: "Next history"}}}}}}})
+			board := m.View()
+			m = press(m, "enter")
+			initial := m.View()
+			view := plain(initial)
+			if !regexp.MustCompile(`WORK HISTORY · UTC\s+1–[1-5] of 20`).MatchString(view) || !strings.Contains(view, "older entries") {
+				t.Fatalf("initial range counts wrapped lines or lacks older entries:\n%s", view)
+			}
+			if !strings.Contains(footerOf(m), "scroll") {
+				t.Error("detail footer omits scrolling")
+			}
+			for _, pair := range [][2]string{{"down", "up"}, {"ctrl+d", "ctrl+u"}, {"pgdown", "pgup"}} {
+				if press(m, pair[0]).View() == initial {
+					t.Errorf("%s did not scroll", pair[0])
+				}
+				if press(m, pair[0], pair[1]).View() != initial {
+					t.Errorf("%s did not restore the newest position", pair[1])
+				}
+			}
+			seen := ""
+			for range 100 {
+				seen += plain(m.View())
+				m = press(m, "down")
+			}
+			for i := 1; i <= 20; i++ {
+				if !strings.Contains(seen, fmt.Sprintf("Entry %02d", i)) {
+					t.Errorf("scroll lost entry %d", i)
+				}
+			}
+			bottom := m.View()
+			if !strings.Contains(plain(bottom), "last line 01") || strings.Contains(plain(bottom), "older entries") {
+				t.Error("oldest entry is unreachable or has an older-entry indicator")
+			}
+			if press(m, "pgdown").View() != bottom || press(m, "up").View() == bottom {
+				t.Error("bottom offset is not clamped")
+			}
+			next, _ := m.Update(tea.WindowSizeMsg{Width: width - 10, Height: 24})
+			m = next.(tui.Model)
+			if !strings.Contains(plain(m.View()), "last line 01") || press(m, "up").View() == m.View() {
+				t.Error("resize did not clamp the oldest position")
+			}
+			for range 100 {
+				m = press(m, "up")
+			}
+			if !strings.Contains(plain(m.View()), "Entry 20") {
+				t.Error("cannot return to newest entry")
+			}
+			next, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: 20})
+			m = next.(tui.Model)
+			if press(m, "esc").View() != board {
+				t.Error("Escape changed board selection or scroll")
+			}
+			if !strings.Contains(plain(press(m, "esc", "down", "enter").View()), "Next history") {
+				t.Error("another ticket did not reset the detail position")
+			}
+		})
 	}
 }

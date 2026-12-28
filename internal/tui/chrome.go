@@ -193,7 +193,7 @@ func (m Model) footer() string {
 	var hints []string
 	keys := footers[m.tab]
 	if m.fullPreview && m.log == nil && !m.help {
-		keys = []hint{{"esc", "board"}, {"J", "journal"}, {"o", "ticket"}, {"l", "log"}, {"a", "answer"}, {"A", "answers"}, {"R", "runs"}}
+		keys = []hint{{"↑↓", "scroll"}, {"esc", "board"}, {"J", "journal"}, {"o", "ticket"}, {"l", "log"}, {"a", "answer"}, {"A", "answers"}, {"R", "runs"}}
 	}
 	for _, h := range keys {
 		if m.tab == tabAgents {

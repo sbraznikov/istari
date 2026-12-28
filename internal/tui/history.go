@@ -41,10 +41,16 @@ func workEntries(entries []journal.Entry) []journal.Entry {
 	return work
 }
 
-func (m Model) ticketHistory(r TicketRow, w int) []string {
+type historyLayout struct {
+	heading int
+	entries []fillRange
+}
+
+func (m Model) ticketHistory(r TicketRow, w int) ([]string, historyLayout) {
 	s := m.st
 	dim := s.fg(RoleTextDim)
 	var out []string
+	var history historyLayout
 	heading := func(title string) { out = append(out, "", dim.Bold(true).Render(title)) }
 	var latest *journal.CheckpointEntry
 	for _, e := range slices.Backward(r.Journal) {
@@ -54,7 +60,12 @@ func (m Model) ticketHistory(r TicketRow, w int) []string {
 	}
 	if work := workEntries(r.Journal); len(work) > 0 {
 		heading("WORK HISTORY · UTC")
-		out = append(out, m.timeline(work, w)...)
+		history.heading = len(out) - 1
+		for _, block := range m.timelineBlocks(work, w) {
+			start := len(out)
+			out = append(out, block...)
+			history.entries = append(history.entries, fillRange{start, len(out)})
+		}
 	}
 	if latest != nil && len(latest.Checks) > 0 {
 		heading("CHECKS · LAST CHECKPOINT")
@@ -84,5 +95,5 @@ func (m Model) ticketHistory(r TicketRow, w int) []string {
 			out = append(out, m.wrapSegments(w, seg{s.fg(RoleAccent), ticketRef(ref)}, seg{dim, "  " + stageTitle(child.State)}, seg{s.fg(RoleText), "  " + child.Title})...)
 		}
 	}
-	return out
+	return out, history
 }
