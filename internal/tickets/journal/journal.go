@@ -33,6 +33,8 @@ const (
 	Seams      Kind = "seams" // the plan's seams that no human approved, without plan_gate; not an assumption
 	Size       Kind = "size"  // the refiner's or the planner's change of the size; not an assumption
 	Checkpoint Kind = "checkpoint"
+	Cycle      Kind = "cycle"
+	Check      Kind = "check"
 	Review     Kind = "review"
 	Transition Kind = "transition"
 	Note       Kind = "note"    // something istari noticed; ID names the task it is about
@@ -66,10 +68,57 @@ type Entry struct {
 	Decision   *DecisionEntry    `json:"decision,omitempty"`
 	Plan       *PlanEntry        `json:"plan,omitempty"`
 	Checkpoint *CheckpointEntry  `json:"checkpoint,omitempty"`
+	Cycle      *CycleEntry       `json:"cycle,omitempty"`
+	Check      *CheckEntry       `json:"check,omitempty"`
 	Review     *ReviewEntry      `json:"review,omitempty"`
 	Reply      *ReplyEntry       `json:"reply,omitempty"`
 	Transition *TransitionEntry  `json:"transition,omitempty"`
 	CI         *CIEntry          `json:"ci,omitempty"`
+}
+
+// TestFile identifies a selected test, including a deletion from the baseline.
+type TestFile struct {
+	Path   string `json:"path"`
+	Status string `json:"status"`
+}
+
+// CycleEntry records one daemon-owned phase attempt, separate from recovery saves.
+// Version 1 binds the verdict to captured content and a frozen baseline.
+type CycleEntry struct {
+	Version  int        `json:"version"`
+	Ticket   string     `json:"ticket"`
+	Task     string     `json:"task"`
+	Cycle    string     `json:"cycle"`
+	Attempt  string     `json:"attempt"`
+	Phase    string     `json:"phase"`
+	Baseline string     `json:"baseline"`
+	Content  string     `json:"content"`
+	Tests    []TestFile `json:"tests"`
+	Result   string     `json:"result"`
+	Started  time.Time  `json:"started"`
+	Ended    time.Time  `json:"ended"` // zero: the attempt has not finished
+}
+
+// CheckEntry records actual command execution, independent of a cycle verdict.
+// Version 1 keeps failed attempts and their output as immutable journal entries.
+type CheckEntry struct {
+	Version  int       `json:"version"`
+	Ticket   string    `json:"ticket"`
+	Task     string    `json:"task"`
+	Cycle    string    `json:"cycle,omitempty"`
+	Attempt  string    `json:"attempt"`
+	Phase    string    `json:"phase"`
+	Baseline string    `json:"baseline"`
+	Content  string    `json:"content"`
+	Name     string    `json:"name"`
+	Command  string    `json:"command"`
+	Expanded string    `json:"expanded"`
+	Inputs   string    `json:"inputs"`
+	Result   string    `json:"result"`
+	ExitCode int       `json:"exit_code"`
+	Output   string    `json:"output"`
+	Started  time.Time `json:"started"`
+	Ended    time.Time `json:"ended"` // zero: execution is incomplete
 }
 
 // CIEntry is a failed check on a pull request's head (spec 4.3): the end of
@@ -232,6 +281,16 @@ func (e Entry) validate() error {
 	case Checkpoint:
 		if e.Checkpoint == nil || e.Checkpoint.Done == "" {
 			return missing("what is done")
+		}
+	case Cycle:
+		c := e.Cycle
+		if c == nil || c.Version != 1 || c.Ticket == "" || c.Task == "" || c.Cycle == "" || c.Attempt == "" || c.Baseline == "" || c.Content == "" || c.Result == "" || c.Started.IsZero() || (c.Phase != "red" && c.Phase != "green") {
+			return missing("a version 1 cycle attempt with content, baseline, phase, result and start time")
+		}
+	case Check:
+		c := e.Check
+		if c == nil || c.Version != 1 || c.Ticket == "" || c.Task == "" || c.Attempt == "" || c.Phase == "" || c.Content == "" || c.Baseline == "" || c.Name == "" || c.Command == "" || c.Expanded == "" || c.Inputs == "" || c.Result == "" || c.Started.IsZero() {
+			return missing("a version 1 check attempt with inputs, command, result and start time")
 		}
 	case Review:
 		if e.Review == nil || e.Review.Verdict == "" {
@@ -439,6 +498,12 @@ func Text(e Entry) string {
 			s += "\n\nZone extended:" + bullets(c.Zone)
 		}
 		return s
+	case Cycle:
+		c := e.Cycle
+		return fmt.Sprintf("**Cycle** %s%s\n\nAttempt: %s\nPhase: %s\nBaseline: `%s`\nContent: `%s`\nResult: %s", c.Cycle, by, c.Attempt, c.Phase, c.Baseline, c.Content, c.Result)
+	case Check:
+		c := e.Check
+		return fmt.Sprintf("**Check** %s%s\n\nAttempt: %s\nCycle: %s\nPhase: %s\nContent: `%s`\nCommand: %s\nResult: %s (exit %d)\n\n%s", c.Name, by, c.Attempt, c.Cycle, c.Phase, c.Content, c.Expanded, c.Result, c.ExitCode, fence(c.Output))
 	case Review:
 		s := "**Review**" + by + ": " + e.Review.Verdict + "\n\n" + e.Review.Summary
 		if len(e.Review.Findings) > 0 {
