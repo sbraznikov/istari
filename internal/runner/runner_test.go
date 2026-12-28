@@ -550,10 +550,9 @@ func TestARunStoppedOnTimeoutLeavesACheckpointWithItsWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.waitEvent(t, "task.failed")
-	remote := filepath.Join(f.root, "remotes", "acme", "web.git")
-	branch := strings.TrimSpace(gitIn(t, s.spec.Workdir, "branch", "--show-current"))
-	if files := gitIn(t, remote, "ls-tree", "--name-only", branch); !strings.Contains(files, "half-done.txt") {
-		t.Fatalf("the remote branch has %q, want the work of the stopped run", files)
+	snapshot := stoppedSnapshot(t, f)
+	if files := gitIn(t, s.spec.Workdir, "ls-tree", "--name-only", snapshot); !strings.Contains(files, "half-done.txt") {
+		t.Fatalf("local snapshot has %q, want the work of the stopped run", files)
 	}
 	if events := f.events(t, "journal.checkpoint"); len(events) != 1 || events[0].Ticket != task.Ticket {
 		t.Fatalf("checkpoint entries = %d, want one for the stopped run", len(events))
@@ -715,10 +714,9 @@ func TestAStoppingRunKeepsItsLeaseWhileItsCheckpointOutlastsIt(t *testing.T) {
 	if events := f.events(t, "journal.checkpoint"); len(events) != 1 {
 		t.Fatalf("checkpoints = %d, want one on pausing", len(events))
 	}
-	remote := filepath.Join(f.root, "remotes", "acme", "web.git")
-	branch := strings.TrimSpace(gitIn(t, s.spec.Workdir, "branch", "--show-current"))
-	if files := gitIn(t, remote, "ls-tree", "--name-only", branch); !strings.Contains(files, "paused-work.txt") {
-		t.Fatalf("the remote branch has %q, want the work of the paused run", files)
+	snapshot := stoppedSnapshot(t, f)
+	if files := gitIn(t, s.spec.Workdir, "ls-tree", "--name-only", snapshot); !strings.Contains(files, "paused-work.txt") {
+		t.Fatalf("local snapshot has %q, want the work of the paused run", files)
 	}
 }
 
@@ -770,15 +768,6 @@ func TestAStopCheckpointPastItsLimitIsAbandonedAndTheWorkStaysInTheWorktree(t *t
 	abandonedAtItsLimit(t, f, s, task, stopLimit)
 }
 
-func TestAStopCheckpointWhosePushHangsPastItsLimitIsAbandoned(t *testing.T) {
-	t.Parallel()
-	// The remote holds the push past the limit and then refuses it.
-	pushing := filepath.Join(t.TempDir(), "pushing")
-	hooks := map[string]string{"pre-receive": blocks(pushing) + "; exit 1"}
-	f, s, task := pausedWithSlowChecks(t, 20, "true", hooks, runner.RunnerOptions{Lease: stopLease, StopCheckpoint: stopLimit, After: reachedOnce(t, pushing)})
-	abandonedAtItsLimit(t, f, s, task, stopLimit)
-}
-
 // abandonedAtItsLimit checks that a paused run whose stop checkpoint
 // outlasts limit ends, its task released, with the work uncommitted in the
 // worktree, nothing pushed, no checkpoint and a journal note naming the
@@ -820,27 +809,6 @@ func abandonedAtItsLimit(t *testing.T, f *runFixture, s fakeSession, task core.T
 	}
 	if !noted {
 		t.Fatalf("journal = %+v, want a note naming the limit and the uncommitted work", entries)
-	}
-}
-
-func TestAStopCheckpointWhosePushOutlastsItsLimitIsKept(t *testing.T) {
-	t.Parallel()
-	// The remote takes the push at once and answers after the limit: what
-	// it took is the checkpoint, not abandoned work.
-	taken := filepath.Join(t.TempDir(), "taken")
-	f, s, task := pausedWithSlowChecks(t, 19, "true", map[string]string{"post-receive": blocks(taken)}, runner.RunnerOptions{Lease: stopLease, StopCheckpoint: stopLimit, After: reachedOnce(t, taken)})
-	f.waitTask(t, task.ID, core.TaskReady)
-	f.waitEvent(t, "run.exited")
-	if events := f.events(t, "journal.checkpoint"); len(events) != 1 {
-		t.Fatalf("checkpoints = %d, want the pushed one", len(events))
-	}
-	if status := gitIn(t, s.spec.Workdir, "status", "--porcelain"); status != "" {
-		t.Errorf("git status = %q, want the work committed", status)
-	}
-	remote := filepath.Join(f.root, "remotes", "acme", "web.git")
-	branch := strings.TrimSpace(gitIn(t, s.spec.Workdir, "branch", "--show-current"))
-	if head, pushed := gitIn(t, s.spec.Workdir, "rev-parse", "HEAD"), gitIn(t, remote, "rev-parse", "refs/heads/"+branch); head != pushed {
-		t.Errorf("remote branch = %s, want the worktree's HEAD %s", pushed, head)
 	}
 }
 
@@ -1192,5 +1160,51 @@ func TestOtherRolesDoNotGetTheCheckCommands(t *testing.T) {
 	f.start(t)
 	if got := f.session(t).spec.Permissions.Commands; slices.Contains(got, harness.Command{Words: "go test"}) {
 		t.Fatalf("a planner's commands = %+v, want no check command", got)
+	}
+}
+
+func stoppedSnapshot(t *testing.T, f *runFixture) string {
+	t.Helper()
+	events := f.events(t, "journal.checkpoint")
+	if len(events) != 1 {
+		t.Fatalf("checkpoint events = %d, want one", len(events))
+	}
+	var entry journal.Entry
+	if err := json.Unmarshal(events[0].Payload, &entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry.Checkpoint == nil || entry.Checkpoint.Snapshot == "" {
+		t.Fatal("stopped checkpoint has no local snapshot")
+	}
+	return entry.Checkpoint.Snapshot
+}
+
+func TestRunnerPreservesNewerRecoveryEditsBeforeMainIntegration(t *testing.T) {
+	t.Parallel()
+	f := newRunner(t, runner.RunnerOptions{})
+	tk, _ := f.readyTask(t, 22)
+	w, err := f.ws.Ensure(ctx, tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(w.Dir, "README.md"), "saved recovery\n")
+	cp := runner.NewCheckpoints(f.ws, journal.New(nil, f.store, nil), nil, "serialize")
+	if _, err := cp.Make(ctx, runner.Run{Ticket: tk.Ref, Dir: w.Dir, Role: "implementer", Profile: "previous-implementer"}, "Saved work; resume recovery work"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(w.Dir, "newer.txt"), "newer local edit\n")
+	f.moveMain(t, map[string]string{"main-file.txt": "main content\n"})
+	head := gitIn(t, w.Dir, "rev-parse", "HEAD")
+	f.start(t)
+	s := f.session(t)
+	defer s.Stop(0) //nolint:errcheck // the fake session's Stop always returns nil
+	if got := gitIn(t, w.Dir, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("startup HEAD = %s, want unchanged %s", got, head)
+	}
+	if exists(filepath.Join(w.Dir, "main-file.txt")) {
+		t.Fatal("startup merged main before recovery conflicts were resolved")
+	}
+	if !strings.Contains(s.spec.Brief, "newer.txt") || !strings.Contains(s.spec.Brief, "resume recovery work") {
+		t.Fatalf("startup brief = %s, want conflict path and recovery journal", s.spec.Brief)
 	}
 }

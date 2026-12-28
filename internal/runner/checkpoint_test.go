@@ -1,17 +1,23 @@
 package runner_test
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/exectest"
 	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/runner"
+	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/github"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
@@ -67,6 +73,422 @@ func write(t *testing.T, path, body string) {
 	exectest.Write(t, path, body)
 }
 
+func TestCheckpointsSaveThreeImmutableContentsWithoutMovingTheBranchOrIndex(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	head := gitIn(t, f.ws.Dir, "rev-parse", "HEAD")
+	remote := gitIn(t, f.ws.Dir, "ls-remote", "origin", "refs/heads/"+f.ws.Branch)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "staged\n")
+	gitIn(t, f.ws.Dir, "add", "src.txt")
+	index := gitIn(t, f.ws.Dir, "write-tree")
+	var snapshots []string
+	for _, content := range []string{"first\n", "second\n", "third\n"} {
+		write(t, filepath.Join(f.ws.Dir, "src.txt"), content)
+		c := f.checkpoint(t, "Saved content; continue work")
+		if len(c.Snapshot) != 40 || c.Content == "" || c.Reason == "" || c.Done != "Saved content" || c.Next != "continue work" || len(c.Checks) == 0 {
+			t.Fatalf("checkpoint metadata = %+v, want complete snapshot metadata", c)
+		}
+		for _, previous := range snapshots {
+			if previous == c.Snapshot {
+				t.Fatalf("snapshot = %s, want a distinct ID", c.Snapshot)
+			}
+		}
+		snapshots = append(snapshots, c.Snapshot)
+		if got := gitIn(t, f.ws.Dir, "rev-parse", "HEAD"); got != head {
+			t.Fatalf("HEAD = %s, want %s", got, head)
+		}
+		if got := gitIn(t, f.ws.Dir, "write-tree"); got != index {
+			t.Fatalf("index = %s, want %s", got, index)
+		}
+		if got := gitIn(t, f.ws.Dir, "ls-remote", "origin", "refs/heads/"+f.ws.Branch); got != remote {
+			t.Fatalf("remote = %s, want %s", got, remote)
+		}
+	}
+	for i, want := range []string{"first", "second", "third"} {
+		private := "refs/istari/recovery/" + f.ws.Branch + "/" + snapshots[i]
+		if got := strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", private)); got != snapshots[i] {
+			t.Fatalf("private ref = %s, want %s", got, snapshots[i])
+		}
+		if got := strings.TrimSpace(gitIn(t, f.ws.Dir, "show", snapshots[i]+":src.txt")); got != want {
+			t.Fatalf("snapshot content = %q, want %q", got, want)
+		}
+	}
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := journal.New(nil, f.store, nil).Stored(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("journal entries = %d, want 3", len(entries))
+	}
+	for i, entry := range entries {
+		if entry.Checkpoint == nil || entry.Checkpoint.Snapshot != snapshots[i] || entry.Checkpoint.Content == "" || entry.Checkpoint.Reason == "" || entry.Checkpoint.Checks["test"] != "green" {
+			t.Fatalf("journal entry = %+v, want complete metadata for %s", entry, snapshots[i])
+		}
+	}
+}
+
+func TestACheckpointWithoutConfiguredChecksKeepsResultsUnknown(t *testing.T) {
+	t.Parallel()
+	f := newCheckpointsWith(t, "[checks]\nverify_red = false\n")
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "saved\n")
+	c := f.checkpoint(t, "Saved unchecked content; add checks")
+	if c.Checks["typecheck"] != "unknown" || c.Checks["test"] != "unknown" {
+		t.Fatalf("checks = %v, want unknown typecheck and test results", c.Checks)
+	}
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := journal.New(nil, f.store, nil).Stored(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := journal.Render(entries[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(body, "Checks (run by istari): green") {
+		t.Fatalf("journal = %s, want unknown checks", body)
+	}
+}
+
+func TestABoundedCheckpointSavesLocallyWithoutMovingHEAD(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	head := gitIn(t, f.ws.Dir, "rev-parse", "HEAD")
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "bounded\n")
+	e, err := f.cp.MakeWithin(ctx, time.Minute, make(chan time.Time), f.run, "Saved bounded work; continue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Checkpoint.Snapshot == "" {
+		t.Fatal("bounded checkpoint has no snapshot")
+	}
+	if got := gitIn(t, f.ws.Dir, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("HEAD = %s, want %s", got, head)
+	}
+}
+
+func TestEnsureRestoresLocalSnapshotAfterWorktreeLoss(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "recovered\n")
+	write(t, filepath.Join(f.ws.Dir, "new.txt"), "new content\n")
+	if err := os.Remove(filepath.Join(f.ws.Dir, "run-tests.sh")); err != nil {
+		t.Fatal(err)
+	}
+	saved := f.checkpoint(t, "Saved recovery; continue here")
+	if err := os.RemoveAll(f.ws.Dir); err != nil {
+		t.Fatal(err)
+	}
+	workspaces := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	w, err := workspaces.Ensure(ctx, f.tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{"src.txt": "recovered\n", "new.txt": "new content\n"} {
+		got, err := os.ReadFile(filepath.Join(w.Dir, path))
+		if err != nil || string(got) != want {
+			t.Fatalf("restored %s = %q, %v, want %q", path, got, err, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(w.Dir, "run-tests.sh")); !os.IsNotExist(err) {
+		t.Fatalf("deleted file restored: %v", err)
+	}
+	if got := strings.TrimSpace(gitIn(t, w.Dir, "show", saved.Snapshot+":new.txt")); got != "new content" {
+		t.Fatalf("snapshot content = %q, want new content", got)
+	}
+}
+
+func TestWorktreeLossPreservesACommitNewerThanTheSnapshot(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "saved\n")
+	saved := f.checkpoint(t, "Saved; continue")
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "delivered\n")
+	gitIn(t, f.ws.Dir, "add", "-A")
+	gitIn(t, f.ws.Dir, "commit", "-qm", "deliver newer content")
+	if err := os.RemoveAll(f.ws.Dir); err != nil {
+		t.Fatal(err)
+	}
+	w := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	for range 2 {
+		ws, err := w.Ensure(ctx, f.tk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(filepath.Join(ws.Dir, "src.txt")); err != nil || string(got) != "delivered\n" {
+			t.Fatalf("restored content = %q, %v, want delivered", got, err)
+		}
+		if got := gitIn(t, ws.Dir, "status", "--porcelain"); got != "" {
+			t.Fatalf("status = %q, want clean delivery", got)
+		}
+		if got := strings.TrimSpace(gitIn(t, ws.Dir, "show", saved.Snapshot+":src.txt")); got != "saved" {
+			t.Fatalf("snapshot = %q, want saved", got)
+		}
+	}
+}
+
+func TestCloneCleanupKeepsLocalRecoveryAfterWorktreeLoss(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "keep this recovery\n")
+	saved := f.checkpoint(t, "Saved recovery; continue")
+	if err := os.RemoveAll(f.ws.Dir); err != nil {
+		t.Fatal(err)
+	}
+	w := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Clock: func() time.Time { return time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC) }})
+	if _, err := w.Prune(ctx, []core.Ticket{f.tk}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.RemoveFinished(ctx, []core.Ticket{f.tk}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := w.RemoveUnusedClones(ctx, nil, time.Hour)
+	if err != nil || n != 0 {
+		t.Fatalf("clone cleanup = %d, %v, want retained clone", n, err)
+	}
+	clone := filepath.Join(f.data, "repos", "acme", "web.git")
+	if got := strings.TrimSpace(gitIn(t, clone, "show", saved.Snapshot+":src.txt")); got != "keep this recovery" {
+		t.Fatalf("retained content = %q, want saved content", got)
+	}
+}
+
+func TestEnsureRebuildsTheJournalFromCompleteLocalSnapshots(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "durable\n")
+	saved := f.checkpoint(t, "Saved durable work; resume this work")
+	fresh, err := store.Open(filepath.Join(t.TempDir(), "fresh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := fresh.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	w := runner.NewWorkspaces(fresh, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	for range 2 {
+		if _, err := w.Ensure(ctx, f.tk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := journal.New(nil, fresh, nil).Stored(ctx, ref)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("recovered journal = %v, %v, want one entry", entries, err)
+	}
+	if cp := entries[0].Checkpoint; cp == nil || cp.Snapshot != saved.Snapshot || cp.Next != "resume this work" {
+		t.Fatalf("recovered checkpoint = %+v, want complete metadata", cp)
+	}
+}
+
+func TestASaveInterruptedAtRefPersistenceCanBeRetried(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "retry content\n")
+	clone := filepath.Join(f.data, "repos", "acme", "web.git")
+	blocker := filepath.Join(clone, "refs", "istari", "recovery")
+	write(t, blocker, "ref publication unavailable\n")
+	if _, err := f.cp.Make(ctx, f.run, "Interrupted save; retry"); err == nil {
+		t.Fatal("save succeeded with unavailable ref storage")
+	}
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := journal.New(nil, f.store, nil).Stored(ctx, ref)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("journal = %v, %v, want no partial save", entries, err)
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	workspaces := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	cp := runner.NewCheckpoints(workspaces, journal.New(nil, f.store, nil), nil, "serialize")
+	e, err := cp.Make(ctx, f.run, "Retried save; continue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(gitIn(t, clone, "show", e.Checkpoint.Snapshot+":src.txt")); got != "retry content" {
+		t.Fatalf("retry content = %q, want retry content", got)
+	}
+}
+
+func TestRecoveryPreservesNewerEditsAndNamesConflictingPaths(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "new.txt"), "saved new file\n")
+	saved := f.checkpoint(t, "Saved work; continue")
+	write(t, filepath.Join(f.ws.Dir, "new.txt"), "newer untracked file\n")
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "newer tracked file\n")
+	w := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	for range 2 {
+		recovered, err := w.Ensure(ctx, f.tk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(recovered.Reason, "new.txt") || !strings.Contains(recovered.Reason, "src.txt") {
+			t.Fatalf("recovery reason = %q, want both conflicting paths", recovered.Reason)
+		}
+	}
+	for path, want := range map[string]string{"new.txt": "newer untracked file\n", "src.txt": "newer tracked file\n"} {
+		got, err := os.ReadFile(filepath.Join(f.ws.Dir, path))
+		if err != nil || string(got) != want {
+			t.Fatalf("preserved %s = %q, %v, want %q", path, got, err, want)
+		}
+	}
+	if got := strings.TrimSpace(gitIn(t, f.ws.Dir, "show", saved.Snapshot+":new.txt")); got != "saved new file" {
+		t.Fatalf("original snapshot = %q, want saved new file", got)
+	}
+}
+
+func TestACompleteSaveSurvivesInterruptedJournalPublication(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(unavailable.Close)
+	adapter := github.New(github.Options{BaseURL: unavailable.URL, Token: "test-token"})
+	workspaces := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	cp := runner.NewCheckpoints(workspaces, journal.New(adapter, f.store, nil), nil, "serialize")
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "complete before publication\n")
+	if _, err := cp.Make(ctx, f.run, "Complete save; publish journal later"); err == nil {
+		t.Fatal("save succeeded while journal publication was unavailable")
+	}
+	ids := strings.Fields(gitIn(t, f.ws.Dir, "for-each-ref", "--format=%(objectname)", "refs/istari/recovery/"+f.ws.Branch+"/"))
+	if len(ids) != 1 {
+		t.Fatalf("complete recovery points = %v, want one", ids)
+	}
+	if err := os.RemoveAll(f.ws.Dir); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := workspaces.Ensure(ctx, f.tk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := journal.New(nil, f.store, nil).Stored(ctx, ref)
+	if err != nil || len(entries) != 1 || entries[0].Checkpoint.Snapshot != ids[0] || entries[0].Checkpoint.Next != "publish journal later" {
+		t.Fatalf("recovered journal = %v, %v, want the complete save once", entries, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(f.ws.Dir, "src.txt")); err != nil || string(got) != "complete before publication\n" {
+		t.Fatalf("recovered content = %q, %v", got, err)
+	}
+}
+
+func TestAnInterruptedSaveBeforePersistenceKeepsTheLastCompleteRecoveryPoint(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "complete\n")
+	saved := f.checkpoint(t, "Complete; next")
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "incomplete\n")
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := f.cp.Make(canceled, f.run, "Incomplete; retry"); err == nil {
+		t.Fatal("canceled save succeeded")
+	}
+	ids := strings.Fields(gitIn(t, f.ws.Dir, "for-each-ref", "--format=%(objectname)", "refs/istari/recovery/"+f.ws.Branch+"/"))
+	if len(ids) != 1 || ids[0] != saved.Snapshot {
+		t.Fatalf("recovery points = %v, want only %s", ids, saved.Snapshot)
+	}
+}
+
+func TestLegacyCheckpointCommitsRemainRecoveryPoints(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "legacy modified\n")
+	write(t, filepath.Join(f.ws.Dir, "new.txt"), "legacy new\n")
+	if err := os.Remove(filepath.Join(f.ws.Dir, "run-tests.sh")); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, f.ws.Dir, "add", "-A")
+	gitIn(t, f.ws.Dir, "commit", "-q", "-m", "legacy checkpoint")
+	gitIn(t, f.ws.Dir, "push", "-q", "origin", f.ws.Branch)
+	id := strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", "HEAD"))
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := journal.New(nil, f.store, nil)
+	if err := j.Append(ctx, ref, journal.Entry{Kind: journal.Checkpoint, Actor: "agent:old-implementer", Checkpoint: &journal.CheckpointEntry{Done: "Legacy save", Next: "Continue legacy work", Commit: id[:12], Branch: f.ws.Branch}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(f.ws.Dir); err != nil {
+		t.Fatal(err)
+	}
+	w := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	ws, err := w.Ensure(ctx, f.tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{"src.txt": "legacy modified\n", "new.txt": "legacy new\n"} {
+		got, err := os.ReadFile(filepath.Join(ws.Dir, path))
+		if err != nil || string(got) != want {
+			t.Fatalf("legacy %s = %q, %v, want %q", path, got, err, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(ws.Dir, "run-tests.sh")); !os.IsNotExist(err) {
+		t.Fatalf("legacy deletion was lost: %v", err)
+	}
+	entries, err := j.Stored(ctx, ref)
+	if err != nil || journal.Summarize(entries).Next != "Continue legacy work" {
+		t.Fatalf("legacy journal = %v, %v", entries, err)
+	}
+}
+
+func TestACheckpointCanCaptureADeletedTestFile(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	f.slice(t, "first")
+	first := f.checkpoint(t, "Saved first test; remove it")
+	if err := os.Remove(filepath.Join(f.ws.Dir, "tests", "first.sh")); err != nil {
+		t.Fatal(err)
+	}
+	saved := f.checkpoint(t, "Removed first test; continue")
+	if got := gitIn(t, f.ws.Dir, "ls-tree", "--name-only", saved.Snapshot, "tests/first.sh"); got != "" {
+		t.Fatalf("deleted test in snapshot = %q, want absent", got)
+	}
+	if got := gitIn(t, f.ws.Dir, "ls-tree", "--name-only", first.Snapshot, "tests/first.sh"); strings.TrimSpace(got) != "tests/first.sh" {
+		t.Fatalf("original test = %q, want immutable original content", got)
+	}
+}
+
+func TestLegacyRecoveryReportsNewerLocalEdits(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", "HEAD"))
+	if err := journal.New(nil, f.store, nil).Append(ctx, ref, journal.Entry{Kind: journal.Checkpoint, Actor: "agent:old-implementer", Checkpoint: &journal.CheckpointEntry{Done: "Legacy save", Commit: head, Branch: f.ws.Branch}}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "newer legacy edit\n")
+	w := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	ws, err := w.Ensure(ctx, f.tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ws.Reason, "src.txt") {
+		t.Fatalf("legacy recovery reason = %q, want src.txt", ws.Reason)
+	}
+}
+
 func (f *cpFixture) checkpoint(t *testing.T, message string) *journal.CheckpointEntry {
 	t.Helper()
 	e, err := f.cp.Make(ctx, f.run, message)
@@ -76,7 +498,7 @@ func (f *cpFixture) checkpoint(t *testing.T, message string) *journal.Checkpoint
 	return e.Checkpoint
 }
 
-func TestACheckpointCommitsLeftoverWorkWithTheTrailerAndPushesIt(t *testing.T) {
+func TestACheckpointRecordsConfiguredChecksAndChangedFiles(t *testing.T) {
 	t.Parallel()
 	f := newCheckpoints(t)
 	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\n")
@@ -88,17 +510,8 @@ func TestACheckpointCommitsLeftoverWorkWithTheTrailerAndPushesIt(t *testing.T) {
 	if c.Red || c.Checks["test"] != "green" || c.Checks["typecheck"] != "green" {
 		t.Fatalf("checks = %v red %v, want green", c.Checks, c.Red)
 	}
-	if msg := gitIn(t, f.ws.Dir, "log", "-1", "--format=%B"); !strings.Contains(msg, "Ticket: "+f.tk.Ref) {
-		t.Fatalf("the commit lacks the trailer: %q", msg)
-	}
-	if c.Commit == "" || f.head() != strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", "HEAD")) || !strings.HasPrefix(f.head(), c.Commit) {
-		t.Fatalf("pushed %s, entry %s", f.head(), c.Commit)
-	}
 	if strings.Join(c.Files, " ") != "src.txt tests/feature.sh" {
 		t.Fatalf("files = %v", c.Files)
-	}
-	if strings.Contains(strings.Join(c.Notes, " "), "not counted") {
-		t.Fatalf("a red-first slice was not counted: %v", c.Notes)
 	}
 }
 
@@ -131,6 +544,22 @@ func TestASliceWithoutATestChangeIsFlagged(t *testing.T) {
 	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\n")
 	if c := f.checkpoint(t, "Changed code only"); !strings.Contains(strings.Join(c.Notes, " "), "no test") {
 		t.Fatalf("notes = %v, want the slice flagged", c.Notes)
+	}
+}
+
+func TestACheckpointDoesNotMergeMainAfterAMergeNote(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	f.moveMain(t, map[string]string{"src.txt": "main changed\n"})
+	f.mergedNote(t)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "saved local content\n")
+	head := gitIn(t, f.ws.Dir, "rev-parse", "HEAD")
+	c := f.checkpoint(t, "Saved conflicting work; resolve main later")
+	if got := gitIn(t, f.ws.Dir, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("HEAD = %s, want unchanged %s", got, head)
+	}
+	if got := strings.TrimSpace(gitIn(t, f.ws.Dir, "show", c.Snapshot+":src.txt")); got != "saved local content" {
+		t.Fatalf("saved content = %q", got)
 	}
 }
 
@@ -167,30 +596,6 @@ func TestAfterACrashOnlyWorkAfterTheLastCheckpointIsLost(t *testing.T) {
 	}
 }
 
-func TestACheckpointAcceptsARemoteBranchMovedForwardAndMergedIn(t *testing.T) {
-	t.Parallel()
-	f := newCheckpoints(t)
-	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\n")
-	write(t, filepath.Join(f.ws.Dir, "tests", "feature.sh"), "grep -q feature src.txt\n")
-	f.checkpoint(t, "First")
-	// A human commits on the ticket's branch; the agent merges it in.
-	human := filepath.Join(f.root, "human")
-	gitIn(t, f.root, "clone", "-q", "-b", f.ws.Branch, filepath.Join(f.root, "remotes", "acme", "web.git"), human)
-	write(t, filepath.Join(human, "theirs.txt"), "theirs\n")
-	gitIn(t, human, "add", ".")
-	gitIn(t, human, "commit", "-q", "-m", "theirs")
-	gitIn(t, human, "push", "-q", "origin", f.ws.Branch)
-	write(t, filepath.Join(f.ws.Dir, "tests", "more.sh"), "grep -q feature src.txt\n")
-	gitIn(t, f.ws.Dir, "add", ".")
-	gitIn(t, f.ws.Dir, "commit", "-q", "-m", "more")
-	gitIn(t, f.ws.Dir, "fetch", "-q", "origin")
-	gitIn(t, f.ws.Dir, "merge", "-q", "--no-edit", "origin/"+f.ws.Branch)
-	f.checkpoint(t, "Merged theirs")
-	if head := strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", "HEAD")); f.head() != head {
-		t.Fatalf("remote %s, want the worktree's %s", f.head(), head)
-	}
-}
-
 // mergedNote notes in the ticket's journal that a merge into main changed
 // its change zone, as the engine does after a merge (spec 4.9).
 func (f *cpFixture) mergedNote(t *testing.T) {
@@ -206,103 +611,14 @@ func (f *cpFixture) mergedNote(t *testing.T) {
 	}
 }
 
-// mainIn tells whether the pushed branch head has the remote main head as
-// an ancestor.
-func (f *cpFixture) mainIn(t *testing.T) bool {
-	t.Helper()
-	remote := filepath.Join(f.root, "remotes", "acme", "web.git")
-	main := strings.TrimSpace(gitIn(t, remote, "rev-parse", "main"))
-	return strings.TrimSpace(gitIn(t, remote, "merge-base", main, f.head())) == main
-}
-
-func TestAfterAMergeNoteTheNextCheckpointMergesTheMainBranch(t *testing.T) {
+func TestACheckpointCanSaveNewRecoveryMetadataForUnchangedContent(t *testing.T) {
 	t.Parallel()
 	f := newCheckpoints(t)
 	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\n")
-	write(t, filepath.Join(f.ws.Dir, "tests", "feature.sh"), "grep -q feature src.txt\n")
-	f.checkpoint(t, "First")
-	f.moveMain(t, map[string]string{"main.txt": "main\n"})
-	f.mergedNote(t)
-	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\nmore\n")
-	write(t, filepath.Join(f.ws.Dir, "tests", "more.sh"), "grep -q more src.txt\n")
-	c := f.checkpoint(t, "Second")
-	if !f.mainIn(t) {
-		t.Fatal("the pushed branch does not have the main head as an ancestor")
-	}
-	if !strings.HasPrefix(f.head(), c.Commit) {
-		t.Fatalf("pushed %s, entry %s", f.head(), c.Commit)
-	}
-	if got := strings.Join(c.Files, " "); got != "src.txt tests/more.sh" {
-		t.Fatalf("files = %s, want the slice's files only", got)
-	}
-	if c.Red {
-		t.Fatalf("checks = %v notes %v, want green", c.Checks, c.Notes)
-	}
-}
-
-func TestACheckpointWithoutAMergeNoteSinceTheLastOneDoesNotMergeTheMainBranch(t *testing.T) {
-	t.Parallel()
-	f := newCheckpoints(t)
-	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\n")
-	write(t, filepath.Join(f.ws.Dir, "tests", "feature.sh"), "grep -q feature src.txt\n")
-	f.moveMain(t, map[string]string{"main.txt": "main\n"})
-	f.checkpoint(t, "Without a note")
-	if f.mainIn(t) {
-		t.Fatal("main was merged without a merge note")
-	}
-	f.mergedNote(t)
-	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\nmore\n")
-	write(t, filepath.Join(f.ws.Dir, "tests", "more.sh"), "grep -q more src.txt\n")
-	f.checkpoint(t, "After the note")
-	f.moveMain(t, map[string]string{"later.txt": "later\n"})
-	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\nmore\nlast\n")
-	write(t, filepath.Join(f.ws.Dir, "tests", "last.sh"), "grep -q last src.txt\n")
-	f.checkpoint(t, "The note is before the last checkpoint")
-	if f.mainIn(t) {
-		t.Fatal("main was merged again for a note before the last checkpoint")
-	}
-}
-
-func TestAMergeOfTheMainBranchWithAConflictStopsTheCheckpointNamingTheFile(t *testing.T) {
-	t.Parallel()
-	f := newCheckpoints(t)
-	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\n")
-	write(t, filepath.Join(f.ws.Dir, "tests", "feature.sh"), "grep -q feature src.txt\n")
-	first := f.checkpoint(t, "First")
-	f.moveMain(t, map[string]string{"src.txt": "main\n"})
-	f.mergedNote(t)
-	before := f.head()
-	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\nmore\n")
-	write(t, filepath.Join(f.ws.Dir, "tests", "more.sh"), "grep -q more src.txt\n")
-	_, err := f.cp.Make(ctx, f.run, "Conflict")
-	if err == nil || !strings.Contains(err.Error(), "src.txt") {
-		t.Fatalf("Make: %v, want an error that names src.txt", err)
-	}
-	r, err := tickets.ParseRef(f.tk.Ref)
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries, err := journal.New(nil, f.store, nil).Stored(ctx, r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if e.Kind == journal.Checkpoint && e.Checkpoint.Commit != first.Commit {
-			t.Fatalf("a checkpoint entry was recorded: %+v", e.Checkpoint)
-		}
-	}
-	if f.head() != before {
-		t.Fatalf("the branch was pushed: %s, want %s", f.head(), before)
-	}
-}
-
-func TestACheckpointWithNothingNewIsRefused(t *testing.T) {
-	t.Parallel()
-	f := newCheckpoints(t)
-	write(t, filepath.Join(f.ws.Dir, "src.txt"), "feature\n")
-	f.checkpoint(t, "First")
-	if _, err := f.cp.Make(ctx, f.run, "Again"); err == nil || !strings.Contains(err.Error(), "nothing") {
-		t.Fatalf("a second checkpoint without changes: %v", err)
+	first := f.checkpoint(t, "First; next")
+	second := f.checkpoint(t, "Same content; different next work")
+	if first.Content != second.Content || first.Snapshot == second.Snapshot || second.Next != "different next work" {
+		t.Fatalf("repeated save = %+v, want unchanged content and new metadata", second)
 	}
 }
 
@@ -324,6 +640,27 @@ func TestChecksRunWithoutTheDaemonsSecrets(t *testing.T) {
 	if c := f.checkpoint(t, "Env"); c.Checks["typecheck"] != "green" {
 		out, _ := os.ReadFile(filepath.Join(f.ws.Dir, "env.out"))
 		t.Fatalf("a check saw the daemon's secrets:\n%s", out)
+	}
+}
+
+func TestAnUnknownPreviousResultChecksTheWholeSuiteBaseline(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "tests", "broken.sh"), "exit 1\n")
+	gitIn(t, f.ws.Dir, "add", "-A")
+	gitIn(t, f.ws.Dir, "commit", "-qm", "unchecked baseline")
+	head := strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", "HEAD"))
+	ref, err := tickets.ParseRef(f.tk.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.New(nil, f.store, nil).Append(ctx, ref, journal.Entry{Kind: journal.Checkpoint, Actor: "agent:previous", Checkpoint: &journal.CheckpointEntry{Done: "Unchecked baseline", Commit: head, Checks: map[string]string{"test": "unknown"}}}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.ws.Dir, "tests", "new.sh"), "true\n")
+	c := f.checkpoint(t, "New test; continue")
+	if c.Checks["verify_red"] == "green" || !strings.Contains(strings.Join(c.Notes, " "), "cannot be judged") {
+		t.Fatalf("checks = %v, notes = %v, want baseline unavailable", c.Checks, c.Notes)
 	}
 }
 
@@ -397,7 +734,7 @@ func TestAGreenPreviousCheckpointIsNotRunAgainWithoutTheNewTests(t *testing.T) {
 	if c.Checks["verify_red"] != "green" {
 		t.Fatalf("checks = %v notes %v, want verify_red green", c.Checks, c.Notes)
 	}
-	if got := f.elsewhere(t, runs()); len(got) != 1 {
+	if got := f.elsewhere(t, runs()[1:]); len(got) != 1 {
 		t.Fatalf("the test command ran %d times on the previous code (%v), want once", len(got), got)
 	}
 }
@@ -407,6 +744,10 @@ func TestTheVerifyRedWorktreeIsRemovedWithTheTicketsWorktree(t *testing.T) {
 	f := newCheckpoints(t)
 	f.slice(t, "first")
 	f.checkpoint(t, "First slice")
+	// Final delivery makes this worktree safe to remove.
+	gitIn(t, f.ws.Dir, "add", "-A")
+	gitIn(t, f.ws.Dir, "commit", "-q", "-m", "deliver")
+	gitIn(t, f.ws.Dir, "push", "-q", "origin", f.ws.Branch)
 	clone := filepath.Join(f.data, "repos", "acme", "web.git")
 	worktrees := func() []string {
 		var out []string
@@ -442,7 +783,7 @@ func TestVerifyRedRunsInOneCleanWorktreeOfTheTicketNextToItsOwn(t *testing.T) {
 	write(t, filepath.Join(f.ws.Dir, ".gitignore"), "leftover\n")
 	f.slice(t, "first")
 	f.checkpoint(t, "First slice")
-	first := f.elsewhere(t, runs())
+	first := f.elsewhere(t, runs()[1:])
 	// The first slice of a branch has no recorded result: the previous code
 	// runs as it is, then with the new tests.
 	if len(first) < 2 || first[0] != first[1] {
@@ -455,7 +796,7 @@ func TestVerifyRedRunsInOneCleanWorktreeOfTheTicketNextToItsOwn(t *testing.T) {
 	}
 	f.slice(t, "second")
 	f.checkpoint(t, "Second slice")
-	if second := f.elsewhere(t, runs()); strings.Join(second, " ") != red {
+	if second := f.elsewhere(t, runs()[1:]); strings.Join(second, " ") != red {
 		t.Fatalf("second checkpoint ran on the previous code as %v, want once in %s and nothing left over", second, red)
 	}
 }
@@ -556,7 +897,7 @@ names = "echo names {files} >> ` + log + `"
 		t.Fatalf("runs = %v, want no check with the slice's tests run", got)
 	}
 	notes := strings.Join(c.Notes, " ")
-	if _, ran := c.Checks["test"]; ran || !strings.Contains(notes, "test: not run") || !strings.Contains(notes, "names: not run") {
+	if result := c.Checks["test"]; result != "unknown" || !strings.Contains(notes, "test: not run") || !strings.Contains(notes, "names: not run") {
 		t.Fatalf("checks = %v notes %v, want test and names not run and noted", c.Checks, c.Notes)
 	}
 }

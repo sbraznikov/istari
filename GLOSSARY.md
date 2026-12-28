@@ -46,11 +46,11 @@ The words of istari, as `docs/design.md` and the code use them. Code, tests, mes
 - **Unrelated round**: a round that starts when the implementer answered a red CI `--ci-unrelated` and its rerun was red too, or GitHub refused it; its task IDs carry the marker `u` (`rNu`), and it does not count against `max_review_rounds`. One head is rerun at most twice; the third answer holds the ticket `needs_input`. [4.3]
 - **Rework**: a return to implement after red CI, accepted review findings or a conflict with the main branch. [4.3]
 - **Plan**: the planner's structured result: summary, slices, seams, change zone, size, and a split if needed. [4.3, 7.6]
-- **Slice**: one failing test and the minimum code to pass it; every green slice is a checkpoint. [7.6]
+- **Slice**: one failing test and the minimum code to pass it. A green slice requires no checkpoint, commit or push. [7.6]
 - **Seam**: a public boundary where tests observe behaviour, agreed before the first test, with what it catches and what it misses. [7.6]
 - **Change zone**: the files a plan says the change touches; overlapping zones of tickets in progress are serialized. [4.9]
 - **Split**: a ticket larger than `max_size` is divided into child tickets; the parent has no tasks of its own and is done when its children are. [4.3]
-- **Checkpoint**: an implementer's commit, pushed, with the checks istari ran itself, recorded in the journal. [4.6, 7.7]
+- **Checkpoint**: an immutable local recovery snapshot with a stable full identifier and recovery metadata. A checkpoint does not move or push the ticket branch. A checkpoint is separate from TDD evidence. [4.6, 7.7]
 - **Checks**: the commands of `[checks]` (`typecheck`, `test`, `full`) that istari runs; an agent's claim that tests pass is never taken. [7.7]
 - **Verify**: the stage without an agent that follows CI on the pull request. [4.3]
 
