@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,7 +62,7 @@ func newCheckpointsIn(t *testing.T, pipelineToml, zones string) *cpFixture {
 	cp := runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil, zones)
 	remote := filepath.Join(f.root, "remotes", "acme", "web.git")
 	return &cpFixture{wsFixture: f, cp: cp, ws: w, tk: tk,
-		run:  runner.Run{ID: "r_1", Ticket: tk.Ref, Role: "implementer", Profile: "implementer-1", Dir: w.Dir},
+		run:  runner.Run{ID: "r_1", Task: "task-1", Ticket: tk.Ref, Role: "implementer", Profile: "implementer-1", Dir: w.Dir},
 		head: func() string { return strings.TrimSpace(gitIn(t, remote, "rev-parse", w.Branch)) }}
 }
 
@@ -121,6 +122,7 @@ func TestCheckpointsSaveThreeImmutableContentsWithoutMovingTheBranchOrIndex(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
+	entries = slices.DeleteFunc(entries, func(e journal.Entry) bool { return e.Check != nil })
 	if len(entries) != 3 {
 		t.Fatalf("journal entries = %d, want 3", len(entries))
 	}
@@ -382,6 +384,7 @@ func TestACompleteSaveSurvivesInterruptedJournalPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries, err := journal.New(nil, f.store, nil).Stored(ctx, ref)
+	entries = slices.DeleteFunc(entries, func(e journal.Entry) bool { return e.Check != nil })
 	if err != nil || len(entries) != 1 || entries[0].Checkpoint.Snapshot != ids[0] || entries[0].Checkpoint.Next != "publish journal later" {
 		t.Fatalf("recovered journal = %v, %v, want the complete save once", entries, err)
 	}
@@ -977,6 +980,9 @@ func (f *cpFixture) checkEvents(t *testing.T, run string) string {
 		}
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			t.Fatal(err)
+		}
+		if p.Moment == "main" {
+			continue // this assertion covers the ticket's checks, not baseline diagnosis
 		}
 		if e.Run != run || e.Ticket != f.tk.Ref {
 			t.Fatalf("event %s: run %q ticket %q, want %q %q", e.Type, e.Run, e.Ticket, run, f.tk.Ref)

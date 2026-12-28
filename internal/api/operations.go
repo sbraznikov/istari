@@ -125,6 +125,11 @@ type (
 		Actor   string `json:"actor"`
 		Message string `json:"message"` // "<done>; <next>"
 	}
+	// CycleRequest supplies phase intent, never a command or check result.
+	CycleRequest struct {
+		Actor string `json:"actor"`
+		Cycle string `json:"cycle,omitempty"`
+	}
 	RunCompleteRequest struct {
 		Evidence *journal.CompletionEvidence `json:"evidence,omitempty"`
 		Actor    string                      `json:"actor"`
@@ -231,6 +236,7 @@ func (r *DispatchRequest) validate() error     { return needActor(r.Actor) }
 func (r *ActorRequest) validate() error        { return needActor(r.Actor) }
 func (r *RunActRequest) validate() error       { return needActor(r.Actor) }
 func (r *RunCompleteRequest) validate() error  { return needActor(r.Actor) }
+func (r *CycleRequest) validate() error        { return needActor(r.Actor) }
 func (r *PushRequest) validate() error         { return needActor(r.Actor) }
 func (r *CheckpointRequest) validate() error   { return needActor(r.Actor) }
 func (r *RefineSubmitRequest) validate() error { return needActor(r.Actor) }
@@ -691,6 +697,12 @@ func (s *Server) operations() map[string]operation {
 			}
 			return OK{OK: true}, nil
 		}),
+		"cycle.red": write(s.cycleAgain, func(ctx context.Context, r CycleRequest) (any, error) {
+			return s.cycle(ctx, r, "red")
+		}),
+		"cycle.green": write(s.cycleAgain, func(ctx context.Context, r CycleRequest) (any, error) {
+			return s.cycle(ctx, r, "green")
+		}),
 		// checkpoint saves local recovery content and metadata (spec sections 4.6 and 7.7).
 		"checkpoint": write(okAgain, func(ctx context.Context, r CheckpointRequest) (any, error) {
 			run, isAgent := runOf(ctx)
@@ -780,6 +792,44 @@ func (s *Server) operations() map[string]operation {
 			return k.ClearHold(ctx, r.Actor, r.Ref, r.Reason)
 		}),
 	}
+}
+
+func (s *Server) cycle(ctx context.Context, request CycleRequest, phase string) (any, error) {
+	run, active := runOf(ctx)
+	switch {
+	case !active:
+		return nil, &core.Error{Code: runner.CodeTokenInvalid, Message: "cycle evidence needs the active run token in ISTARI_TOKEN"}
+	case run.Role != "implementer":
+		return nil, &core.Error{Code: CodeTokenForbidden, Message: "only the implementer records cycle evidence"}
+	case s.saves == nil:
+		return nil, &core.Error{Code: core.CodeInvalidState, Message: "cycle checks are off: configure ticket workspaces"}
+	}
+	service := runner.NewCycles(s.saves)
+	if phase == "red" {
+		return service.Red(ctx, run)
+	}
+	return service.Green(ctx, run, request.Cycle)
+}
+
+func (s *Server) cycleAgain(ctx context.Context, done requestRecord) (any, error) {
+	events, err := s.store.Read(ctx, "", store.Filter{Ticket: done.Ticket, TypePrefix: journal.EventPrefix}, 0)
+	if err != nil {
+		return nil, err
+	}
+	var result *journal.CycleEntry
+	for _, event := range events {
+		var entry journal.Entry
+		if err := json.Unmarshal(event.Payload, &entry); err != nil {
+			return nil, err
+		}
+		if entry.Cycle != nil && (event.Cursor == done.Cursor || (result != nil && entry.Cycle.Attempt == result.Attempt)) {
+			result = entry.Cycle
+		}
+	}
+	if result == nil {
+		return nil, &core.Error{Code: core.CodeInvalidState, Message: "cycle attempt is unavailable; inspect the ticket journal before another cycle"}
+	}
+	return result, nil
 }
 
 // approveAgain answers a repeated gate.approve. The claim of a human gate is

@@ -255,6 +255,36 @@ func TestWithThePlanGateTheImplementerWaitsForAHuman(t *testing.T) {
 	}
 }
 
+func TestFinalChecksUseTheDeliveryUnionAndKeepTheTestFallback(t *testing.T) {
+	t.Parallel()
+	p, err := pipeline.Parse([]byte("[checks]\ntest = 'test-command'\nfull = 'full-command'\ncustom = {run = 'custom-command', at = ['pr', 'delivery']}\ndirect = {run = 'delivery-command', at = ['delivery']}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		mode string
+		want []string
+	}{
+		{"pull_request", []string{"full", "custom"}},
+		{"direct", []string{"full", "custom", "direct"}},
+	} {
+		var got []string
+		for _, check := range p.Checks.Final(tc.mode) {
+			got = append(got, check.Name)
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s final checks = %v, want %v", tc.mode, got, tc.want)
+		}
+	}
+	p, err = pipeline.Parse([]byte("[checks]\ntest = 'test-command'\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Checks.Final("direct"); len(got) != 1 || got[0].Name != "test" {
+		t.Fatalf("fallback checks = %v, want test", got)
+	}
+}
+
 func TestAProjectNamesItsOwnChecksAndWhenTheyRun(t *testing.T) {
 	t.Parallel()
 	p, err := pipeline.Parse([]byte(`[checks]

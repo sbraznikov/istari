@@ -47,6 +47,20 @@ It does not move HEAD, change the worktree index or push the ticket branch.
 Configured checkpoint checks run on the captured content. A recovery save is separate from TDD evidence.
 `istari pr open` commits and publishes final content after the required delivery checks.
 
+Record each TDD cycle without a recovery save, branch commit or push:
+
+1. Write one failing test. Run `istari cycle red` before the implementation change.
+2. Keep the returned cycle ID. Implement the change, then run `istari cycle green --cycle ID`.
+3. Fix a failed green attempt and retry the same cycle. Changed tests or check inputs require a new red cycle.
+4. Start the next test with `istari cycle red`. The last accepted green supplies its implementation baseline.
+5. Save recovery content when needed. Run `istari pr open` after the acceptance criteria are complete.
+
+The daemon runs the commands. Text and `--json` output identify the cycle, attempt, content, baseline and result.
+Use the attempt ID to find failed output in the ticket journal. A resumed brief keeps the latest cycle and next valid step.
+Only successful checks with identical relevant inputs can be reused. Changed content or trusted check configuration requires new evidence.
+Git commits and recovery saves do not invalidate unchanged inputs. Legacy checkpoint configuration remains readable and supported.
+Final PR checks use the shared evidence gate. Direct submission integration belongs to #573; CI, review and approval remain independent.
+
 Private snapshot refs and recovery metadata stay in the local repository clone.
 They survive daemon restart, implementer change and worktree loss while that clone remains.
 Cleanup keeps recovery refs and their owning clone by default, including for unfinished tickets without a worktree.

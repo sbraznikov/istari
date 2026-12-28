@@ -2,6 +2,8 @@ package journal_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -19,6 +21,99 @@ import (
 var ctx = context.Background()
 
 var at = time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
+
+func TestCycleEvidenceSurvivesReopeningAlongsideALegacyCheckpoint(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "istari.db")
+	s, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := tickets.Ref{Provider: "gh", Repo: "acme/web", Number: 123}
+	legacy, ok, err := journal.Parse(`<!-- istari:journal {"kind":"checkpoint","actor":"agent:implementer-1","checkpoint":{"done":"legacy","commit":"a1b2c3d","checks":{"test":"green"}}} -->`)
+	if err != nil || !ok {
+		t.Fatalf("legacy checkpoint = %+v, %v, %v", legacy, ok, err)
+	}
+	entries := []journal.Entry{
+		legacy,
+		{Kind: journal.Cycle, Actor: "system", Cycle: &journal.CycleEntry{
+			Version: 1, Ticket: ref.String(), Task: "task-1", Cycle: "cycle-1", Attempt: "red-1", Phase: "red",
+			Baseline: "base-tree", Content: "test-tree", Tests: []journal.TestFile{{Path: "cache_test.go", Status: "added"}, {Path: "old_test.go", Status: "deleted"}},
+			Result: "verified_red", Started: at, Ended: at.Add(time.Second),
+		}},
+		{Kind: journal.Check, Actor: "system", Check: &journal.CheckEntry{
+			Version: 1, Ticket: ref.String(), Task: "task-1", Cycle: "cycle-1", Attempt: "red-1", Phase: "red",
+			Baseline: "base-tree", Content: "test-tree", Name: "test", Command: "go test {dirs}", Expanded: "go test './'",
+			Inputs: "input-identity", Result: "red", ExitCode: 1, Output: "FAIL: got 1, want 2\n", Started: at, Ended: at.Add(time.Second),
+		}},
+	}
+	j := journal.New(nil, s, func() time.Time { return at })
+	for i := range entries {
+		entries[i].At = at
+		if err := j.Append(ctx, ref, entries[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := j.Append(ctx, ref, entries[2]); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	got, err := journal.New(nil, s, nil).Stored(ctx, ref)
+	if err != nil || !reflect.DeepEqual(got, entries) {
+		t.Fatalf("stored = %+v, %v, want %+v", got, err, entries)
+	}
+	for _, entry := range got {
+		body, err := journal.Render(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, ok, err := journal.Parse(body)
+		if err != nil || !ok || !reflect.DeepEqual(parsed, entry) {
+			t.Fatalf("round trip = %+v, %v, %v, want %+v", parsed, ok, err, entry)
+		}
+	}
+	if text := journal.Text(got[2]); !strings.Contains(text, "FAIL: got 1, want 2") || !strings.Contains(text, "red-1") {
+		t.Fatalf("failed check output is not visible: %s", text)
+	}
+}
+
+func TestFailedCheckEvidenceIsStoredBeforeTrackerPublication(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(upstream.Close)
+	s, err := store.Open(filepath.Join(t.TempDir(), "istari.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	ref := tickets.Ref{Provider: "gh", Repo: "acme/web", Number: 1}
+	entry := journal.Entry{Kind: journal.Check, Actor: "system", At: at, Check: &journal.CheckEntry{Version: 1, Ticket: ref.String(), Task: "task-1", Attempt: "attempt-1", Phase: "green", Baseline: "base", Content: "tree", Name: "test", Command: "false", Expanded: "false", Inputs: "inputs", Result: "red", ExitCode: 1, Output: "failure", Started: at, Ended: at.Add(time.Second)}}
+	j := journal.New(github.New(github.Options{BaseURL: upstream.URL, Token: "test-token"}), s, nil)
+	if err := j.Append(ctx, ref, entry); err == nil {
+		t.Fatal("tracker failure was not reported")
+	}
+	got, err := j.Stored(ctx, ref)
+	if err != nil || len(got) != 1 || !reflect.DeepEqual(got[0], entry) {
+		t.Fatalf("stored evidence = %+v, %v, want the failed attempt", got, err)
+	}
+}
 
 // every is one entry of each type, with every field set.
 var every = []journal.Entry{

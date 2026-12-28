@@ -11,11 +11,11 @@ self_review = true
 
 [checks]                              # run by istari, not by an agent; each command through sh -c
 {{checks}}
-verify_red = true                     # a new test must fail on the code of the previous checkpoint
+verify_red = true                     # a new test must fail on the cycle's previous implementation
 
 # Checks of your own (spec section 12). typecheck and test run at every
 # checkpoint, full before istari pr open; any other name runs at both, and a
-# table says when: at = ["checkpoint"], ["pr"] or both. {files} and {dirs}
+# table says when: at = ["checkpoint"], ["pr"], ["delivery"] or a combination. {files} and {dirs}
 # are the test files a slice changed and their directories, so a checkpoint
 # runs the slice's tests; test_files says which files are tests.
 # Go:

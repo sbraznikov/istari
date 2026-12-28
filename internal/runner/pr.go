@@ -48,14 +48,7 @@ func CheckDescription(body string) error {
 // prChecks are the checks that run before istari pr open: every check at pr,
 // and the tests when there is no full suite.
 func prChecks(checks pipeline.Checks) []pipeline.Check {
-	var out []pipeline.Check
-	_, full := checks.Get("full")
-	for _, c := range checks.List {
-		if c.RunsAt(pipeline.AtPR) || (c.Name == "test" && !full) {
-			out = append(out, c)
-		}
-	}
-	return out
+	return checks.Final("pull_request")
 }
 
 // ErrMainRed is the error of a pr open whose full checks fail on the main
@@ -82,6 +75,18 @@ func mainRed(cp *journal.CheckpointEntry) bool { return cp.Main != nil && cp.Mai
 
 // anyCheckpoint accepts every checkpoint entry.
 func anyCheckpoint(*journal.CheckpointEntry) bool { return true }
+
+// failedChecks lists the red checks in a stable order.
+func failedChecks(cp *journal.CheckpointEntry) string {
+	var names []string
+	for name, result := range cp.Checks {
+		if result == "red" {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(names, ", ")
+}
 
 // shortCommit is the form of a commit the journal keeps: its first 12
 // characters, so that entries compare by the same string.
@@ -119,10 +124,12 @@ func NewPullRequests(cp *Checkpoints, c *vcs.Client, w *vcs.Watcher, t *core.Tic
 	return &PullRequests{cp: cp, client: c, watch: w, tickets: t}
 }
 
-// Open runs the full checks of the main branch's pipeline in the run's
-// worktree, checks the description, pushes the branch and opens a draft pull
+// Open runs the full checks of the main branch's pipeline on captured
+// content, checks the description, pushes the branch and opens a draft pull
 // request linked to the ticket, which istari then watches for CI and reviews.
 func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (vcs.Opened, error) {
+	p.cp.mu.Lock()
+	defer p.cp.mu.Unlock()
 	if err := CheckDescription(body); err != nil {
 		return vcs.Opened{}, err
 	}
@@ -164,22 +171,28 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 	if err != nil {
 		return vcs.Opened{}, err
 	}
-	if last := lastCheckpoint(entries, anyCheckpoint); last != nil && (last.Commit == commit || last.Content == content) && last.Red && last.Done != fullRed {
-		return vcs.Opened{}, fmt.Errorf("pr: failed checkpoint checks: %s. Fix the failure and make another checkpoint before istari pr open", failedChecks(last))
-	}
-	// The same code fails the same way: running the checks again only costs
-	// time (spec 7.7, a red full suite). A red that main failed too was not
-	// the code's: after the hold is lifted, the checks run again.
-	if last := lastCheckpoint(entries, anyCheckpoint); last != nil && last.Done == fullRed && last.Commit == commit && !mainRed(last) {
-		return vcs.Opened{}, fmt.Errorf("pr: the full checks already failed on %s (%s), and the branch has not changed since: change the code, or merge origin/%s, make a checkpoint, then open the pull request", commit, failedChecks(last), main)
-	}
 	// Only the result of a run by code goes into the journal (spec 7.7).
 	entry := &journal.CheckpointEntry{Branch: ws.Branch, Commit: commit, Checks: map[string]string{}}
 	record := func(done string) error {
 		entry.Done = done
-		return p.cp.journal.Append(ctx, ref, journal.Entry{Kind: journal.Checkpoint, Actor: run.Agent(), Checkpoint: entry})
+		if err := p.cp.journal.Append(ctx, ref, journal.Entry{Kind: journal.Checkpoint, Actor: run.Agent(), Checkpoint: entry}); err != nil {
+			return err
+		}
+		return NewCycles(p.cp).publishChecks(ctx, ref, "", entry.Evidence)
 	}
 	checks, err := p.cp.ws.checks(ctx, ws.Repo)
+	if err != nil {
+		return vcs.Opened{}, err
+	}
+	cycles := NewCycles(p.cp)
+	required, phase, err := cycles.requirements(ctx, run, ws, "pull_request", content, checks, entries)
+	if err != nil {
+		return vcs.Opened{}, err
+	}
+	if err := RequireEvidence(entries, EvidenceRequirements{Mode: required.Mode, Content: content, CycleInputs: required.CycleInputs}); err != nil {
+		return vcs.Opened{}, err
+	}
+	scratch, err := p.cp.ws.redCheckout(ctx, ws, head)
 	if err != nil {
 		return vcs.Opened{}, err
 	}
@@ -193,17 +206,27 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 			entry.Notes = append(entry.Notes, check.Name+": not run, it runs the slice's tests through {files} or {dirs}; the whole suite is full")
 			continue
 		}
-		passed, output, err := p.cp.ws.recordCheck(ctx, run, MomentPR, entry, check.Name, check.Run)
+		result, err := cycles.execute(ctx, run, scratch, checks, phase, MomentPR, content, check, check.Run)
 		if err != nil {
 			return vcs.Opened{}, err
 		}
-		if passed {
+		entry.Checks[check.Name] = result.Result
+		if entry.Evidence == nil {
+			entry.Evidence = map[string]string{}
+		}
+		entry.Evidence[check.Name] = result.Inputs
+		if result.Result == "green" {
 			continue
 		}
-		red = append(red, check.Name+":\n"+output)
+		entry.Red = true
+		if entry.Failures == nil {
+			entry.Failures = map[string]string{}
+		}
+		entry.Failures[check.Name] = result.Output
+		red = append(red, check.Name+":\n"+result.Output)
 		// Whether a red suite is the ticket's failure, the main branch tells.
 		if check.Name == suite {
-			if entry.Main, err = p.onMain(ctx, run.Ticket, ws, main, check.Name, check.Run, entries); err != nil {
+			if entry.Main, err = p.onMain(ctx, run, ws, check.Name, check.Run); err != nil {
 				return vcs.Opened{}, err
 			}
 		}
@@ -228,7 +251,36 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 		}
 		return vcs.Opened{}, fmt.Errorf("pr: the full checks fail, so the pull request is not opened:\n%s", strings.Join(red, "\n\n"))
 	}
-	if err := p.cp.push(ctx, ws, run.Dir); err != nil {
+	entries, err = p.cp.journal.Stored(ctx, ref)
+	if err != nil {
+		return vcs.Opened{}, err
+	}
+	if err := RequireEvidence(entries, required); err != nil {
+		return vcs.Opened{}, err
+	}
+	if err := cycles.Require(ctx, run, "pull_request"); err != nil {
+		return vcs.Opened{}, err
+	}
+	current, err := captureRecoveryContent(ctx, run.Dir)
+	if err != nil {
+		return vcs.Opened{}, err
+	}
+	currentHead, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
+	if err != nil {
+		return vcs.Opened{}, err
+	}
+	if current != content || currentHead != head {
+		return vcs.Opened{}, fmt.Errorf("pr: content changed during final checks; run istari pr open again")
+	}
+	push, err := p.cp.pushSpec(ctx, ws, run.Dir)
+	if err != nil {
+		return vcs.Opened{}, err
+	}
+	push.Worktree = scratch // publish the immutable checked commit
+	if err := vcs.Push(ctx, push); err != nil {
+		return vcs.Opened{}, err
+	}
+	if err := cycles.Require(ctx, run, "pull_request"); err != nil {
 		return vcs.Opened{}, err
 	}
 	clone := p.cp.ws.clonePath(ws.Repo)
@@ -314,42 +366,58 @@ const mainSuffix = ".main"
 // tells whether the failure is the ticket's (spec 7.7). It is kept per main
 // commit: a result the journal has for the tip is used again; otherwise the
 // command runs in a scratch checkout of the tip, and a red run once more.
-func (p *PullRequests) onMain(ctx context.Context, ticket string, ws Workspace, main, name, cmd string, entries []journal.Entry) (*journal.MainCheck, error) {
-	tip, err := gitOut(ctx, p.cp.ws.clonePath(ws.Repo), "rev-parse", "refs/remotes/origin/"+main)
-	if err != nil {
-		return nil, err
-	}
-	onTip := func(cp *journal.CheckpointEntry) bool {
-		return cp.Main != nil && cp.Main.Commit == shortCommit(tip) && cp.Main.Check == name
-	}
-	if cp := lastCheckpoint(entries, onTip); cp != nil {
-		return cp.Main, nil
-	}
+func (p *PullRequests) onMain(ctx context.Context, run Run, ws Workspace, name, cmd string) (*journal.MainCheck, error) {
 	dir := ws.Dir + mainSuffix
-	remove, err := p.cp.ws.Scratch(ctx, ticket, dir)
+	remove, err := p.cp.ws.Scratch(ctx, run.Ticket, dir)
 	if err != nil {
 		return nil, err
 	}
 	defer remove()
 	// Scratch fetched again: the result is of the commit it checked out.
-	if tip, err = gitOut(ctx, dir, "rev-parse", "HEAD"); err != nil {
+	tip, err := gitOut(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
 		return nil, err
 	}
 	m := &journal.MainCheck{Commit: shortCommit(tip), Check: name, Result: "red"}
+	checks, err := p.cp.ws.checks(ctx, ws.Repo)
+	if err != nil {
+		return nil, err
+	}
+	check, ok := checks.Get(name)
+	if !ok {
+		return nil, fmt.Errorf("pr: check %s is no longer configured; run istari pr open again", name)
+	}
+	tree, err := gitOut(ctx, dir, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		return nil, err
+	}
+	phase := &journal.CycleEntry{Ticket: run.Ticket, Task: run.Task, Baseline: tree, Content: tree}
+	run.ID = "" // baseline checks are not execution of the ticket's implementation
 	// One red run can be a flaky test: only a second red is kept.
 	for range 2 {
-		passed, output := runCheck(ctx, dir, cmd)
-		if passed {
+		phase.Attempt = "main-" + randomHex(12)
+		result, err := NewCycles(p.cp).execute(ctx, run, dir, checks, phase, "main", tree, check, cmd)
+		if err != nil {
+			return nil, err
+		}
+		ref, err := tickets.ParseRef(run.Ticket)
+		if err != nil {
+			return nil, err
+		}
+		if err := NewCycles(p.cp).publishChecks(ctx, ref, phase.Attempt, nil); err != nil {
+			return nil, err
+		}
+		if result.Result == "green" {
 			m.Result, m.Output = "green", ""
 			break
 		}
-		m.Output = output
+		m.Output = result.Output
 	}
 	return m, nil
 }
 
 // RequirePublished keeps the implementer in its run until the current
-// commit passes pr open. A checkpoint alone also pushes the branch.
+// content passes pr open and the checked commit is published.
 func (p *PullRequests) RequirePublished(ctx context.Context, run Run, pr vcs.Tracked) error {
 	status, err := gitOut(ctx, run.Dir, "status", "--porcelain")
 	if err != nil {
@@ -357,6 +425,9 @@ func (p *PullRequests) RequirePublished(ctx context.Context, run Run, pr vcs.Tra
 	}
 	if status != "" {
 		return &core.Error{Code: core.CodeInvalidState, Message: "local recovery content needs publication. Continue in this run. Run istari pr open before istari complete"}
+	}
+	if err := NewCycles(p.cp).Require(ctx, run, "pull_request"); err != nil {
+		return &core.Error{Code: core.CodeInvalidState, Message: err.Error() + "; run istari pr open before istari complete"}
 	}
 	head, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
 	if err != nil {
@@ -371,13 +442,6 @@ func (p *PullRequests) RequirePublished(ctx context.Context, run Run, pr vcs.Tra
 		return err
 	}
 	last := lastCheckpoint(entries, anyCheckpoint)
-	content, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD^{tree}")
-	if err != nil {
-		return err
-	}
-	if last != nil && last.Red && (last.Commit == shortCommit(head) || last.Content == content) {
-		return &core.Error{Code: core.CodeInvalidState, Message: "failed checks: " + failedChecks(last) + ". Fix the failure, checkpoint and run istari pr open"}
-	}
 	// A recovered PR can predate vcs.pushed. Its last PR entry still
 	// permits a CI rerun until another checkpoint supersedes it.
 	published := pr.Head == head
@@ -388,16 +452,4 @@ func (p *PullRequests) RequirePublished(ctx context.Context, run Run, pr vcs.Tra
 		return &core.Error{Code: core.CodeInvalidState, Message: "the current commit needs a pull request update. Continue in this run. Run istari pr open before istari complete"}
 	}
 	return nil
-}
-
-// failedChecks lists the red checks in a stable order.
-func failedChecks(cp *journal.CheckpointEntry) string {
-	var names []string
-	for name, result := range cp.Checks {
-		if result == "red" {
-			names = append(names, name)
-		}
-	}
-	slices.Sort(names)
-	return strings.Join(names, ", ")
 }

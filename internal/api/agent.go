@@ -17,7 +17,7 @@ const CodeTokenForbidden = "token_forbidden"
 
 // agentOps are the operations a run token may perform. The agent commands of
 // spec section 7.4 join them with their tickets.
-var agentOps = []string{"delivery.submit", "whoami", "run.complete", "vcs.push", "checkpoint", "ticket.plan", "refine.submit", "plan.submit", "review.submit", "review.reply", "ask", "assume", "pr.open", "run.show", "run.logs", "ticket.show", "task.show"}
+var agentOps = []string{"delivery.submit", "whoami", "run.complete", "vcs.push", "checkpoint", "cycle.red", "cycle.green", "ticket.plan", "refine.submit", "plan.submit", "review.submit", "review.reply", "ask", "assume", "pr.open", "run.show", "run.logs", "ticket.show", "task.show"}
 
 type runKey struct{}
 
@@ -38,7 +38,7 @@ func (s *Server) asAgent(ctx context.Context, op string, raw json.RawMessage, to
 	if !slices.Contains(agentOps, op) {
 		return runner.Run{}, nil, &core.Error{Code: CodeTokenForbidden, Message: "a run token may not perform " + op}
 	}
-	if run.Role == "implementer" && run.Completed != "" && (op == "checkpoint" || op == "pr.open" || op == "vcs.push") {
+	if run.Role == "implementer" && run.Completed != "" && (op == "checkpoint" || op == "pr.open" || op == "vcs.push" || strings.HasPrefix(op, "cycle.")) {
 		return runner.Run{}, nil, &core.Error{Code: core.CodeInvalidState, Message: "implementation is already complete. End this run without changing the candidate"}
 	}
 	var fields map[string]json.RawMessage

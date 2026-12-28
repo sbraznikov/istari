@@ -20,7 +20,7 @@ const (
 type Check struct {
 	Name string
 	Run  string
-	At   []string // AtCheckpoint, AtPR
+	At   []string // AtCheckpoint, AtPR, AtDelivery
 }
 
 // RunsAt tells whether the check runs at a moment.
@@ -74,7 +74,20 @@ func shellQuote(s string) string {
 type Checks struct {
 	List      []Check  // typecheck, test and full first, then the rest by name
 	TestFiles []string // glob patterns of test files; empty: the usual conventions
-	VerifyRed bool     // a new test must fail on the previous checkpoint's code; true by default
+	VerifyRed bool     // a new test must fail on the cycle's previous implementation; true by default
+}
+
+// Final selects final checks for a delivery mode, with the full-to-test fallback.
+// Direct mode uses the deduplicated union of pr and delivery (spec section 7.7).
+func (c Checks) Final(mode string) []Check {
+	var out []Check
+	_, full := c.Get("full")
+	for _, check := range c.List {
+		if check.RunsAt(AtPR) || (mode == "direct" && check.RunsAt(AtDelivery)) || (check.Name == "test" && !full) {
+			out = append(out, check)
+		}
+	}
+	return out
 }
 
 // Get returns the check of a name.

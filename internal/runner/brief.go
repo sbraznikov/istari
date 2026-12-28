@@ -68,6 +68,21 @@ type Need struct {
 func Brief(in BriefInput) string {
 	state := journal.Summarize(in.Journal)
 	next := state.Next
+	if in.Role == "implementer" {
+		for i := len(in.Journal) - 1; i >= 0; i-- {
+			if cycle := in.Journal[i].Cycle; cycle != nil {
+				switch cycle.Result {
+				case "verified_red", "disabled", "failed_green":
+					next = "Implement the change, then run istari cycle green --cycle " + cycle.Cycle + "."
+				case "accepted_green":
+					next = "Write the next test and run istari cycle red. Save a recovery checkpoint when needed."
+				default:
+					next = "Inspect the cycle attempt in the journal. Fix the test or baseline, then run istari cycle red."
+				}
+				break
+			}
+		}
+	}
 	if next == "" {
 		next = "Start the " + in.Role + " stage of this ticket."
 	}
@@ -174,7 +189,7 @@ func Brief(in BriefInput) string {
 	// latest plan and the latest checkpoint; the brief says how many are
 	// left out.
 	latest := map[int]bool{}
-	for _, kind := range []journal.Kind{journal.Plan, journal.Checkpoint} {
+	for _, kind := range []journal.Kind{journal.Plan, journal.Checkpoint, journal.Cycle} {
 		for i := len(in.Journal) - 1; i >= 0; i-- {
 			if in.Journal[i].Kind == kind {
 				latest[i] = true
@@ -218,8 +233,13 @@ func selectEntries(entries []journal.Entry) []bool {
 	keep := make([]bool, len(entries))
 	latest, _ := journal.LatestReview(entries)
 	lastPlan, lastReview, checkpoints := -1, -1, 0
+	lastCycle := false
 	for i := len(entries) - 1; i >= 0; i-- {
 		switch entries[i].Kind {
+		case journal.Cycle:
+			if !lastCycle {
+				keep[i], lastCycle = true, true
+			}
 		case journal.FindingReply:
 			keep[i] = entries[i].Reply.Review == latest.Task
 		case journal.Decision, journal.Assumption, journal.Seams, journal.Size, journal.Question, journal.Answer:

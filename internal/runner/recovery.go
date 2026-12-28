@@ -102,28 +102,66 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	} else if !based {
 		cp.Notes = append(cp.Notes, "the branch is not based on the current "+main+": merge it before istari pr open")
 	}
-	checked := run
 	if len(tests) == 0 {
 		cp.Notes = append(cp.Notes, "no test change in this slice")
 	}
-	checked.Dir = scratch
 	if cp.Zone, err = c.zoneExtension(ctx, ws, run.Dir, entries, content); err != nil {
 		return journal.Entry{}, err
 	}
+	baseline, err := git("", "rev-parse", previous+"^{tree}")
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	selected, err := selectedTests(ctx, run.Dir, baseline, tree, checks)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	var matching *journal.CycleEntry
+	inputs, err := executionInputs(checks)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		if cycle := entries[i].Cycle; cycle != nil && cycle.Result == "accepted_green" && cycle.Content == tree && cycle.Inputs == inputs && !cycle.Ended.IsZero() {
+			matching = cycle
+			baseline, selected = cycle.Baseline, cycle.Tests
+			tests = testPaths(selected)
+			break
+		}
+	}
+	executionDir, err := c.ws.redCheckout(ctx, ws, content)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	service := NewCycles(c)
+	phase := &journal.CycleEntry{Ticket: run.Ticket, Task: run.Task, Attempt: "checkpoint-" + randomHex(12), Baseline: baseline, Content: tree, Tests: selected}
 	for _, check := range checks.List {
 		if !check.RunsAt(pipeline.AtCheckpoint) {
 			continue
 		}
 		cp.Checks[check.Name] = "unknown"
 		if command, ok := check.CommandFor(tests); ok {
-			if _, _, err := c.ws.recordCheck(ctx, checked, MomentCheckpoint, cp, check.Name, command); err != nil {
+			result, err := service.execute(ctx, run, executionDir, checks, phase, MomentCheckpoint, tree, check, command)
+			if err != nil {
 				return journal.Entry{}, err
+			}
+			cp.Checks[check.Name] = result.Result
+			if cp.Evidence == nil {
+				cp.Evidence = map[string]string{}
+			}
+			cp.Evidence[check.Name] = result.Inputs
+			if result.Result != "green" {
+				cp.Red = true
+				if cp.Failures == nil {
+					cp.Failures = map[string]string{}
+				}
+				cp.Failures[check.Name] = result.Output
 			}
 		} else {
 			cp.Notes = append(cp.Notes, check.Name+": not run, no changed tests to fill {files} or {dirs}")
 		}
 	}
-	if test, ok := checks.Get("test"); ok && checks.VerifyRed && len(tests) > 0 {
+	if test, ok := checks.Get("test"); ok && checks.VerifyRed && len(tests) > 0 && matching == nil {
 		prev, prevTest, err := c.previous(ctx, run, ws, entries)
 		if err != nil {
 			return journal.Entry{}, err

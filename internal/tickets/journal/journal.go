@@ -33,6 +33,8 @@ const (
 	Seams      Kind = "seams" // the plan's seams that no human approved, without plan_gate; not an assumption
 	Size       Kind = "size"  // the refiner's or the planner's change of the size; not an assumption
 	Checkpoint Kind = "checkpoint"
+	Cycle      Kind = "cycle"
+	Check      Kind = "check"
 	Review     Kind = "review"
 	Transition Kind = "transition"
 	Note       Kind = "note"    // something istari noticed; ID names the task it is about
@@ -67,10 +69,59 @@ type Entry struct {
 	Decision   *DecisionEntry    `json:"decision,omitempty"`
 	Plan       *PlanEntry        `json:"plan,omitempty"`
 	Checkpoint *CheckpointEntry  `json:"checkpoint,omitempty"`
+	Cycle      *CycleEntry       `json:"cycle,omitempty"`
+	Check      *CheckEntry       `json:"check,omitempty"`
 	Review     *ReviewEntry      `json:"review,omitempty"`
 	Reply      *ReplyEntry       `json:"reply,omitempty"`
 	Transition *TransitionEntry  `json:"transition,omitempty"`
 	CI         *CIEntry          `json:"ci,omitempty"`
+}
+
+// TestFile identifies a selected test, including a deletion from the baseline.
+type TestFile struct {
+	Path   string `json:"path"`
+	Status string `json:"status"`
+}
+
+// CycleEntry records one daemon-owned phase attempt, separate from recovery saves.
+// Version 1 binds the verdict to captured content and a frozen baseline.
+type CycleEntry struct {
+	Version  int        `json:"version"`
+	Ticket   string     `json:"ticket"`
+	Task     string     `json:"task"`
+	Cycle    string     `json:"cycle"`
+	Attempt  string     `json:"attempt"`
+	Phase    string     `json:"phase"`
+	Baseline string     `json:"baseline"`
+	Content  string     `json:"content"`
+	Inputs   string     `json:"inputs,omitempty"`
+	Tests    []TestFile `json:"tests"`
+	Result   string     `json:"result"`
+	Started  time.Time  `json:"started"`
+	Ended    time.Time  `json:"ended"` // zero: the attempt has not finished
+}
+
+// CheckEntry records actual command execution, independent of a cycle verdict.
+// Version 1 keeps failed attempts and their output as immutable journal entries.
+type CheckEntry struct {
+	Version  int        `json:"version"`
+	Ticket   string     `json:"ticket"`
+	Task     string     `json:"task"`
+	Cycle    string     `json:"cycle,omitempty"`
+	Attempt  string     `json:"attempt"`
+	Phase    string     `json:"phase"`
+	Baseline string     `json:"baseline"`
+	Content  string     `json:"content"`
+	Tests    []TestFile `json:"tests,omitempty"`
+	Name     string     `json:"name"`
+	Command  string     `json:"command"`
+	Expanded string     `json:"expanded"`
+	Inputs   string     `json:"inputs"`
+	Result   string     `json:"result"`
+	ExitCode int        `json:"exit_code"`
+	Output   string     `json:"output"`
+	Started  time.Time  `json:"started"`
+	Ended    time.Time  `json:"ended"` // zero: execution is incomplete
 }
 
 // CandidateEntry identifies an immutable direct integration candidate.
@@ -182,6 +233,8 @@ type CheckpointEntry struct {
 	// Main is the red check run again on the main branch's tip, to tell
 	// whose failure it is (spec section 7.7).
 	Main *MainCheck `json:"main,omitempty"`
+
+	Evidence map[string]string `json:"evidence,omitempty"` // check name to exact input identity; absent in legacy records
 }
 
 // MainCheck is the result of a check run on a commit of the main branch.
@@ -293,6 +346,16 @@ func (e Entry) validate() error {
 	case Checkpoint:
 		if e.Checkpoint == nil || e.Checkpoint.Done == "" {
 			return missing("what is done")
+		}
+	case Cycle:
+		c := e.Cycle
+		if c == nil || c.Version != 1 || c.Ticket == "" || c.Task == "" || c.Cycle == "" || c.Attempt == "" || c.Baseline == "" || c.Content == "" || c.Result == "" || c.Started.IsZero() || (c.Phase != "red" && c.Phase != "green") {
+			return missing("a version 1 cycle attempt with content, baseline, phase, result and start time")
+		}
+	case Check:
+		c := e.Check
+		if c == nil || c.Version != 1 || c.Ticket == "" || c.Task == "" || c.Attempt == "" || c.Phase == "" || c.Content == "" || c.Baseline == "" || c.Name == "" || c.Command == "" || c.Expanded == "" || c.Inputs == "" || c.Result == "" || c.Started.IsZero() {
+			return missing("a version 1 check attempt with inputs, command, result and start time")
 		}
 	case Review:
 		if e.Review == nil || e.Review.Verdict == "" {
@@ -500,6 +563,12 @@ func Text(e Entry) string {
 			s += "\n\nZone extended:" + bullets(c.Zone)
 		}
 		return s
+	case Cycle:
+		c := e.Cycle
+		return fmt.Sprintf("**Cycle** %s%s\n\nAttempt: %s\nPhase: %s\nBaseline: `%s`\nContent: `%s`\nResult: %s", c.Cycle, by, c.Attempt, c.Phase, c.Baseline, c.Content, c.Result)
+	case Check:
+		c := e.Check
+		return fmt.Sprintf("**Check** %s%s\n\nAttempt: %s\nCycle: %s\nPhase: %s\nContent: `%s`\nCommand: %s\nResult: %s (exit %d)\n\n%s", c.Name, by, c.Attempt, c.Cycle, c.Phase, c.Content, c.Expanded, c.Result, c.ExitCode, fence(c.Output))
 	case Review:
 		s := "**Review**" + by + ": " + e.Review.Verdict + "\n\n" + e.Review.Summary
 		if e.Review.ID != "" {
@@ -873,6 +942,9 @@ func (j *Journal) Append(ctx context.Context, ref tickets.Ref, e Entry) error {
 
 // append is Append with the journal locked.
 func (j *Journal) append(ctx context.Context, ref tickets.Ref, e Entry) error {
+	if e.Kind == Cycle || e.Kind == Check {
+		return j.appendEvidence(ctx, ref, e)
+	}
 	alreadyStored := false
 	if e.Checkpoint != nil && e.Checkpoint.Snapshot != "" {
 		stored, err := j.Stored(ctx, ref)
@@ -927,6 +999,62 @@ func (j *Journal) append(ctx context.Context, ref tickets.Ref, e Entry) error {
 	return j.updateWorkState(ctx, ref)
 }
 
+// evidenceKey keeps starts and results distinct and retries idempotent.
+func evidenceKey(e Entry) string {
+	if c := e.Cycle; e.Kind == Cycle && c != nil {
+		return fmt.Sprintf("cycle/%s/%s/%t", c.Attempt, c.Phase, !c.Ended.IsZero())
+	}
+	if c := e.Check; e.Kind == Check && c != nil {
+		return fmt.Sprintf("check/%s/%s/%s/%t", c.Attempt, c.Phase, c.Name, !c.Ended.IsZero())
+	}
+	return ""
+}
+
+// appendEvidence stores results before tracker I/O, so a failed publication
+// cannot erase an executed check (spec sections 4.6 and 8).
+func (j *Journal) appendEvidence(ctx context.Context, ref tickets.Ref, e Entry) error {
+	if err := e.validate(); err != nil {
+		return err
+	}
+	if e.At.IsZero() {
+		e.At = j.clock().UTC()
+	}
+	stored, err := j.Stored(ctx, ref)
+	if err != nil {
+		return err
+	}
+	key, found := evidenceKey(e), false
+	for _, prior := range stored {
+		if evidenceKey(prior) == key {
+			e, found = prior, true
+			break
+		}
+	}
+	if !found {
+		if err := j.appendStored(ctx, ref, e); err != nil {
+			return err
+		}
+	}
+	if j.tracker == nil {
+		return nil
+	}
+	remote, err := j.Read(ctx, ref)
+	if err != nil {
+		return err
+	}
+	for _, prior := range remote {
+		if evidenceKey(prior) == key {
+			return nil
+		}
+	}
+	body, err := Render(e)
+	if err != nil {
+		return err
+	}
+	_, err = j.tracker.Comment(ctx, ref, body)
+	return err
+}
+
 func (j *Journal) appendStored(ctx context.Context, ref tickets.Ref, e Entry) error {
 	data, err := json.Marshal(e)
 	if err != nil {
@@ -936,7 +1064,17 @@ func (j *Journal) appendStored(ctx context.Context, ref tickets.Ref, e Entry) er
 	if e.Checkpoint != nil && e.Checkpoint.Snapshot != "" {
 		changes = append(changes, store.Change{Kind: "recovery_checkpoint", ID: ref.String() + "/" + e.Checkpoint.Snapshot, Data: data})
 	}
-	_, err = j.store.Append(ctx, store.Event{Type: EventPrefix + string(e.Kind), At: e.At, Actor: e.Actor, Ticket: ref.String(), Payload: data}, changes...)
+	task := ""
+	if key := evidenceKey(e); key != "" {
+		changes = append(changes, store.Change{Kind: "check_evidence", ID: ref.String() + "/" + key, Data: data})
+		if e.Cycle != nil {
+			task = e.Cycle.Task
+		}
+		if e.Check != nil {
+			task = e.Check.Task
+		}
+	}
+	_, err = j.store.Append(ctx, store.Event{Type: EventPrefix + string(e.Kind), At: e.At, Actor: e.Actor, Ticket: ref.String(), Task: task, Payload: data}, changes...)
 	if len(changes) > 0 && errors.Is(err, store.ErrConflict) {
 		return nil // the same immutable snapshot was stored by another recovery reader
 	}
@@ -992,19 +1130,37 @@ func (j *Journal) Restore(ctx context.Context, ref tickets.Ref) error {
 	if err != nil {
 		return err
 	}
-	for i, e := range entries {
-		if i < len(stored) {
-			continue // the log has the entries up to here
-		}
-		data, err := json.Marshal(e)
+	seen := map[string]bool{}
+	for _, entry := range stored {
+		identity, err := entryIdentity(entry)
 		if err != nil {
 			return err
 		}
-		if _, err := j.store.Append(ctx, store.Event{Type: EventPrefix + string(e.Kind), At: e.At, Actor: e.Actor, Ticket: ref.String(), Payload: data}); err != nil {
+		seen[identity] = true
+	}
+	for _, entry := range entries {
+		identity, err := entryIdentity(entry)
+		if err != nil {
 			return err
 		}
+		if seen[identity] {
+			continue
+		}
+		if err := j.appendStored(ctx, ref, entry); err != nil {
+			return err
+		}
+		seen[identity] = true
 	}
 	return nil
+}
+
+func entryIdentity(entry Entry) (string, error) {
+	if key := evidenceKey(entry); key != "" {
+		return key, nil
+	}
+	entry.Comment = 0 // local evidence can precede its tracker comment
+	data, err := json.Marshal(entry)
+	return string(data), err
 }
 
 // Read rebuilds the ticket's journal from its comments alone: istari's own

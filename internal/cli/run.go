@@ -227,6 +227,31 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 		}
 		return render(cmd.OutOrStdout(), opts, cp, []string{"WHAT", "VALUE"}, rows)
 	})
+	cycle := &cobra.Command{Use: "cycle", Short: "For the implementer: record content-bound red and green evidence", Args: Args(cobra.NoArgs)}
+	for _, phase := range []string{"red", "green"} {
+		var cycleID string
+		command := writeCommand(opts, &cobra.Command{
+			Use: phase, Short: "Run the " + phase + " phase on captured content", Args: Args(cobra.NoArgs),
+		}, func(cmd *cobra.Command, _ []string, key string) error {
+			if phase == "green" && cycleID == "" {
+				return usageError{fmt.Errorf("cycle green needs --cycle ID from istari cycle red")}
+			}
+			actor, err := opts.actor(cmd)
+			if err != nil {
+				return err
+			}
+			var result journal.CycleEntry
+			if err := opts.call(cmd, "cycle."+phase, key, api.CycleRequest{Actor: actor, Cycle: cycleID}, &result); err != nil {
+				return err
+			}
+			rows := [][]string{{"cycle", result.Cycle}, {"attempt", result.Attempt}, {"phase", result.Phase}, {"baseline", result.Baseline}, {"content", result.Content}, {"result", result.Result}}
+			return render(cmd.OutOrStdout(), opts, result, []string{"WHAT", "VALUE"}, rows)
+		})
+		if phase == "green" {
+			command.Flags().StringVar(&cycleID, "cycle", "", "the stable cycle ID returned by cycle red")
+		}
+		cycle.AddCommand(command)
+	}
 	refine := &cobra.Command{Use: "refine", Short: "For the refiner: submit the result of refining a ticket", Args: Args(cobra.NoArgs)}
 	var file string
 	submit := writeCommand(opts, &cobra.Command{
@@ -363,7 +388,7 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 		}
 		return render(cmd.OutOrStdout(), opts, e, []string{"KIND", "TEXT"}, rows)
 	})
-	return []*cobra.Command{whoami, complete, checkpoint, refine, plan, review, pr, ask, assume, newDeliveryCommand(opts)}
+	return []*cobra.Command{whoami, complete, checkpoint, cycle, refine, plan, review, pr, ask, assume, newDeliveryCommand(opts)}
 }
 
 func budgetText(w api.Whoami) string {
