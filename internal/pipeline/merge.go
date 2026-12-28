@@ -75,17 +75,20 @@ func (e *Engine) mergeStage(ctx context.Context, tk core.Ticket, r round, fire f
 	if err != nil {
 		return err
 	}
-	if s.Merge.Mode == MergeManual {
+	if s.Merge.Mode == MergeManual && tk.Delivery.Mode != "direct" {
 		return nil
 	}
 	if review, ok := r.tasks["review"]; ok && r.done("review") && e.opts.Review != nil {
-		_, submitted, err := e.opts.Review(ctx, tk.Ref, review.ID)
-		if errors.Is(err, ErrReviewHeadChanged) {
+		findings, submitted, err := e.opts.Review(ctx, tk.Ref, review.ID)
+		if errors.Is(err, ErrReviewHeadChanged) || (tk.Delivery.Mode == "direct" && err == nil && submitted && findings > 0) {
 			return e.reviewRework(ctx, tk, fire)
 		}
 		if err != nil || !submitted {
 			return err
 		}
+	}
+	if s.Merge.Mode == MergeManual || tk.Delivery.Mode == "direct" {
+		return nil
 	}
 	if a, ok := approveTask(r); ok && a.State == core.TaskReady {
 		approved, err := e.approve(ctx, tk, r, s.Merge, a)
