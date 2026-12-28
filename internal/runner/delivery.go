@@ -48,7 +48,11 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 		}
 	}
 	last := lastCheckpoint(entries, anyCheckpoint)
-	if dirty != "" || last == nil || last.Commit != shortCommit(source) {
+	content, err := captureRecoveryContent(ctx, run.Dir)
+	if err != nil {
+		return nil, err
+	}
+	if last == nil || (last.Content != content && (dirty != "" || last.Commit != shortCommit(source))) {
 		saved, err := c.Make(ctx, run, "delivery submission")
 		if err != nil {
 			return nil, err

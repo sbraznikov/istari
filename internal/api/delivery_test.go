@@ -71,6 +71,16 @@ func TestDeliverySubmitRecordsFailedFinalChecksWithoutAdvancingImplementation(t 
 	testDeliverySubmit(t, deliveryScenario{full: true, fail: true})
 }
 
+func TestDeliverySubmitPreservesRedFirstFailureForUnchangedContent(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{"red-first", "red-first-committed"} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			testDeliverySubmit(t, deliveryScenario{full: true, checkName: state})
+		})
+	}
+}
+
 func TestDeliverySubmitDiagnosesARedSuiteAtTheRecordedTargetBase(t *testing.T) {
 	t.Parallel()
 	testDeliverySubmit(t, deliveryScenario{full: true, baseline: "green"})
@@ -183,6 +193,9 @@ func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 		if scenario.checkName == "placeholder" {
 			config = "[checks]\ntest = \"echo {files}\"\n"
 		}
+		if strings.HasPrefix(scenario.checkName, "red-first") {
+			config = "[checks]\ntest = \"echo {files}\"\nfull = \"true\"\n"
+		}
 		if scenario.baseline != "" {
 			config = "[checks]\nfull = \"test ! -f second\"\n"
 			if scenario.baseline == "green" {
@@ -283,6 +296,15 @@ func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 		git(ws.Dir, "add", name)
 		git(ws.Dir, "commit", "-m", name)
 	}
+	if strings.HasPrefix(scenario.checkName, "red-first") {
+		if err := os.WriteFile(filepath.Join(ws.Dir, "passing_test.sh"), []byte("true\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if scenario.checkName == "red-first-committed" {
+			git(ws.Dir, "add", "passing_test.sh")
+			git(ws.Dir, "commit", "-m", "add passing test")
+		}
+	}
 	source := git(ws.Dir, "rev-parse", "HEAD")
 	if scenario.advance {
 		name := "target"
@@ -346,6 +368,49 @@ func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 		}
 		if scenario.forbidden == "pr.open" && !strings.Contains(rec.Body.String(), "direct") {
 			t.Fatalf("direct PR refusal = %s", rec.Body)
+		}
+		return
+	}
+	if strings.HasPrefix(scenario.checkName, "red-first") {
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "verify_red") {
+			t.Fatalf("red-first submission = %d: %s", rec.Code, rec.Body)
+		}
+		ref, err := ticketpkg.ParseRef(ticketRef)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j := journal.New(tracker, s, nil)
+		before, err := j.Stored(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repeat := httptest.NewRequest(http.MethodPost, "/v1/delivery.submit", strings.NewReader(`{"actor":"agent:implementer-1"}`))
+		repeat.Header.Set("Authorization", "Bearer token")
+		response := httptest.NewRecorder()
+		srv.ServeHTTP(response, repeat)
+		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "verify_red") {
+			t.Fatalf("unchanged red-first submission = %d: %s", response.Code, response.Body)
+		}
+		after, err := j.Stored(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(after) != len(before) {
+			t.Errorf("journal entries = %d, want %d", len(after), len(before))
+		}
+		checkpoint := after[len(after)-1].Checkpoint
+		if checkpoint == nil || !checkpoint.Red || checkpoint.Checks["verify_red"] != "red" || checkpoint.Content == "" {
+			t.Fatalf("saved red-first result = %+v", checkpoint)
+		}
+		if refs := git(remote, "for-each-ref", "refs/heads/istari/candidates"); refs != "" {
+			t.Errorf("candidate refs = %s, want none", refs)
+		}
+		task, err := tasks.Get(ctx, "implement")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if task.State != core.TaskClaimed {
+			t.Errorf("implementation state = %s, want claimed", task.State)
 		}
 		return
 	}
