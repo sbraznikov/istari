@@ -132,6 +132,7 @@ func TestTheWorkStateIsBuiltFromTheEntries(t *testing.T) {
 	w := journal.Summarize(every)
 	want := journal.WorkState{
 		Stage: "planning", Branch: "istari/123/add-cache", PR: "https://github.com/acme/web/pull/7",
+		Verdict:        "changes_requested",
 		LastCheckpoint: "Cache layer rewritten (a1b2c3d)", Next: "The race test",
 		Assumptions: []string{"Taking the cache size from the current config --> not a marker end <!-- either"},
 	}

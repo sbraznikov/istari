@@ -258,7 +258,7 @@ func workState(w journal.WorkState) string {
 		stage += " (hold: " + w.Hold + ")"
 	}
 	return line("Stage", stage) + line("Branch", w.Branch) + line("PR", w.PR) + line("Last checkpoint", w.LastCheckpoint) +
-		line("Open questions", strings.Join(w.OpenQuestions, "; "))
+		line("Open questions", strings.Join(w.OpenQuestions, "; ")) + line("Findings", strings.Join(w.Findings, "; ")) + line("Verdict", w.Verdict)
 }
 
 // siblingsSection lists the read-only checkout of each other repository of
@@ -336,12 +336,18 @@ func previousReview(entries []journal.Entry) string {
 	}
 	var b strings.Builder
 	b.WriteString("## The previous review\n\nThe latest review returned these findings. Where the implementer replied why a code smell is not a flaw in its place, accept the explanation, or insist and report the finding again.\n\n")
+	if latest.ID != "" {
+		fmt.Fprintf(&b, "Report: `%s`.\n\n", latest.ID)
+	}
 	for i, f := range latest.Findings {
 		n := i + 1
 		fmt.Fprintf(&b, "**Finding %d**\n\n", n)
+		if i < len(latest.Accepted) {
+			fmt.Fprintf(&b, "Finding ID: `%s`.\n\n", latest.Accepted[i].ID)
+		}
 		b.WriteString(untrusted(fmt.Sprintf("finding %d of review %s", n, latest.Task), f))
 		for _, e := range entries {
-			if e.Kind == journal.FindingReply && e.Reply.Review == latest.Task && e.Reply.Finding == n {
+			if e.Kind == journal.FindingReply && replyMatches(e.Reply, latest, n) {
 				b.WriteString(untrusted(fmt.Sprintf("reply to finding %d by %s", n, e.Actor), e.Text))
 			}
 		}
@@ -350,12 +356,21 @@ func previousReview(entries []journal.Entry) string {
 	return b.String()
 }
 
+func replyMatches(reply *journal.ReplyEntry, review journal.ReviewEntry, number int) bool {
+	if reply.ReportID != "" || reply.FindingID != "" {
+		return reply.ReportID == review.ID && number <= len(review.Accepted) && reply.FindingID == review.Accepted[number-1].ID
+	}
+	return reply.Review == review.Task && reply.Finding == number
+}
+
 // reviewSection tells the reviewer what code prepared and how to submit the
 // report (spec sections 7.6 and 7.7).
 func reviewSection(r *ReviewInput) string {
 	var b strings.Builder
 	b.WriteString("## The review\n\n")
 	switch {
+	case r != nil && r.Candidate != "":
+		fmt.Fprintf(&b, "Review the entire direct candidate in round `%s`: `git diff %s..%s`. Base: `%s`. Candidate: `%s`. No PR review API is used. The changed files:\n\n", r.Round, r.Base, r.Candidate, r.Base, r.Candidate)
 	case r != nil && r.Resolution:
 		fmt.Fprintf(&b, "This is a conflict round. Review only the conflict resolution: the main branch was merged into the branch since the previous review at `%s`. "+
 			"Find the merge commit with `git log --merges %s..HEAD`. Read its resolution with `git show --remerge-diff <merge commit>`, and the commits after it with `git diff <merge commit> HEAD`. "+
@@ -371,14 +386,18 @@ func reviewSection(r *ReviewInput) string {
 			}
 			b.WriteString("- `" + f + "`" + mark + "\n")
 		}
-		b.WriteString("\nThe standards of the repository on the main branch: ")
+		source := "the main branch"
+		if r.Candidate != "" {
+			source = "the recorded base"
+		}
+		b.WriteString("\nThe standards of the repository on " + source + ": ")
 		if len(r.Standards) == 0 {
 			b.WriteString("none; only the baseline of code smells in your instructions applies.\n\n")
 		} else {
 			b.WriteString("`" + strings.Join(r.Standards, "`, `") + "`.\n\n")
 		}
 		if len(r.Checks) > 0 {
-			b.WriteString("The checks istari runs on this repository, from the main branch's `.istari/pipeline.toml`; what they enforce is not a finding:\n\n")
+			b.WriteString("The checks istari runs on this repository, from " + source + "'s `.istari/pipeline.toml`; what they enforce is not a finding:\n\n")
 			for _, c := range r.Checks {
 				b.WriteString("- `" + c.Name + "`: `" + c.Run + "`\n")
 			}
