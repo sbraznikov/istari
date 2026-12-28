@@ -43,6 +43,7 @@ func CheckDescription(body string) error {
 	}
 	return nil
 }
+
 // prChecks are the checks that run before istari pr open: every check at pr,
 // and the tests when there is no full suite.
 func prChecks(checks pipeline.Checks) []pipeline.Check {
@@ -439,4 +440,3 @@ func (p *PullRequests) RequirePublished(ctx context.Context, run Run, pr vcs.Tra
 	}
 	return nil
 }
-
