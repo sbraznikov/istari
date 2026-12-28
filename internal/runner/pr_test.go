@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,6 +62,43 @@ func prFixture(t *testing.T, pipelineToml string) (*cpFixture, *githubtest.Serve
 	return f, gh, runner.NewPullRequests(f.cp, c, vcs.NewWatcher(c, s, vcs.WatcherOptions{}), f.tickets)
 }
 
+func TestPrOpenAndCompletionRequireCurrentContentEvidence(t *testing.T) {
+	t.Parallel()
+	count := filepath.Join(t.TempDir(), "final-checks")
+	f, _, prs := prFixture(t, "[checks]\ntest = 'sh run-tests.sh'\nfull = \"echo full >> '"+count+"'\"\nverify_red = false\n")
+	write(t, filepath.Join(f.ws.Dir, "tests", "feature.sh"), "exit 0\n")
+	if _, err := prs.Open(ctx, f.run, "feature", description); err == nil {
+		t.Fatal("PR accepted missing cycle evidence")
+	}
+	service := runner.NewCycles(f.cp)
+	red, err := service.Red(ctx, f.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if green, err := service.Green(ctx, f.run, red.Cycle); err != nil || green.Result != "accepted_green" {
+		t.Fatalf("green = %+v, %v", green, err)
+	}
+	for range 2 {
+		if _, err := prs.Open(ctx, f.run, "feature", description); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(count)
+	if err != nil || string(data) != "full\n" {
+		t.Fatalf("final checks = %q, %v, want one", data, err)
+	}
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "unchecked implementation\n")
+	gitIn(t, f.ws.Dir, "add", ".")
+	gitIn(t, f.ws.Dir, "commit", "-q", "-m", "unchecked")
+	head := strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", "HEAD"))
+	if err := prs.RequirePublished(ctx, f.run, vcs.Tracked{Head: head}); err == nil {
+		t.Fatal("completion accepted stale content evidence")
+	}
+	if _, err := prs.Open(ctx, f.run, "feature", description); err == nil {
+		t.Fatal("PR accepted stale cycle evidence")
+	}
+}
+
 func TestPrOpenIsRefusedWhenTheFullChecksFail(t *testing.T) {
 	t.Parallel()
 	f, gh, prs := prFixture(t, "[checks]\ntypecheck = \"true\"\ntest = \"true\"\nfull = \"echo FULL SUITE BROKE; exit 1\"\n")
@@ -101,7 +139,7 @@ func breakTheBranch(t *testing.T, f *cpFixture) {
 	gitIn(t, f.ws.Dir, "commit", "-q", "-m", "break it")
 }
 
-func TestASecondPrOpenOnTheSameHeadAfterARedFullIsRefusedWithoutRunningAnyCheck(t *testing.T) {
+func TestASecondPrOpenRetainsTheFailureAndDoesNotReuseIt(t *testing.T) {
 	t.Parallel()
 	f, gh, prs, runs := loggedPrFixture(t, brokenFull)
 	breakTheBranch(t, f)
@@ -109,13 +147,12 @@ func TestASecondPrOpenOnTheSameHeadAfterARedFullIsRefusedWithoutRunningAnyCheck(
 		t.Fatal("pr open with red full checks was accepted")
 	}
 	runs()
-	head := strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", "--short=12", "HEAD"))
 	_, err := prs.Open(ctx, f.run, "Add the cache", description)
-	if err == nil || !strings.Contains(err.Error(), head) || !strings.Contains(err.Error(), "change the code") || !strings.Contains(err.Error(), "merge") {
-		t.Fatalf("a second pr open on %s: %v", head, err)
+	if err == nil || !strings.Contains(err.Error(), "FULL SUITE BROKE") {
+		t.Fatalf("a second pr open = %v, want the actual failure", err)
 	}
-	if got := runs(); len(got) != 0 {
-		t.Fatalf("the second pr open ran the full check in %v", got)
+	if got := runs(); len(got) != 1 || len(mainRuns(got)) != 0 {
+		t.Fatalf("second pr open runs = %v, want one branch run and reused green main", got)
 	}
 	if gh.IssueCount() != 0 {
 		t.Fatal("a pull request was opened")
@@ -129,7 +166,7 @@ func TestARedFullThatIsGreenOnMainIsTheTicketsFailure(t *testing.T) {
 	if _, err := prs.Open(ctx, f.run, "Add the cache", description); err == nil || !strings.Contains(err.Error(), "FULL SUITE BROKE") {
 		t.Fatalf("pr open with red full checks: %v", err)
 	}
-	if got := f.elsewhere(t, runs()); len(got) != 1 {
+	if got := mainRuns(runs()); len(got) != 1 {
 		t.Fatalf("the full check ran %d times outside the ticket's worktree (%v), want once on main", len(got), got)
 	}
 	main := strings.TrimSpace(gitIn(t, filepath.Join(f.root, "remotes", "acme", "web.git"), "rev-parse", "--short=12", "main"))
@@ -155,7 +192,7 @@ func TestAFullThatFailsOnMainOnceAndPassesOnTheSecondRunRaisesNoQuestion(t *test
 	if err == nil || !strings.Contains(err.Error(), "FULL SUITE BROKE") || strings.Contains(err.Error(), "end your run") {
 		t.Fatalf("pr open with a full check that flaked on main: %v", err)
 	}
-	if got := f.elsewhere(t, runs()); len(got) != 2 {
+	if got := mainRuns(runs()); len(got) != 2 {
 		t.Fatalf("the full check ran %d times outside the ticket's worktree (%v), want twice on main", len(got), got)
 	}
 	main := strings.TrimSpace(gitIn(t, filepath.Join(f.root, "remotes", "acme", "web.git"), "rev-parse", "--short=12", "main"))
@@ -188,7 +225,7 @@ func TestTheFullCheckRunsOnMainOncePerMainCommit(t *testing.T) {
 		}
 	}
 	all := runs()
-	if got := f.elsewhere(t, all); len(got) != 1 || len(all) != 3 {
+	if got := mainRuns(all); len(got) != 1 || len(all) != 3 {
 		t.Fatalf("runs = %v; want two on the branch and one on main", all)
 	}
 	entries := prJournal(t, f)
@@ -204,7 +241,7 @@ func TestARedFullThatFailsOnMainTooHoldsTheTicketWithAQuestion(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "end your run") {
 		t.Fatalf("pr open with a full check red on main too: %v", err)
 	}
-	if got := f.elsewhere(t, runs()); len(got) != 2 {
+	if got := mainRuns(runs()); len(got) != 2 {
 		t.Fatalf("the full check ran %d times outside the ticket's worktree (%v), want twice on main", len(got), got)
 	}
 	main := strings.TrimSpace(gitIn(t, filepath.Join(f.root, "remotes", "acme", "web.git"), "rev-parse", "--short=12", "main"))
@@ -233,12 +270,12 @@ func TestARedFullThatFailsOnMainTooHoldsTheTicketWithAQuestion(t *testing.T) {
 		t.Fatal("a pull request was opened")
 	}
 	// The red was not the branch's: a later pr open on the same head, as after
-	// the hold is lifted, runs the checks again and reuses main's result.
+	// the hold is lifted, runs the checks again, including failed main checks.
 	if _, err := prs.Open(ctx, f.run, "Add the cache", description); err == nil || !strings.Contains(err.Error(), "end your run") {
 		t.Fatalf("a later pr open on the same head and main tip: %v", err)
 	}
-	if all := runs(); len(all) != 1 || len(f.elsewhere(t, all)) != 0 {
-		t.Fatalf("a later pr open on the same head and main tip ran the full check in %v, want once on the branch", all)
+	if all := runs(); len(all) != 3 || len(mainRuns(all)) != 2 {
+		t.Fatalf("later pr open runs = %v, want one branch run and two main runs", all)
 	}
 }
 
@@ -496,7 +533,11 @@ func prJournal(t *testing.T, f *cpFixture) []journal.Entry {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return entries
+	return slices.DeleteFunc(entries, func(e journal.Entry) bool { return e.Check != nil })
+}
+
+func mainRuns(runs []string) []string {
+	return slices.DeleteFunc(slices.Clone(runs), func(dir string) bool { return !strings.HasSuffix(dir, ".main") })
 }
 
 func TestPrOpenInALaterRoundUpdatesTheTicketsPullRequest(t *testing.T) {

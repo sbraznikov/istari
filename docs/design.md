@@ -284,6 +284,9 @@ Existing active PR tickets retain PR mode. Code records direct settings at ticke
 The candidate is one squash commit. Its sole parent is the fetched target base. Its tree integrates the ticket branch into that base. Code preserves the ticket trailer.
 Code records mode, target, base SHA, source branch, source head, candidate SHA and round. The daemon pushes a candidate ref for recovery. It never uses a shared checkout.
 Direct mode creates or registers no PR. The direct merge task performs delivery under section 4.8.
+Both delivery modes use the same content evidence gate. It rejects missing, stale, failed and incomplete required evidence.
+PR opening and completion use this gate. #573 connects the gate to direct submission and verifies that integration end to end.
+Cycle evidence changes no CI, review or approval requirement.
 The tracked-PR, PR CI watch and PR-opening rules below apply to `pull_request` mode. Direct verification uses candidate checks and the base/target CI policy in section 4.8.
 
 The default review stage needs both `implement` and `verify`.
@@ -472,6 +475,8 @@ Work on a ticket can be interrupted at any moment. Another implementer can resum
 | Seams | the plan is recorded and `plan_gate` is off: the seams of the plan, which no human approved (section 7.6) | istari, from the planner's plan. It is not an assumption: it does not count for `max_assumptions` and does not block auto-merge (section 4.8) |
 | Size change | the refiner or the planner changed the size of the ticket (section 4.7): the old size, the new size and the reason | istari, from the refiner's or the planner's result. It is not an assumption: it does not count for `max_assumptions` and does not block auto-merge (section 4.8) |
 | Checkpoint | recovery content is saved | implementer — `istari checkpoint`: what is done and what is next. Code adds the full snapshot ID, content identity, reason, available check results and changed files |
+| Cycle | a red or green phase starts or ends | daemon — stable cycle and attempt IDs, ticket, task, phase, frozen baseline, captured content, selected tests including deletions, verdict and timing |
+| Check | a command starts or ends | daemon — version, cycle and attempt, actual tested content, baseline, configured command, expansion, relevant input identity, result, exit status, output and timing |
 | Review result | the review stage is complete | reviewer; details stay in the PR |
 | Reply | the implementer answers a finding of the latest review: why it is not a flaw in this place (section 7.6) | implementer — `istari review reply --finding <n> "<why>"`; code adds the review task, and refuses a number that is not a finding of the latest review |
 | Transition | the state or the hold changed | istari |
@@ -480,6 +485,13 @@ Work on a ticket can be interrupted at any moment. Another implementer can resum
 | Comment | a trusted member commented on the issue while the ticket is in work (`planning` up to `awaiting_approval`) and the comment is not the answer to an open question; the comment of anyone else is not an entry | istari: the comment verbatim, with its author and a link |
 
 A decision that changes the requirements is also written into the ticket text. The text always describes the current task, and the journal explains how it was arrived at.
+
+Cycle and check entries use version 1. Legacy checkpoint entries keep their existing decoding.
+Starts, successful results and failed results are separate immutable entries. A retry gets a new attempt ID.
+An interrupted start remains incomplete after restart and cannot satisfy an evidence gate.
+Code stores check results locally before tracker publication. A tracker failure cannot erase an executed check.
+The journal restores cycle identity and the last accepted green independently of the last recovery checkpoint.
+Private evidence refs keep captured Git content reachable. They are separate from recovery refs and do not move the ticket branch.
 
 **Decision card.** Free discussion in a thread does not get into the ticket by itself: the model could record as a decision something people did not agree on. Instead, the agent prepares a decision card and a human chooses.
 
@@ -1121,6 +1133,12 @@ Code writes the table at the end of each body (type, size, the parent's priority
 - **Forbidden kinds of tests.** Implementation-coupled ones (mocks of internal parts, testing private methods, verification that bypasses the interface) and tautological ones (the expected value is computed the same way as in the code).
 - **Project language.** Test and interface names are taken from the project's glossary among its sources of truth (`GLOSSARY.md` here), and decisions from ADRs are followed; a decision is replaced by a new ADR, not broken.
 
+**Cycle workflow.** Write one test before the implementation change. Run `istari cycle red` and keep its cycle ID.
+Implement the change, then run `istari cycle green --cycle ID`. Retry failed green attempts with that ID.
+Changed tests or relevant check inputs require a new red cycle. Start each next test with a new red operation.
+Several green slices can finish in one plan stage without a recovery save, logical commit or push per slice.
+Use `istari checkpoint` only when recovery content must be saved. It does not advance the cycle baseline or create cycle evidence.
+
 **Implementer: PR description** (after `pr`).
 
 | Section | Content |
@@ -1222,22 +1240,54 @@ Which documents are a repository's sources of truth is the repository's knowledg
 
 | Moment | What is run | Consequence of failure |
 |---|---|---|
-| `istari checkpoint` | every check at `checkpoint`: type check, fast tests and the project's own checks, with `{files}` and `{dirs}` filled with the slice's tests; the slice's new tests are run on the code of the previous checkpoint | the checkpoint is saved with a "red" mark; only code calls it green |
+| `istari cycle red` | baseline health, then affected tests on the frozen previous implementation | the attempt stays visible and cannot verify red |
+| `istari cycle green --cycle ID` | affected tests on captured implementation content, with applicable red evidence | the attempt stays visible and does not advance the baseline |
+| `istari checkpoint` | configured checks at `checkpoint`, with test placeholders; legacy red-first compatibility when no matching cycle exists | recovery is saved with factual results; missing results remain unknown |
 | `istari pr open` | every check at `pr`: the full suite and the project's own checks | the PR is not opened; for a red full suite, see below for whose failure it is |
 | before the merge | the repository's CI after the branch is updated | return for rework (T10) |
 
-**A red full suite at `istari pr open`.** A red result does not tell the agent whether its change broke the suite or the main branch already fails it, so code finds out. It runs the same command on the tip of the main branch, as last fetched, in a scratch worktree. A red result there is run once more, since one red run can be a flaky test: main counts as red only when the second run is red too. The result is recorded in the journal entry together with the main commit, and kept per main commit: a later red attempt with the same main tip reuses the journaled result and does not run it again.
+**A red full suite at `istari pr open`.** Code runs the same command on the fetched main tip in a scratch worktree.
+A failure there runs once more, because one failure can be a flaky test. Main counts as red only after both attempts fail.
+Each attempt retains its actual content, command, input identity, result and output.
+Only a successful main result with identical relevant inputs is reused. Failed main results stay visible and are not cached as proof.
 
 | Main branch | Journal entry | What follows |
 |---|---|---|
 | green | the branch's failure and output, as before | the failure is the ticket's: the agent fixes it |
 | red | also: main fails the same check, with main's commit and output | the ticket gets a question for a human, "main fails `full` at <sha>", and is held `needs_input`; the agent ends its run without trying again, and its implement task is released, not completed. A held ticket's task is not handed out; once the hold is lifted it is, and the next implement run opens the pull request |
 
-A repeat is refused without running anything: when the last `istari pr open` of the ticket was red and the branch's HEAD is still the commit it judged, the next `istari pr open` is refused at once. The refusal names the commit and what to do next: change the code, or merge the main branch. A red that main failed too is not the commit's: after the hold is lifted, `istari pr open` on the same commit runs the checks again.
+A later PR attempt can reuse only complete successful evidence for identical inputs.
+A previous failure does not authorize a gate and is not reused as a successful result, even when HEAD is unchanged.
 
-Until #557 supplies cycle evidence commands, configured checkpoint checks remain a compatibility path. They run in a detached worktree of captured content. Available results remain factual; absent results stay unknown. A recovery save does not prove a TDD cycle.
+**Content evidence.** The daemon owns `cycle.red` and `cycle.green`. An active implementer supplies phase intent and cycle identity, never results.
+Only accepted green advances the implementation baseline. The first cycle uses the branch integration base.
+Red freezes that baseline before execution. Later cycles use the previous accepted green, even when HEAD and recovery content have not changed.
+Code first checks baseline health, then overlays selected test changes and deletions in the isolated verify_red worktree.
+An expected test failure verifies red. Passing tests, missing tests, an unhealthy baseline and execution errors do not verify red.
+Actual exit status and output remain separate from this verdict. `verify_red = false` explicitly disables the red requirement.
+Green requires applicable red when enabled, unchanged red-phase test inputs and successful affected tests on captured implementation content.
 
-The configured "red first" compatibility check is run by code: at a checkpoint it runs the slice's new tests on the code of the previous checkpoint and expects a failure. If a test passes there, the slice is not counted: the test verifies nothing. The check is enabled by default and is disabled by the `verify_red` parameter.
+Evidence identifies the complete captured tree, selected test paths and bytes, baseline, check name, command template and expansion.
+It also identifies trusted effective configuration, execution context, executor environment, tool bytes and configured repetitions.
+Commit metadata and recovery snapshot IDs are excluded. Only complete successful results for identical relevant inputs are reused.
+Failed and incomplete attempts remain history and are not reused. Configured repetitions remain part of the command and must all pass.
+Changed implementation, tests, commands, test_files, verify_red or relevant configuration invalidate applicable evidence.
+Git operations and recovery saves on unchanged inputs do not repeat matching successful checks.
+
+Final PR checks execute on immutable captured content and persist results without a recovery save.
+The shared gate rejects missing, stale, unjudged, partial or failed required evidence. Code revalidates content before publication.
+Completion requires published content and current final evidence. A checkpoint commit or a short commit alone is not proof.
+
+Configured checkpoint checks remain a compatibility path. They run in a detached worktree of captured content.
+Available results remain factual; absent results stay unknown. Matching successful evidence can avoid execution.
+A recovery save does not prove a TDD cycle or mark unchecked or partially captured content complete.
+The detailed schedule belongs to #550: affected tests at each step; formatting and fast affected-package tests at checkpoints;
+full suite, vet, lint, module checks, race and flaky before PR opening or update; twenty race repetitions for added or changed tests.
+Custom checks, required repetitions and independent CI remain effective.
+
+The configured "red first" compatibility check remains available to legacy checkpoint workflows.
+It does not create cycle evidence. Explicit cycle operations use the previous accepted implementation instead of the previous checkpoint.
+The check is enabled by default and is disabled by the `verify_red` parameter.
 
 That the previous code passes on its own is taken from the journal: the previous checkpoint's `test` result. Only when there is none, on the first slice of a branch or after a checkpoint without a `test` result, is the `test` command run on the previous code without the new tests first; if it fails there, red first cannot be judged and the entry says so. `verify_red` runs in a worktree of its own, one per ticket, at a fixed path next to the ticket's worktree, so the test caches of the toolchain, keyed by the path, stay warm between slices. Each use resets it to the previous snapshot (or legacy checkpoint commit) and removes untracked files; it is removed together with the ticket's worktree. When the `test` command carries `{files}` or `{dirs}`, the run with the new tests fills them with the slice's test files, so only the new tests are judged; without them red first is judged on the exit code of the whole command, and the entry notes this.
 
@@ -1272,6 +1322,11 @@ The prohibitions are enforced by a harness hook and by the token's permissions, 
 
 Checkpoint journal events record the full local snapshot ID, content identity, completed work, remaining work, reason and available check results.
 A missing result stays unknown. A private ref is the completion marker; partial objects do not advertise a completed save.
+
+`journal.cycle` and `journal.check` retain versioned starts and results across restart, including failed output.
+Each check's matched `check.started` and `check.ended` events include content, cycle, attempt and phase identity.
+Cancellation still records an end event and an actual execution error. An interrupted journal start remains incomplete.
+Cycle verdicts describe red verification or green acceptance; command results describe actual execution.
 
 One ordered log per installation. A record:
 
@@ -1570,6 +1625,10 @@ Local recovery snapshots have no expiry setting and are kept by default.
 Cleanup must protect the latest recovery point of every unfinished ticket and its owning clone, including after worktree loss.
 Event retention must keep the recovery journal. Local snapshots provide no remote backup and do not survive machine or clone storage loss.
 
+Existing string and table checkpoint check settings remain compatible. Cycle operations use the trusted `test` check and `test_files` selection.
+`verify_red` still defaults to true. Evidence also binds to these settings, command expansions, environment and executor inputs.
+A configuration change cannot reuse evidence for the old inputs. Recovery saves can refer only to exact matching successful results.
+
 `[delivery]` is repository-only configuration in `.istari/pipeline.toml`, with the contract in section 4.3.
 Its defaults are `mode = "pull_request"` and `target_ci_timeout = "30m"`. Direct mode requires an explicit existing remote `target_branch`.
 The timeout must be positive. `[merge] require_ci` defaults to true and covers direct target CI. `merge.method` remains PR-only.
@@ -1706,7 +1765,7 @@ full      = "go test ./..."           # before istari pr open: the whole suite
 format    = "test -z \"$(gofmt -l .)\""                   # any other name: at every checkpoint and before istari pr open
 tidy      = { run = "go mod tidy -diff", at = ["pr"] }   # at: "checkpoint", "pr"
 test_files = ["**/*_test.go"]         # which files are tests; absent — the usual conventions
-verify_red = true                     # a new test must fail on the code of the previous checkpoint
+verify_red = true                     # a new test must fail on the cycle's previous implementation
 
 [merge]
 irreversible_paths = ["migrations/**", "api/**", "deploy/**", "go.mod"]

@@ -27,6 +27,7 @@ const checkTimeout = 10 * time.Minute
 
 // Checkpoints saves immutable local recovery content and metadata (spec section 4.6).
 type Checkpoints struct {
+	mu      sync.Mutex // serializes captured checks and cycle execution
 	ws      *Workspaces
 	journal *journal.Journal
 	tokens  vcs.Tokens // nil: pushes carry no token (a local remote)
@@ -42,6 +43,8 @@ func NewCheckpoints(ws *Workspaces, j *journal.Journal, tokens vcs.Tokens, zones
 // Make saves local recovery content without moving the branch or its index.
 // message is "<done>; <next>". Configured checks run on captured content.
 func (c *Checkpoints) Make(ctx context.Context, run Run, message string) (journal.Entry, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	ref, ws, err := c.resolve(ctx, run)
 	if err != nil {
 		return journal.Entry{}, err
@@ -58,6 +61,9 @@ func (c *Checkpoints) Make(ctx context.Context, run Run, message string) (journa
 	}
 	if err := c.journal.Append(ctx, ref, e); err != nil {
 		return journal.Entry{}, err
+	}
+	if err := NewCycles(c).publishChecks(ctx, ref, "", e.Checkpoint.Evidence); err != nil {
+		return e, err
 	}
 	return e, nil
 }
@@ -100,15 +106,6 @@ func (c *Checkpoints) MakeWithin(ctx context.Context, limit time.Duration, reach
 
 // errLimitReached is why a stop checkpoint's work was cut short at its limit.
 var errLimitReached = errors.New("the stop checkpoint reached its limit")
-
-// push pushes a worktree's branch to the ticket's remote branch.
-func (c *Checkpoints) push(ctx context.Context, ws Workspace, dir string) error {
-	spec, err := c.pushSpec(ctx, ws, dir)
-	if err != nil {
-		return err
-	}
-	return vcs.Push(ctx, spec)
-}
 
 // pushSpec is the push of a worktree's branch to the ticket's remote branch.
 func (c *Checkpoints) pushSpec(ctx context.Context, ws Workspace, dir string) (vcs.PushSpec, error) {
@@ -279,27 +276,6 @@ func runCheck(ctx context.Context, dir, command string) (bool, string) {
 		tail += "\n[stopped after " + checkTimeout.String() + "]"
 	}
 	return err == nil, strings.TrimSpace(tail)
-}
-
-// recordCheck runs the command of a check in the run's worktree and records
-// it in entry by name: green, or red with its output kept. It tells whether
-// the check passed, with that output. The log gets check.started and
-// check.ended of the run at moment (spec section 8).
-func (w *Workspaces) recordCheck(ctx context.Context, run Run, moment string, entry *journal.CheckpointEntry, name, command string) (bool, string, error) {
-	passed, output, err := w.timedCheck(ctx, run, moment, name, func() (bool, string) { return runCheck(ctx, run.Dir, command) })
-	if err != nil {
-		return false, "", err
-	}
-	if passed {
-		entry.Checks[name] = "green"
-		return true, output, nil
-	}
-	entry.Checks[name], entry.Red = "red", true
-	if entry.Failures == nil {
-		entry.Failures = map[string]string{}
-	}
-	entry.Failures[name] = output
-	return false, output, nil
 }
 
 // timedCheck runs check between a check.started and a check.ended of the

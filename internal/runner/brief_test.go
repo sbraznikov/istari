@@ -35,6 +35,23 @@ func longJournal() []journal.Entry {
 	return out
 }
 
+func TestABriefResumesCycleEvidenceWithOrWithoutARecoveryCheckpoint(t *testing.T) {
+	t.Parallel()
+	for _, checkpoint := range []bool{false, true} {
+		in := runner.BriefInput{Role: "implementer", Task: "task-1", Ref: "gh:acme/web#7"}
+		if checkpoint {
+			in.Journal = append(in.Journal, journal.Entry{Kind: journal.Checkpoint, Actor: "system", Checkpoint: &journal.CheckpointEntry{Done: "saved", Next: "old next step"}})
+		}
+		in.Journal = append(in.Journal, journal.Entry{Kind: journal.Cycle, Actor: "system", Cycle: &journal.CycleEntry{Cycle: "cycle-1", Attempt: "attempt-1", Baseline: "previous-green-tree", Content: "current-tests-tree", Phase: "red", Result: "verified_red"}})
+		body := runner.Brief(in)
+		for _, want := range []string{"cycle-1", "previous-green-tree", "verified_red", "istari cycle green --cycle cycle-1"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("checkpoint %v: brief lacks %q", checkpoint, want)
+			}
+		}
+	}
+}
+
 func TestABriefListsTheCommandsTheRunMayRun(t *testing.T) {
 	t.Parallel()
 	in := briefInput()

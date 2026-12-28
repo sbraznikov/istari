@@ -5,7 +5,7 @@ You implement one ticket on its own branch, in its own worktree.
 ## Order of work
 
 1. Read the ticket, the plan and the journal; name the ticket and what will be done.
-2. Develop in a red → green cycle on the agreed seams.
+2. Develop in a red → green cycle on the agreed seams. Record each phase with the cycle commands below.
 3. Run the type check and single test files regularly; run the full test suite once, at the end.
 4. When finished, review your own work along two axes (Standards and Spec, as the reviewer does) and fix what you found. `self_review = false` turns this step off.
 5. Save the work with `istari checkpoint` and open the pull request with `istari pr open`.
@@ -26,7 +26,21 @@ When the reviewer flags a code smell, either fix the code or reply why it is not
 When the work shows that the size turned out larger than the ticket says, report it in a comment with your reasons.
 When CI on your pull request is red only in a test your change does not touch (a known flake), change nothing and answer with `istari complete --ci-unrelated "<which test and why it is not this change>" --evidence -`: istari reruns the failed jobs instead of starting another round. If the rerun is red too, the next round starts; it does not count toward `max_review_rounds`. One head is rerun at most twice: a third answer on it holds the ticket for a human.
 
-Every green slice is a checkpoint: commit, push, journal entry. When something
+A green slice requires no checkpoint, commit or push.
+
+1. Write one failing test. Keep the implementation unchanged.
+2. Run `istari cycle red`. Keep the returned cycle ID. Code freezes the previous implementation and runs the tests.
+3. Implement the change. Run `istari cycle green --cycle ID`. Fix failed green attempts and retry the same cycle.
+4. Write the next test and start a new red cycle. Each accepted green becomes the next baseline.
+5. Use `istari checkpoint "<done>; <next>"` when a local recovery save is needed. A save is separate from TDD evidence.
+6. Finish the acceptance criteria. Run `istari pr open` to check, commit and publish final content in PR mode.
+
+Tests or relevant check inputs changed after red require a new red cycle.
+An unhealthy baseline or an execution error cannot verify red. Inspect the
+attempt and its output in the ticket journal. Failed attempts remain history.
+Configured checkpoint checks remain compatible. Missing results stay unknown.
+The repository defines the check schedule; keep its required repetitions and CI.
+When something
 is unclear, use `istari ask` for a fact; in `decide` mode record your own
 choices with `istari assume`. Work outside the ticket becomes a new ticket,
 not part of this change.

@@ -255,6 +255,36 @@ func TestWithThePlanGateTheImplementerWaitsForAHuman(t *testing.T) {
 	}
 }
 
+func TestFinalChecksUseTheDeliveryUnionAndKeepTheTestFallback(t *testing.T) {
+	t.Parallel()
+	p, err := pipeline.Parse([]byte("[checks]\ntest = 'test-command'\nfull = 'full-command'\ncustom = {run = 'custom-command', at = ['pr', 'delivery']}\ndirect = {run = 'delivery-command', at = ['delivery']}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		mode string
+		want []string
+	}{
+		{"pull_request", []string{"full", "custom"}},
+		{"direct", []string{"full", "custom", "direct"}},
+	} {
+		var got []string
+		for _, check := range p.Checks.Final(tc.mode) {
+			got = append(got, check.Name)
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s final checks = %v, want %v", tc.mode, got, tc.want)
+		}
+	}
+	p, err = pipeline.Parse([]byte("[checks]\ntest = 'test-command'\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Checks.Final("direct"); len(got) != 1 || got[0].Name != "test" {
+		t.Fatalf("fallback checks = %v, want test", got)
+	}
+}
+
 func TestAProjectNamesItsOwnChecksAndWhenTheyRun(t *testing.T) {
 	t.Parallel()
 	p, err := pipeline.Parse([]byte(`[checks]
@@ -332,7 +362,7 @@ func TestACheckTableWithAnUnknownKeyOrMomentIsRefusedWithItsLine(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ file, says string }{
 		{"[checks]\ntest = \"true\"\ntidy = { run = \"go mod tidy -diff\", when = [\"pr\"] }\n", `.istari/pipeline.toml line 3: check "tidy": unknown key "when"`},
-		{"[checks]\ntest = \"true\"\n\ntidy = { run = \"x\", at = [\"nightly\"] }\n", `.istari/pipeline.toml line 4: check "tidy": at "nightly" is not checkpoint or pr`},
+		{"[checks]\ntest = \"true\"\n\ntidy = { run = \"x\", at = [\"nightly\"] }\n", `.istari/pipeline.toml line 4: check "tidy": at "nightly" is not checkpoint, pr or delivery`},
 		{"[checks]\ntest = \"true\"\n\n[checks.lint]\nrun = \"x\"\nevery = \"day\"\n", `.istari/pipeline.toml line 6: check "lint": unknown key "every"`},
 		{"[checks]\nlint = { at = [\"pr\"] }\n", `.istari/pipeline.toml line 2: check "lint": a check table needs run`},
 		{"[checks]\nlint = 3\n", `.istari/pipeline.toml line 2: check "lint"`},

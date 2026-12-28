@@ -2,6 +2,8 @@ package journal_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -52,6 +54,9 @@ func TestCycleEvidenceSurvivesReopeningAlongsideALegacyCheckpoint(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
+	if err := j.Append(ctx, ref, entries[2]); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +85,33 @@ func TestCycleEvidenceSurvivesReopeningAlongsideALegacyCheckpoint(t *testing.T) 
 	}
 	if text := journal.Text(got[2]); !strings.Contains(text, "FAIL: got 1, want 2") || !strings.Contains(text, "red-1") {
 		t.Fatalf("failed check output is not visible: %s", text)
+	}
+}
+
+func TestFailedCheckEvidenceIsStoredBeforeTrackerPublication(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(upstream.Close)
+	s, err := store.Open(filepath.Join(t.TempDir(), "istari.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	ref := tickets.Ref{Provider: "gh", Repo: "acme/web", Number: 1}
+	entry := journal.Entry{Kind: journal.Check, Actor: "system", At: at, Check: &journal.CheckEntry{Version: 1, Ticket: ref.String(), Task: "task-1", Attempt: "attempt-1", Phase: "green", Baseline: "base", Content: "tree", Name: "test", Command: "false", Expanded: "false", Inputs: "inputs", Result: "red", ExitCode: 1, Output: "failure", Started: at, Ended: at.Add(time.Second)}}
+	j := journal.New(github.New(github.Options{BaseURL: upstream.URL, Token: "test-token"}), s, nil)
+	if err := j.Append(ctx, ref, entry); err == nil {
+		t.Fatal("tracker failure was not reported")
+	}
+	got, err := j.Stored(ctx, ref)
+	if err != nil || len(got) != 1 || !reflect.DeepEqual(got[0], entry) {
+		t.Fatalf("stored evidence = %+v, %v, want the failed attempt", got, err)
 	}
 }
 

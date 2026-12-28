@@ -40,10 +40,14 @@ const (
 // CheckEvent is the payload of a check.* event. Result (green or red) and
 // Took, the duration in seconds, are only in check.ended.
 type CheckEvent struct {
-	Check  string   `json:"check"`
-	Moment string   `json:"moment"`
-	Result string   `json:"result,omitempty"`
-	Took   *float64 `json:"took,omitempty"`
+	Content string   `json:"content,omitempty"`
+	Cycle   string   `json:"cycle,omitempty"`
+	Attempt string   `json:"attempt,omitempty"`
+	Phase   string   `json:"phase,omitempty"`
+	Check   string   `json:"check"`
+	Moment  string   `json:"moment"`
+	Result  string   `json:"result,omitempty"`
+	Took    *float64 `json:"took,omitempty"`
 }
 
 const (
