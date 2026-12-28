@@ -133,11 +133,9 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 	if err := OnBranch(ctx, ws, run.Dir); err != nil {
 		return vcs.Opened{}, fmt.Errorf("pr: %w", err)
 	}
-	// The checks must judge the code the pull request gets.
-	if dirty, err := gitOut(ctx, run.Dir, "status", "--porcelain"); err != nil {
+	// Delivery commits the final content. Recovery saves leave HEAD alone.
+	if err := commitLeftovers(ctx, run, title); err != nil {
 		return vcs.Opened{}, err
-	} else if dirty != "" {
-		return vcs.Opened{}, fmt.Errorf("pr: the worktree has uncommitted changes; commit them with istari checkpoint first:\n%s", dirty)
 	}
 	based, main, err := p.cp.ws.BasedOnMain(ctx, ws, run.Dir)
 	if err != nil {
@@ -151,11 +149,15 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 		return vcs.Opened{}, err
 	}
 	commit := shortCommit(head)
+	content, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		return vcs.Opened{}, err
+	}
 	entries, err := p.cp.journal.Stored(ctx, ref)
 	if err != nil {
 		return vcs.Opened{}, err
 	}
-	if last := lastCheckpoint(entries, anyCheckpoint); last != nil && last.Commit == commit && last.Red && last.Done != fullRed {
+	if last := lastCheckpoint(entries, anyCheckpoint); last != nil && (last.Commit == commit || last.Content == content) && last.Red && last.Done != fullRed {
 		return vcs.Opened{}, fmt.Errorf("pr: failed checkpoint checks: %s. Fix the failure and make another checkpoint before istari pr open", failedChecks(last))
 	}
 	// The same code fails the same way: running the checks again only costs
@@ -342,6 +344,13 @@ func (p *PullRequests) onMain(ctx context.Context, ticket string, ws Workspace, 
 // RequirePublished keeps the implementer in its run until the current
 // commit passes pr open. A checkpoint alone also pushes the branch.
 func (p *PullRequests) RequirePublished(ctx context.Context, run Run, pr vcs.Tracked) error {
+	status, err := gitOut(ctx, run.Dir, "status", "--porcelain")
+	if err != nil {
+		return err
+	}
+	if status != "" {
+		return &core.Error{Code: core.CodeInvalidState, Message: "local recovery content needs publication. Continue in this run. Run istari pr open before istari complete"}
+	}
 	head, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
 	if err != nil {
 		return err
@@ -355,7 +364,11 @@ func (p *PullRequests) RequirePublished(ctx context.Context, run Run, pr vcs.Tra
 		return err
 	}
 	last := lastCheckpoint(entries, anyCheckpoint)
-	if last != nil && last.Red && last.Commit == shortCommit(head) {
+	content, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		return err
+	}
+	if last != nil && last.Red && (last.Commit == shortCommit(head) || last.Content == content) {
 		return &core.Error{Code: core.CodeInvalidState, Message: "failed checks: " + failedChecks(last) + ". Fix the failure, checkpoint and run istari pr open"}
 	}
 	// A recovered PR can predate vcs.pushed. Its last PR entry still

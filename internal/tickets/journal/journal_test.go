@@ -478,3 +478,34 @@ func TestALostLogIsRestoredFromTheTickets(t *testing.T) {
 		t.Fatalf("restoring wrote to the ticket: %d comments", len(comments))
 	}
 }
+
+func TestRepeatingARecoverySnapshotPublishesOneJournalEntry(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	n := gh.Seed("Recovery", "Recovery journal", "bob")
+	adapter := github.New(github.Options{BaseURL: gh.URL, Token: gh.Token})
+	s, err := store.Open(filepath.Join(t.TempDir(), "istari.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	ref := tickets.Ref{Provider: "gh", Repo: githubtest.Repo, Number: n}
+	e := journal.Entry{Kind: journal.Checkpoint, Actor: "agent:implementer-1", Checkpoint: &journal.CheckpointEntry{Done: "saved", Next: "continue", Snapshot: "1111111111111111111111111111111111111111", Content: "2222222222222222222222222222222222222222", Reason: "explicit save"}}
+	for range 2 {
+		if err := journal.New(adapter, s, nil).Append(ctx, ref, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := journal.New(adapter, s, nil).Stored(ctx, ref)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("stored entries = %v, %v, want one", entries, err)
+	}
+	comments, err := adapter.Comments(ctx, ref)
+	if err != nil || len(comments) != 1 {
+		t.Fatalf("tracker comments = %v, %v, want one", comments, err)
+	}
+}

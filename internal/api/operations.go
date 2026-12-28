@@ -654,8 +654,7 @@ func (s *Server) operations() map[string]operation {
 			}
 			return OK{OK: true}, nil
 		}),
-		// checkpoint is istari checkpoint (spec sections 4.6 and 7.7): commit,
-		// checks run by code, push, journal entry. The implementer's.
+		// checkpoint saves local recovery content and metadata (spec sections 4.6 and 7.7).
 		"checkpoint": write(okAgain, func(ctx context.Context, r CheckpointRequest) (any, error) {
 			run, isAgent := runOf(ctx)
 			switch {

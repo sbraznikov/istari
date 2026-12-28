@@ -139,13 +139,6 @@ func topModel(ctx context.Context, opts *Options, theme string, out io.Writer, c
 		},
 		OpenURL: func(url string) error { return openURL(ctx, url) },
 		RunLog:  func(run string) ([]string, error) { return runLog(ctx, c, run) },
-		TicketContent: func(ref string) (string, error) {
-			var content api.TicketContent
-			if err := c.call(ctx, "ticket.content", "", api.TicketShowRequest{Ref: ref}, &content); err != nil {
-				return "", err
-			}
-			return content.Body, nil
-		},
 	}), nil
 }
 

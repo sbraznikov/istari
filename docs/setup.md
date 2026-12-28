@@ -513,10 +513,16 @@ Every open issue of a registered repository becomes a ticket at the first sync. 
 3. What happens. The ticket's state is the label `istari:<state>`:
    - `new`: a ticket that falls short gets a refiner run. It rewrites the ticket (keeping the original text), sets the size, or asks the author questions and puts the ticket on the `needs_input` hold.
    - `ready` → `planning`: istari makes the ticket's worktree on a branch `istari/<n>/<slug>` and a planner run publishes the plan in the ticket. With `plan_gate = true`, a human approves it: `istari gate list`, `istari gate approve <gate>`.
-   - `in_progress`: the implementer works in slices. Each `istari checkpoint` commits, runs `typecheck` and `test`, pushes the branch and records the result in the ticket. `istari pr open` runs `full` and opens a **draft** pull request.
+   - `in_progress`: the implementer works in slices. `istari checkpoint` saves immutable local recovery content and metadata without moving HEAD, changing the index or pushing. Configured checkpoint checks run on captured content until cycle evidence commands are available. A green slice requires no checkpoint, commit or push. Unknown check results stay unknown. `istari pr open` commits final content, runs delivery checks and publishes a **draft** pull request.
+
    - After that, istari follows CI on the pull request. With required CI, red starts rework and green moves the ticket to `in_review`. With `[merge] require_ci = false`, verification completes for absent, pending or failed CI too. The actual CI status remains visible.
    - `in_review`: a reviewer run reads the diff along two axes, Standards and Spec, and submits its findings with `istari review submit`. istari drops a finding whose file and line are not in the diff or whose quote is not in the source its axis allows (the ticket for Spec, a standards file such as `CODING_STANDARDS.md` or `AGENTS.md`, or the baseline of code smells), notes it in the ticket, and publishes the rest on the pull request as a comment review, the two axes apart. Any accepted finding starts another implementation round, up to `max_review_rounds` and the rounds a human granted with `istari ticket retry`, then the ticket is held `attempts_exhausted`; none, with CI green, moves it to `awaiting_approval`. A reviewer cannot complete without a report: its run fails, and the attempt counts.
    - The approval and merge stages are not built yet. Merge the pull request yourself; `istari ticket pause gh:owner/repo#<n>` stops further runs on the ticket.
+
+   Recovery snapshots and their journal metadata survive daemon restart, implementer change and worktree loss while the local clone remains.
+   Cleanup keeps recovery refs and their owning clone by default, including for unfinished tickets without a live worktree.
+   Recovery preserves newer edits and reports conflicting paths before main integration. Legacy checkpoints use journal entries and reachable branch commits.
+   Local snapshots do not provide remote backup. Machine loss or clone storage loss removes them.
 
 4. Watch it:
 

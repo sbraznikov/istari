@@ -27,20 +27,23 @@ import (
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
-func TestBoardDetailReadsTrackerContentThroughTheDaemonWithoutChangingTheTicket(t *testing.T) {
+func TestBoardDetailOmitsTrackerContentAndDoesNotChangeTheTicket(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	gh := githubtest.New(t, githubtest.Siblings("acme/service"))
 	gh.SeedIn("acme/service", "Content", "Description from tracker\n\n## Acceptance criteria\n- [ ] Show the board", "alex")
 	s := serveStore(t, api.ServerOptions{Tracker: github.New(github.Options{BaseURL: gh.URL, Token: gh.Token}), Repos: []tickets.SyncRepo{{Repo: "acme/service", Project: "billing"}}})
 	const ref = "gh:acme/service#1"
-	if _, err := core.NewTickets(s, core.TicketOptions{}).Recover(context.Background(), "system", core.NewTicket{Ref: ref, Project: "billing", Title: "Content"}, core.TicketReady, ""); err != nil {
+	if _, err := core.NewTickets(s, core.TicketOptions{}).Recover(context.Background(), "system", core.NewTicket{Ref: ref, Project: "billing", Title: "Content"}, core.TicketPlanning, ""); err != nil {
 		t.Fatal(err)
 	}
 	before := eventsOf(t, s, ref)
 	view := sgrRe.ReplaceAllString(topOn(t, "1", "enter").View(), "")
-	for _, want := range []string{"Description from tracker", "Acceptance criteria", "Show the board"} {
-		if !strings.Contains(view, want) {
-			t.Errorf("detail omits %q:\n%s", want, view)
+	if !strings.Contains(view, "Content") {
+		t.Fatal("detail lost the ticket title")
+	}
+	for _, hidden := range []string{"Description from tracker", "Acceptance criteria", "Show the board"} {
+		if strings.Contains(view, hidden) {
+			t.Errorf("detail shows %q", hidden)
 		}
 	}
 	if after := eventsOf(t, s, ref); !slices.Equal(after, before) {
@@ -147,7 +150,7 @@ func TestBoardLastActivitySortIncludesRecordedJournalActivity(t *testing.T) {
 	s := serveStore(t, api.ServerOptions{})
 	k := core.NewTickets(s, core.TicketOptions{Clock: func() time.Time { return time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC) }})
 	for _, ref := range []string{"gh:acme/service#1", "gh:acme/service#2"} {
-		if _, err := k.Recover(context.Background(), "system", core.NewTicket{Ref: ref, Project: "billing"}, core.TicketReady, ""); err != nil {
+		if _, err := k.Recover(context.Background(), "system", core.NewTicket{Ref: ref, Project: "billing"}, core.TicketPlanning, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -224,11 +227,10 @@ func TestTopBoardAndDetailShowProjectTicketsAndRecordedCheckpoint(t *testing.T) 
 	frame := sgrRe.ReplaceAllString(m.View(), "")
 	for _, want := range []string{
 		"Board · Needs you",
-		"Backlog (1)",
 		"Implementation (2)",
 		"Review (1)",
-		"service#210 P2 New report format",
-		"service#211 P1 Use new report format",
+		"service#210 P2", "New report format",
+		"service#211 P1", "Use new report format",
 		"0/2 children done",
 		"service#198",
 	} {
@@ -240,13 +242,8 @@ func TestTopBoardAndDetailShowProjectTicketsAndRecordedCheckpoint(t *testing.T) 
 		{"service#210", "3h"},
 		{"service#211", "35m"},
 	} {
-		line := ""
-		for l := range strings.SplitSeq(frame, "\n") {
-			if strings.Contains(l, row.ref+" ") && !strings.Contains(l, "╭─") {
-				line = l
-				break
-			}
-		}
+		_, after, _ := strings.Cut(frame, row.ref+" ")
+		line, _, _ := strings.Cut(after, "╰")
 		if !strings.Contains(line, row.age) {
 			t.Errorf("the card of %s = %q, want stage age %s", row.ref, line, row.age)
 		}
@@ -255,7 +252,7 @@ func TestTopBoardAndDetailShowProjectTicketsAndRecordedCheckpoint(t *testing.T) 
 		t.Errorf("board includes a child from another project:\n%s", frame)
 	}
 	frame = sgrRe.ReplaceAllString(topOn(t, "1", "/", "#210", "enter", "enter").View(), "")
-	for _, want := range []string{"New report format", "istari/210/report-format", "slice 1 green", "77b0f13", "core#57", "$4.10 / $30"} {
+	for _, want := range []string{"New report format", "slice 1 green", "core#57", "CHILDREN"} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("detail omits %q:\n%s", want, frame)
 		}
@@ -273,8 +270,13 @@ func serveRun(t *testing.T) time.Time {
 	ctx := context.Background()
 	s := serveStore(t, api.ServerOptions{})
 	k := core.NewTickets(s, core.TicketOptions{})
-	for _, ref := range []string{"gh:acme/service#2", "gh:acme/service#211", "gh:acme/service#214", "gh:acme/service#215"} {
-		if _, err := k.Create(ctx, "human:alex", ref, "billing"); err != nil {
+	for _, row := range []struct {
+		ref   string
+		state core.TicketState
+	}{
+		{"gh:acme/service#2", core.TicketNew}, {"gh:acme/service#211", core.TicketInProgress}, {"gh:acme/service#214", core.TicketPlanning}, {"gh:acme/service#215", core.TicketInReview},
+	} {
+		if _, err := k.Recover(ctx, "system", core.NewTicket{Ref: row.ref, Project: "billing"}, row.state, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -354,12 +356,12 @@ func TestTopShowsRunsUnderTheirBoardTicketsWithoutInventedProgress(t *testing.T)
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	serveRun(t)
 	t.Setenv("NO_COLOR", "1")
-	frame := sgrRe.ReplaceAllString(topOn(t, "1", "B").View(), "")
+	frame := sgrRe.ReplaceAllString(topOn(t, "1").View(), "")
 	for _, want := range []*regexp.Regexp{
 		regexp.MustCompile(`2/4 slots`),
 		regexp.MustCompile(`service#211 P2`),
-		regexp.MustCompile(`implementer-1 · implement ·`),
-		regexp.MustCompile(`reviewer-1 · review · round 2 of 3`),
+		regexp.MustCompile(`implementer-1`),
+		regexp.MustCompile(`reviewer-1`), regexp.MustCompile(`round 2 of 3`),
 	} {
 		if !want.MatchString(frame) {
 			t.Errorf("the frame has no line that matches %q:\n%s", want, frame)
@@ -375,11 +377,11 @@ func TestTopShowsRunsUnderTheirBoardTicketsWithoutInventedProgress(t *testing.T)
 func TestBoardShowsTheRecordedCheckpointCheckOperation(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	serveRun(t)
-	frame := sgrRe.ReplaceAllString(topOn(t, "1", "B", "/", "#211", "enter").View(), "")
+	frame := sgrRe.ReplaceAllString(topOn(t, "1", "/", "#211", "enter").View(), "")
 	if !strings.Contains(frame, "checkpoint: flaky running") {
 		t.Errorf("board omits the running checkpoint check:\n%s", frame)
 	}
-	frame = sgrRe.ReplaceAllString(topOn(t, "B", "/", "#211", "enter", "enter").View(), "")
+	frame = sgrRe.ReplaceAllString(topOn(t, "1", "/", "#211", "enter", "enter").View(), "")
 	if !strings.Contains(frame, "Operation implementer-1 · implement · checkpoint: flaky running") {
 		t.Errorf("detail omits the recorded operation:\n%s", frame)
 	}
@@ -424,7 +426,7 @@ func TestTopOpensTheFullRunLogOnDemand(t *testing.T) {
 		t.Fatal(err)
 	}
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 31})
-	for _, key := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune("B")}, {Type: tea.KeyRunes, Runes: []rune("/")}, {Type: tea.KeyRunes, Runes: []rune("#211")}, {Type: tea.KeyEnter}, {Type: tea.KeyEnter}, {Type: tea.KeyRunes, Runes: []rune("l")}} {
+	for _, key := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune("/")}, {Type: tea.KeyRunes, Runes: []rune("#211")}, {Type: tea.KeyEnter}, {Type: tea.KeyEnter}, {Type: tea.KeyRunes, Runes: []rune("l")}} {
 		next, _ = next.Update(key)
 	}
 	view := sgrRe.ReplaceAllString(next.(tui.Model).View(), "")
@@ -544,7 +546,7 @@ func topOn(t *testing.T, tab string, keys ...string) tui.Model {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgs := []tea.Msg{tea.WindowSizeMsg{Width: 160, Height: 36}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(tab)}}
+	msgs := []tea.Msg{tea.WindowSizeMsg{Width: 160, Height: 60}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(tab)}}
 	for _, k := range keys {
 		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
 		if k == "enter" {
@@ -570,13 +572,13 @@ func TestTopBoardShowsTheTicketsThatWaitForAHuman(t *testing.T) {
 		t.Errorf("header = %q, want five tickets that need the operator", header)
 	}
 	inOrder(t, frame,
-		`service#209 P2 Rate limits`,
+		`service#209 P2`, `Rate limits`,
 		`Rate limit key: tenant or API key\? · 3h`,
-		`service#205 P2 Merge through the queue`,
+		`service#205 P2`, `Merge through the queue`,
 		`spec approval: docs/design.md`,
-		`service#177 P2 Export to CSV`,
-		`service#178 P2 Add CI`,
-		`service#190 P2 Retry webhook delivery`,
+		`service#177 P2`, `Export to CSV`,
+		`service#178 P2`, `Add CI`,
+		`service#190 P2`, `Retry webhook delivery`,
 	)
 	inOrder(t, sgrRe.ReplaceAllString(decisionsTop(t, "/", "#190", "enter", "enter").View(), ""),
 		`PULL REQUEST`,
@@ -660,7 +662,7 @@ func TestADecisionIsTheAPICallOfItsCLICommandByTheOperator(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := waitingDaemon(t)
 			before := len(eventsOf(t, s, c.ref))
-			m := decisionsTop(t, slices.Concat([]string{"B", "/", c.ref, "enter"}, c.keys)...)
+			m := decisionsTop(t, slices.Concat([]string{"n", "/", c.ref, "enter"}, c.keys)...)
 			if got := eventsOf(t, s, c.ref)[before:]; !slices.Equal(got, c.want) {
 				t.Errorf("the events of %s = %v, want %v", c.ref, got, c.want)
 			}
@@ -707,7 +709,7 @@ func TestAStopOfARunIsRunStopAndItsRefusalShowsInTheFooter(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	serveRun(t)
 	// The daemon of the test has no runner: run.stop refuses.
-	m := topOn(t, "1", "B", "/", "#211", "enter", "S", "y")
+	m := topOn(t, "1", "/", "#211", "enter", "S", "y")
 	if got, want := footerLine(m), "✗ invalid_state: the runner is off"; !strings.HasPrefix(got, want) {
 		t.Errorf("footer = %q, want it to start with %q", got, want)
 	}
@@ -716,7 +718,7 @@ func TestAStopOfARunIsRunStopAndItsRefusalShowsInTheFooter(t *testing.T) {
 func TestLShowsTheFullLogOfTheSelectedRun(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	serveRun(t)
-	frame := sgrRe.ReplaceAllString(topOn(t, "1", "B", "/", "#211", "enter", "enter", "l").View(), "")
+	frame := sgrRe.ReplaceAllString(topOn(t, "1", "/", "#211", "enter", "enter", "l").View(), "")
 	inOrder(t, frame, `╭─ Log r_1 `, `│ Reading the report format\. +│`, `│ ▸ Read +│`, `│ Writing the format test\. +│`)
 }
 
@@ -727,7 +729,7 @@ func TestARefusedDecisionShowsTheReasonOfTheAPIAndChangesNothing(t *testing.T) {
 	before := eventsOf(t, s, ref)
 	// The daemon of the test watches no pull request: it refuses the
 	// approval of one.
-	m := decisionsTop(t, "B", "/", "#190", "enter", "a", "y")
+	m := decisionsTop(t, "/", "#190", "enter", "a", "y")
 	lines := strings.Split(sgrRe.ReplaceAllString(m.View(), ""), "\n")
 	if footer := lines[len(lines)-1]; !strings.HasPrefix(footer, "✗ ") {
 		t.Errorf("footer = %q, want the reason of the refusal", footer)

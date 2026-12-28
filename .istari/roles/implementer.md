@@ -29,7 +29,11 @@ When the reviewer flags a code smell, either fix the code or reply why it is not
 When the work shows that the size turned out larger than the ticket says, report it in a comment with your reasons.
 When CI on your pull request is red only in a test your change does not touch (a known flake), change nothing and answer with `istari complete --ci-unrelated "<which test and why it is not this change>" --evidence -`: istari reruns the failed jobs instead of starting another round. If the rerun is red too, the next round starts; it does not count toward `max_review_rounds`. One head is rerun at most twice: a third answer on it holds the ticket for a human.
 
-Every green slice is a checkpoint: commit, push, journal entry. When something
+A green slice requires no checkpoint, commit or push. Use `istari checkpoint`
+to save local recovery content and the next work. This save is separate from
+TDD evidence. Until cycle evidence commands are available, configured checkpoint
+checks run on captured content. Unknown results stay unknown. Use `istari pr open`
+to commit and publish final content in PR mode. When something
 is unclear, use `istari ask` for a fact; in `decide` mode record your own
 choices with `istari assume`. Work outside the ticket becomes a new ticket,
 not part of this change.

@@ -11,39 +11,42 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/tui"
 )
 
-// ticketsScreen is the project board with Backlog expanded.
+// ticketsScreen is the project board.
 func ticketsScreen(t *testing.T, rows ...tui.TicketRow) tui.Model {
 	t.Helper()
 	st := billing()
 	st.Tickets = rows
-	return press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 30}), "B")
+	return newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Height: 60})
 }
 
 // tableRefs returns the ticket reference of each visible board card.
 func tableRefs(m tui.Model) []string {
-	var out []string
-	for _, l := range lines(m) {
-		if ref := regexp.MustCompile(`^[ >]*([a-z]+#[0-9]+) P[0-3] `).FindStringSubmatch(l); ref != nil {
-			out = append(out, ref[1])
+	var columns [4][]string
+	pattern := regexp.MustCompile(`([a-z]*#[0-9]+) P[0-3] `)
+	for _, line := range lines(m) {
+		for _, match := range pattern.FindAllStringSubmatchIndex(line, -1) {
+			col := 4 * lipgloss.Width(line[:match[0]]) / lipgloss.Width(line)
+			columns[col] = append(columns[col], line[match[2]:match[3]])
 		}
 	}
-	return out
+	return slices.Concat(columns[:]...)
 }
 
 func TestTheTicketsTableIsSortedByPriorityThenOldestFirst(t *testing.T) {
 	t.Parallel()
 	m := ticketsScreen(t,
-		tui.TicketRow{Ref: "gh:acme/service#1", Title: "Default priority, newer", State: "ready", Age: 2 * time.Hour},
-		tui.TicketRow{Ref: "gh:acme/service#2", Title: "Urgent", Priority: "P0", State: "ready", Age: time.Hour},
-		tui.TicketRow{Ref: "gh:acme/service#3", Title: "High, newer", Priority: "P1", State: "ready", Age: 5 * time.Hour},
-		tui.TicketRow{Ref: "gh:acme/service#4", Title: "High, older", Priority: "P1", State: "ready", Age: 9 * time.Hour},
-		tui.TicketRow{Ref: "gh:acme/service#5", Title: "Low", Priority: "P3", State: "ready", Age: 30 * time.Hour},
-		tui.TicketRow{Ref: "gh:acme/service#6", Title: "Normal, older", Priority: "P2", State: "ready", Age: 3 * time.Hour},
+		tui.TicketRow{Ref: "gh:acme/service#1", Title: "Default priority, newer", State: "planning", Age: 2 * time.Hour},
+		tui.TicketRow{Ref: "gh:acme/service#2", Title: "Urgent", Priority: "P0", State: "planning", Age: time.Hour},
+		tui.TicketRow{Ref: "gh:acme/service#3", Title: "High, newer", Priority: "P1", State: "planning", Age: 5 * time.Hour},
+		tui.TicketRow{Ref: "gh:acme/service#4", Title: "High, older", Priority: "P1", State: "planning", Age: 9 * time.Hour},
+		tui.TicketRow{Ref: "gh:acme/service#5", Title: "Low", Priority: "P3", State: "planning", Age: 30 * time.Hour},
+		tui.TicketRow{Ref: "gh:acme/service#6", Title: "Normal, older", Priority: "P2", State: "planning", Age: 3 * time.Hour},
 	)
 	want := []string{"service#2", "service#4", "service#3", "service#6", "service#1", "service#5"}
 	if got := tableRefs(m); !slices.Equal(got, want) {
@@ -105,12 +108,10 @@ func TestBoardKeepsEveryStateAndHoldInItsStage(t *testing.T) {
 	t.Parallel()
 	view := strings.Join(lines(ticketsScreen(t, stageRows()...)), "\n")
 	cases := map[string]*regexp.Regexp{
-		"service#1": regexp.MustCompile(`Backlog \(1\)[\s\S]*service#1 P2 New · 1h`),
-		"service#2": regexp.MustCompile(`Ready \(1\)[\s\S]*service#2 P2 Ready · 2h[\s\S]*◐ needs_input`),
-		"service#3": regexp.MustCompile(`Planning \(1\)[\s\S]*service#3 P2 Planning · 3h`),
-		"service#4": regexp.MustCompile(`Implementation \(1\)[\s\S]*service#4 P2 In progress · 4h[\s\S]*◐ budget_exceeded`),
-		"service#5": regexp.MustCompile(`Review \(1\)[\s\S]*service#5 P2 In review · 5h`),
-		"service#6": regexp.MustCompile(`Delivery \(1\)[\s\S]*service#6 P2 Awaiting · 6h`),
+		"service#3": regexp.MustCompile(`Planning \(1\)[\s\S]*service#3 P2[\s\S]*Planning[\s\S]*3h`),
+		"service#4": regexp.MustCompile(`Implementation \(1\)[\s\S]*service#4 P2[\s\S]*In progress[\s\S]*4h[\s\S]*◐ budget_exceeded`),
+		"service#5": regexp.MustCompile(`Review \(1\)[\s\S]*service#5 P2[\s\S]*In review[\s\S]*5h`),
+		"service#6": regexp.MustCompile(`Delivery \(1\)[\s\S]*service#6 P2[\s\S]*Awaiting[\s\S]*6h`),
 	}
 	for ref, want := range cases {
 		if !want.MatchString(view) {
@@ -131,7 +132,7 @@ func TestHeldPlanningTicketsStayInPlanningAndPendingRefinementDoesNotInventAnAge
 			Journal: []journal.Entry{card("old", "proposed"), card("old", "chosen")}},
 		tui.TicketRow{Ref: "gh:acme/service#215", Title: "make login faster", State: "new", Refining: true},
 	)), "\n")
-	for _, want := range []string{"Backlog (1)", "Planning (2)", "service#208", "service#209", "service#215"} {
+	for _, want := range []string{"Planning (2)", "service#208", "service#209"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("board omits %q:\n%s", want, view)
 		}
@@ -182,24 +183,14 @@ func TestBoardColumnsAndHoldsUseTheColorRoles(t *testing.T) {
 	t.Parallel()
 	st := billing()
 	st.Tickets = stageRows()
-	m := press(newModel(t, tui.Options{Theme: signalTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "B")
+	st.Tickets[2].Hold = "needs_input"
+	m := newModel(t, tui.Options{Theme: signalTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30})
 	view := m.View()
-	cases := map[string][]string{
-		"Backlog": {"text"}, "Ready": {"text"}, "Planning": {"text"},
-		"Implementation": {"accent"}, "Review": {"review"}, "Delivery": {"warn"},
+	if got := runeRoles(lineOf(t, view, "Planning "), "−"); !slices.Equal(got, []string{"text", "accent", "review", "warn"}) {
+		t.Errorf("stage colors = %v, want text, accent, review, warn", got)
 	}
-	for ref, want := range cases {
-		if got := runeRoles(lineOf(t, view, ref+" "), "−"); !slices.Equal(got, want) {
-			t.Errorf("column %s = %v, want %v", ref, got, want)
-		}
-	}
-	if got := runeRoles(lineOf(t, view, "◐ needs_input"), "◐"); !slices.Equal(got, []string{"warn"}) {
-		t.Errorf("the hold sign of needs_input = %v, want warn", got)
-	}
-	// The budget hold and the spend that reached it are a limit: err.
-	// The row has a "1" only in the spend 15.00.
-	if got := runeRoles(lineOf(t, view, "◐ budget_exceeded"), "◐"); !slices.Equal(got, []string{"err"}) {
-		t.Errorf("the budget hold and the spend 15.00 = %v, want err", got)
+	if got := runeRoles(lineOf(t, view, "◐ needs_input"), "◐"); !slices.Equal(got, []string{"warn", "err"}) {
+		t.Errorf("hold colors = %v, want warn for needs_input and err for budget_exceeded", got)
 	}
 }
 
@@ -213,7 +204,7 @@ func TestTheTicketsPanelCountsTheOpenTicketsByStateAndTheDoneOfToday(t *testing.
 	if !strings.Contains(ls[0], "4 done today") {
 		t.Errorf("header = %q, want four tickets completed today", ls[0])
 	}
-	for _, want := range []string{"Backlog (1)", "Ready (2)", "Planning (1)", "Implementation (1)", "Review (1)", "Delivery (1)"} {
+	for _, want := range []string{"Planning (1)", "Implementation (1)", "Review (1)", "Delivery (1)"} {
 		if !strings.Contains(strings.Join(ls, "\n"), want) {
 			t.Errorf("board omits %q", want)
 		}
@@ -252,36 +243,26 @@ func reportFormatRows() []tui.TicketRow {
 	}
 }
 
-// previewOf opens detail and returns its side panel.
+// previewOf opens detail and returns the overlay at 160 columns.
 func previewOf(m tui.Model) []string {
-	m = press(m, "enter")
+	m = press(m, "enter", "J")
 	var out []string
 	for _, l := range lines(m) {
 		if r := []rune(l); len(r) > 0 {
-			out = append(out, strings.TrimSpace(string(r[len(r)/2:])))
+			out = append(out, strings.TrimSpace(ansi.Cut(l, 12, 148)))
 		}
 	}
 	return out
 }
 
-func TestTheSelectedTicketsPreviewShowsItsLinksWorkStateAndJournalNewestFirst(t *testing.T) {
+func TestJShowsTheSelectedTicketJournalNewestFirst(t *testing.T) {
 	t.Parallel()
 	m := press(ticketsScreen(t, reportFormatRows()...), "/", "#211", "enter")
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 80})
 	m = next.(tui.Model)
 	preview := strings.Join(previewOf(m), "\n")
 	want := []string{
-		"service#211", "P1 · size M · $4.10 / $15",
-		"Use new report format",
-		"parent service#210 · needs core#57 soft",
-		"branch istari/service-211/report-format",
-		"WORK STATE",
-		"Stage            in_progress",
-		"Branch           istari/service-211/report-format",
-		"PR               —",
-		"Last checkpoint  slice 2 green (a41c9e2)",
-		"Open questions   —",
-		"Next step        slice 3 export v2",
+		"service#211", "Use new report format",
 		"JOURNAL",
 		"22:47 ● checkpoint slice 2 green · a41c9e2",
 		"22:40 ● assumption cache size from config",
@@ -302,19 +283,18 @@ func TestTheSelectedTicketsPreviewShowsItsLinksWorkStateAndJournalNewestFirst(t 
 	}
 }
 
-func TestJAndKMoveTheSelectionFill(t *testing.T) {
+func TestJAndKMoveTheSelectionMark(t *testing.T) {
 	t.Parallel()
 	theme := signalTheme()
 	theme.Colors[tui.RoleSurface] = "#0000ff"
 	st := billing()
 	st.Tickets = reportFormatRows()
 	m := press(newModel(t, tui.Options{Theme: theme, Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "2")
-	const surface = "48;2;0;0;255"
 	selected := func(m tui.Model) []bool {
 		view := m.View()
 		return []bool{
-			strings.Contains(lineOf(t, view, "service#210 "), surface),
-			strings.Contains(lineOf(t, view, "service#211 "), surface),
+			strings.Contains(plain(lineOf(t, view, "service#210 ")), "> service#210 "),
+			strings.Contains(plain(lineOf(t, view, "service#211 ")), "> service#211 "),
 		}
 	}
 	steps := []struct {
@@ -331,7 +311,7 @@ func TestJAndKMoveTheSelectionFill(t *testing.T) {
 			m = press(m, s.key)
 		}
 		if got := selected(m); !slices.Equal(got, s.want) {
-			t.Errorf("after %q the rows with the surface fill = %v, want %v", s.key, got, s.want)
+			t.Errorf("after %q the rows with the selection mark = %v, want %v", s.key, got, s.want)
 		}
 	}
 }
@@ -363,7 +343,7 @@ func TestWithTheTerminalThemeTheSelectedRowAndTheKeyChipsKeepTheSurfaceFill(t *t
 // sortRows are three tickets that each sort order puts in another order.
 func sortRows() []tui.TicketRow {
 	return []tui.TicketRow{
-		{Ref: "gh:acme/service#1", Title: "Urgent and new", Priority: "P0", State: "ready", Age: time.Minute, Spent: 1},
+		{Ref: "gh:acme/service#1", Title: "Urgent and new", Priority: "P0", State: "planning", Age: time.Minute, Spent: 1},
 		{Ref: "gh:acme/service#2", Title: "Old", Priority: "P3", State: "in_review", Age: 9 * time.Hour, Spent: 2},
 		{Ref: "gh:acme/core#3", Title: "Cache stampede", Priority: "P2", State: "in_progress", Age: time.Hour, Spent: 7},
 	}
@@ -397,7 +377,7 @@ func TestSCyclesBoardSortThroughPriorityAgeAndLastActivity(t *testing.T) {
 	t.Parallel()
 	rows := sortRows()
 	for i := range rows {
-		rows[i].State = "ready"
+		rows[i].State = "planning"
 	}
 	rows[0].Updated = time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
 	rows[1].Updated = time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC)
@@ -442,26 +422,26 @@ func TestUnderAHundredColumnsThePreviewIsHiddenAndEnterOpensItFullScreen(t *test
 			}
 		}
 	}
-	if !has(m, "Implementation (2)") || has(m, "WORK STATE") {
-		t.Errorf("at 99 columns the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "WORK STATE"))
+	if !has(m, "Implementation (2)") || has(m, "╭─ service#211 ") {
+		t.Errorf("at 99 columns the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "╭─ service#211 "))
 	}
 	widths(m)
 	m = press(m, "enter")
-	if has(m, "Implementation (2)") || !has(m, "WORK STATE") || !has(press(m, "pgdown"), "JOURNAL") {
-		t.Errorf("after enter the view has the table %v and the preview %v, want only the preview", has(m, "TICKET"), has(m, "WORK STATE"))
+	if has(m, "Implementation (2)") || !has(m, "╭─ service#211 ") || !has(press(m, "J"), "JOURNAL") {
+		t.Errorf("after enter the view has the table %v and the preview %v, want only the preview", has(m, "TICKET"), has(m, "╭─ service#211 "))
 	}
 	widths(m)
-	if m = press(m, "esc"); !has(m, "Implementation (2)") || has(m, "WORK STATE") {
-		t.Errorf("after esc the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "WORK STATE"))
+	if m = press(m, "esc"); !has(m, "Implementation (2)") || has(m, "╭─ service#211 ") {
+		t.Errorf("after esc the view has the table %v and the preview %v, want only the table", has(m, "TICKET"), has(m, "╭─ service#211 "))
 	}
 }
 
 func TestTheBoardCardShowsReferencePriorityTitleAndStageAge(t *testing.T) {
 	t.Parallel()
 	m := ticketsScreen(t, tui.TicketRow{
-		Ref: "gh:acme/service#214", Size: "S", Title: "Export audit log", State: "ready", Age: 10 * time.Minute,
+		Ref: "gh:acme/service#214", Size: "S", Title: "Export audit log", State: "planning", Age: 10 * time.Minute,
 	})
-	row := regexp.MustCompile(`Ready \(1\)[\s\S]*service#214 P2 Export audit log · 10m`)
+	row := regexp.MustCompile(`Planning \(1\)[\s\S]*service#214 P2[\s\S]*Export audit log[\s\S]*10m`)
 	if view := strings.Join(lines(m), "\n"); !row.MatchString(view) {
 		t.Errorf("the view has no row %q:\n%s", row, view)
 	}
@@ -471,17 +451,17 @@ func TestTheFillOfTheSelectedRowCoversTheInnerWidthOfThePanel(t *testing.T) {
 	t.Parallel()
 	var rows []tui.TicketRow
 	for i := range 40 {
-		rows = append(rows, tui.TicketRow{Ref: "gh:acme/service#" + strconv.Itoa(100+i), Title: "Row", State: "ready", Age: time.Hour})
+		rows = append(rows, tui.TicketRow{Ref: "gh:acme/service#" + strconv.Itoa(100+i), Title: "Row", State: "planning", Age: time.Hour})
 	}
 	st := billing()
 	st.Tickets = rows
-	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "2")
+	m := press(newModel(t, tui.Options{Width: 100, Theme: fillTheme(), Profile: tui.ProfileTrueColor, Projects: []tui.Status{st}, Height: 30}), "2")
 	cases := map[string]struct {
 		keys []string
 		bgs  map[string]string
 	}{
-		"the first row":                  {nil, map[string]string{"service#100": bgOfSurface, "service#101": bgOfScreen}},
-		"a row after the table scrolled": {slices.Repeat([]string{"j"}, 30), map[string]string{"service#130": bgOfSurface, "service#129": bgOfScreen}},
+		"the first row":                  {nil, map[string]string{"service#100": bgOfSurface, "service#101": bgOfSurface}},
+		"a row after the table scrolled": {slices.Repeat([]string{"j"}, 30), map[string]string{"service#130": bgOfSurface, "service#129": bgOfSurface}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -535,7 +515,7 @@ func TestARefusedTicketActionShowsTheReasonInTheFooter(t *testing.T) {
 	t.Parallel()
 	reason := errors.New("invalid_state: ticket gh:acme/service#214 is done")
 	d := &decided{err: reason}
-	m := press(ticketsActions(t, tui.Options{Decide: d.decide}, tui.TicketRow{Ref: "gh:acme/service#214", State: "ready"}), "enter", "x")
+	m := press(ticketsActions(t, tui.Options{Decide: d.decide}, tui.TicketRow{Ref: "gh:acme/service#214", State: "planning"}), "enter", "x")
 	next, command := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
 	if command == nil {
 		t.Fatal("confirmed cancel has no action command")
@@ -606,11 +586,11 @@ func TestPOnTheTicketsScreenPausesATicketAndUnpausesAPausedOneAfterY(t *testing.
 func TestBoardSortIncludesParentAndChildTicketsAsIndependentCards(t *testing.T) {
 	t.Parallel()
 	m := ticketsScreen(t,
-		tui.TicketRow{Ref: "gh:acme/service#1", State: "ready", Children: []string{"gh:acme/service#2", "gh:acme/service#3"}},
-		tui.TicketRow{Ref: "gh:acme/service#2", State: "ready", Priority: "P2", Age: 3 * time.Hour, Spent: 9},
-		tui.TicketRow{Ref: "gh:acme/service#3", State: "ready", Priority: "P0", Age: time.Hour, Spent: 2, Children: []string{"gh:acme/service#4", "gh:acme/service#5"}},
-		tui.TicketRow{Ref: "gh:acme/service#4", State: "ready", Priority: "P2", Age: 4 * time.Hour, Spent: 3},
-		tui.TicketRow{Ref: "gh:acme/service#5", State: "ready", Priority: "P1", Age: time.Hour, Spent: 8},
+		tui.TicketRow{Ref: "gh:acme/service#1", State: "planning", Children: []string{"gh:acme/service#2", "gh:acme/service#3"}},
+		tui.TicketRow{Ref: "gh:acme/service#2", State: "planning", Priority: "P2", Age: 3 * time.Hour, Spent: 9},
+		tui.TicketRow{Ref: "gh:acme/service#3", State: "planning", Priority: "P0", Age: time.Hour, Spent: 2, Children: []string{"gh:acme/service#4", "gh:acme/service#5"}},
+		tui.TicketRow{Ref: "gh:acme/service#4", State: "planning", Priority: "P2", Age: 4 * time.Hour, Spent: 3},
+		tui.TicketRow{Ref: "gh:acme/service#5", State: "planning", Priority: "P1", Age: time.Hour, Spent: 8},
 	)
 	for _, want := range [][]string{
 		{"service#3", "service#5", "service#4", "service#2", "service#1"},
@@ -628,7 +608,7 @@ func TestBoardSortIncludesParentAndChildTicketsAsIndependentCards(t *testing.T) 
 func TestTheTicketJournalWrapsLongWordsAndKeepsLineBreaks(t *testing.T) {
 	t.Parallel()
 	word := strings.Repeat("長слово🙂", 12)
-	m := ticketsScreen(t, tui.TicketRow{Ref: "gh:acme/service#1", Title: "Journal", State: "ready", Journal: []journal.Entry{{Kind: journal.Comment, Text: "First paragraph\nSecond paragraph " + word + " journal end"}}})
+	m := ticketsScreen(t, tui.TicketRow{Ref: "gh:acme/service#1", Title: "Journal", State: "planning", Journal: []journal.Entry{{Kind: journal.Comment, Text: "First paragraph\nSecond paragraph " + word + " journal end"}}})
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 80})
 	view := strings.Join(previewOf(next.(tui.Model)), "\n")
 	if strings.Contains(view, "…") {
@@ -663,10 +643,10 @@ func TestTheTicketPreviewScrollsWithoutChangingTheSelectedTicket(t *testing.T) {
 			}
 			st := billing()
 			st.Tickets = []tui.TicketRow{
-				{Ref: "gh:acme/service#1", Title: "First ticket", State: "ready", Journal: []journal.Entry{{Kind: journal.Comment, Text: strings.Join(text, "\n")}}},
-				{Ref: "gh:acme/service#2", Title: "Second ticket", State: "ready"},
+				{Ref: "gh:acme/service#1", Title: "First ticket", State: "planning", Journal: []journal.Entry{{Kind: journal.Comment, Text: strings.Join(text, "\n")}}},
+				{Ref: "gh:acme/service#2", Title: "Second ticket", State: "planning"},
 			}
-			m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Width: width, Height: 20}), "2", "enter")
+			m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Width: width, Height: 20}), "2", "enter", "J")
 			for range 20 {
 				m = press(m, "ctrl+d")
 			}
@@ -674,7 +654,7 @@ func TestTheTicketPreviewScrollsWithoutChangingTheSelectedTicket(t *testing.T) {
 				t.Fatalf("scroll did not reach the journal end: %s", view)
 			}
 			next, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 80})
-			if view := plain(next.(tui.Model).View()); !strings.Contains(view, "WORK STATE") || !strings.Contains(view, "Journal line 39") {
+			if view := plain(next.(tui.Model).View()); !strings.Contains(view, "JOURNAL") || !strings.Contains(view, "Journal line 39") {
 				t.Errorf("resize did not clamp the preview: %s", view)
 			}
 			next, _ = next.Update(tea.WindowSizeMsg{Width: width, Height: 20})
@@ -682,23 +662,21 @@ func TestTheTicketPreviewScrollsWithoutChangingTheSelectedTicket(t *testing.T) {
 			for range 20 {
 				m = press(m, "ctrl+u")
 			}
-			if view := plain(m.View()); !strings.Contains(view, "WORK STATE") {
+			if view := plain(m.View()); !strings.Contains(view, "JOURNAL") {
 				t.Errorf("scroll did not return to the start: %s", view)
 			}
 			m = press(m, "pgdown")
-			if view := plain(m.View()); strings.Contains(view, "WORK STATE") {
+			if view := plain(m.View()); strings.Contains(view, "JOURNAL") {
 				t.Errorf("page down did not scroll: %s", view)
 			}
 			m = press(m, "pgup")
-			if view := plain(m.View()); !strings.Contains(view, "WORK STATE") {
+			if view := plain(m.View()); !strings.Contains(view, "JOURNAL") {
 				t.Errorf("page up did not return to the start: %s", view)
 			}
 			m = press(m, "ctrl+d", "ctrl+d")
-			if width < 100 {
-				m = press(m, "j", "k", "esc")
-			}
+			m = press(m, "j", "k", "esc")
 			m = press(m, "j", "enter")
-			if view := plain(m.View()); !strings.Contains(view, "Second ticket") || !strings.Contains(view, "WORK STATE") {
+			if view := plain(m.View()); !strings.Contains(view, "Second ticket") || strings.Contains(view, "JOURNAL") {
 				t.Errorf("ticket change did not reset the preview: %s", view)
 			}
 		})
@@ -708,7 +686,7 @@ func TestTheTicketPreviewScrollsWithoutChangingTheSelectedTicket(t *testing.T) {
 func TestTheTicketJournalWrapsAnswersAndDecisionChoices(t *testing.T) {
 	t.Parallel()
 	answer, option := strings.Repeat("answer ", 20)+"answer end", strings.Repeat("option ", 20)+"option end"
-	m := ticketsScreen(t, tui.TicketRow{Ref: "gh:acme/service#1", Title: "Journal", State: "ready", Journal: []journal.Entry{
+	m := ticketsScreen(t, tui.TicketRow{Ref: "gh:acme/service#1", Title: "Journal", State: "planning", Journal: []journal.Entry{
 		{Kind: journal.Question, ID: "q1", Text: "Question?"},
 		{Kind: journal.Answer, ID: "q1", Actor: "human:alex", Text: answer},
 		{Kind: journal.Decision, Decision: &journal.DecisionEntry{Problem: "Choice", Chosen: "A", Options: []journal.Option{{Letter: "A", Gist: option}}}},
@@ -725,7 +703,7 @@ func TestTheTicketJournalWrapsAnswersAndDecisionChoices(t *testing.T) {
 func TestEscapeAfterResizingDetailRestoresBoardNavigation(t *testing.T) {
 	t.Parallel()
 	st := billing()
-	st.Tickets = []tui.TicketRow{{Ref: "gh:acme/service#1", Title: "First ticket", State: "ready"}, {Ref: "gh:acme/service#2", Title: "Second ticket", State: "ready"}}
+	st.Tickets = []tui.TicketRow{{Ref: "gh:acme/service#1", Title: "First ticket", State: "planning"}, {Ref: "gh:acme/service#2", Title: "Second ticket", State: "planning"}}
 	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}, Width: 90, Height: 20}), "2", "enter")
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 20})
 	view := strings.Join(previewOf(press(next.(tui.Model), "esc", "j")), "\n")

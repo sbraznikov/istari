@@ -2,7 +2,6 @@ package tui_test
 
 import (
 	"errors"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,7 +56,7 @@ func TestTheBoardShowsTheActiveAgentUnderItsTicket(t *testing.T) {
 	t.Parallel()
 	m := actionsModel(t, busyRun(), tui.Options{})
 	view := plain(m.View())
-	for _, want := range []string{"Implementation (1)", "service#211", "implementer-1 · implement · slice 3"} {
+	for _, want := range []string{"Implementation (1)", "service#211", "implementer-1", "slice 3"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("board omits %q:\n%s", want, view)
 		}
@@ -110,8 +109,8 @@ func TestTheTicketDetailShowsTheTicketOfTheSelectedRun(t *testing.T) {
 	data.Slots[0].Run.Card = reportFormat()
 	view := plain(press(agentsModel(t, tui.ProfileNoColor, data), "enter").View())
 	want := []string{
-		"╭─ service#211 ", "P1 · size M · $4.10 / $15",
-		"Use new report format", "istari/service-211/report-format", "needs core#57",
+		"╭─ service#211 ", "implementer-1",
+		"Use new report format",
 	}
 	for _, w := range want {
 		if !strings.Contains(view, w) {
@@ -154,13 +153,13 @@ func TestJSelectsTheNextRunAndTheRightPanelsShowIt(t *testing.T) {
 	}
 }
 
-func TestTheCardOfTheSelectedRunIsFilled(t *testing.T) {
+func TestEachRunCardIsFilled(t *testing.T) {
 	t.Parallel()
 	m := press(agentsModel(t, tui.ProfileTrueColor, twoRuns()), "j")
 	ls := strings.Split(m.View(), "\n")
 	// surface of istari-dark is #262b36: 38;43;54.
 	const fill = "48;2;38;43;54"
-	for profile, filled := range map[string]bool{"implementer-1": false, "implementer-2": true} {
+	for profile, filled := range map[string]bool{"implementer-1": true, "implementer-2": true} {
 		i := lineWith(ls, profile)
 		if i < 0 {
 			t.Fatalf("the view has no card of %s", profile)
@@ -173,7 +172,7 @@ func TestTheCardOfTheSelectedRunIsFilled(t *testing.T) {
 
 func TestTheFillOfTheSelectedCardCoversTheInnerWidthOfThePanel(t *testing.T) {
 	t.Parallel()
-	m := press(newModel(t, tui.Options{Theme: fillTheme(), Profile: tui.ProfileTrueColor, Height: 40, Agents: twoRuns(), Clock: clock, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "gh:acme/service#211", State: "in_progress", Priority: "P1"}, {Ref: "gh:o/core#57", State: "in_progress"}}}}}), "j")
+	m := press(newModel(t, tui.Options{Width: 100, Theme: fillTheme(), Profile: tui.ProfileTrueColor, Height: 40, Agents: twoRuns(), Clock: clock, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "gh:acme/service#211", State: "in_progress", Priority: "P1"}, {Ref: "gh:o/core#57", State: "in_progress"}}}}}), "j")
 	ls := strings.Split(m.View(), "\n")
 	one, idle, two := leftPanelLine(ls, "implementer-1"), leftPanelLine(ls, "planner-1"), leftPanelLine(ls, "implementer-2")
 	if one < 0 || idle >= 0 || two < 0 {
@@ -185,8 +184,8 @@ func TestTheFillOfTheSelectedCardCoversTheInnerWidthOfThePanel(t *testing.T) {
 	}{
 		"the title of the selected card":  {two - 1, bgOfSurface},
 		"the status of the selected card": {two, bgOfSurface},
-		"the title of the other card":     {one - 1, bgOfScreen},
-		"the status of the other card":    {one, bgOfScreen},
+		"the title of the other card":     {one - 1, bgOfSurface},
+		"the status of the other card":    {one, bgOfSurface},
 	}
 	for name, c := range cases {
 		if got := paddingBgs(t, ls[c.line]); got != [2]string{c.want, c.want} {
@@ -208,7 +207,7 @@ func TestUnderOneHundredColumnsTheRightPanelsAreHidden(t *testing.T) {
 			t.Errorf("at 99 columns the view has %q, want the right panels hidden:\n%s", hidden, view)
 		}
 	}
-	if top := ls[1]; !strings.Contains(top, "Backlog (0)") || len([]rune(top)) != 99 {
+	if top := ls[1]; !strings.Contains(top, "Planning (0)") || len([]rune(top)) != 99 {
 		t.Errorf("the board heading = %q, want full width at 99 columns", top)
 	}
 }
@@ -255,46 +254,11 @@ func TestAFailedPollIsShownUntilAPollSucceeds(t *testing.T) {
 	}
 }
 
-// leaseBar returns the lease bar on the second line of the card of
-// implementer-1.
-func leaseBar(t *testing.T, m tui.Model) string {
-	t.Helper()
-	ls := lines(press(m, "enter"))
-	i := lineWith(ls, "Lease ")
-	if i < 0 {
-		t.Fatalf("the view has no card of implementer-1:\n%s", strings.Join(ls, "\n"))
-	}
-	bar := regexp.MustCompile(`Lease ([━─]+)`).FindStringSubmatch(ls[i])
-	if bar == nil {
-		t.Fatalf("the second card line = %q, want a lease bar", ls[i+1])
-	}
-	return bar[1]
-}
-
-func TestTheLeaseBarDecreasesAndIsFullAgainAfterARenewal(t *testing.T) {
+func TestTicketDetailOmitsLeaseRenewals(t *testing.T) {
 	t.Parallel()
-	at := now
-	data := oneBusyOneFree()
-	data.Slots[0].Run.LeaseUntil = now.Add(5 * time.Minute)
-	polled := data
-	projects := []tui.Status{{Tickets: []tui.TicketRow{{Ref: "gh:acme/service#211", State: "in_progress"}}}}
-	m := newModel(t, tui.Options{
-		Profile: tui.ProfileNoColor, Height: 40, Agents: data, Projects: projects,
-		Clock: func() time.Time { return at },
-		Poll:  func() (tui.PollData, error) { return tui.PollData{Agents: polled, Projects: projects}, nil },
-	})
-	if got, want := leaseBar(t, m), "━━━━━━━━"; got != want {
-		t.Errorf("with the full lease left the bar = %q, want %q", got, want)
-	}
-	at = now.Add(150 * time.Second)
-	if got, want := leaseBar(t, m), "━━━━────"; got != want {
-		t.Errorf("with half the lease left the bar = %q, want %q", got, want)
-	}
-	polled = oneBusyOneFree()
-	polled.Slots[0].Run.LeaseUntil = at.Add(5 * time.Minute)
-	next, _ := m.Update(tui.PollMsg{})
-	if got, want := leaseBar(t, next.(tui.Model)), "━━━━━━━━"; got != want {
-		t.Errorf("after the renewal the bar = %q, want %q", got, want)
+	m := agentsModel(t, tui.ProfileNoColor, oneBusyOneFree())
+	if strings.Contains(plain(press(m, "enter").View()), "Lease ") {
+		t.Error("lease details appeared in the summary")
 	}
 }
 

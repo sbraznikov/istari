@@ -3,7 +3,6 @@ package tui
 import (
 	"cmp"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -617,11 +616,7 @@ func fit(w int, parts ...seg) string {
 	return b.String()
 }
 
-// workStateLabel is the width of the labels of the work state rows.
-const workStateLabel = 17
-
-// preview is the panel of the selected ticket (spec section 10.2): its
-// links, branch, work state and journal, the newest entry first.
+// preview renders the selected ticket at the current scroll position.
 func (m Model) preview(e entry, w, h int) []string {
 	body, note := m.previewContent(e, w)
 	top := 0
@@ -658,30 +653,33 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	r := e.row
 	inner := w - 4
 	dim, text, accent := s.fg(RoleTextDim), s.fg(RoleText), s.fg(RoleAccent)
-	budget := "$—"
-	if r.Budget > 0 {
-		budget = "$" + money(r.Budget)
+	note := stageTitle(r.State)
+	body := m.wrapSegments(inner, seg{text.Bold(true), r.Title})
+	if m.journalOpen && len(r.Journal) > 0 {
+		body = append(body, "", dim.Bold(true).Render("JOURNAL [J]"))
+		return append(body, m.timeline(r.Journal, inner)...), note
 	}
-	note := r.priority() + " · size " + cmp.Or(r.Size, "—") + " · $" + strconv.FormatFloat(r.Spent, 'f', 2, 64) + " / " + budget
-
-	body := []string{fit(inner, seg{text.Bold(true), r.Title})}
+	pendingPR, pendingHold, pendingQuestion := false, false, false
 	for _, it := range m.waiting() {
 		if it.Ticket == r.Ref && actionable(it) {
 			body = append(body, dim.Bold(true).Render("PENDING · "+age(it.Age)))
 			switch it.Kind {
 			case WaitingPullRequest:
+				pendingPR = it.PR != ""
 				body = append(body, dim.Bold(true).Render("PULL REQUEST"))
-				body = append(body, s.markdown(cmp.Or(it.PR, "unknown"), inner)...)
-				body = append(body, dim.Bold(true).Render("AUTO-MERGE"))
-				body = append(body, m.wrapSegments(inner, seg{text, cmp.Or(it.Refusal, "unknown")})...)
-			case WaitingHold:
-				body = append(body, dim.Bold(true).Render("HOLD"))
-				body = append(body, m.wrapSegments(inner, seg{text, it.Hold + ": " + core.HoldText(it.Hold)})...)
-				body = append(body, dim.Bold(true).Render("LIFT WITH"))
-				for _, command := range liftCommands(it) {
-					body = append(body, m.wrapSegments(inner, seg{text, command})...)
+				if pendingPR {
+					body = append(body, s.markdown(it.PR, inner)...)
 				}
+				if it.Refusal != "" {
+					body = append(body, dim.Bold(true).Render("AUTO-MERGE"))
+					body = append(body, m.wrapSegments(inner, seg{text, it.Refusal})...)
+				}
+			case WaitingHold:
+				pendingHold = true
+				body = append(body, dim.Bold(true).Render("HOLD"))
+				body = append(body, m.wrapSegments(inner, seg{text, strings.TrimSuffix(it.Hold+": "+core.HoldText(it.Hold), ": ")})...)
 			default:
+				pendingQuestion = true
 				label := "QUESTION"
 				if it.Spec {
 					label = "SPEC CHANGE"
@@ -691,145 +689,54 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 			}
 		}
 	}
-	var links []seg
-	if e.parent == "" {
-		for _, parent := range m.status().Tickets {
-			if slices.Contains(parent.Children, r.Ref) {
-				e.parent = parent.Ref
-				break
-			}
+	if !pendingQuestion {
+		for _, q := range r.WorkState.OpenQuestions {
+			body = append(body, m.wrapSegments(inner, seg{s.fg(RoleWarn), "? " + q})...)
 		}
 	}
-	activity := "unknown"
-	if !r.Updated.IsZero() {
-		activity = r.Updated.UTC().Format(time.RFC3339)
-	}
-	body = append(body, fit(inner, seg{dim, "Last activity "}, seg{text, activity}))
-	operation := "unknown"
-	elapsed := "unknown"
+	active := false
 	for _, slot := range m.opts.Agents.Slots {
-		if slot.Run != nil && slot.Run.Ref == r.Ref {
-			operation = slot.Profile + " · " + slot.Run.Stage + " · " + cmp.Or(slot.Run.Detail, "unknown")
-			if slot.Run.Lease > 0 && !slot.Run.LeaseUntil.IsZero() {
-				remaining := max(slot.Run.LeaseUntil.Sub(m.now()), 0)
-				cells := min(int(remaining*8/slot.Run.Lease), 8)
-				body = append(body, dim.Render("Lease "+strings.Repeat("━", cells)+strings.Repeat("─", 8-cells)))
-			}
-			if !slot.Run.Started.IsZero() {
-				elapsed = age(max(m.now().Sub(slot.Run.Started), 0))
+		run := slot.Run
+		if run == nil || run.Ref != r.Ref {
+			continue
+		}
+		active = true
+		parts := []string{}
+		for _, part := range []string{slot.Profile, run.Stage, run.Detail} {
+			if part != "" {
+				parts = append(parts, part)
 			}
 		}
+		if len(parts) > 0 {
+			body = append(body, m.wrapSegments(inner, seg{dim, "Operation "}, seg{text, strings.Join(parts, " · ")})...)
+		}
+		if !run.Started.IsZero() {
+			body = append(body, dim.Render("Elapsed "+age(max(m.now().Sub(run.Started), 0))))
+		}
 	}
-	body = append(body, m.wrapSegments(inner, seg{dim, "Operation "}, seg{text, operation})...)
-	body = append(body, fit(inner, seg{dim, "Elapsed "}, seg{text, elapsed}))
-	if r.DeliveryMode != "" {
-		body = append(body, fit(inner, seg{dim, "Delivery "}, seg{text, r.DeliveryMode}))
-	}
-	if r.TargetBranch != "" {
-		body = append(body, m.wrapSegments(inner, seg{dim, "Target "}, seg{text, r.TargetBranch})...)
-	}
-	if r.Waiting != "" && r.Waiting != "-" {
-		body = append(body, m.wrapSegments(inner, seg{dim, "Waiting "}, seg{text, r.Waiting})...)
-	}
+	waiting := r.waitingSummary(m.status().Waiting)
 	if r.Hold != "" {
-		body = append(body, fit(inner, seg{dim, "Hold "}, seg{text, r.Hold}))
-	}
-	if len(r.Children) > 0 {
-		body = append(body, fit(inner, seg{text, fmt.Sprintf("%d/%d children done", r.CompletedChildren, len(r.Children))}))
-		body = append(body, m.wrapSegments(inner, seg{dim, "Children "}, seg{accent, strings.Join(r.Children, ", ")})...)
-	}
-	if e.parent != "" {
-		links = append(links, seg{dim, "parent "}, seg{accent, ticketRef(e.parent)})
-	}
-	if len(r.Needs) > 0 {
-		if len(links) > 0 {
-			links = append(links, seg{dim, " · "})
+		if !pendingHold && (!pendingQuestion || r.Hold != "needs_input") {
+			reason := r.Hold
+			if strings.HasPrefix(waiting, "hold: ") {
+				reason = strings.TrimPrefix(waiting, "hold: ")
+			}
+			body = append(body, m.wrapSegments(inner, seg{s.fg(RoleWarn), "◐ " + reason})...)
 		}
-		needs := make([]string, len(r.Needs))
-		for i, n := range r.Needs {
-			needs[i] = ticketRef(n)
-		}
-		links = append(links, seg{dim, "needs "}, seg{accent, strings.Join(needs, ", ")})
+	} else if !active && !pendingPR && waiting != "" && waiting != "-" {
+		body = append(body, m.wrapSegments(inner, seg{dim, "Waiting "}, seg{text, waiting})...)
 	}
-	if len(links) > 0 {
-		body = append(body, fit(inner, links...))
-	}
-	if r.WorkState.Branch != "" {
-		body = append(body, fit(inner, seg{dim, "branch "}, seg{text, r.WorkState.Branch}))
-	}
-	if r.URL != "" {
-		body = append(body, m.wrapSegments(inner, seg{dim, "Tracker "}, seg{accent, r.URL})...)
-	}
-	if m.contentRef == r.Ref && m.contentOK {
-		body = append(body, "", dim.Bold(true).Render("TICKET CONTENT"))
-		if m.content == "" {
-			body = append(body, dim.Render("Tracker description is empty"))
-		} else {
-			body = append(body, s.markdown(m.content, inner)...)
+	if r.DeliveryMode == "direct" {
+		body = append(body, dim.Render("Delivery direct"))
+		if r.TargetBranch != "" {
+			body = append(body, m.wrapSegments(inner, seg{dim, "Target "}, seg{text, r.TargetBranch})...)
 		}
-	} else {
-		body = append(body, dim.Render("Description unavailable"), dim.Render("Acceptance criteria unavailable"))
 	}
-
-	ws := r.WorkState
-	stage := ws.Stage
-	if ws.Hold != "" {
-		stage += " (hold: " + ws.Hold + ")"
+	if !pendingPR && r.WorkState.PR != "" && r.DeliveryMode != "direct" {
+		body = append(body, m.wrapSegments(inner, seg{dim, "PR "}, seg{accent, r.WorkState.PR})...)
 	}
-	body = append(body, "", dim.Bold(true).Render("WORK STATE"))
-	for _, row := range [][2]string{
-		{"Stage", stage}, {"Branch", ws.Branch}, {"PR", ws.PR}, {"Last checkpoint", ws.LastCheckpoint},
-		{"Open questions", strings.Join(ws.OpenQuestions, "; ")}, {"Next step", cmp.Or(ws.Next, "unknown")},
-	} {
-		body = append(body, fit(inner, seg{dim, pad(row[0], workStateLabel)}, seg{text, cmp.Or(row[1], "—")}))
-	}
-
-	// The latest plan replaces earlier plans (spec section 10.2).
-	for i := len(r.Journal) - 1; i >= 0; i-- {
-		p := r.Journal[i].Plan
-		if r.Journal[i].Kind != journal.Plan || p == nil {
-			continue
-		}
-		body = append(body, "", dim.Bold(true).Render("PLAN"))
-		body = append(body, m.wrapSegments(inner, seg{text, p.Summary})...)
-		for i, slice := range p.Slices {
-			body = append(body, m.wrapSegments(inner, seg{text, fmt.Sprintf("%d. %s", i+1, slice)})...)
-		}
-		for _, seam := range p.Seams {
-			body = append(body, m.wrapSegments(inner, seg{dim, "Seam "}, seg{text, seam})...)
-		}
-		break
-	}
-	for i := len(r.Journal) - 1; i >= 0; i-- {
-		cp := r.Journal[i].Checkpoint
-		if r.Journal[i].Kind != journal.Checkpoint || cp == nil {
-			continue
-		}
-		body = append(body, "", dim.Bold(true).Render("CHECKPOINT EVIDENCE"))
-		body = append(body, m.wrapSegments(inner, seg{text, cp.Done})...)
-		body = append(body, m.wrapSegments(inner, seg{dim, "Commit "}, seg{text, cmp.Or(cp.Commit, "unknown")})...)
-		for _, file := range cp.Files {
-			body = append(body, m.wrapSegments(inner, seg{dim, "File "}, seg{text, file})...)
-		}
-		for _, name := range slices.Sorted(maps.Keys(cp.Checks)) {
-			body = append(body, m.wrapSegments(inner, seg{text, name + ": " + cp.Checks[name]})...)
-		}
-		break
-	}
-	for i := len(r.Journal) - 1; i >= 0; i-- {
-		review := r.Journal[i].Review
-		if r.Journal[i].Kind != journal.Review || review == nil {
-			continue
-		}
-		body = append(body, "", dim.Bold(true).Render("REVIEW · "+review.Verdict))
-		body = append(body, m.wrapSegments(inner, seg{text, review.Summary})...)
-		for _, finding := range review.Findings {
-			body = append(body, m.wrapSegments(inner, seg{text, finding})...)
-		}
-		break
-	}
-	body = append(body, "", dim.Bold(true).Render("RUN HISTORY [R]"))
-	if m.runsOpen {
+	if m.runsOpen && len(r.Runs) > 0 {
+		body = append(body, "", dim.Bold(true).Render("RUN HISTORY [R]"))
 		for i, run := range r.Runs {
 			elapsed := "unknown"
 			if !run.Started.IsZero() {
@@ -848,21 +755,19 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 			body = append(body, m.wrapSegments(inner, seg{text, fmt.Sprintf("%s%s %s %s · $%.2f · elapsed %s · tokens %d in / %d out", mark, run.ID, run.Profile, run.State, run.Cost, elapsed, run.InputTokens, run.OutputTokens)})...)
 		}
 	}
-	body = append(body, "", dim.Bold(true).Render("PREVIOUS ANSWERS [A]"))
 	if m.answersOpen {
 		var answers []journal.Entry
-		for _, entry := range r.Journal {
-			if entry.Kind == journal.Answer {
-				answers = append(answers, entry)
+		for _, e := range r.Journal {
+			if e.Kind == journal.Answer {
+				answers = append(answers, e)
 			}
 		}
-		body = append(body, m.timeline(answers, inner)...)
+		if len(answers) > 0 {
+			body = append(body, "", dim.Bold(true).Render("PREVIOUS ANSWERS [A]"))
+			return append(body, m.timeline(answers, inner)...), note
+		}
 	}
-	body = append(body, "", dim.Bold(true).Render("JOURNAL [J]"))
-	if !m.journalClosed {
-		body = append(body, m.timeline(r.Journal, inner)...)
-	}
-	return body, note
+	return append(body, m.ticketHistory(r, inner)...), note
 }
 
 // timeline is the journal as the preview shows it, the newest entry first:
