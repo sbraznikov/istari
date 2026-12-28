@@ -1,8 +1,8 @@
 package tui_test
 
 import (
-	"strings"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,8 +50,8 @@ func TestDetailShowsOutcomesInReverseOrderAndKeepsTechnicalNotesInTheJournal(t *
 func TestWorkTimelineShowsStylesActorsAndAssociatedAnswers(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name string
-		entry journal.Entry
+		name               string
+		entry              journal.Entry
 		label, text, color string
 	}{
 		{"checkpoint", journal.Entry{Kind: journal.Checkpoint, Checkpoint: &journal.CheckpointEntry{Done: "Saved tests", Commit: "1234567890", Red: true}}, "checkpoint", "Saved tests · 1234567, red", "err"},
