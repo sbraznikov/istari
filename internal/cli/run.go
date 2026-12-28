@@ -388,7 +388,7 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 		}
 		return render(cmd.OutOrStdout(), opts, e, []string{"KIND", "TEXT"}, rows)
 	})
-	return []*cobra.Command{whoami, complete, checkpoint, cycle, refine, plan, review, pr, ask, assume}
+	return []*cobra.Command{whoami, complete, checkpoint, cycle, refine, plan, review, pr, ask, assume, newDeliveryCommand(opts)}
 }
 
 func budgetText(w api.Whoami) string {

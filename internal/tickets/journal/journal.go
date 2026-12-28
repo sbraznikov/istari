@@ -54,7 +54,8 @@ const FindingReply Kind = "reply"
 // member's comment verbatim, and Link; reply uses Text and Reply; the others
 // their own part.
 type Entry struct {
-	Delivery *core.DeliverySettings `json:"delivery,omitempty"`
+	Delivery  *core.DeliverySettings `json:"delivery,omitempty"`
+	Candidate *CandidateEntry        `json:"candidate,omitempty"`
 
 	Completion *CompletionRecord `json:"completion,omitempty"`
 	Kind       Kind              `json:"kind"`
@@ -121,6 +122,20 @@ type CheckEntry struct {
 	Output   string     `json:"output"`
 	Started  time.Time  `json:"started"`
 	Ended    time.Time  `json:"ended"` // zero: execution is incomplete
+}
+
+// CandidateEntry identifies an immutable direct integration candidate.
+type CandidateEntry struct {
+	Results *CheckpointEntry `json:"results,omitempty"`
+
+	Mode         string `json:"mode"`
+	Target       string `json:"target"`
+	Base         string `json:"base"`
+	SourceBranch string `json:"source_branch"`
+	SourceHead   string `json:"source_head"`
+	Candidate    string `json:"candidate"`
+	Ref          string `json:"ref"`
+	Round        string `json:"round"`
 }
 
 // CIEntry is a failed check on a pull request's head (spec 4.3): the end of
@@ -664,6 +679,8 @@ func Assumptions(entries []Entry) []string {
 
 // WorkState is the "Work state" summary (spec section 4.6).
 type WorkState struct {
+	Candidate *CandidateEntry
+
 	Stage          string
 	Hold           string
 	Branch         string
@@ -681,6 +698,9 @@ func Summarize(entries []Entry) WorkState {
 	var questions []Entry
 	answered := map[string]bool{}
 	for _, e := range entries {
+		if e.Candidate != nil {
+			w.Candidate = e.Candidate
+		}
 		switch e.Kind {
 		case Transition:
 			w.Stage, w.Hold = e.Transition.To, e.Transition.Hold
@@ -766,9 +786,20 @@ func (w WorkState) render() string {
 	if w.Hold != "" {
 		stage += " (hold: " + w.Hold + ")"
 	}
+	var delivery string
+	if candidate := w.Candidate; candidate != nil {
+		delivery = line("Delivery mode", candidate.Mode) + line("Target", candidate.Target) + line("Base", candidate.Base) + line("Candidate", candidate.Candidate) + line("Round", candidate.Round)
+		if candidate.Results != nil {
+			var results []string
+			for _, name := range slices.Sorted(maps.Keys(candidate.Results.Checks)) {
+				results = append(results, name+": "+candidate.Results.Checks[name])
+			}
+			delivery += line("Candidate checks", strings.Join(results, ", "))
+		}
+	}
 	return blockStart + "\n### Work state\n\n| | |\n|---|---|\n" +
 		line("Stage", stage) + line("Branch", w.Branch) + line("PR", w.PR) + line("Last checkpoint", w.LastCheckpoint) +
-		line("Open questions", questions) + line("Assumptions", strings.Join(w.Assumptions, "<br>")) + line("Next step", w.Next) +
+		line("Open questions", questions) + line("Assumptions", strings.Join(w.Assumptions, "<br>")) + line("Next step", w.Next) + delivery +
 		"\n_Maintained by istari from the ticket journal._\n" + blockEnd + "\n"
 }
 

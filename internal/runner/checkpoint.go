@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
@@ -142,8 +143,15 @@ func (c *Checkpoints) previous(ctx context.Context, run Run, ws Workspace, entri
 	return commit, "", err
 }
 
-// mainBase returns where the worktree's branch left the main branch.
+// mainBase returns the branch point at the delivery target (spec section 7.7).
 func (c *Checkpoints) mainBase(ctx context.Context, ws Workspace, dir string) (string, error) {
+	tk, err := core.NewTickets(c.ws.store, core.TicketOptions{}).Get(ctx, ws.Ticket)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return "", err
+	}
+	if tk.Delivery.Mode == "direct" {
+		return gitOut(ctx, dir, "merge-base", "HEAD", "refs/remotes/origin/"+tk.Delivery.TargetBranch)
+	}
 	main, err := mainBranch(ctx, c.ws.clonePath(ws.Repo))
 	if err != nil {
 		return "", err

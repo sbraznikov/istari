@@ -17,7 +17,7 @@ const CodeTokenForbidden = "token_forbidden"
 
 // agentOps are the operations a run token may perform. The agent commands of
 // spec section 7.4 join them with their tickets.
-var agentOps = []string{"whoami", "run.complete", "vcs.push", "checkpoint", "cycle.red", "cycle.green", "ticket.plan", "refine.submit", "plan.submit", "review.submit", "review.reply", "ask", "assume", "pr.open", "run.show", "run.logs", "ticket.show", "task.show"}
+var agentOps = []string{"delivery.submit", "whoami", "run.complete", "vcs.push", "checkpoint", "cycle.red", "cycle.green", "ticket.plan", "refine.submit", "plan.submit", "review.submit", "review.reply", "ask", "assume", "pr.open", "run.show", "run.logs", "ticket.show", "task.show"}
 
 type runKey struct{}
 

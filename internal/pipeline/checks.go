@@ -12,7 +12,7 @@ import (
 const (
 	AtCheckpoint = "checkpoint" // at every istari checkpoint
 	AtPR         = "pr"         // before istari pr open
-	AtDelivery   = "delivery"   // additional direct final checks
+	AtDelivery   = "delivery"   // before direct submission
 )
 
 // Check is one named check of [checks]: a command code runs through sh -c,
