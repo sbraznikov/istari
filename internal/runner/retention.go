@@ -96,6 +96,16 @@ func (w *Workspaces) RemoveUnusedClones(ctx context.Context, configured []string
 			if busy {
 				continue
 			}
+			// Recovery refs have no expiry (spec section 12). A missing
+			// worktree does not make the owning clone expendable.
+			recovery, err := gitOut(ctx, dir, "for-each-ref", "--format=%(refname)", "refs/istari/recovery/")
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if recovery != "" {
+				continue
+			}
 			if err := os.RemoveAll(dir); err != nil {
 				errs = append(errs, err)
 				continue

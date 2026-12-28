@@ -122,7 +122,12 @@ func NewWorkspaces(s store.Store, opts WorkspaceOptions) *Workspaces {
 func (w *Workspaces) Ensure(ctx context.Context, tk core.Ticket) (Workspace, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.ensure(ctx, tk)
+	ws, err := w.ensure(ctx, tk)
+	if err != nil {
+		return ws, err
+	}
+	ws.Reason, err = w.recoveryConflicts(ctx, ws)
+	return ws, err
 }
 
 // ValidateDelivery checks that a direct target names an existing remote branch.
@@ -165,7 +170,7 @@ func (w *Workspaces) ensure(ctx context.Context, tk core.Ticket) (Workspace, err
 		return Workspace{}, err
 	}
 	if ws.State == WorkspaceActive && isWorktree(ctx, ws.Dir) {
-		return ws, nil
+		return ws, w.reconcileSnapshots(ctx, ws, false)
 	}
 	ws.Ticket, ws.Repo = tk.Ref, ref.Repo
 	if ws.Dir == "" {
@@ -186,6 +191,9 @@ func (w *Workspaces) ensure(ctx context.Context, tk core.Ticket) (Workspace, err
 		}
 		ws.State, ws.Reason = WorkspaceActive, ""
 		delete(w.checked, ws.Ticket)
+		if err := w.reconcileSnapshots(ctx, ws, false); err != nil {
+			return Workspace{}, err
+		}
 		return ws, w.commit(ctx, &ws, EventWorkspaceCreated, map[string]any{"dir": ws.Dir, "branch": ws.Branch, "from": "the existing worktree"})
 	}
 	clone, err := w.clone(ctx, ref.Repo)
@@ -213,7 +221,11 @@ func (w *Workspaces) ensure(ctx context.Context, tk core.Ticket) (Workspace, err
 		from = ws.Branch
 		// The remote moved on (another machine pushed): take it, unless the
 		// local branch has commits of its own.
-		if hasRef(ctx, clone, remote) && isAncestor(ctx, clone, local, remote) {
+		recovery, scanErr := gitOut(ctx, clone, "for-each-ref", "--format=%(refname)", "refs/istari/recovery/"+ws.Branch+"/")
+		if scanErr != nil {
+			return Workspace{}, scanErr
+		}
+		if recovery == "" && hasRef(ctx, clone, remote) && isAncestor(ctx, clone, local, remote) {
 			if _, err := gitOut(ctx, clone, "update-ref", local, remote); err != nil {
 				return Workspace{}, err
 			}
@@ -238,6 +250,9 @@ func (w *Workspaces) ensure(ctx context.Context, tk core.Ticket) (Workspace, err
 		return Workspace{}, err
 	}
 	if err := InstallTicketHook(ctx, ws.Dir, tk.Ref); err != nil {
+		return Workspace{}, err
+	}
+	if err := w.restoreSnapshot(ctx, ws); err != nil {
 		return Workspace{}, err
 	}
 	ws.State, ws.Reason = WorkspaceActive, ""

@@ -42,6 +42,18 @@ Three design rules apply to all of this:
 
 ## Interfaces
 
+`istari checkpoint "<done>; <next>"` saves an immutable local recovery snapshot.
+It does not move HEAD, change the worktree index or push the ticket branch.
+Configured checkpoint checks run on the captured content. A recovery save is separate from TDD evidence.
+`istari pr open` commits and publishes final content after the required delivery checks.
+
+Private snapshot refs and recovery metadata stay in the local repository clone.
+They survive daemon restart, implementer change and worktree loss while that clone remains.
+Cleanup keeps recovery refs and their owning clone by default, including for unfinished tickets without a worktree.
+Newer edits must be preserved; resolve reported recovery conflicts before main integration.
+Legacy checkpoints use their journal entries and branch commits.
+Local snapshots do not provide remote backup. Machine loss or clone storage loss removes them.
+
 | Interface | Purpose |
 |---|---|
 | CLI (`istari`) | Control for people and the way agents talk to istari |

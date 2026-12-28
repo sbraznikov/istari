@@ -770,6 +770,15 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 			return nil
 		}
 		run.Dir = ws.Dir
+		ref, err := tickets.ParseRef(task.Ticket)
+		if err != nil {
+			fail("recovery journal: " + err.Error())
+			return nil
+		}
+		if err := publishRecovery(bg, r.opts.Journal, ref); err != nil {
+			fail("recovery journal: " + err.Error())
+			return nil
+		}
 		// A run in the ticket's worktree reads the other repositories of the
 		// project on their main branch, and does not write them (spec 7.2).
 		if siblings, err = r.ws.Siblings(bg, task.Ticket); err != nil {
@@ -779,7 +788,9 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 		// The implementer's run pulls the main branch in; conflicts are its
 		// first step (spec section 4.6). Other roles judge the branch as
 		// the pull request has it.
-		if slot.Role == "implementer" {
+		if slot.Role == "implementer" && ws.Reason != "" {
+			r.mainNotMerged(bg, task, fmt.Errorf("%s", ws.Reason))
+		} else if slot.Role == "implementer" {
 			if conflicts, err = r.ws.MergeMain(bg, task.Ticket); err != nil {
 				r.mainNotMerged(bg, task, err)
 			} else if len(conflicts) > 0 {
