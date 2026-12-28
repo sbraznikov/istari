@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -674,9 +675,9 @@ func (f *directReviewFixture) captureReviewer(t *testing.T) (string, string, run
 	f.srv = api.NewServer(f.store, api.ServerOptions{Tracker: f.tracker, Workspaces: f.wsOpts, Stepped: true, Repos: []tickets.SyncRepo{{Repo: "acme/web", Project: "web"}}, Runner: runner.RunnerOptions{DataDir: t.TempDir(), Poll: time.Millisecond, Slots: []runner.Slot{{Profile: "reviewer-2", Role: "reviewer", Harness: harness.Profile{Harness: "codex"}}}}})
 	t.Cleanup(f.srv.Close)
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { f.srv.Runner().Run(ctx); close(done) }()
-	t.Cleanup(func() { cancel(); <-done })
+	var wg sync.WaitGroup
+	wg.Go(func() { f.srv.Runner().Run(ctx) })
+	t.Cleanup(func() { cancel(); wg.Wait() })
 	deadline := time.NewTimer(30 * time.Second)
 	defer deadline.Stop()
 	tick := time.NewTicker(10 * time.Millisecond)
@@ -692,7 +693,7 @@ func (f *directReviewFixture) captureReviewer(t *testing.T) (string, string, run
 		}
 	}
 	cancel()
-	<-done
+	wg.Wait()
 	brief, err := os.ReadFile(briefPath)
 	if err != nil {
 		t.Fatal(err)
