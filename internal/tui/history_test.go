@@ -165,6 +165,44 @@ func TestHistoryKeepsAllAgentsAndAttemptsForTheSelectedTicket(t *testing.T) {
 	}
 }
 
+func TestDetailShowsOnlyTheLatestPendingDecisionForEachProblem(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		status  string
+		chosen  string
+		pending int
+	}{
+		{name: "chosen proposal", status: "chosen", chosen: "A"},
+		{name: "dismissed proposal", status: "dismissed"},
+		{name: "repeated proposal", status: "proposed", pending: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			entries := []journal.Entry{
+				{Kind: journal.Decision, Decision: &journal.DecisionEntry{Problem: "Choose snapshot storage", Status: "proposed"}},
+				{Kind: journal.Decision, Decision: &journal.DecisionEntry{Problem: "Choose recovery policy", Status: "proposed"}},
+				{Kind: journal.Decision, Decision: &journal.DecisionEntry{Problem: "Choose snapshot storage", Status: tc.status, Chosen: tc.chosen}},
+			}
+			m := press(newModel(t, tui.Options{Width: 90, Height: 45, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", Title: "Restore checkpoint", State: "planning", Journal: entries}}}}}), "enter")
+			view := plain(m.View())
+			pending, history, ok := strings.Cut(view, "WORK HISTORY")
+			if !ok {
+				t.Fatalf("detail omits work history:\n%s", view)
+			}
+			if got := strings.Count(pending, "Choose snapshot storage"); got != tc.pending {
+				t.Errorf("pending snapshot decisions = %d, want %d:\n%s", got, tc.pending, pending)
+			}
+			if got := strings.Count(pending, "Choose recovery policy"); got != 1 {
+				t.Errorf("pending recovery decisions = %d, want 1:\n%s", got, pending)
+			}
+			if got := strings.Count(history, "Choose snapshot storage"); got != 2 {
+				t.Errorf("recorded snapshot decisions = %d, want 2:\n%s", got, history)
+			}
+		})
+	}
+}
+
 func TestDefaultHistoryKeepsPendingItemsAndOnDemandJournalAndRunAccess(t *testing.T) {
 	t.Parallel()
 	var opened []string
