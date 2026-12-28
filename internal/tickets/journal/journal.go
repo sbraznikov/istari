@@ -194,9 +194,7 @@ type MainCheck struct {
 
 // ReviewEntry is the result of the review stage; the details are in the PR.
 type ReviewEntry struct {
-	Base      string `json:"base,omitempty"`
-	Candidate string `json:"candidate,omitempty"`
-	Round     string `json:"round,omitempty"`
+	CandidateIdentity
 
 	Head string `json:"head,omitempty"` // the reviewed worktree commit
 
@@ -206,6 +204,13 @@ type ReviewEntry struct {
 	Task     string   `json:"task,omitempty"`     // the review task the report is of
 	Findings []string `json:"findings,omitempty"` // accepted by code
 	Dropped  []string `json:"dropped,omitempty"`  // dropped by code, with why
+}
+
+// CandidateIdentity binds a direct review to one immutable candidate and round.
+type CandidateIdentity struct {
+	Base      string `json:"base,omitempty"`
+	Candidate string `json:"candidate,omitempty"`
+	Round     string `json:"round,omitempty"`
 }
 
 // ReplyEntry names the finding a reply answers: the review task whose entry

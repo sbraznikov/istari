@@ -12,6 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
@@ -114,7 +115,53 @@ func (r *Reviews) Check(ctx context.Context, run Run, res ReviewResult, ticket s
 
 // CheckCandidate checks the recorded direct candidate, without a pull request.
 func (r *Reviews) CheckCandidate(ctx context.Context, run Run, res ReviewResult, ticket string, candidate *journal.CandidateEntry) (ReviewCheck, error) {
+	identity, err := r.DirectIdentity(ctx, run.Ticket, run.Task)
+	if err != nil {
+		return ReviewCheck{}, err
+	}
+	if run.ReviewInput == nil || *run.ReviewInput != identity {
+		return ReviewCheck{}, fmt.Errorf("review: candidate identity changed or is missing; start a review of the current candidate")
+	}
 	return r.check(ctx, run, res, ticket, candidate)
+}
+
+// DirectIdentity returns the current candidate identity for the review task.
+// The candidate must belong to an implement dependency of that task (spec 7.7).
+func (r *Reviews) DirectIdentity(ctx context.Context, ticket, task string) (journal.CandidateIdentity, error) {
+	ref, err := tickets.ParseRef(ticket)
+	if err != nil {
+		return journal.CandidateIdentity{}, err
+	}
+	entries, err := r.journal.Stored(ctx, ref)
+	if err != nil {
+		return journal.CandidateIdentity{}, err
+	}
+	candidate := journal.Summarize(entries).Candidate
+	if candidate == nil || candidate.Mode != "direct" || candidate.Base == "" || candidate.Candidate == "" || candidate.Round == "" {
+		return journal.CandidateIdentity{}, fmt.Errorf("review: submit a direct candidate before review")
+	}
+	tasks := core.NewTasks(r.ws.store, core.TaskOptions{})
+	pending, seen := []string{task}, map[string]bool{}
+	for len(pending) > 0 {
+		id := pending[0]
+		pending = pending[1:]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		t, err := tasks.Get(ctx, id)
+		if err != nil {
+			return journal.CandidateIdentity{}, err
+		}
+		if t.Ticket != ticket {
+			return journal.CandidateIdentity{}, fmt.Errorf("review: dependency belongs to another ticket; start a review of the current candidate")
+		}
+		if id == candidate.Round && t.Role == "implementer" && t.State == core.TaskCompleted {
+			return journal.CandidateIdentity{Base: candidate.Base, Candidate: candidate.Candidate, Round: candidate.Round}, nil
+		}
+		pending = append(pending, t.Needs...)
+	}
+	return journal.CandidateIdentity{}, fmt.Errorf("review: candidate belongs to a different round; start a review of the current candidate")
 }
 
 func (r *Reviews) check(ctx context.Context, run Run, res ReviewResult, ticket string, candidate *journal.CandidateEntry) (ReviewCheck, error) {
@@ -132,10 +179,16 @@ func (r *Reviews) check(ctx context.Context, run Run, res ReviewResult, ticket s
 		return ReviewCheck{}, err
 	}
 	src := sources{ticket: ticket}
-	if src.standards, err = r.ws.mainStandards(ctx, ref.Repo); err != nil {
+	mainFile := func(path string) ([]byte, error) { return r.ws.MainFile(ctx, ref.Repo, path) }
+	if candidate != nil {
+		mainFile = func(path string) ([]byte, error) { return fileAt(ctx, run.Dir, candidate.Base, path) }
+		src.standards, err = standardsAt(ctx, run.Dir, candidate.Base)
+	} else {
+		src.standards, err = r.ws.mainStandards(ctx, ref.Repo)
+	}
+	if err != nil {
 		return ReviewCheck{}, err
 	}
-	mainFile := func(path string) ([]byte, error) { return r.ws.MainFile(ctx, ref.Repo, path) }
 	if src.instructions, err = skill.Instruction("reviewer", mainFile); err != nil {
 		return ReviewCheck{}, err
 	}
@@ -464,7 +517,20 @@ func (w *Workspaces) mainStandards(ctx context.Context, repo string) ([]string, 
 	if err != nil {
 		return nil, err
 	}
-	out, err := gitOut(ctx, clone, "ls-tree", "-r", "--name-only", "origin/"+main)
+	return standardsAt(ctx, clone, "origin/"+main)
+}
+
+func fileAt(ctx context.Context, dir, base, path string) ([]byte, error) {
+	rev := base + ":" + path
+	if !hasRef(ctx, dir, rev) {
+		return nil, fmt.Errorf("%s: %w", rev, fs.ErrNotExist)
+	}
+	out, err := gitOut(ctx, dir, "show", rev)
+	return []byte(out), err
+}
+
+func standardsAt(ctx context.Context, dir, base string) ([]string, error) {
+	out, err := gitOut(ctx, dir, "ls-tree", "-r", "--name-only", base)
 	if err != nil {
 		return nil, err
 	}

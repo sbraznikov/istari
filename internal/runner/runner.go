@@ -799,6 +799,14 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 		}
 	}
 	run.Transcript = filepath.Join(r.opts.DataDir, "runs", run.ID+".jsonl")
+	if slot.Role == "reviewer" && tk.Delivery.Mode == "direct" {
+		identity, err := NewReviews(r.ws, r.opts.Journal).DirectIdentity(bg, tk.Ref, task.ID)
+		if err != nil {
+			fail(err.Error())
+			return nil
+		}
+		run.ReviewInput = &identity
+	}
 	token, err := r.runs.create(bg, &run, waived...)
 	if err != nil {
 		fail("run: " + err.Error())
