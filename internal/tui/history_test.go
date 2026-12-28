@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/tui"
 )
@@ -27,7 +29,7 @@ func TestDetailShowsOutcomesInReverseOrderAndKeepsTechnicalNotesInTheJournal(t *
 			t.Errorf("missing %q", want)
 		}
 	}
-	for _, hidden := range []string{"command_execution", "planning →", "unknown", "unavailable", "internal command output", "JOURNAL", "WORK STATE", "RUN HISTORY"} {
+	for _, hidden := range []string{"command_execution", "unknown", "unavailable", "internal command output", "JOURNAL", "WORK STATE", "RUN HISTORY"} {
 		if strings.Contains(view, hidden) {
 			t.Errorf("unexpected %q", hidden)
 		}
@@ -44,21 +46,45 @@ func TestDetailShowsOutcomesInReverseOrderAndKeepsTechnicalNotesInTheJournal(t *
 	}
 }
 
-func TestHistoryKeepsRecentResultsAndTheJournalRetainsOlderEntries(t *testing.T) {
+func TestHistoryKeepsAllAgentsAndAttemptsForTheSelectedTicket(t *testing.T) {
 	t.Parallel()
-	row := tui.TicketRow{Ref: "#1", State: "planning", Title: "Export", Journal: []journal.Entry{{Kind: journal.Answer, Text: "Old answer"}}}
-	for _, name := range []string{"One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Eight"} {
-		row.Journal = append(row.Journal, journal.Entry{Kind: journal.Checkpoint, Checkpoint: &journal.CheckpointEntry{Done: name}})
+	row := tui.TicketRow{Ref: "#1", State: "planning", Title: "Export", Journal: []journal.Entry{
+		{Kind: journal.Comment, Actor: "agent:planner-1", Text: "Oldest work"},
+		{Kind: journal.Transition, Actor: "agent:planner-1", Transition: &journal.TransitionEntry{From: "ready", To: "planning"}},
+		{Kind: journal.Plan, Actor: "agent:planner-1", Plan: &journal.PlanEntry{Summary: "Export plan"}},
+		{Kind: journal.Comment, Actor: "agent:planner-1", Text: "Handoff to implementation"},
+		{Kind: journal.Transition, Transition: &journal.TransitionEntry{From: "planning", To: "in_progress"}},
+		{Kind: journal.Checkpoint, Actor: "agent:implementer-1", Checkpoint: &journal.CheckpointEntry{Done: "Repeated checkpoint"}},
+		{Kind: journal.Checkpoint, Actor: "agent:implementer-2", Checkpoint: &journal.CheckpointEntry{Done: "Repeated checkpoint"}},
+		{Kind: journal.Comment, Actor: "agent:implementer-2", Text: "Handoff to review"},
+		{Kind: journal.Transition, Transition: &journal.TransitionEntry{From: "in_progress", To: "in_review"}},
+		{Kind: journal.Review, Actor: "agent:reviewer-1", Review: &journal.ReviewEntry{Verdict: "changes_requested"}},
+		{Kind: journal.Comment, Actor: "agent:implementer-2", Text: "Newest work"},
+	}}
+	options := tui.Options{Width: 90, Height: 45, Projects: []tui.Status{{Tickets: []tui.TicketRow{row, {Ref: "#2", State: "planning", Title: "Other ticket", Journal: []journal.Entry{{Kind: journal.Comment, Text: "Unrelated history"}}}}}}}
+	m := newModel(t, options)
+	clicked, _ := m.Update(tea.MouseMsg{X: 4, Y: 2, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
+	opened := press(newModel(t, options), "enter")
+	if clicked.View() != opened.View() {
+		t.Fatal("click and Enter show different history")
 	}
-	m := press(newModel(t, tui.Options{Width: 90, Height: 45, Projects: []tui.Status{{Tickets: []tui.TicketRow{row}}}}), "enter")
-	view := plain(m.View())
-	if strings.Contains(view, "Old answer") || strings.Count(view, "Eight") != 1 || !strings.Contains(view, "One") {
-		t.Error("expected eight recent distinct outcomes")
+	for _, model := range []tui.Model{clicked.(tui.Model), opened} {
+		view := plain(model.View())
+		if strings.Count(view, "Repeated checkpoint") != 2 || strings.Contains(view, "Unrelated history") {
+			t.Errorf("history lost distinct attempts or mixed tickets:\n%s", view)
+		}
+		for _, want := range []string{"Newest work", "reviewer-1", "Handoff to review", "implementer-2", "implementer-1", "Handoff to implementation", "planner-1", "Oldest work"} {
+			_, rest, ok := strings.Cut(view, want)
+			if !ok {
+				t.Fatalf("history omits or misorders %q:\n%s", want, view)
+			}
+			view = rest
+		}
+		if !strings.Contains(plain(press(model, "pgdown", "pgdown").View()), "Oldest work") {
+			t.Error("oldest entry is unreachable")
+		}
 	}
-	if !strings.Contains(plain(press(m, "J").View()), "Old answer") {
-		t.Error("journal lost the old answer")
-	}
-	if !strings.Contains(footerOf(m), "journal") {
+	if !strings.Contains(footerOf(opened), "journal") {
 		t.Error("detail footer omits the journal key")
 	}
 }

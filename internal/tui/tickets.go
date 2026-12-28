@@ -796,6 +796,9 @@ func (m Model) timeline(entries []journal.Entry, w int) []string {
 		if label != "" {
 			line = append(line, seg{s.fg(RoleText).Bold(true), label + " "})
 		}
+		if e.Actor != "" {
+			line = append(line, seg{dim, actorName(e.Actor) + "  "})
+		}
 		out = append(out, m.wrapSegments(w, append(line, seg{s.fg(RoleText), text})...)...)
 		under := ""
 		if a, ok := answers[e.ID]; ok && e.Kind == journal.Question {
@@ -843,9 +846,17 @@ func entryText(e journal.Entry) (label, text string, role Role) {
 	case e.Kind == journal.Decision && e.Decision != nil:
 		return "decision", e.Decision.Problem, RoleWarn
 	case e.Kind == journal.Plan && e.Plan != nil:
-		return "plan", strconv.Itoa(len(e.Plan.Slices)) + " slices · " + strconv.Itoa(len(e.Plan.Seams)) + " seams", RoleReview
+		text = strconv.Itoa(len(e.Plan.Slices)) + " slices · " + strconv.Itoa(len(e.Plan.Seams)) + " seams"
+		if e.Plan.Summary != "" {
+			text += " · " + e.Plan.Summary
+		}
+		return "plan", text, RoleReview
 	case e.Kind == journal.Review && e.Review != nil:
-		return "review", e.Review.Verdict, RoleReview
+		text = e.Review.Verdict
+		if e.Review.Summary != "" {
+			text += " · " + e.Review.Summary
+		}
+		return "review", text, RoleReview
 	case e.Kind == journal.Transition && e.Transition != nil:
 		t := e.Transition
 		text = t.From + " → " + t.To
