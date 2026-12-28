@@ -373,8 +373,8 @@ func TestDirectReviewCannotConsumeAnObsoleteOrIncompleteReport(t *testing.T) {
 					}
 					if state == "in_review" {
 						code, body := f.call(t, "run.complete", "review-token", api.RunCompleteRequest{Actor: "agent:reviewer-1"})
-						if change != "findings" && code == http.StatusOK {
-							t.Errorf("obsolete completion = %d: %s, want refusal", code, body)
+						if change != "findings" && (code != http.StatusConflict || !strings.Contains(body, "current candidate")) {
+							t.Errorf("obsolete completion = %d: %s, want invalid_state with guidance to review the current candidate", code, body)
 						}
 						if err := runner.NewRuns(f.store, f.srv.Tasks(), nil).EndLeftRunning(context.Background(), "review ended"); err != nil {
 							t.Fatal(err)

@@ -248,15 +248,16 @@ func (s *Server) reviewOf(ctx context.Context, ticket, task string) (int, bool, 
 				return 0, false, err
 			}
 			if tk.Delivery.Mode == "direct" {
+				changed := &core.Error{Code: core.CodeInvalidState, Message: "the direct report does not match the current candidate; start a review of the current candidate before istari complete", Err: pipeline.ErrReviewHeadChanged}
 				identity, err := s.reviews.DirectIdentity(ctx, ticket, task)
 				if errors.Is(err, runner.ErrReviewCandidateChanged) {
-					return 0, false, pipeline.ErrReviewHeadChanged
+					return 0, false, changed
 				}
 				if err != nil {
 					return 0, false, err
 				}
 				if identity != e.Review.CandidateIdentity || e.Review.Head != identity.Candidate {
-					return 0, false, pipeline.ErrReviewHeadChanged
+					return 0, false, changed
 				}
 				return max(len(e.Review.Findings), len(e.Review.Accepted)), true, nil
 			}
