@@ -276,7 +276,7 @@ func parseChecks(data []byte, raw map[string]any) (Checks, error) {
 				c.At = nil
 				for _, a := range list {
 					if s, _ := a.(string); s != AtCheckpoint && s != AtPR && s != AtDelivery {
-						return Checks{}, refuse("at", "at %q is not checkpoint or pr or delivery", fmt.Sprint(a))
+						return Checks{}, refuse("at", "at %q is not checkpoint, pr or delivery", fmt.Sprint(a))
 					}
 					c.At = append(c.At, a.(string))
 				}

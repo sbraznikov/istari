@@ -15,11 +15,16 @@ import (
 
 // RequireEvidence saves partial progress without completing or releasing the task.
 func (p *PullRequests) RequireEvidence(ctx context.Context, run Run, ref tickets.Ref, body string, input *journal.CompletionEvidence) error {
+	return p.cp.RequireEvidence(ctx, run, ref, body, input)
+}
+
+// RequireEvidence saves partial requirement evidence for a source commit.
+func (c *Checkpoints) RequireEvidence(ctx context.Context, run Run, ref tickets.Ref, body string, input *journal.CompletionEvidence) error {
 	head, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
 	if err != nil {
 		return err
 	}
-	entries, err := p.cp.journal.Stored(ctx, ref)
+	entries, err := c.journal.Stored(ctx, ref)
 	if err != nil {
 		return err
 	}
@@ -49,7 +54,7 @@ func (p *PullRequests) RequireEvidence(ctx context.Context, run Run, ref tickets
 		}
 		if changed {
 			note := journal.Entry{Kind: journal.Note, Actor: run.Agent(), Text: "Implementation evidence for " + head, Completion: &record}
-			if err := p.cp.journal.Append(ctx, ref, note); err != nil {
+			if err := c.journal.Append(ctx, ref, note); err != nil {
 				return err
 			}
 		}
