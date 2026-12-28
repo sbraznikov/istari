@@ -87,10 +87,11 @@ type DroppedFinding struct {
 
 // ReviewCheck is a report as code checked it.
 type ReviewCheck struct {
-	Head     string
-	Result   ReviewResult
-	Accepted []Finding
-	Dropped  []DroppedFinding
+	Candidate *journal.CandidateEntry
+	Head      string
+	Result    ReviewResult
+	Accepted  []Finding
+	Dropped   []DroppedFinding
 }
 
 // Reviews checks and records the reviewer's reports; code, not the reviewer,
@@ -108,11 +109,25 @@ func NewReviews(ws *Workspaces, j *journal.Journal) *Reviews {
 // Check verifies each finding of a report against the run's diff and the
 // sources it quotes; ticket is the ticket's text.
 func (r *Reviews) Check(ctx context.Context, run Run, res ReviewResult, ticket string) (ReviewCheck, error) {
+	return r.check(ctx, run, res, ticket, nil)
+}
+
+// CheckCandidate checks the recorded direct candidate, without a pull request.
+func (r *Reviews) CheckCandidate(ctx context.Context, run Run, res ReviewResult, ticket string, candidate *journal.CandidateEntry) (ReviewCheck, error) {
+	return r.check(ctx, run, res, ticket, candidate)
+}
+
+func (r *Reviews) check(ctx context.Context, run Run, res ReviewResult, ticket string, candidate *journal.CandidateEntry) (ReviewCheck, error) {
 	ref, err := tickets.ParseRef(run.Ticket)
 	if err != nil {
 		return ReviewCheck{}, err
 	}
-	diff, err := r.ws.reviewDiff(ctx, run.Ticket, run.Dir)
+	var diff reviewDiff
+	if candidate != nil {
+		diff, err = diffBetween(ctx, run.Dir, candidate.Base, candidate.Candidate)
+	} else {
+		diff, err = r.ws.reviewDiff(ctx, run.Ticket, run.Dir)
+	}
 	if err != nil {
 		return ReviewCheck{}, err
 	}
@@ -124,11 +139,16 @@ func (r *Reviews) Check(ctx context.Context, run Run, res ReviewResult, ticket s
 	if src.instructions, err = skill.Instruction("reviewer", mainFile); err != nil {
 		return ReviewCheck{}, err
 	}
-	head, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
-	if err != nil {
-		return ReviewCheck{}, err
+	head := ""
+	if candidate != nil {
+		head = candidate.Candidate
+	} else {
+		head, err = gitOut(ctx, run.Dir, "rev-parse", "HEAD")
+		if err != nil {
+			return ReviewCheck{}, err
+		}
 	}
-	out := ReviewCheck{Head: head, Result: res}
+	out := ReviewCheck{Head: head, Result: res, Candidate: candidate}
 	for _, f := range res.Findings {
 		reason := ""
 		if !diff.has(f.File, f.Line) {
@@ -244,6 +264,9 @@ func (r *Reviews) Record(ctx context.Context, run Run, c ReviewCheck) error {
 		verdict = VerdictChangesRequested
 	}
 	e := journal.ReviewEntry{Verdict: verdict, Task: run.Task, Head: c.Head}
+	if c.Candidate != nil {
+		e.Base, e.Candidate, e.Round = c.Candidate.Base, c.Candidate.Candidate, c.Candidate.Round
+	}
 	for _, f := range c.Accepted {
 		e.Findings = append(e.Findings, f.String())
 	}
@@ -306,11 +329,17 @@ func (w *Workspaces) reviewDiff(ctx context.Context, ticket, dir string) (review
 	if err != nil {
 		return reviewDiff{}, err
 	}
-	out, err := gitOut(ctx, dir, "diff", "--no-color", "--no-ext-diff", base, "HEAD")
+	d, err := diffBetween(ctx, dir, base, "HEAD")
+	d.main = main
+	return d, err
+}
+
+func diffBetween(ctx context.Context, dir, base, candidate string) (reviewDiff, error) {
+	out, err := gitOut(ctx, dir, "diff", "--no-color", "--no-ext-diff", base, candidate, "--")
 	if err != nil {
 		return reviewDiff{}, err
 	}
-	d := reviewDiff{main: main, base: base, files: map[string][][2]int{}}
+	d := reviewDiff{base: base, files: map[string][][2]int{}}
 	var file string
 	for _, line := range strings.Split(out, "\n") {
 		switch {

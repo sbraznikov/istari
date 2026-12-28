@@ -194,6 +194,10 @@ type MainCheck struct {
 
 // ReviewEntry is the result of the review stage; the details are in the PR.
 type ReviewEntry struct {
+	Base      string `json:"base,omitempty"`
+	Candidate string `json:"candidate,omitempty"`
+	Round     string `json:"round,omitempty"`
+
 	Head string `json:"head,omitempty"` // the reviewed worktree commit
 
 	Verdict  string   `json:"verdict"`

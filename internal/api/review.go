@@ -50,7 +50,9 @@ func (s *Server) submitReview(ctx context.Context, r ReviewSubmitRequest) (any, 
 	}
 	// Published before it is recorded: a review the code host cannot take
 	// leaves nothing behind, and the next run does it again (spec section 4.2).
-	err = s.publishReview(ctx, run.Ticket, checked)
+	if checked.Candidate == nil {
+		err = s.publishReview(ctx, run.Ticket, checked)
+	}
 	if errors.Is(err, tickets.ErrUnavailable) {
 		return nil, s.rejectOrYield(ctx, run, err)
 	}
@@ -94,6 +96,21 @@ func (s *Server) checkReview(ctx context.Context, run runner.Run, raw string) (r
 	t, err := s.tracker.Get(ctx, ref)
 	if err != nil {
 		return runner.ReviewCheck{}, err
+	}
+	tk, err := s.tickets.Get(ctx, run.Ticket)
+	if err != nil {
+		return runner.ReviewCheck{}, err
+	}
+	if tk.Delivery.Mode == "direct" {
+		entries, err := journal.New(nil, s.store, nil).Stored(ctx, ref)
+		if err != nil {
+			return runner.ReviewCheck{}, err
+		}
+		candidate := journal.Summarize(entries).Candidate
+		if candidate == nil || candidate.Base == "" || candidate.Candidate == "" || candidate.Round == "" {
+			return runner.ReviewCheck{}, fmt.Errorf("review: submit a direct candidate before review")
+		}
+		return s.reviews.CheckCandidate(ctx, run, res, journal.StripWorkState(t.Body), candidate)
 	}
 	checked, err := s.reviews.Check(ctx, run, res, journal.StripWorkState(t.Body))
 	if err != nil {
