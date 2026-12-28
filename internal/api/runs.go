@@ -47,6 +47,30 @@ func (s *Server) rejectOrYield(ctx context.Context, run runner.Run, err error) e
 // run active so the implementer can finish its work (spec section 4.3).
 // Without GitHub access there are no pull requests to require.
 func (s *Server) requirePullRequest(ctx context.Context, run runner.Run, evidence *journal.CompletionEvidence) error {
+	tk, err := s.tickets.Get(ctx, run.Ticket)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if tk.Delivery.Mode == "direct" {
+		if s.saves == nil {
+			return &core.Error{Code: core.CodeInvalidState, Message: "restore the workspace and submit a candidate before completion"}
+		}
+		if err := s.saves.RequireSubmitted(ctx, run, tk.Delivery); err != nil {
+			return err
+		}
+		ref, err := tickets.ParseRef(run.Ticket)
+		if err != nil {
+			return err
+		}
+		if s.tracker == nil {
+			return &core.Error{Code: core.CodeInvalidState, Message: "restore tracker access before completion"}
+		}
+		ticket, err := s.tracker.Get(ctx, ref)
+		if err != nil {
+			return err
+		}
+		return s.saves.RequireEvidence(ctx, run, ref, ticket.Body, evidence)
+	}
 	if s.watch == nil {
 		return nil
 	}

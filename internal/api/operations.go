@@ -560,6 +560,35 @@ func (s *Server) operations() map[string]operation {
 		"whoami":   read(func(ctx context.Context, _ Empty) (any, error) { return s.whoami(ctx) }),
 		// pr.open is istari pr open (spec 7.7): the full checks run by code,
 		// the description checked, a draft linked to the ticket.
+		"delivery.submit": write(okAgain, func(ctx context.Context, r ActorRequest) (any, error) {
+			run, agent := runOf(ctx)
+			if !agent || run.Role != "implementer" {
+				return nil, &core.Error{Code: CodeTokenForbidden, Message: "delivery submission needs an implementer run token"}
+			}
+			tk, err := s.tickets.Get(ctx, run.Ticket)
+			if err != nil {
+				return nil, err
+			}
+			if tk.Delivery.Mode != "direct" || run.Completed != "" {
+				return nil, &core.Error{Code: core.CodeInvalidState, Message: "submit an active direct implementation"}
+			}
+			if s.saves == nil {
+				return nil, &core.Error{Code: core.CodeInvalidState, Message: "configure workspaces before submission"}
+			}
+			candidate, err := s.saves.Submit(ctx, run, tk.Delivery)
+			if errors.Is(err, runner.ErrMainRed) {
+				if _, holdErr := s.tickets.SetHold(ctx, "system", run.Ticket, "needs_input"); holdErr != nil {
+					return nil, holdErr
+				}
+				if _, yieldErr := s.runs.Yield(ctx, run.ID, err.Error()); yieldErr != nil {
+					return nil, yieldErr
+				}
+			}
+			if err != nil {
+				return nil, &core.Error{Code: core.CodeInvalidState, Message: err.Error()}
+			}
+			return candidate, nil
+		}),
 		"pr.open": write(okAgain, func(ctx context.Context, r PROpenRequest) (any, error) {
 			run, isAgent := runOf(ctx)
 			switch {
@@ -567,7 +596,15 @@ func (s *Server) operations() map[string]operation {
 				return nil, &core.Error{Code: runner.CodeTokenInvalid, Message: "istari pr open is for the implementer: it needs the run token in ISTARI_TOKEN"}
 			case run.Role != "implementer":
 				return nil, &core.Error{Code: CodeTokenForbidden, Message: "only the implementer opens a pull request, not the " + run.Role}
-			case s.prs == nil:
+			}
+			ticket, err := s.tickets.Get(ctx, run.Ticket)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return nil, err
+			}
+			if ticket.Delivery.Mode == "direct" {
+				return nil, &core.Error{Code: core.CodeInvalidState, Message: "direct mode requires istari delivery submit instead of a pull request"}
+			}
+			if s.prs == nil {
 				return nil, &core.Error{Code: core.CodeInvalidState, Message: "pull requests are off: istari has no GitHub access"}
 			}
 			pr, err := s.prs.Open(ctx, run, r.Title, r.Body)
