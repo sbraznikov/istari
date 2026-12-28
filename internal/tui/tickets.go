@@ -776,14 +776,16 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 func (m Model) timeline(entries []journal.Entry, w int) []string {
 	s := m.st
 	dim := s.fg(RoleTextDim)
-	answers := map[string]journal.Entry{}
+	answers := map[string][]journal.Entry{}
 	asked := map[string]bool{}
 	for _, e := range entries {
 		switch e.Kind {
 		case journal.Answer:
-			answers[e.ID] = e
+			answers[e.ID] = append(answers[e.ID], e)
 		case journal.Question:
-			asked[e.ID] = true
+			if e.ID != "" {
+				asked[e.ID] = true
+			}
 		}
 	}
 	var out []string
@@ -800,15 +802,21 @@ func (m Model) timeline(entries []journal.Entry, w int) []string {
 			line = append(line, seg{dim, actorName(e.Actor) + "  "})
 		}
 		out = append(out, m.wrapSegments(w, append(line, seg{s.fg(RoleText), text})...)...)
-		under := ""
-		if a, ok := answers[e.ID]; ok && e.Kind == journal.Question {
-			under = "answer: " + a.Text + " · " + actorName(a.Actor)
+		var under []string
+		if e.Kind == journal.Question && e.ID != "" {
+			for _, a := range slices.Backward(answers[e.ID]) {
+				text := "answer: " + a.Text
+				if a.Actor != "" {
+					text += " · " + actorName(a.Actor)
+				}
+				under = append(under, text)
+			}
 		}
 		if e.Kind == journal.Decision && e.Decision != nil {
-			under = choice(*e.Decision)
+			under = append(under, choice(*e.Decision))
 		}
-		if under != "" {
-			out = append(out, m.wrapSegments(w, seg{dim, "      │ " + under})...)
+		for _, text := range under {
+			out = append(out, m.wrapSegments(w, seg{dim, "      │ " + text})...)
 		}
 	}
 	return out
@@ -859,11 +867,21 @@ func entryText(e journal.Entry) (label, text string, role Role) {
 		return "review", text, RoleReview
 	case e.Kind == journal.Transition && e.Transition != nil:
 		t := e.Transition
+		if t.From != t.To {
+			switch t.To {
+			case "planning", "in_progress", "in_review", "awaiting_approval":
+				return strings.ToLower(stageTitle(t.To)), "Started " + strings.ToLower(stageTitle(t.To)) + ".", RoleReview
+			case "done":
+				return "done", "Ticket completed.", RoleReview
+			case "canceled":
+				return "canceled", "Ticket canceled.", RoleReview
+			}
+		}
 		text = t.From + " → " + t.To
 		if t.Hold != "" {
 			text += " · hold " + t.Hold
 		}
-		return "", text, RoleReview
+		return "transition", text, RoleReview
 	case e.Kind == journal.CI && e.CI != nil:
 		return "ci", e.CI.Check + " · " + shortCommit(e.CI.Commit), RoleErr
 	case e.Kind == journal.Question || e.Kind == journal.Answer || e.Kind == journal.Comment:
@@ -880,13 +898,17 @@ func choice(d journal.DecisionEntry) string {
 	if d.Chosen == "" {
 		return d.Status + ", recommends " + d.Recommended
 	}
-	gist := ""
+	gist := d.Chosen
 	for _, o := range d.Options {
 		if o.Letter == d.Chosen {
-			gist = ": " + o.Gist
+			gist = o.Gist
 		}
 	}
-	return "chosen " + d.Chosen + gist + " · " + actorName(d.ChosenBy)
+	text := "choice: " + gist
+	if d.ChosenBy != "" {
+		text += " · " + actorName(d.ChosenBy)
+	}
+	return text
 }
 
 // ticketRef is the short ticket reference of docs/tui/tickets.png:

@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"strings"
+	"regexp"
 	"testing"
 	"time"
 
@@ -44,6 +45,75 @@ func TestDetailShowsOutcomesInReverseOrderAndKeepsTechnicalNotesInTheJournal(t *
 	if !strings.Contains(plain(press(m, "J").View()), "command_execution") {
 		t.Error("J did not open the full journal")
 	}
+}
+
+func TestWorkTimelineShowsStylesActorsAndAssociatedAnswers(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		entry journal.Entry
+		label, text, color string
+	}{
+		{"checkpoint", journal.Entry{Kind: journal.Checkpoint, Checkpoint: &journal.CheckpointEntry{Done: "Saved tests", Commit: "1234567890", Red: true}}, "checkpoint", "Saved tests · 1234567, red", "err"},
+		{"plan", journal.Entry{Kind: journal.Plan, Plan: &journal.PlanEntry{Summary: "Plan summary", Slices: []string{"one"}, Seams: []string{"model"}}}, "plan", "1 slices · 1 seams · Plan summary", "review"},
+		{"review", journal.Entry{Kind: journal.Review, Review: &journal.ReviewEntry{Verdict: "rework", Summary: "Review summary"}}, "review", "rework · Review summary", "review"},
+		{"ci", journal.Entry{Kind: journal.CI, CI: &journal.CIEntry{Check: "test failed", Commit: "abcdef1234"}}, "ci", "test failed · abcdef1", "err"},
+		{"question", journal.Entry{Kind: journal.Question, Text: "Which target?"}, "question", "Which target?", "text"},
+		{"answer", journal.Entry{Kind: journal.Answer, Text: "Use local refs"}, "answer", "Use local refs", "text"},
+		{"decision", journal.Entry{Kind: journal.Decision, Decision: &journal.DecisionEntry{Problem: "Where to save?"}}, "decision", "Where to save?", "warn"},
+		{"comment", journal.Entry{Kind: journal.Comment, Text: "Checked recovery"}, "comment", "Checked recovery", "text"},
+		{"stage", journal.Entry{Kind: journal.Transition, Transition: &journal.TransitionEntry{From: "ready", To: "planning"}}, "planning", "Started planning.", "review"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := tc.entry
+			e.At = time.Date(2026, 12, 28, 16, 32, 0, 0, time.FixedZone("east", 2*60*60))
+			e.Actor = "agent:planner-1"
+			options := tui.Options{Theme: signalTheme(), Profile: tui.ProfileTrueColor, Width: 90, Height: 25, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", Title: "Work", State: "planning", Journal: []journal.Entry{e}}}}}}
+			view := press(newModel(t, options), "enter").View()
+			line := lineOf(t, view, "●")
+			for _, want := range []string{"14:32 ● " + tc.label + " planner-1", tc.text} {
+				if !strings.Contains(plain(line), want) {
+					t.Errorf("timeline line = %q, want %q", plain(line), want)
+				}
+			}
+			if got := runeRoles(line, "●"); len(got) != 1 || got[0] != tc.color {
+				t.Errorf("dot roles = %v, want %s", got, tc.color)
+			}
+			if !regexp.MustCompile("\x1b\\[[0-9;]*1[0-9;]*m" + tc.label).MatchString(line) {
+				t.Errorf("entry type is not bold: %q", line)
+			}
+			options.Profile = tui.ProfileNoColor
+			if !strings.Contains(plain(press(newModel(t, options), "enter").View()), tc.text) {
+				t.Error("monochrome history lost entry text")
+			}
+		})
+	}
+	t.Run("associations", func(t *testing.T) {
+		t.Parallel()
+		entries := []journal.Entry{
+			{Kind: journal.Question, ID: "q1", Text: "First question"},
+			{Kind: journal.Answer, ID: "q1", Actor: "human:owner", Text: "First answer"},
+			{Kind: journal.Answer, ID: "q1", Actor: "human:owner", Text: "First answer"},
+			{Kind: journal.Question, ID: "q2", Text: "Second question"},
+			{Kind: journal.Answer, ID: "q2", Text: "Second answer"},
+			{Kind: journal.Question, ID: "q3", Text: "Unanswered question"},
+			{Kind: journal.Answer, ID: "missing", Text: "Orphan answer"},
+			{Kind: journal.Decision, Decision: &journal.DecisionEntry{Problem: "Where to save?", Chosen: "A", ChosenBy: "human:owner", Options: []journal.Option{{Letter: "A", Gist: "Local refs"}}}},
+		}
+		m := press(newModel(t, tui.Options{Width: 90, Height: 35, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", Title: "Work", State: "planning", Journal: entries}}}}}), "enter")
+		view := plain(m.View())
+		if strings.Count(view, "│ answer: First answer · owner") != 2 {
+			t.Errorf("distinct recorded answers were lost:\n%s", view)
+		}
+		for _, want := range []string{"Where to save?", "│ choice: Local refs · owner", "Orphan answer", "Unanswered question", "Second question", "│ answer: Second answer", "First question", "│ answer: First answer"} {
+			_, rest, ok := strings.Cut(view, want)
+			if !ok {
+				t.Fatalf("association omits or misorders %q:\n%s", want, view)
+			}
+			view = rest
+		}
+	})
 }
 
 func TestHistoryKeepsAllAgentsAndAttemptsForTheSelectedTicket(t *testing.T) {

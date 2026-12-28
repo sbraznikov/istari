@@ -267,11 +267,11 @@ func TestJShowsTheSelectedTicketJournalNewestFirst(t *testing.T) {
 		"22:47 ● checkpoint implementer-1  slice 2 green · a41c9e2",
 		"22:40 ● assumption implementer-1  cache size from config",
 		"22:31 ● decision implementer-1  v1 exporter",
-		"│ chosen B: keep v1 exporter · alex",
+		"│ choice: keep v1 exporter · alex",
 		"22:20 ● question implementer-1  reverse format for v1?",
 		"│ answer: no · alex",
 		"22:05 ● plan planner-1  3 slices · 2 seams",
-		"21:58 ● system  ready → planning",
+		"21:58 ● planning system  Started planning.",
 	}
 	at := 0
 	for _, w := range want {
