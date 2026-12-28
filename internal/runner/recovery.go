@@ -73,18 +73,9 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	if err != nil {
 		return journal.Entry{}, err
 	}
-	previous := head
-	for i := len(entries) - 1; i >= 0; i-- {
-		if cp := entries[i].Checkpoint; cp != nil {
-			if cp.Snapshot != "" {
-				previous = cp.Snapshot
-				break
-			}
-			if cp.Commit != "" {
-				previous = cp.Commit
-				break
-			}
-		}
+	previous, _, err := c.previous(ctx, run, ws, entries)
+	if err != nil {
+		return journal.Entry{}, err
 	}
 	files, err := git("", "diff", "--name-status", "-M", previous, content)
 	if err != nil {

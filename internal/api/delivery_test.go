@@ -29,6 +29,11 @@ func TestDeliverySubmitRecordsASquashCandidateWithoutAPullRequest(t *testing.T) 
 	testDeliverySubmit(t, deliveryScenario{})
 }
 
+func TestDeliverySubmitAcceptsATargetWithoutMainAncestry(t *testing.T) {
+	t.Parallel()
+	testDeliverySubmit(t, deliveryScenario{checkName: "orphan"})
+}
+
 func TestDeliverySubmitIntegratesAnAdvancedTargetWithoutChangingTheSource(t *testing.T) {
 	t.Parallel()
 	testDeliverySubmit(t, deliveryScenario{advance: true})
@@ -42,6 +47,11 @@ func TestDeliverySubmitRefusesConflictsWithoutChangingTheSourceOrTarget(t *testi
 func TestDeliverySubmitRunsFullChecksOnTheCandidate(t *testing.T) {
 	t.Parallel()
 	testDeliverySubmit(t, deliveryScenario{full: true})
+}
+
+func TestDeliverySubmitReadsFinalChecksFromTheTargetBase(t *testing.T) {
+	t.Parallel()
+	testDeliverySubmit(t, deliveryScenario{full: true, checkName: "target"})
 }
 
 func TestDeliverySubmitRecordsFailedFinalChecksWithoutAdvancingImplementation(t *testing.T) {
@@ -196,8 +206,24 @@ func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 		git(seed, "commit", "-m", "checks")
 	}
 	git(seed, "push", "origin", "main")
-	git(seed, "checkout", "-b", "dev")
+	if scenario.checkName == "orphan" {
+		git(seed, "checkout", "--orphan", "dev")
+	} else {
+		git(seed, "checkout", "-b", "dev")
+	}
 	git(seed, "commit", "--allow-empty", "-m", "dev")
+	if scenario.checkName == "target" {
+		data, err := os.ReadFile(filepath.Join(seed, ".istari", "pipeline.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := string(data) + "[checks.target]\nrun = \"echo target > '" + artifact + ".target'\"\nat = [\"delivery\"]\n"
+		if err := os.WriteFile(filepath.Join(seed, ".istari", "pipeline.toml"), []byte(config), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(seed, "add", ".istari/pipeline.toml")
+		git(seed, "commit", "-m", "target checks")
+	}
 	if scenario.baseline == "green" {
 		if err := os.Remove(filepath.Join(seed, "main-only")); err != nil {
 			t.Fatal(err)
@@ -500,6 +526,12 @@ func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 		lines := strings.Fields(string(data))
 		if len(lines) != 2 || lines[0] != got.Candidate || lines[1] == ws.Dir {
 			t.Fatalf("checked head and directory = %s", data)
+		}
+		if scenario.checkName == "target" {
+			data, err := os.ReadFile(artifact + ".target")
+			if err != nil || string(data) != "target\n" {
+				t.Fatalf("target check = %q, %v, want target", data, err)
+			}
 		}
 		for _, moment := range []string{"pr", "delivery", "both", "checkpoint"} {
 			data, err := os.ReadFile(artifact + "." + moment)

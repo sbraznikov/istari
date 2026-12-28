@@ -58,6 +58,13 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 	if last != nil && last.Red {
 		return nil, fmt.Errorf("delivery: checkpoint checks failed: %s; fix the failure and checkpoint before submission", failedChecks(last))
 	}
+	if err := commitLeftovers(ctx, run, "Submit ticket\n\nTicket: "+run.Ticket); err != nil {
+		return nil, err
+	}
+	// Keep the source reachable after recovery in another clone.
+	if err := c.push(ctx, ws, run.Dir); err != nil {
+		return nil, err
+	}
 	if err := c.ws.fetch(ctx, c.ws.clonePath(ws.Repo)); err != nil {
 		return nil, err
 	}
@@ -103,9 +110,17 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 		return nil, err
 	}
 	entry := &journal.CandidateEntry{Mode: "direct", Target: settings.TargetBranch, Base: base, SourceBranch: sourceBranch, SourceHead: source, Candidate: head, Ref: "refs/heads/" + branch, Round: run.Task}
-	checks, err := c.ws.checks(ctx, ws.Repo)
-	if err != nil {
-		return nil, err
+	var checks pipeline.Checks
+	if hasRef(ctx, dir, base+":"+pipeline.Path) {
+		data, err := gitOut(ctx, dir, "show", base+":"+pipeline.Path)
+		if err != nil {
+			return nil, err
+		}
+		config, err := pipeline.Parse([]byte(data))
+		if err != nil {
+			return nil, err
+		}
+		checks = config.Checks
 	}
 	result := &journal.CheckpointEntry{Done: "candidate checks", Commit: head, Checks: map[string]string{}}
 	candidateRun := run
