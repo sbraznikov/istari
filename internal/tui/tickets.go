@@ -694,6 +694,13 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 			body = append(body, m.wrapSegments(inner, seg{s.fg(RoleWarn), "? " + q})...)
 		}
 	}
+	for _, e := range r.Journal {
+		if e.Kind != journal.Decision || e.Decision == nil || e.Decision.Status != "proposed" || e.Decision.Chosen != "" {
+			continue
+		}
+		body = append(body, dim.Bold(true).Render("PENDING · DECISION"))
+		body = append(body, m.wrapSegments(inner, seg{s.fg(RoleWarn), e.Decision.Problem})...)
+	}
 	active := false
 	for _, slot := range m.opts.Agents.Slots {
 		run := slot.Run

@@ -158,3 +158,56 @@ func TestHistoryKeepsAllAgentsAndAttemptsForTheSelectedTicket(t *testing.T) {
 		t.Error("detail footer omits the journal key")
 	}
 }
+
+func TestDefaultHistoryKeepsPendingItemsAndOnDemandJournalAndRunAccess(t *testing.T) {
+	t.Parallel()
+	var opened []string
+	row := tui.TicketRow{Ref: "#1", Title: "Restore checkpoint", State: "in_progress", Children: []string{"#2"}, Runs: []tui.TicketRun{{ID: "attempt-1", Profile: "implementer-1"}, {ID: "attempt-2", Profile: "implementer-2"}}, Journal: []journal.Entry{
+		{Kind: journal.Comment, Text: "Checked recovery rules"},
+		{Kind: journal.Note, Text: "command_execution private raw events"},
+		{Kind: journal.Question, ID: "answered", Text: "Previous question"},
+		{Kind: journal.Answer, ID: "answered", Text: "Previous answer"},
+		{Kind: journal.Decision, Decision: &journal.DecisionEntry{Problem: "Choose snapshot storage", Status: "proposed", Recommended: "A", Options: []journal.Option{{Letter: "A", Gist: "Local refs"}}}},
+		{Kind: journal.CI, CI: &journal.CIEntry{Check: "test failed", Output: "CI raw output"}},
+		{Kind: journal.Checkpoint, Checkpoint: &journal.CheckpointEntry{Done: "Saved recovery", Checks: map[string]string{"test": "red"}, Failures: map[string]string{"test": "checkpoint raw output"}}},
+	}}
+	row.WorkState.PR = "https://github.com/acme/service/pull/42"
+	m := press(newModel(t, tui.Options{Width: 90, Height: 45, Projects: []tui.Status{{Tickets: []tui.TicketRow{row, {Ref: "#2", Title: "Child recovery", State: "in_review"}}, Waiting: []tui.WaitingItem{{Ticket: "#1", Kind: tui.WaitingQuestion, Question: "pending", Text: "Keep current files?"}}}}, RunLog: func(id string) ([]string, error) {
+		opened = append(opened, id)
+		return []string{"Full transcript"}, nil
+	}}), "enter")
+	view := plain(m.View())
+	for _, want := range []string{"Restore checkpoint", "Keep current files?", "Choose snapshot storage", "WORK HISTORY", "Saved recovery", "Checked recovery rules", "✗ test", "Review", "Child recovery"} {
+		_, rest, ok := strings.Cut(view, want)
+		if !ok {
+			t.Fatalf("default detail omits or misorders %q:\n%s", want, view)
+		}
+		view = rest
+	}
+	view = plain(m.View())
+	if !strings.Contains(view, row.WorkState.PR) {
+		t.Error("delivery link is missing")
+	}
+	for _, hidden := range []string{"command_execution", "raw events", "CI raw output", "checkpoint raw output", "Full transcript", "RUN HISTORY"} {
+		if strings.Contains(view, hidden) {
+			t.Errorf("default history includes %q", hidden)
+		}
+	}
+	if !strings.Contains(plain(press(m, "J").View()), "command_execution private raw events") {
+		t.Error("journal does not retain technical notes")
+	}
+	if press(m, "J", "J").View() != m.View() {
+		t.Error("J does not return to default history")
+	}
+	if !strings.Contains(plain(press(m, "A").View()), "PREVIOUS ANSWERS") {
+		t.Error("A does not show previous answers")
+	}
+	m = press(m, "R")
+	if !strings.Contains(plain(m.View()), "attempt-1 implementer-1") {
+		t.Error("R does not show recorded runs")
+	}
+	m = press(m, "l", "esc", "]", "l")
+	if strings.Join(opened, ",") != "attempt-1,attempt-2" || !strings.Contains(plain(m.View()), "Full transcript") {
+		t.Errorf("recorded run logs = %v, want both attempts", opened)
+	}
+}
