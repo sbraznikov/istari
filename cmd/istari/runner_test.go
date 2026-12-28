@@ -184,11 +184,11 @@ func TestTheRunnerRunsAnAgentInTheTicketWorktreeWithItsToken(t *testing.T) {
 	if out, err := exec.Command("git", "-C", filepath.Join(server, "acme", "web.git"), "rev-parse", "--verify", "istari/5/add-limits").CombinedOutput(); err != nil {
 		t.Errorf("the own branch did not reach the remote: %s", out)
 	}
-	if cp := read("checkpoint"); !strings.Contains(cp, "commit") || strings.Contains(cp, "istari:") {
+	if cp := read("checkpoint"); !strings.Contains(cp, "snapshot") || strings.Contains(cp, "istari:") {
 		t.Errorf("istari checkpoint: %s", cp)
 	}
 	if files, err := exec.Command("git", "-C", filepath.Join(server, "acme", "web.git"), "ls-tree", "--name-only", "istari/5/add-limits").CombinedOutput(); err != nil || !strings.Contains(string(files), "feature.txt") {
-		t.Errorf("the checkpoint did not push the work: %s %v", files, err)
+		t.Errorf("final delivery did not push the work: %s %v", files, err)
 	}
 	if comments := gh.Issue(5).Comments; len(comments) == 0 || !strings.Contains(comments[len(comments)-1].Body, "**Checkpoint**") {
 		t.Errorf("no checkpoint entry on the ticket: %+v", comments)

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
@@ -26,8 +28,13 @@ type TicketRow struct {
 	// Size is XS…XL; "": not sized, the table shows "·".
 	Size  string
 	State string
+	// DeliveryMode and TargetBranch are the recorded delivery selection.
+	// Empty fields mean that the selection is not known.
+	DeliveryMode, TargetBranch string
 	// Hold is the hold reason; "": no hold.
 	Hold string
+	// Waiting is the queue reason or blocker reported by ticket.list.
+	Waiting string
 	// Round is the review round and Rounds the rounds the ticket may have
 	// (spec section 7.6); the table shows them next to in_review.
 	Round, Rounds int
@@ -43,14 +50,30 @@ type TicketRow struct {
 	Budget float64
 	// Needs are the tickets this one waits for, as its text names them.
 	Needs []string
+	// Soft are dependencies that permit work before delivery.
+	Soft []string
 	// Children are the references of the tickets a split made of this one
 	// (spec section 4.5); the table shows them under it.
 	Children []string
+	// CompletedChildren counts children in done, including other projects.
+	CompletedChildren int
+	// Updated is the last recorded activity. Completed is the completion time.
+	Updated, Completed time.Time
 	// Journal is the ticket journal in order, and WorkState the work state
 	// it gives: the preview shows what the ticket in the tracker shows
 	// (spec sections 4.6 and 10.2).
 	Journal   []journal.Entry
 	WorkState journal.WorkState
+	// Runs are the recorded attempts for this ticket, in feed order.
+	Runs []TicketRun
+}
+
+// TicketRun is the run metadata shown in expandable run history.
+type TicketRun struct {
+	ID, Profile, State        string
+	Started, Ended            time.Time
+	Cost                      float64
+	InputTokens, OutputTokens int64
 }
 
 // entry is a line of the table: a ticket, its depth in the tree of
@@ -521,7 +544,15 @@ func (m Model) ticketAction(key string) (_ Model, ok bool) {
 	case "o":
 		return m.open(r.URL), true
 	case "g":
+		if r.DeliveryMode == "direct" {
+			return m, true
+		}
 		return m.open(r.WorkState.PR), true
+	case "d":
+		if r.DeliveryMode == "direct" || r.WorkState.PR == "" {
+			return m, true
+		}
+		return m.open(strings.TrimRight(r.WorkState.PR, "/") + "/files"), true
 	default:
 		return m, false
 	}
@@ -536,7 +567,7 @@ const (
 )
 
 // sortNames name the orders in the panel title; the default has none.
-var sortNames = [...]string{sortPriority: "", sortAge: "by age", sortSpend: "by spend"}
+var sortNames = [...]string{sortPriority: "", sortAge: "by age", sortSpend: "by last activity"}
 
 // compare orders two rows in the order of m.sortBy: by priority, then the
 // oldest first (spec section 10.2); or the oldest first; or the highest
@@ -549,7 +580,7 @@ func (m Model) compare(a, b TicketRow) int {
 	case sortAge:
 		return cmp.Or(byAge, byPriority, ref)
 	case sortSpend:
-		return cmp.Or(cmp.Compare(b.Spent, a.Spent), byPriority, byAge, ref)
+		return cmp.Or(b.Updated.Compare(a.Updated), byPriority, byAge, ref)
 	}
 	return cmp.Or(byPriority, byAge, ref)
 }
@@ -558,7 +589,7 @@ func (m Model) compare(a, b TicketRow) int {
 // filter text, in any case.
 func (m Model) matches(r TicketRow) bool {
 	f := strings.ToLower(m.filter)
-	return strings.Contains(strings.ToLower(ticketRef(r.Ref)), f) ||
+	return strings.Contains(strings.ToLower(r.Ref), f) ||
 		strings.Contains(strings.ToLower(r.Title), f) || strings.Contains(r.State, f)
 }
 
@@ -585,11 +616,7 @@ func fit(w int, parts ...seg) string {
 	return b.String()
 }
 
-// workStateLabel is the width of the labels of the work state rows.
-const workStateLabel = 17
-
-// preview is the panel of the selected ticket (spec section 10.2): its
-// links, branch, work state and journal, the newest entry first.
+// preview renders the selected ticket at the current scroll position.
 func (m Model) preview(e entry, w, h int) []string {
 	body, note := m.previewContent(e, w)
 	top := 0
@@ -626,50 +653,121 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	r := e.row
 	inner := w - 4
 	dim, text, accent := s.fg(RoleTextDim), s.fg(RoleText), s.fg(RoleAccent)
-	budget := "$—"
-	if r.Budget > 0 {
-		budget = "$" + money(r.Budget)
+	note := stageTitle(r.State)
+	body := m.wrapSegments(inner, seg{text.Bold(true), r.Title})
+	if m.journalOpen && len(r.Journal) > 0 {
+		body = append(body, "", dim.Bold(true).Render("JOURNAL [J]"))
+		return append(body, m.timeline(r.Journal, inner)...), note
 	}
-	note := r.priority() + " · size " + cmp.Or(r.Size, "—") + " · $" + strconv.FormatFloat(r.Spent, 'f', 2, 64) + " / " + budget
-
-	body := []string{fit(inner, seg{text.Bold(true), r.Title})}
-	var links []seg
-	if e.parent != "" {
-		links = append(links, seg{dim, "parent "}, seg{accent, ticketRef(e.parent)})
-	}
-	if len(r.Needs) > 0 {
-		if len(links) > 0 {
-			links = append(links, seg{dim, " · "})
+	pendingPR, pendingHold, pendingQuestion := false, false, false
+	for _, it := range m.waiting() {
+		if it.Ticket == r.Ref && actionable(it) {
+			body = append(body, dim.Bold(true).Render("PENDING · "+age(it.Age)))
+			switch it.Kind {
+			case WaitingPullRequest:
+				pendingPR = it.PR != ""
+				body = append(body, dim.Bold(true).Render("PULL REQUEST"))
+				if pendingPR {
+					body = append(body, s.markdown(it.PR, inner)...)
+				}
+				if it.Refusal != "" {
+					body = append(body, dim.Bold(true).Render("AUTO-MERGE"))
+					body = append(body, m.wrapSegments(inner, seg{text, it.Refusal})...)
+				}
+			case WaitingHold:
+				pendingHold = true
+				body = append(body, dim.Bold(true).Render("HOLD"))
+				body = append(body, m.wrapSegments(inner, seg{text, strings.TrimSuffix(it.Hold+": "+core.HoldText(it.Hold), ": ")})...)
+			default:
+				pendingQuestion = true
+				label := "QUESTION"
+				if it.Spec {
+					label = "SPEC CHANGE"
+				}
+				body = append(body, dim.Bold(true).Render(label))
+				body = append(body, s.markdown(it.Text, inner)...)
+			}
 		}
-		needs := make([]string, len(r.Needs))
-		for i, n := range r.Needs {
-			needs[i] = ticketRef(n)
+	}
+	if !pendingQuestion {
+		for _, q := range r.WorkState.OpenQuestions {
+			body = append(body, m.wrapSegments(inner, seg{s.fg(RoleWarn), "? " + q})...)
 		}
-		links = append(links, seg{dim, "needs "}, seg{accent, strings.Join(needs, ", ")})
 	}
-	if len(links) > 0 {
-		body = append(body, fit(inner, links...))
+	active := false
+	for _, slot := range m.opts.Agents.Slots {
+		run := slot.Run
+		if run == nil || run.Ref != r.Ref {
+			continue
+		}
+		active = true
+		parts := []string{}
+		for _, part := range []string{slot.Profile, run.Stage, run.Detail} {
+			if part != "" {
+				parts = append(parts, part)
+			}
+		}
+		if len(parts) > 0 {
+			body = append(body, m.wrapSegments(inner, seg{dim, "Operation "}, seg{text, strings.Join(parts, " · ")})...)
+		}
+		if !run.Started.IsZero() {
+			body = append(body, dim.Render("Elapsed "+age(max(m.now().Sub(run.Started), 0))))
+		}
 	}
-	if r.WorkState.Branch != "" {
-		body = append(body, fit(inner, seg{dim, "branch "}, seg{text, r.WorkState.Branch}))
+	waiting := r.waitingSummary(m.status().Waiting)
+	if r.Hold != "" {
+		if !pendingHold && (!pendingQuestion || r.Hold != "needs_input") {
+			reason := r.Hold
+			if strings.HasPrefix(waiting, "hold: ") {
+				reason = strings.TrimPrefix(waiting, "hold: ")
+			}
+			body = append(body, m.wrapSegments(inner, seg{s.fg(RoleWarn), "◐ " + reason})...)
+		}
+	} else if !active && !pendingPR && waiting != "" && waiting != "-" {
+		body = append(body, m.wrapSegments(inner, seg{dim, "Waiting "}, seg{text, waiting})...)
 	}
-
-	ws := r.WorkState
-	stage := ws.Stage
-	if ws.Hold != "" {
-		stage += " (hold: " + ws.Hold + ")"
+	if r.DeliveryMode == "direct" {
+		body = append(body, dim.Render("Delivery direct"))
+		if r.TargetBranch != "" {
+			body = append(body, m.wrapSegments(inner, seg{dim, "Target "}, seg{text, r.TargetBranch})...)
+		}
 	}
-	body = append(body, "", dim.Bold(true).Render("WORK STATE"))
-	for _, row := range [][2]string{
-		{"Stage", stage}, {"Branch", ws.Branch}, {"PR", ws.PR}, {"Last checkpoint", ws.LastCheckpoint},
-		{"Open questions", strings.Join(ws.OpenQuestions, "; ")}, {"Next step", ws.Next},
-	} {
-		body = append(body, fit(inner, seg{dim, pad(row[0], workStateLabel)}, seg{text, cmp.Or(row[1], "—")}))
+	if !pendingPR && r.WorkState.PR != "" && r.DeliveryMode != "direct" {
+		body = append(body, m.wrapSegments(inner, seg{dim, "PR "}, seg{accent, r.WorkState.PR})...)
 	}
-
-	body = append(body, "", dim.Bold(true).Render("JOURNAL"))
-	body = append(body, m.timeline(r.Journal, inner)...)
-	return body, note
+	if m.runsOpen && len(r.Runs) > 0 {
+		body = append(body, "", dim.Bold(true).Render("RUN HISTORY [R]"))
+		for i, run := range r.Runs {
+			elapsed := "unknown"
+			if !run.Started.IsZero() {
+				end := run.Ended
+				if end.IsZero() && run.State == "running" {
+					end = m.now()
+				}
+				if !end.IsZero() {
+					elapsed = age(end.Sub(run.Started))
+				}
+			}
+			mark := "  "
+			if i == min(m.runSelection, len(r.Runs)-1) {
+				mark = "> "
+			}
+			body = append(body, m.wrapSegments(inner, seg{text, fmt.Sprintf("%s%s %s %s · $%.2f · elapsed %s · tokens %d in / %d out", mark, run.ID, run.Profile, run.State, run.Cost, elapsed, run.InputTokens, run.OutputTokens)})...)
+		}
+	}
+	if m.answersOpen {
+		var answers []journal.Entry
+		for _, e := range r.Journal {
+			if e.Kind == journal.Answer {
+				answers = append(answers, e)
+			}
+		}
+		if len(answers) > 0 {
+			body = append(body, "", dim.Bold(true).Render("PREVIOUS ANSWERS [A]"))
+			return append(body, m.timeline(answers, inner)...), note
+		}
+	}
+	return append(body, m.ticketHistory(r, inner)...), note
 }
 
 // timeline is the journal as the preview shows it, the newest entry first:

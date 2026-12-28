@@ -27,7 +27,7 @@ type hint struct{ key, label string }
 
 // footers are the key hints of each screen, from docs/tui/mockups.html.
 var footers = [len(tabNames)][]hint{
-	{{"⏎", "ticket"}, {"l", "full log"}, {"s", "stop run"}, {"p", "pause ticket"}, {"/", "filter"}, {"P", "project"}},
+	{{"⏎", "ticket"}, {"f", "filter"}, {"n", "Needs You"}, {"s", "sort"}, {"/", "search"}, {"P", "project"}},
 	{{"⏎", "open"}, {"r", "resume"}, {"p", "pause"}, {"t", "retry"}, {"x", "cancel"}, {"o", "tracker"}, {"g", "PR"}, {"/", "filter"}, {"s", "sort"}},
 	{{"a", "approve"}, {"r", "reject"}, {"g", "PR"}, {"u", "unhold"}, {"t", "retry"}, {"esc", "cancel"}, {"/", "filter"}},
 }
@@ -35,7 +35,7 @@ var footers = [len(tabNames)][]hint{
 // helpOnly are the keys of each screen that the help lists after the
 // footer keys: the footer of the mockup has no room for them.
 var helpOnly = [len(tabNames)][]hint{
-	{{"o", "tracker"}, {"g", "PR"}},
+	{{"arrows / hjkl", "navigate cards"}, {"Tab / Shift+Tab", "next / previous column"}, {"S", "stop active run"}, {"H", "History"}, {"p", "pause ticket"}, {"l", "full log in detail"}, {"a", "answer or approve"}, {"r", "resume or reject"}, {"u / U", "unhold / unhold budget anyway"}, {"t", "retry"}, {"x", "cancel ticket"}, {"b", "change size"}, {"o", "tracker"}, {"g", "PR"}, {"ctrl+d / ctrl+u", "scroll detail"}, {"pgdown / pgup", "page detail"}},
 	{{"ctrl+d / ctrl+u", "scroll ticket preview"}, {"pgdown / pgup", "page ticket preview"}, {"j / k", "scroll full-screen preview"}},
 	{{"o", "tracker"}},
 }
@@ -52,6 +52,9 @@ const meterCells = 10
 func (m Model) header() string {
 	st := m.status()
 	middle := m.tabs(st)
+	if m.tab == tabAgents {
+		middle = m.st.fg(RoleWarn).Bold(true).Render(fmt.Sprintf("Board · Needs you %d", len(m.needsYou())))
+	}
 	counters, meter := m.counters(st)
 	if m.pollFailure != "" {
 		warning := m.st.fg(RoleErr).Render("daemon not available · last data " + m.lastData.UTC().Format("15:04:05"))
@@ -146,8 +149,13 @@ func (m Model) tabs(st Status) string {
 // empty when the spend is unknown or the daily budget has no cap.
 func (m Model) counters(st Status) (counters, meter string) {
 	s := m.st
-	right := s.fg(RoleOK).Render("●") + s.fg(RoleText).Render(fmt.Sprintf(" %d running", st.Running)) + s.space(2) +
-		s.fg(RoleWarn).Render("◐") + s.fg(RoleText).Render(fmt.Sprintf(" %d on hold", st.OnHold)) + s.space(2)
+	blocked := 0
+	for _, row := range st.Tickets {
+		if m.blocked(row) {
+			blocked++
+		}
+	}
+	right := s.fg(RoleText).Render(fmt.Sprintf("%d/%d slots · %d blocked · %d done today  ", st.Running, len(m.opts.Agents.Slots), blocked, st.DoneToday))
 	switch sp := st.Spend; {
 	case sp != nil && sp.Budget > 0:
 		return right + s.fg(RoleTextDim).Render("$"+money(sp.Spent)+" / $"+money(sp.Budget)), s.space(1) + m.meter(sp.Spent/sp.Budget)
@@ -183,17 +191,32 @@ func money(v float64) string {
 func (m Model) footer() string {
 	s := m.st
 	var hints []string
-	for _, h := range footers[m.tab] {
+	keys := footers[m.tab]
+	if m.fullPreview && m.log == nil && !m.help {
+		keys = []hint{{"esc", "board"}, {"J", "journal"}, {"o", "ticket"}, {"l", "log"}, {"a", "answer"}, {"A", "answers"}, {"R", "runs"}}
+	}
+	for _, h := range keys {
+		if m.tab == tabAgents {
+			switch h.key {
+			case "s":
+				h.label = "sort " + []string{"priority", "age", "last activity"}[m.sortBy]
+			case "f":
+				h.label = "filter " + []string{"All", "Running", "Needs You", "Blocked", "Paused"}[m.boardFilter]
+			}
+		}
 		hints = append(hints, m.hint(h))
 	}
 	left := m.actionFooter(strings.Join(hints, s.space(2)))
 	right := m.hint(hint{"?", "help"})
+	if lipgloss.Width(left)+lipgloss.Width(right) > m.opts.Width {
+		left = lipgloss.NewStyle().MaxWidth(max(m.opts.Width-lipgloss.Width(right), 0)).Render(left)
+	}
 	return left + s.space(m.opts.Width-lipgloss.Width(left)-lipgloss.Width(right)) + right
 }
 
 // globalKeys work on every screen (spec section 10).
 var globalKeys = []hint{
-	{"1-3", "switch tab"}, {"P", "switch project"}, {"T", "next theme"},
+	{"P", "switch project"}, {"T", "next theme"},
 	{"?", "help"}, {"esc", "close help"}, {"q", "quit"},
 }
 
@@ -209,10 +232,14 @@ func (m Model) helpLines() []string {
 	for _, h := range globalKeys {
 		out = append(out, key(h))
 	}
-	out = append(out, "", title(tabNames[m.tab]))
+	out = append(out, "", title("Board"))
 	for _, h := range append(slices.Clone(footers[m.tab]), helpOnly[m.tab]...) {
 		out = append(out, key(h))
 	}
+	out = append(out, key(hint{"R", "expand run history in detail"}))
+	out = append(out, key(hint{"[ / ]", "select a recorded run; l opens its log"}))
+	out = append(out, key(hint{"d", "open PR diff"}))
+	out = append(out, key(hint{"J / A", "toggle journal / previous answers"}))
 	return append(out, m.legendLines()...)
 }
 

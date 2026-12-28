@@ -45,7 +45,7 @@ func (tr topRows) waiting(st *tui.Status, tickets []api.TicketView) error {
 				PR: j.WorkState.PR, Refusal: autoMergeRefusal(tk, j.Entries), Age: tr.now.Sub(inStateSince(tk.Ticket, j.Entries)),
 			})
 		}
-		if core.HumanHold(tk.Hold) && (tk.Hold != "needs_input" || len(asked) == 0) {
+		if tk.Hold != "paused" && core.HumanHold(tk.Hold) && (tk.Hold != "needs_input" || len(asked) == 0) {
 			holds = append(holds, tui.WaitingItem{Kind: tui.WaitingHold, Ticket: tk.Ref, Title: tk.Title, Hold: tk.Hold, Age: tr.now.Sub(tk.Updated)})
 		}
 	}

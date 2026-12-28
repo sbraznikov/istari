@@ -21,9 +21,35 @@ import (
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets"
+	"github.com/sbraznikov/istari/internal/tickets/github"
+	"github.com/sbraznikov/istari/internal/tickets/github/githubtest"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/tui"
 )
+
+func TestBoardDetailOmitsTrackerContentAndDoesNotChangeTheTicket(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	gh := githubtest.New(t, githubtest.Siblings("acme/service"))
+	gh.SeedIn("acme/service", "Content", "Description from tracker\n\n## Acceptance criteria\n- [ ] Show the board", "alex")
+	s := serveStore(t, api.ServerOptions{Tracker: github.New(github.Options{BaseURL: gh.URL, Token: gh.Token}), Repos: []tickets.SyncRepo{{Repo: "acme/service", Project: "billing"}}})
+	const ref = "gh:acme/service#1"
+	if _, err := core.NewTickets(s, core.TicketOptions{}).Recover(context.Background(), "system", core.NewTicket{Ref: ref, Project: "billing", Title: "Content"}, core.TicketPlanning, ""); err != nil {
+		t.Fatal(err)
+	}
+	before := eventsOf(t, s, ref)
+	view := sgrRe.ReplaceAllString(topOn(t, "1", "enter").View(), "")
+	if !strings.Contains(view, "Content") {
+		t.Fatal("detail lost the ticket title")
+	}
+	for _, hidden := range []string{"Description from tracker", "Acceptance criteria", "Show the board"} {
+		if strings.Contains(view, hidden) {
+			t.Errorf("detail shows %q", hidden)
+		}
+	}
+	if after := eventsOf(t, s, ref); !slices.Equal(after, before) {
+		t.Errorf("opening content changed events: %v, want %v", after, before)
+	}
+}
 
 // reportFormatDaemon serves the project billing of docs/tui/tickets.png:
 // service#210 split into service#211 and core#57 of another project, with
@@ -92,7 +118,101 @@ func reportFormatDaemon(t *testing.T) {
 	}
 }
 
-func TestTopOnTheTicketsTabShowsTheRowsAndThePreviewFromTheDaemon(t *testing.T) {
+func TestBoardDetailShowsTheRecordedDirectDeliverySelection(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	s := serveStore(t, api.ServerOptions{})
+	k := core.NewTickets(s, core.TicketOptions{})
+	const ref = "gh:acme/service#10"
+	if _, err := k.Recover(context.Background(), "system", core.NewTicket{Ref: ref, Project: "billing", Title: "Direct delivery"}, core.TicketAwaitingApproval, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.SelectDelivery(context.Background(), "system", ref, core.DeliverySettings{Mode: "direct", TargetBranch: "release"}); err != nil {
+		t.Fatal(err)
+	}
+	view := sgrRe.ReplaceAllString(topOn(t, "1", "enter").View(), "")
+	for _, want := range []string{"Delivery direct", "Target release"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("detail omits %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestTopHelpDescribesTheTicketBoard(t *testing.T) {
+	t.Parallel()
+	code, stdout, stderr := run(t, "top", "--help")
+	if code != cli.ExitOK || !strings.Contains(stdout, "ticket board") || strings.Contains(stdout, "agents, tickets and decisions") {
+		t.Fatalf("top help: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func TestBoardLastActivitySortIncludesRecordedJournalActivity(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	s := serveStore(t, api.ServerOptions{})
+	k := core.NewTickets(s, core.TicketOptions{Clock: func() time.Time { return time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC) }})
+	for _, ref := range []string{"gh:acme/service#1", "gh:acme/service#2"} {
+		if _, err := k.Recover(context.Background(), "system", core.NewTicket{Ref: ref, Project: "billing"}, core.TicketPlanning, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref, err := tickets.ParseRef("gh:acme/service#2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.New(nil, s, nil).Append(context.Background(), ref, journal.Entry{Kind: journal.Note, Actor: "system", Text: "Recent activity"}); err != nil {
+		t.Fatal(err)
+	}
+	frame := sgrRe.ReplaceAllString(topOn(t, "1", "s", "s").View(), "")
+	if strings.Index(frame, "service#2 P2") > strings.Index(frame, "service#1 P2") {
+		t.Errorf("last activity sort ignores the journal:\n%s", frame)
+	}
+}
+
+func TestBoardCompletedTodayUsesTheRecordedCompletionRatherThanMetadataActivity(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	s := serveStore(t, api.ServerOptions{})
+	const ref = "gh:acme/service#1"
+	if _, err := core.NewTickets(s, core.TicketOptions{}).Recover(context.Background(), "system", core.NewTicket{Ref: ref, Project: "billing"}, core.TicketDone, ""); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := tickets.ParseRef(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.New(nil, s, nil).Append(context.Background(), parsed, journal.Entry{Kind: journal.Transition, Actor: "system", At: time.Now().UTC().AddDate(0, 0, -1), Transition: &journal.TransitionEntry{From: "in_progress", To: "done"}}); err != nil {
+		t.Fatal(err)
+	}
+	if frame := sgrRe.ReplaceAllString(topOn(t, "1").View(), ""); !strings.Contains(frame, "0 done today") || !strings.Contains(frame, "Done (0)") {
+		t.Errorf("board treats metadata activity as completion:\n%s", frame)
+	}
+}
+
+func TestBoardDetailExpandsRecordedRunHistory(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	reportFormatDaemon(t)
+	view := sgrRe.ReplaceAllString(topOn(t, "1", "/", "#210", "enter", "enter", "R").View(), "")
+	for _, want := range []string{"RUN HISTORY", "r_a", "$4.00", "r_b", "$0.10"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("run history omits %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestTheBoardFeedIncludesHistoryAndOnlyProjectCards(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	reportFormatDaemon(t)
+	m := topOn(t, "1", "H")
+	frame := sgrRe.ReplaceAllString(m.View(), "")
+	for _, want := range []string{"New report format", "Use new report format", "Done today", "0/2 children"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("board has no %q:\n%s", want, frame)
+		}
+	}
+	if strings.Contains(frame, "Add format to component") {
+		t.Errorf("board includes a card from another project:\n%s", frame)
+	}
+}
+
+func TestTopBoardAndDetailShowProjectTicketsAndRecordedCheckpoint(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	reportFormatDaemon(t)
 	t.Setenv("NO_COLOR", "1")
@@ -106,38 +226,35 @@ func TestTopOnTheTicketsTabShowsTheRowsAndThePreviewFromTheDaemon(t *testing.T) 
 	}
 	frame := sgrRe.ReplaceAllString(m.View(), "")
 	for _, want := range []string{
-		"─ 5 open · 1 done today ─",
-		"new refining",
-		"service#210       L   New report format",
-		"├ service#211",
-		"└ core#57         ·   Add format to component",
-		"in_review 2/3",
-		"in_progress",
+		"Board · Needs you",
+		"Implementation (2)",
+		"Review (1)",
+		"service#210 P2", "New report format",
+		"service#211 P1", "Use new report format",
+		"0/2 children done",
 		"service#198",
-		"╭─ service#210 ",
-		"P2 · size L · $4.10 / $30",
-		"branch istari/210/report-format",
-		"Last checkpoint  slice 1 green (77b0f13)",
-		"● checkpoint slice 1 green · 77b0f13",
-		"● ready → in_progress",
 	} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("the frame has no %q:\n%s", want, frame)
 		}
 	}
-	for _, row := range []struct{ ref, age, spend string }{
-		{"service#210", " 3h ", " 4.10 "},
-		{"service#211", " 35m ", " 0.00 "},
+	for _, row := range []struct{ ref, age string }{
+		{"service#210", "3h"},
+		{"service#211", "35m"},
 	} {
-		line := ""
-		for l := range strings.SplitSeq(frame, "\n") {
-			if strings.Contains(l, row.ref+" ") && !strings.Contains(l, "╭─") {
-				line = l
-				break
-			}
+		_, after, _ := strings.Cut(frame, row.ref+" ")
+		line, _, _ := strings.Cut(after, "╰")
+		if !strings.Contains(line, row.age) {
+			t.Errorf("the card of %s = %q, want stage age %s", row.ref, line, row.age)
 		}
-		if !strings.Contains(line, row.age) || !strings.Contains(line, row.spend) {
-			t.Errorf("the row of %s = %q, want the age%sand the spend%s", row.ref, line, row.age, row.spend)
+	}
+	if strings.Contains(frame, "Add format to component") {
+		t.Errorf("board includes a child from another project:\n%s", frame)
+	}
+	frame = sgrRe.ReplaceAllString(topOn(t, "1", "/", "#210", "enter", "enter").View(), "")
+	for _, want := range []string{"New report format", "slice 1 green", "core#57", "CHILDREN"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("detail omits %q:\n%s", want, frame)
 		}
 	}
 }
@@ -153,8 +270,13 @@ func serveRun(t *testing.T) time.Time {
 	ctx := context.Background()
 	s := serveStore(t, api.ServerOptions{})
 	k := core.NewTickets(s, core.TicketOptions{})
-	for _, ref := range []string{"gh:acme/service#2", "gh:acme/service#211", "gh:acme/service#214", "gh:acme/service#215"} {
-		if _, err := k.Create(ctx, "human:alex", ref, "billing"); err != nil {
+	for _, row := range []struct {
+		ref   string
+		state core.TicketState
+	}{
+		{"gh:acme/service#2", core.TicketNew}, {"gh:acme/service#211", core.TicketInProgress}, {"gh:acme/service#214", core.TicketPlanning}, {"gh:acme/service#215", core.TicketInReview},
+	} {
+		if _, err := k.Recover(ctx, "system", core.NewTicket{Ref: row.ref, Project: "billing"}, row.state, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -230,30 +352,38 @@ func serveRun(t *testing.T) time.Time {
 	return started
 }
 
-func TestTopShowsAgentCardsAndTheSelectedTicket(t *testing.T) {
+func TestTopShowsRunsUnderTheirBoardTicketsWithoutInventedProgress(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	serveRun(t)
 	t.Setenv("NO_COLOR", "1")
-	frame := sgrRe.ReplaceAllString(top(t, "--config", themeInstall(t, billingConfig, nil)), "")
+	frame := sgrRe.ReplaceAllString(topOn(t, "1").View(), "")
 	for _, want := range []*regexp.Regexp{
-		regexp.MustCompile(`╭─ Agents ─+ 2 of \d+ busy ─╮`),
-		regexp.MustCompile(`│ ⣾ implementer-1 +service#211  12m │`),
-		// Two checkpoints of service#211: the implementer works on slice 3.
-		regexp.MustCompile(`│   implement · slice 3 +lease ━{8} │`),
-		// max_review_rounds is 3 by default.
-		regexp.MustCompile(`│   review · round 2 of 3 +lease ━{8} │`),
-		regexp.MustCompile(`│ ○ planner-1 +idle │`),
-		regexp.MustCompile(`╭─ service#211 ─+ P2 · size — · attempt 1 of \d+ ─╮`),
-		regexp.MustCompile(`│ ✓ refine ── ✓ plan ── ● implement ── ○ review`),
+		regexp.MustCompile(`2/4 slots`),
+		regexp.MustCompile(`service#211 P2`),
+		regexp.MustCompile(`implementer-1`),
+		regexp.MustCompile(`reviewer-1`), regexp.MustCompile(`round 2 of 3`),
 	} {
 		if !want.MatchString(frame) {
 			t.Errorf("the frame has no line that matches %q:\n%s", want, frame)
 		}
 	}
-	for _, hidden := range []string{"╭─ Queue ", "╭─ Activity ", "Reading the report format."} {
+	for _, hidden := range []string{"╭─ Queue ", "╭─ Activity ", "Reading the report format.", "slice 3", "planner-1"} {
 		if strings.Contains(frame, hidden) {
 			t.Errorf("Agents still shows %q", hidden)
 		}
+	}
+}
+
+func TestBoardShowsTheRecordedCheckpointCheckOperation(t *testing.T) {
+	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
+	serveRun(t)
+	frame := sgrRe.ReplaceAllString(topOn(t, "1", "/", "#211", "enter").View(), "")
+	if !strings.Contains(frame, "checkpoint: flaky running") {
+		t.Errorf("board omits the running checkpoint check:\n%s", frame)
+	}
+	frame = sgrRe.ReplaceAllString(topOn(t, "1", "/", "#211", "enter", "enter").View(), "")
+	if !strings.Contains(frame, "Operation implementer-1 · implement · checkpoint: flaky running") {
+		t.Errorf("detail omits the recorded operation:\n%s", frame)
 	}
 }
 
@@ -263,7 +393,11 @@ func TestTopReadsTheTranscriptOnlyWhenTheOperatorOpensTheLog(t *testing.T) {
 	if err := os.Symlink("loop", path); err != nil {
 		t.Fatal(err)
 	}
-	serveDaemonWith(t, api.ServerOptions{}, runner.Run{ID: "r_1", Project: "billing", Ticket: "gh:acme/service#211", Role: "implementer", Profile: "implementer-1", State: runner.RunRunning, Transcript: path, Started: time.Now().UTC()})
+	serveDaemonSeeded(t, api.ServerOptions{}, func(ctx context.Context, k *core.Tickets) {
+		if _, err := k.Recover(ctx, "system", core.NewTicket{Ref: "gh:acme/service#211", Project: "billing"}, core.TicketInProgress, ""); err != nil {
+			t.Fatal(err)
+		}
+	}, runner.Run{ID: "r_1", Project: "billing", Ticket: "gh:acme/service#211", Role: "implementer", Profile: "implementer-1", State: runner.RunRunning, Transcript: path, Started: time.Now().UTC()})
 	t.Setenv("NO_COLOR", "1")
 	m, err := cli.TopModel(context.Background(), &cli.Options{Config: themeInstall(t, billingConfig, nil)}, "", io.Discard)
 	if err != nil {
@@ -275,6 +409,7 @@ func TestTopReadsTheTranscriptOnlyWhenTheOperatorOpensTheLog(t *testing.T) {
 	if strings.Contains(before, "daemon not available") {
 		t.Errorf("Agents poll read the transcript: %s", before)
 	}
+	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})
 	after := sgrRe.ReplaceAllString(next.(tui.Model).View(), "")
 	if after == before || strings.Contains(after, "Log r_1") {
@@ -291,7 +426,9 @@ func TestTopOpensTheFullRunLogOnDemand(t *testing.T) {
 		t.Fatal(err)
 	}
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 31})
-	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})
+	for _, key := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune("/")}, {Type: tea.KeyRunes, Runes: []rune("#211")}, {Type: tea.KeyEnter}, {Type: tea.KeyEnter}, {Type: tea.KeyRunes, Runes: []rune("l")}} {
+		next, _ = next.Update(key)
+	}
 	view := sgrRe.ReplaceAllString(next.(tui.Model).View(), "")
 	for _, want := range []string{"Log r_1", "Reading the report format.", "Writing the format test."} {
 		if !strings.Contains(view, want) {
@@ -299,8 +436,8 @@ func TestTopOpensTheFullRunLogOnDemand(t *testing.T) {
 		}
 	}
 	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if view := sgrRe.ReplaceAllString(next.(tui.Model).View(), ""); !strings.Contains(view, "╭─ Agents ") {
-		t.Errorf("esc did not return to Agents: %s", view)
+	if view := sgrRe.ReplaceAllString(next.(tui.Model).View(), ""); !strings.Contains(view, "╭─ service#211 ") {
+		t.Errorf("esc did not return to ticket detail: %s", view)
 	}
 }
 
@@ -409,7 +546,7 @@ func topOn(t *testing.T, tab string, keys ...string) tui.Model {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgs := []tea.Msg{tea.WindowSizeMsg{Width: 160, Height: 36}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(tab)}}
+	msgs := []tea.Msg{tea.WindowSizeMsg{Width: 160, Height: 60}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(tab)}}
 	for _, k := range keys {
 		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
 		if k == "enter" {
@@ -418,37 +555,32 @@ func topOn(t *testing.T, tab string, keys ...string) tui.Model {
 		msgs = append(msgs, msg)
 	}
 	for _, msg := range msgs {
-		next, _ := m.Update(msg)
+		next, command := m.Update(msg)
+		if key, ok := msg.(tea.KeyMsg); ok && key.String() == "y" && command != nil {
+			next, _ = next.Update(command())
+		}
 		m = next.(tui.Model)
 	}
 	return m
 }
 
-func TestTopOnTheDecisionsTabShowsTheItemsThatWaitForAHuman(t *testing.T) {
+func TestTopBoardShowsTheTicketsThatWaitForAHuman(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	waitingDaemon(t)
-	frame := sgrRe.ReplaceAllString(decisionsTop(t).View(), "")
-	if header := strings.Split(frame, "\n")[0]; !strings.Contains(header, " 3 Decisions 5 ") {
-		t.Errorf("header = %q, want the Decisions tab with the number 5", header)
+	frame := sgrRe.ReplaceAllString(decisionsTop(t, "n").View(), "")
+	if header := strings.Split(frame, "\n")[0]; !strings.Contains(header, "Needs you 5") {
+		t.Errorf("header = %q, want five tickets that need the operator", header)
 	}
 	inOrder(t, frame,
-		`Waiting for you .* 5 items .* Spec approval .* service#205`,
-		`◆ QUESTIONS +2 │`,
-		`│ service#205 spec +5h │`,
-		`│ Merge through the queue `,
-		`│ service#209 +3h │`,
-		`│ Rate limits `,
-		`◆ PULL REQUESTS +1 │`,
-		`│ service#190 PR #482 +\d+[smh] │`,
-		`│ Retry webhook delivery `,
-		`◆ HOLDS +2 │`,
-		`│ service#177 `,
-		`│ Export to CSV `,
-		`│ service#178 `,
-		`│ Add CI `,
+		`service#209 P2`, `Rate limits`,
+		`Rate limit key: tenant or API key\? · 3h`,
+		`service#205 P2`, `Merge through the queue`,
+		`spec approval: docs/design.md`,
+		`service#177 P2`, `Export to CSV`,
+		`service#178 P2`, `Add CI`,
+		`service#190 P2`, `Retry webhook delivery`,
 	)
-	inOrder(t, sgrRe.ReplaceAllString(decisionsTop(t, "j", "j").View(), ""),
-		`Pull request .* service#190`,
+	inOrder(t, sgrRe.ReplaceAllString(decisionsTop(t, "/", "#190", "enter", "enter").View(), ""),
 		`PULL REQUEST`,
 		`https://github.com/acme/service/pull/482`,
 		`AUTO-MERGE`,
@@ -483,11 +615,11 @@ func TestDecisionsLeavesOutAPullRequestWhoseApproveTaskIsDone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	frame := sgrRe.ReplaceAllString(decisionsTop(t).View(), "")
-	if header := strings.Split(frame, "\n")[0]; !strings.Contains(header, " 3 Decisions 1 ") {
-		t.Errorf("header = %q, want the Decisions tab with the number 1", header)
+	frame := sgrRe.ReplaceAllString(decisionsTop(t, "n").View(), "")
+	if header := strings.Split(frame, "\n")[0]; !strings.Contains(header, "Needs you 1") {
+		t.Errorf("header = %q, want one ticket that needs the operator", header)
 	}
-	inOrder(t, frame, `◆ PULL REQUESTS +1 │`, `│ service#190 `)
+	inOrder(t, frame, `Delivery \(1\)`, `service#190 `)
 	if strings.Contains(frame, "service#48 ") {
 		t.Errorf("the frame lists service#48, whose approve task is done:\n%s", frame)
 	}
@@ -517,25 +649,25 @@ func TestADecisionIsTheAPICallOfItsCLICommandByTheOperator(t *testing.T) {
 		keys      []string
 		want      []string
 	}{
-		{"an answer", "gh:acme/service#209", []string{"j", "a", "tenant", "enter", "y"},
+		{"an answer", "gh:acme/service#209", []string{"a", "tenant", "enter", "y"},
 			[]string{"journal.answer by human:alex", "ticket.hold_cleared by human:alex"}},
 		{"a spec approval", "gh:acme/service#205", []string{"a", "y"},
 			[]string{"journal.answer by human:alex", "ticket.hold_cleared by human:alex"}},
-		{"an unhold", "gh:acme/service#178", []string{"j", "j", "j", "j", "u", "y"},
+		{"an unhold", "gh:acme/service#178", []string{"u", "y"},
 			[]string{"ticket.hold_cleared by human:alex"}},
-		{"an unhold with the budget spent", "gh:acme/service#177", []string{"j", "j", "j", "U", "y"},
+		{"an unhold with the budget spent", "gh:acme/service#177", []string{"U", "y"},
 			[]string{"ticket.budget_waived by human:alex", "ticket.hold_cleared by human:alex"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := waitingDaemon(t)
 			before := len(eventsOf(t, s, c.ref))
-			m := decisionsTop(t, c.keys...)
+			m := decisionsTop(t, slices.Concat([]string{"n", "/", c.ref, "enter"}, c.keys)...)
 			if got := eventsOf(t, s, c.ref)[before:]; !slices.Equal(got, c.want) {
 				t.Errorf("the events of %s = %v, want %v", c.ref, got, c.want)
 			}
-			if frame := sgrRe.ReplaceAllString(m.View(), ""); !strings.Contains(frame, " 3 Decisions 4 ") {
-				t.Errorf("the frame after the decision has no Decisions tab with the number 4:\n%s", frame)
+			if frame := sgrRe.ReplaceAllString(m.View(), ""); !strings.Contains(frame, "Needs you 4") {
+				t.Errorf("the frame after the decision has no Needs you count of 4:\n%s", frame)
 			}
 		})
 	}
@@ -577,7 +709,7 @@ func TestAStopOfARunIsRunStopAndItsRefusalShowsInTheFooter(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	serveRun(t)
 	// The daemon of the test has no runner: run.stop refuses.
-	m := topOn(t, "1", "s", "y")
+	m := topOn(t, "1", "/", "#211", "enter", "S", "y")
 	if got, want := footerLine(m), "✗ invalid_state: the runner is off"; !strings.HasPrefix(got, want) {
 		t.Errorf("footer = %q, want it to start with %q", got, want)
 	}
@@ -586,7 +718,7 @@ func TestAStopOfARunIsRunStopAndItsRefusalShowsInTheFooter(t *testing.T) {
 func TestLShowsTheFullLogOfTheSelectedRun(t *testing.T) {
 	// Not parallel: sets the process environment's ISTARI_SOCKET and NO_COLOR.
 	serveRun(t)
-	frame := sgrRe.ReplaceAllString(topOn(t, "1", "l").View(), "")
+	frame := sgrRe.ReplaceAllString(topOn(t, "1", "/", "#211", "enter", "enter", "l").View(), "")
 	inOrder(t, frame, `╭─ Log r_1 `, `│ Reading the report format\. +│`, `│ ▸ Read +│`, `│ Writing the format test\. +│`)
 }
 
@@ -597,7 +729,7 @@ func TestARefusedDecisionShowsTheReasonOfTheAPIAndChangesNothing(t *testing.T) {
 	before := eventsOf(t, s, ref)
 	// The daemon of the test watches no pull request: it refuses the
 	// approval of one.
-	m := decisionsTop(t, "j", "j", "a", "y")
+	m := decisionsTop(t, "/", "#190", "enter", "a", "y")
 	lines := strings.Split(sgrRe.ReplaceAllString(m.View(), ""), "\n")
 	if footer := lines[len(lines)-1]; !strings.HasPrefix(footer, "✗ ") {
 		t.Errorf("footer = %q, want the reason of the refusal", footer)

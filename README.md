@@ -23,7 +23,7 @@ istari follows these principles of agentic engineering. Where istari does not ap
 9. **Systems that move money need full engineering discipline.** ERP, billing and other financially significant systems get this discipline. Fast experiments are only for prototypes of peripheral functions.
 > **Status: early.** On `main`: M1–M3 (tickets from GitHub Issues, a task queue, a git worktree for each ticket, the refine, plan and implement stages); from M6, the review and merge stages, merge modes, budgets and change zones; from M5, the Agents, Tickets and Decisions screens of the TUI, with themes and help. In work: Slack (M4), the other operator actions of the TUI, cross-repository dependencies and metrics. Not started: M7. To try it, follow the [setup guide](docs/setup.md)..
 
-![The Agents screen of the istari TUI](docs/tui/agents.png)
+![The ticket board of the istari TUI](docs/tui/agents.png)
 
 ## How it works
 
@@ -42,11 +42,23 @@ Three design rules apply to all of this:
 
 ## Interfaces
 
+`istari checkpoint "<done>; <next>"` saves an immutable local recovery snapshot.
+It does not move HEAD, change the worktree index or push the ticket branch.
+Configured checkpoint checks run on the captured content. A recovery save is separate from TDD evidence.
+`istari pr open` commits and publishes final content after the required delivery checks.
+
+Private snapshot refs and recovery metadata stay in the local repository clone.
+They survive daemon restart, implementer change and worktree loss while that clone remains.
+Cleanup keeps recovery refs and their owning clone by default, including for unfinished tickets without a worktree.
+Newer edits must be preserved; resolve reported recovery conflicts before main integration.
+Legacy checkpoints use their journal entries and branch commits.
+Local snapshots do not provide remote backup. Machine loss or clone storage loss removes them.
+
 | Interface | Purpose |
 |---|---|
 | CLI (`istari`) | Control for people and the way agents talk to istari |
 | Slack | Communication: ticket threads, a decisions channel, the morning report |
-| TUI (`istari top`) | Monitoring: agents, tickets, events, decisions |
+| TUI (`istari top`) | Project ticket board and ticket detail with operator actions |
 
 ## Documentation
 

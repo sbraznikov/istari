@@ -260,7 +260,7 @@ canceled — from any open state
 
 - The lease is 5 minutes by default; Runner renews it at every third of the term.
 - After expiry the task returns to `ready`, with the event `task.expired`. Any action by the old owner is rejected with `claim_lost`.
-- A run that stops (pause, timeout, a budget cap) keeps its lease until its stop checkpoint (section 4.6) and its end are recorded: Runner renews it as while the agent runs, so the task is not handed out while the checkpoint still commits, checks and pushes in the worktree. The stop checkpoint has a time limit of its own, `[daemon] stop_checkpoint_timeout` (15 minutes by default), on its commit, its checks and its push. When the limit is reached during the push, Runner asks the remote: a push the remote took makes the checkpoint, and its journal entry is recorded. Otherwise the checkpoint is abandoned: the commit it made is undone, the work stays uncommitted in the worktree, and the journal says so in a note naming the limit (and, when the remote did not answer, that whether it took the push is unknown). The next push leases on a push cut short that the remote took, so it is not refused. The run then ends as it would have (release on pause, fail on timeout, block on a budget cap), and the next run finds the work in the worktree.
+- A run that stops (pause, timeout, a budget cap) keeps its lease until its local recovery checkpoint and run end are recorded. `[daemon] stop_checkpoint_timeout` bounds capture, compatibility checks and private ref publication. An interrupted save does not rewrite HEAD. Complete private refs remain recovery points; unreferenced objects do not. Code records a note at the limit. The run then releases, fails or blocks as before.
 - An implementer that calls `istari complete` without a tracked PR receives a refusal and continues in the same run. The refusal does not yield the run, release the lease or spend an attempt. The agent finishes the ticket and checkpoint checks, opens the PR, then calls `istari complete`.
 - `max_attempts` is 3 by default. Once they are exhausted, the ticket gets the hold `attempts_exhausted`, and istari reports this in Slack.
 - An attempt is a run that fails its task. When code refuses what an agent submits, the refusal counts as an attempt only when it is about the submission itself: a result outside its schema, a YAML error, a finding outside the diff. A refusal about the ticket's state, such as a review submitted while the ticket is not yet `in_review`, is not the agent's fault: the run ends without a result, the task is released to `ready`, and no attempt is spent. The journal records once per task, in a note, that it was handed out before its ticket was in the state it belongs to, with the ticket's state.
@@ -445,19 +445,20 @@ The project key `admission` (section 12) says whether the first condition applie
 It also records the delivery intent and publication evidence of section 4.8. Recovery reconstructs delivery from this journal and remote refs.
 Work state and journal show delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict.
 
-Work on a ticket can be interrupted at any moment and for any reason. Another agent, in another harness, on another machine and after any amount of time must be able to continue it. So everything needed to continue is kept in three durable places, and the rest is considered expendable.
+Work on a ticket can be interrupted at any moment. Another implementer can resume from durable requirements, recovery metadata and content. Unpublished recovery content requires the local repository clone. Published branch content can be recovered on another machine. The durable places are:
 
 | Durable | What it stores |
 |---|---|
 | Ticket | requirements, decisions, questions and answers, assumptions, plan, checkpoints, state |
-| Branch | code, including unfinished code |
+| Local repository clone | immutable recovery snapshots and recovery metadata, including unfinished content |
+| Branch | committed delivery content |
 | PR | review and comments on the code |
 
 | Expendable | What happens when it is lost |
 |---|---|
 | Slack | the conversation is lost; decisions and answers are already recorded in the ticket |
 | Harness session and its context | a new run starts from the ticket and the branch |
-| Workspace | recreated from the branch |
+| Workspace | recreated from the branch and the latest complete local snapshot while the clone remains |
 | istari database | restored from the tracker with the `istari recover` command |
 
 **Ticket journal.** These are comments of a fixed form in the ticket itself. istari writes them on agent commands and on events in Slack.
@@ -470,7 +471,7 @@ Work on a ticket can be interrupted at any moment and for any reason. Another ag
 | Plan | the plan stage is complete | planner |
 | Seams | the plan is recorded and `plan_gate` is off: the seams of the plan, which no human approved (section 7.6) | istari, from the planner's plan. It is not an assumption: it does not count for `max_assumptions` and does not block auto-merge (section 4.8) |
 | Size change | the refiner or the planner changed the size of the ticket (section 4.7): the old size, the new size and the reason | istari, from the refiner's or the planner's result. It is not an assumption: it does not count for `max_assumptions` and does not block auto-merge (section 4.8) |
-| Checkpoint | a meaningful step of work is complete | implementer — `istari checkpoint`: what is done and what is next. The commit, check results and the list of changed files are added by code |
+| Checkpoint | recovery content is saved | implementer — `istari checkpoint`: what is done and what is next. Code adds the full snapshot ID, content identity, reason, available check results and changed files |
 | Review result | the review stage is complete | reviewer; details stay in the PR |
 | Reply | the implementer answers a finding of the latest review: why it is not a flaw in this place (section 7.6) | implementer — `istari review reply --finding <n> "<why>"`; code adds the review task, and refuses a number that is not a finding of the latest review |
 | Transition | the state or the hold changed | istari |
@@ -517,13 +518,15 @@ Directly, without confirmation, the agent records only assumptions (`istari assu
 - An answer from the CLI: `istari ticket answer <ref> [--question <id>] ("<text>" | --reject "<reason>")`, for a human only (an agent's actor is refused with `human_only`). It records the same entry, with the CLI's actor as its author; `--question` names the question, and an id that is not an open question is refused. `--reject` rejects a spec change (section 4.3).
 - The `needs_input` hold is lifted only after the answer is recorded in the ticket, and only once every open question has an answer. A hold of another reason stays. The next run's brief lists each question with its answer, however long the journal is; the "Work state" block lists only the questions still open.
 - The agent gets its brief only from durable sources. A Slack discussion not recorded in the ticket does not exist for agents.
-- A checkpoint is a commit, a push to the ticket branch and a journal entry. Unfinished work is pushed as is: the ticket branch is a working branch. On a failure, only what was done after the last checkpoint is lost.
+- A checkpoint is an immutable local recovery snapshot under a private Git ref in the repository clone. Saving does not move HEAD, change the worktree index or push the ticket branch. Each save has a full snapshot ID, content tree ID, completed work, remaining work, reason and available check results. Unavailable results stay unknown. A green slice requires no checkpoint, commit or push. Recovery saves are separate from TDD evidence.
+- The private ref publishes complete content and metadata together. Unreferenced objects from interrupted saves are not recovery points. Recovery rebuilds missing local journal entries from complete refs and does not duplicate entries already present.
+- Snapshots survive daemon restart, implementer change and worktree loss while the local clone remains. Machine loss or clone loss removes local snapshots. Local snapshots do not provide remote backup. Legacy journal checkpoints still name branch commits.
 - Continuing a harness session is an optimization, not a necessity. No stage relies on it.
 
 **Resuming.** The agent crashed, the lease expired, the machine rebooted, the ticket sat paused for a month, the istari database was lost — the sequence is the same:
 
 1. istari reads the ticket state and the summary from the tracker.
-2. It creates a workspace from the ticket branch and pulls the main branch into it. Conflicts become the worker's first step. A failed fetch of the remote is tried once more; when it fails again, the run starts on the branch as it is, and the journal records that the main branch was not merged and why.
+2. It creates a workspace from the ticket branch and restores the latest complete local snapshot before branch integration. Existing newer edits must stay available. Recovery conflicts name the affected paths and block destructive restoration and main integration. A failed fetch of the remote is tried once more; when it fails again, the run starts on the branch as it is, and the journal records that the main branch was not merged and why.
 3. It assembles the brief from the ticket text, the journal and the PR using a template. If the journal is long, code takes all decisions and assumptions, the last plan, the latest checkpoints, and the comments and humans' notes newer than the latest checkpoint; the model is not used to compress the journal.
 4. The new run continues from the next step of the last checkpoint.
 
@@ -680,7 +683,7 @@ Nobody assigns tasks, so the links between tickets, their order and their confli
 | Change zones | A ticket whose zone overlaps the zone of a ticket in progress does not start development: it gets the `waiting_zone` hold and starts when the first one is merged. Which one goes first is decided by priority and age. A split parent (T5) has no zone: the zone of its split plan does not count, and its children declare their own zones |
 | Leaving the zone | At every checkpoint the Runner compares the actual changes with the declared zone. Leaving it extends the zone and is recorded in the journal. If the extended zone touches another ticket in progress, the ticket with the lower priority stops at this checkpoint |
 | Merge queue | PRs of one repository are merged one at a time: the branch is updated from the main branch, CI is run again, then the merge. Code does not fix a conflict or red CI: the ticket is returned for rework (T10) |
-| Post-merge notification | Tickets in progress whose zones overlap the just-merged changes get a journal entry with the list of commits and update their branch at the nearest checkpoint |
+| Post-merge notification | Tickets in progress whose zones overlap the just-merged changes get a journal entry with the list of commits and update their branch at the next safe integration after recovery |
 | Plan freshness | A plan is written at the moment the ticket starts, not in advance, so only what is already running in parallel can go stale; this case is covered by the notification |
 
 **Merge conflict.** Only code performs the merge, but it does not try to resolve conflicts.
@@ -844,6 +847,10 @@ For istari this session is an ordinary ticket author with no special role or per
 
 ### 7.2 Runner and workspace
 
+Recovery content and metadata live in private local Git refs in the repository clone.
+Worktree deletion does not delete these refs. A recreated worktree restores new, modified and deleted files from the latest complete save.
+The daemon retains snapshots by default. Clone cleanup must keep a clone with recovery refs, including without a live worktree.
+
 Direct mode retains an isolated branch and worktree for each ticket. Code creates them from the configured target instead of `main`.
 Candidate integration uses a separate scratch worktree (section 4.3). The agent works only in its ticket worktree.
 
@@ -854,7 +861,7 @@ For each task the Runner:
 3. issues a run token: it lives as long as the lease and is valid only for this ticket;
 4. assembles the brief only from durable sources: the ticket text, its journal, the branch, the PR (section 4.6). Slack history and past harness sessions are not part of the brief;
 5. starts the harness and reads its streaming output, turning it into `run.*` events;
-6. renews the lease while the process is alive; watches the budget and the timeout. A run the harness ends at its own spending cap counts as a budget stop (section 7.5). When stopping on timeout, budget or pause it saves a checkpoint: pushes the current work to the branch and records it in the journal. The lease is renewed until this checkpoint and the run's end are recorded; the checkpoint itself is limited by `stop_checkpoint_timeout` (section 4.2);
+6. renews the lease while the process is alive; watches the budget and the timeout. A run the harness ends at its own spending cap counts as a budget stop (section 7.5). When stopping on timeout, budget or pause it saves a local recovery checkpoint and records it in the journal. The lease is renewed until this checkpoint and the run's end are recorded; the checkpoint itself is limited by `stop_checkpoint_timeout` (section 4.2);
 7. on completion calls `complete` or `fail`. The worktree stays: it belongs to the ticket, not to the run.
 
 **Ticket worktree.** Work on each ticket happens in a separate `git worktree`. The main working copy of the repository, in which the human works, is not used or changed by agents.
@@ -867,7 +874,7 @@ For each task the Runner:
 | return for rework (T7, T9, T10) | the same worktree is used |
 | PR merged, by istari or by a human, ticket in `done` (T11) | the worktree and the local branch are deleted |
 | ticket cancelled (T13) | the worktree and the local branch are deleted; the branch in the remote repository stays until the PR is closed |
-| the worktree is lost or corrupted | recreated from the ticket branch (section 4.6) |
+| the worktree is lost or corrupted | recreated from the ticket branch and the latest complete local recovery snapshot (section 4.6) |
 
 Rules:
 
@@ -1040,7 +1047,7 @@ istari post "Size confirmed: M, three slices. Starting with the cache layer"
 istari ask "Is the reverse format needed for the v1 API?"     # entry in the ticket, question in Slack, hold
 istari decide --propose --file card.yaml   # decision card: problem, state, options, recommendation
 istari assume "Taking the cache size from the current config"
-istari checkpoint "Cache layer rewritten; next is the race test"   # commit, push, entry in the ticket
+istari checkpoint "Cache layer rewritten; next is the race test"   # local recovery snapshot and journal entry
 istari pr open --title "..."            # creates a PR with a link to the ticket
 istari review reply --finding 2 "the duplicate is the spec's own wording"   # implementer: why finding 2 of the latest review is not a flaw here (section 7.6)
 istari schedule --in 5m "check CI"
@@ -1145,7 +1152,7 @@ Review rules:
 |---|---|
 | the user confirms the seams before the first test | the planner proposes the seams in the plan, and istari records them in the ticket as a seams entry (section 4.6), not as an assumption; the implementer starts right away. If `plan_gate` is enabled in the config, the implementer waits until a human approves the plan together with the seams |
 | when something is unclear, the agent asks the user | `istari ask` or a decision card |
-| a slice is just a step of the cycle | every green slice is a checkpoint: commit, push, journal entry |
+| a slice is just a step of the cycle | a green slice requires no checkpoint, commit or push; recovery checkpoints are separate from TDD evidence |
 | the review at the end of the work is the whole review | review twice: the implementer checks itself before opening the PR, then the reviewer reads the diff afresh in a separate run |
 | the reports are shown to the user | the reviewer publishes them as a PR review and records the result in the ticket journal |
 | the reference outputs findings without a decision, and code smells in it are not violations | the verdict follows the table below: any finding, including a code smell, returns the ticket for rework |
@@ -1228,9 +1235,11 @@ Which documents are a repository's sources of truth is the repository's knowledg
 
 A repeat is refused without running anything: when the last `istari pr open` of the ticket was red and the branch's HEAD is still the commit it judged, the next `istari pr open` is refused at once. The refusal names the commit and what to do next: change the code, or merge the main branch. A red that main failed too is not the commit's: after the hold is lifted, `istari pr open` on the same commit runs the checks again.
 
-The "red first" rule is also verified by code: at a checkpoint it runs the slice's new tests on the code of the previous checkpoint and expects a failure. If a test passes there, the slice is not counted: the test verifies nothing. The check is enabled by default and is disabled by the `verify_red` parameter.
+Until #557 supplies cycle evidence commands, configured checkpoint checks remain a compatibility path. They run in a detached worktree of captured content. Available results remain factual; absent results stay unknown. A recovery save does not prove a TDD cycle.
 
-That the previous code passes on its own is taken from the journal: the previous checkpoint's `test` result. Only when there is none, on the first slice of a branch or after a checkpoint without a `test` result, is the `test` command run on the previous code without the new tests first; if it fails there, red first cannot be judged and the entry says so. `verify_red` runs in a worktree of its own, one per ticket, at a fixed path next to the ticket's worktree, so the test caches of the toolchain, keyed by the path, stay warm between slices. Each use resets it to the previous checkpoint's commit and removes untracked files; it is removed together with the ticket's worktree. When the `test` command carries `{files}` or `{dirs}`, the run with the new tests fills them with the slice's test files, so only the new tests are judged; without them red first is judged on the exit code of the whole command, and the entry notes this.
+The configured "red first" compatibility check is run by code: at a checkpoint it runs the slice's new tests on the code of the previous checkpoint and expects a failure. If a test passes there, the slice is not counted: the test verifies nothing. The check is enabled by default and is disabled by the `verify_red` parameter.
+
+That the previous code passes on its own is taken from the journal: the previous checkpoint's `test` result. Only when there is none, on the first slice of a branch or after a checkpoint without a `test` result, is the `test` command run on the previous code without the new tests first; if it fails there, red first cannot be judged and the entry says so. `verify_red` runs in a worktree of its own, one per ticket, at a fixed path next to the ticket's worktree, so the test caches of the toolchain, keyed by the path, stay warm between slices. Each use resets it to the previous snapshot (or legacy checkpoint commit) and removes untracked files; it is removed together with the ticket's worktree. When the `test` command carries `{files}` or `{dirs}`, the run with the new tests fills them with the slice's test files, so only the new tests are judged; without them red first is judged on the exit code of the whole command, and the entry notes this.
 
 **Working with git.** The principle applies to the result, not to the commands. Git operations come in two kinds:
 
@@ -1247,8 +1256,8 @@ Code sets the boundaries and checks the result:
 |---|---|
 | Pushing to the remote repository | only through `istari`. The agent has no GitHub token; only the branch of its own ticket can be pushed, including an overwrite after a rebase |
 | Ticket trailer in commits | added by a git hook in the worktree; the agent does not need to remember it |
-| Checkpoint | `istari checkpoint` finishes what the agent has not done itself: commits the remaining changes, runs the checks, pushes the branch, records the result in the journal |
-| State check | at a checkpoint and before opening a PR: the branch is the right one; there are no uncommitted changes; the branch is based on the current main branch; the changes are compared against the zone |
+| Checkpoint | `istari checkpoint` captures local content and recovery metadata under a private ref, runs configured compatibility checks and records the result in the journal; it does not commit or push the ticket branch |
+| State check | at a checkpoint: the branch is correct and captured changes are compared against the zone. Before opening a PR: code commits final content, requires the current main branch, runs delivery checks and publishes the branch |
 | Prohibitions | a short list of what goes beyond the ticket: other worktrees and the main working copy, changing the remote repository address and credentials, pushing around `istari` |
 
 The prohibitions are enforced by a harness hook and by the token's permissions, not by a request in the role instruction. A harness that cannot run the hook gets no runs (section 7.3).
@@ -1260,6 +1269,9 @@ The prohibitions are enforced by a harness hook and by the token's permissions, 
 ---
 
 ## 8. Events and observability
+
+Checkpoint journal events record the full local snapshot ID, content identity, completed work, remaining work, reason and available check results.
+A missing result stays unknown. A private ref is the completion marker; partial objects do not advertise a completed save.
 
 One ordered log per installation. A record:
 
@@ -1281,6 +1293,29 @@ Event families: `ticket.*`, `task.*` (created, ready, claimed, renewed, released
 ---
 
 ## 9. CLI
+
+The operator can read a selected ticket with `POST /v1/ticket.content`.
+Request: `{"ref":"gh:acme/web#123"}`. Response: `{"ref":"gh:acme/web#123","body":"## Context\n\nExample\n"}`.
+The full reference must name a locally known ticket in a configured repository.
+The response body comes from the tracker description through the existing tracker `Get` operation.
+This operation is operator-only. Agent run tokens have no permission for it.
+The body includes acceptance criteria as supplied. Missing sections stay absent.
+Empty content succeeds with `body` set to an empty string. No admission check applies.
+Only the generated Work state block is removed with `journal.StripWorkState`.
+Comments are not joined to the body. Use `ticket.journal` for journal entries and `ticket.show` for state.
+Each explicit content read calls tracker `Get` for that full reference.
+The existing HTTP transport revalidates conditional reads. The daemon adds no body cache or polling loop.
+Tracker edits appear on the next successful read. A tracker failure must not return a stale success response.
+Content errors use these HTTP status/code pairs: malformed reference `400/bad_request`;
+unknown local ticket, unconfigured repository, or missing/deleted tracker ticket `404/not_found`;
+no tracker or failed upstream read `503/tracker_unavailable`; quota refusal `409/rate_limited`.
+Error messages do not include upstream response bodies or credentials.
+The board client fetches content only when the operator selects a ticket.
+It keeps content, ticket state and journal entries separate. Empty content is a successful read.
+After a read failure, show content as unavailable and offer a retry. Retry quota failures later.
+Content reads do not change state, labels, holds, journal entries or events.
+An idempotency key does not turn a content read into a write.
+Listing tickets and reading state or journal entries do not fetch tracker bodies.
 
 `istari delivery submit` submits the current direct ticket's candidate (section 4.3). CLI ticket output shows delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict.
 Direct approval uses `istari gate approve` or `istari gate reject` with a trusted human actor. Direct tickets hide PR-only actions.
@@ -1354,90 +1389,126 @@ The API operation `ticket.size` takes `actor`, `ref` and `size` and returns the 
 
 ## 10. TUI (`istari top`)
 
-Direct ticket panels show delivery mode, target, base, candidate, published SHA, step, check results, findings and verdict, as Work state and journal do.
-Direct approval appears as **Delivery** in Decisions. A trusted human uses gate approve/reject through the normal confirmation flow.
-Hide PR-only actions for direct tickets, including opening a PR in the browser. Show recoverable errors and next actions.
-
-The TUI is for monitoring and operator actions. It has no chat with agents. The operator answers questions, approves or rejects, and lifts holds in it (section 10.3). Slack is one more channel for the same decisions, not the only one. It connects to the daemon through the same API as the CLI, so it works both over SSH and remotely.
-
-**Common elements.** Top line: project, number of active runs, tickets on hold and ready tasks, spend for the day against the daily budget. The second line holds the tabs; the number next to Decisions shows how many items are waiting for a human. The bottom line shows the keys for the current screen. `P` switches the project, `1`–`3` switch tabs. When the TUI loses its connection to the daemon, the top line shows `daemon not available` and the time of the last data. The TUI tries to connect again, and after a new connection it reads all data again.
-
-**Symbols.** `●` run in progress, `○` slot free, `◐` ticket on hold, `·` task in the queue, `★` recommended option. The stage bar shows how far a ticket is in the pipeline; the lease bar shows how much of an agent's lease remains.
+The TUI shows one ticket board for the selected project. It uses the existing daemon API for monitoring and operator actions.
+It has no chat with agents. Opening a ticket changes no daemon state.
 
 ### 10.0 Visual language
 
-The mockups in this section are part of the specification: the implementation must reproduce their content, panel layout, color meanings and key hints. The mockup source is `docs/tui/mockups.html` (opens in a browser); the screenshots are `docs/tui/*.png`.
+The mandatory mockups are `docs/tui/agents.png` (board), `tickets.png` (wide detail), and `decisions.png` (narrow detail).
+Their source is `docs/tui/mockups.html`. Keep the three frame names and regenerate all PNGs with `sh scripts/mockups.sh`.
+Use rounded panels, embedded titles, whitespace between panels, and no outer screen border.
+Focus uses an accent border and a visible selection mark. Selected cards have a surface fill.
+Colors use section 10.5 roles. State and hold labels remain readable without color.
+Only a running agent has an animated indicator. Raw logs do not appear on the board.
 
-| Rule | Taken from | How it looks in istari |
-|---|---|---|
-| Panels with a rounded border and a title embedded in the border | lazygit, btop | each panel has its name on the left of the border and a counter on the right |
-| Focus is shown by the border color, not by an extra line | lazygit | the active panel's border is in the accent color, the others are dimmed |
-| List on the left, preview of the selection on the right | gh-dash, yazi | on Tickets the right side shows the summary and the ticket journal, on Decisions the decision card |
-| No outer border around the whole screen | Charm apps | the top and bottom lines have no borders, there is whitespace between panels |
-| Color carries meaning, it does not decorate | k9s | green — in progress or done, yellow — waiting for a human, red — failure or limit, purple — review, accent — tickets and focus |
-| Secondary content is dimmed | helix, gh-dash | times, paths, field labels are in the dimmed color; only names and titles are bold |
-| State is visible without reading | btop | stage bar in the ticket table, remaining-lease bar for an agent, budget spend indicator |
-| Key hints are always on screen | lazygit, k9s | bottom line: a key on a background chip and a label; `?` opens the keys of the current screen and a legend; `?` or `esc` closes it |
-| The selected row is a fill, not a cursor | gh-dash | the row background is slightly lighter than the screen background |
+The header shows project, occupied and total configured slots, blocked tickets, Needs you, completed today in UTC, and daily spend.
+Counts apply to the selected project before filters. Count each ticket once.
+A lost connection shows `daemon not available` and the last data time. Reconnect reads all data again.
+The footer shows keys. Help explains keys, states, holds, symbols and color roles; `j` and `k` scroll help.
 
-**Help.** The help that `?` opens shows the global keys, the keys of the current screen and a legend. The legend explains, in one line each: each ticket state (4.1); each hold and who removes it (4.1, hold table); each symbol: `●`, `○`, `◐`, `·`, `★`, the stage bar and the lease bar; each color role that carries a meaning: `ok`, `warn`, `err`, `review` and `accent`. When the help is taller than the screen, `j`/`k` scroll it.
+### 10.1 Board
 
-**Colors.** Defined by the theme (section 10.5). The mockups show the built-in `istari-dark` theme.
+![Board](tui/agents.png)
 
-**Motion.** Only what is actually running is animated: the indicator of a working agent. Everything else is static.
+Show one card for each visible ticket in the selected project. Use these stages in order.
+Planning (`planning`), Implementation (`in_progress`),
+Review (`in_review`), Delivery (`awaiting_approval`).
+Keep empty stage columns visible. Omit new and ready tickets from the board and History.
+Needs You and search list matching new and ready tickets in a separate group without adding stage columns.
+Use stage colors for card borders. Show a hold and its blocking references on one line. Do not repeat the hold.
+Keep the four stage columns side by side when the terminal changes size. On narrow screens, remove the outer panel borders and shorten stage names and ticket references as necessary.
+History, expanded Done, search and Needs You use stacked groups so that expanded cards remain reachable.
+Done contains tickets completed today in UTC and starts collapsed with its count.
+History includes older done tickets and all canceled tickets.
+A hold never moves a card out of its stage.
 
-**Narrow terminal.** When the width is under 100 columns the right panel is hidden and opens full-screen on `⏎`.
+Cards show reference, priority, title, time in stage and a short status.
+Show the actual agent and operation when recorded, queue reason or blocker, and a known blocking reference.
+A queued task has no active agent. A paused ticket can still have a run saving a checkpoint: show both facts.
+Do not infer progress, an operation or a next step. Unknown fields show unknown.
+Parent progress is completed children out of all children. Link children from other projects in detail without adding their cards.
+Delivery distinguishes approval, merge waiting and direct publication when API data permits.
 
-### 10.1 Agents
+All, Running, Needs You, Blocked and Paused filters compose with project selection and search.
+Blocked means an unfinished ticket with a hold other than paused, or an unresolved dependency reported by the API.
+In each column, put tickets with a running agent first. Use the same rule as the Running filter.
+Within each group, sort by priority, stage age or last activity. Use the full reference as the final tie break.
+Needs You exposes matching cards even in collapsed columns.
+Arrow keys and `hjkl` move selection. Mouse users select the same cards.
+On the board, Tab and Shift+Tab cycle through nonempty expanded groups in both layouts.
+Select the first card in the destination group. Keep selection when only one group has cards.
+Enter or a click opens detail. Refresh preserves focus by full reference, including stage changes.
+When a filter removes a card, select the nearest remaining card.
 
-The default screen.
+### 10.2 Ticket detail
 
-![Agents](tui/agents.png)
+![Wide detail](tui/tickets.png)
 
-- **Agents** (left). A card per slot: activity indicator, name, ticket, run time; the second line shows the stage and the remaining lease as a bar. Free slots are dimmed.
-- **Ticket of the selected run** (right). Title, state, stage stepper, branch, dependencies, spend, last checkpoint.
+At 100 columns or more, center ticket detail over the board. Use 85% of its width and height.
+Keep the board layout behind the overlay. Use full-screen detail below 100 columns or eight body rows.
+Enter and click open the same view. Escape restores the selected card and the board scroll position.
+Show the ticket title and stage. Show pending questions and decisions first, followed by recorded work, blockers and delivery links.
+Use the active agent, current operation and elapsed time when available. Keep direct delivery separate from PR actions.
+Show up to eight recent outcomes in reverse journal order with UTC timestamps. Combine consecutive duplicates.
+Use stage milestones, plan summaries, answers, decisions, checkpoints, review results and CI failures.
+Show the latest checkpoint checks and the child tickets with their recorded states and titles.
+Omit missing fields, empty sections, commands, raw events and technical notes from the summary.
+Do not request the tracker description or acceptance criteria. The operator can open the tracker with o.
+J switches between the summary and journal. A shows previous answers. R shows run history.
+Opening another ticket starts with the summary.
+Wrap journal text and retain line breaks. Open full logs only on demand.
+Use `ctrl+d`/`ctrl+u` for half-page scrolling and `pgdown`/`pgup` for pages.
 
-Both panels use the full body height. The screen has no Activity or Queue panel. Use `l` to open the full run log on demand.
+### 10.3 Needs you
 
-### 10.2 Tickets
+![Narrow detail](tui/decisions.png)
 
-![Tickets](tui/tickets.png)
-
-- **Tickets** (left). Counters by state and a table of unfinished tickets sorted by priority; the priority itself is shown in the ticket panel on the right. The table shows: stage bar, state, hold, age in state, spend. Child tickets are shown under their parent, including those from a neighboring repository. Next to `in_review` is the review round number.
-- **Selected ticket** (right). Links, branch, the "Work state" summary and the journal as a timeline: checkpoints, assumptions, decisions, questions with answers, plan, transitions. This is the same content that is written in the ticket itself in the tracker (section 4.6). There is no separate ticket screen.
-
-  Journal text wraps to the panel width and keeps line breaks. Long words also wrap. Use `ctrl+d` and `ctrl+u` to scroll the preview by half a page. Use `pgdown` and `pgup` to scroll by a page. In the full-screen preview, `j` and `k` scroll one line.
-
-### 10.3 Decisions
-
-![Decisions](tui/decisions.png)
-
-- **Waiting for you** (left). Everything that waits for a human, in groups with a count and the age of each item: Questions (the spec approval is marked "spec"), Pull requests (in `awaiting_approval` with an open approve task: a pull request whose approval is done waits for the merge, not for a human), Holds (the holds that a human lifts). Each item shows the ticket reference and title. The number on the tab is the sum across the groups.
-- **Selected item** (right). A question: its text; for the spec approval also the spec change. A pull request: the ticket summary and the reason auto-merge did not merge it. A hold: its reason and the command that lifts it. The TUI shows the text of a question, of a spec change and the pull request summary with Markdown highlighting, with color roles only (section 10.5): code in backticks is `info`; a heading line (it starts with `#`) is bold; a list sign (`-`, `*`, `1.`) and a quote sign (`>`) are `text_dim`; a table separator `|` is `border`. The TUI does not remove the Markdown signs: the text, its line wrap and the characters of each line stay the same as in the ticket.
-- **Actions.** Each is the API call of its CLI command, with the operator as the actor. Question: `a` answer (`istari ticket answer`); spec approval: `a` approve, `r` reject with a reason (`--reject`). Pull request: `a` approve (`istari gate approve`), `r` reject with a reason (`istari gate reject`), `g` open the pull request in the browser. Hold: `u` unhold, `U` unhold `--anyway` for `budget_exceeded` (`istari ticket unhold`), `t` retry for `attempts_exhausted` (`istari ticket retry`), `r` resume for `paused` (`istari ticket resume`).
-- Each action that writes asks for confirmation (`y`). A text is one line in the footer area. `esc` cancels the text or the confirmation and changes nothing. When the API refuses an action, the footer shows the reason.
-- On a `budget_exceeded` hold, `b` asks for the new size, then for confirmation with `y`. It calls `ticket.size`, as `istari ticket size` does, with the operator as actor. The hold stays set.
-- Decision cards (section 4.6) get their own group when they exist.
+Needs you counts unique tickets with actionable items. Multiple questions on one ticket count once.
+Cards show a distinct question or approval prompt and its age. Detail lists every pending item first.
+Keep the existing decision eligibility: open questions, spec approvals, ready approval tasks and holds a human can lift.
+A completed approval waits for merge and requests no further approval.
+A dependency or manual pause alone requests no answer.
+Keep the approval restrictions of sections 4.3 and 4.8.
+Question and decision text keeps Markdown signs and wrapping. Use theme roles for highlighting.
+Reserve the footer input area for the current single-line answer prompt. The answer editor in #544 is separate.
 
 ### 10.4 Operator actions
 
-| Key | Action | Where |
-|---|---|---|
-| `s` | stop a run | Agents |
-| `p` | pause or unpause a ticket | Agents, Tickets |
-| `r` | resume work on a ticket | Tickets, Decisions |
-| `a` | answer a question, approve a spec change or a pull request | Decisions |
-| `r` | reject a spec change or a pull request, with a reason | Decisions |
-| `u`, `U` | lift a hold, `U` with the budget spent (`--anyway`) | Decisions |
-| `t` | restart a task after its attempts are exhausted | Tickets, Decisions |
-| `x` | cancel a ticket (with confirmation) | Tickets |
-| `b` | raise the size label and ticket budget (`istari ticket size`) | Decisions, `budget_exceeded` holds |
-| `o`, `g` | open the ticket in the tracker, the PR in the browser | everywhere |
-| `l` | full run log | Agents, ticket |
-| `ctrl+d`, `ctrl+u` | scroll the ticket preview by half a page | Tickets |
-| `pgdown`, `pgup` | scroll the ticket preview by a page | Tickets |
+Use the existing API and operator identity. Preserve confirmations, prompt cancellation, authorization and refusal messages.
+Actions give pending feedback before their API command completes, then success or refusal, including pause and stop.
 
-Each action that changes daemon state uses an ordinary API call and goes into the log with the operator's name.
+| Key | Action |
+|---|---|
+| `P` | switch project |
+| `Tab` / `Shift+Tab` | next / previous board column |
+| `/` | search |
+| `f` | cycle All, Running, Needs You, Blocked, Paused |
+| `n` | Needs You |
+| `H` | toggle History |
+| `s` | cycle sort |
+| `S` | stop the active run of the selected ticket |
+| `enter`, click | open ticket |
+| `esc` | close detail, help or prompt |
+| `p` | pause or unpause ticket |
+| `r` | resume, or reject a pending spec or gate with a reason |
+| `a` | answer question or approve pending spec or gate |
+| `u`, `U` | unhold; U uses --anyway for budget hold |
+| `t` | retry |
+| `x` | cancel ticket |
+| `b` | change size on budget hold |
+| `o`, `g` | tracker, PR |
+| `d` | PR diff, when available |
+| `l` | full run log |
+| `R` | expand or collapse run history in detail |
+| `[`, `]` | select a recorded run; `l` opens its log when history is expanded |
+| `J`, `A` | toggle journal or previous answers in detail |
+| `T` | next theme |
+| `?` | help |
+
+Each write asks for confirmation with `y`. Escape cancels without a write.
+Stop targets the selected ticket's active run and asks for confirmation.
+The log has its own scrolling and Escape returns to detail.
+Recoverable errors state the next action. No action changes scheduling, delivery policy or approval rules.
 
 ### 10.5 Themes
 
@@ -1494,6 +1565,10 @@ A role color can also be `default`: the TUI sets no color for the role, and the 
 ---
 
 ## 12. Configuration
+
+Local recovery snapshots have no expiry setting and are kept by default.
+Cleanup must protect the latest recovery point of every unfinished ticket and its owning clone, including after worktree loss.
+Event retention must keep the recovery journal. Local snapshots provide no remote backup and do not survive machine or clone storage loss.
 
 `[delivery]` is repository-only configuration in `.istari/pipeline.toml`, with the contract in section 4.3.
 Its defaults are `mode = "pull_request"` and `target_ci_timeout = "30m"`. Direct mode requires an explicit existing remote `target_branch`.

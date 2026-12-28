@@ -31,7 +31,7 @@ func TestAnUnknownSpendShowsADash(t *testing.T) {
 	st := billing()
 	st.Spend = nil
 	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}})
-	if got := lines(m)[0]; !strings.HasSuffix(got, "◐ 2 on hold  $—") {
+	if got := lines(m)[0]; !strings.HasSuffix(got, "$—") {
 		t.Errorf("header = %q, want it to end with the spend as $—", got)
 	}
 }
@@ -41,13 +41,13 @@ func TestAPollReplacesTheHeaderTicketsAndDecisions(t *testing.T) {
 	st := billing()
 	st.OnHold, st.Spend = 7, &tui.Spend{Spent: 38.51}
 	st.Waiting = []tui.WaitingItem{{Kind: tui.WaitingQuestion, Ticket: "gh:acme/service#900", Text: "New daemon question"}}
-	st.Tickets = []tui.TicketRow{{Ref: "gh:acme/service#900", Title: "New daemon ticket", State: "ready"}}
+	st.Tickets = []tui.TicketRow{{Ref: "gh:acme/service#900", Title: "New daemon ticket", State: "planning"}}
 	m := newModel(t, tui.Options{Height: 30, Poll: func() (tui.PollData, error) {
 		return tui.PollData{Projects: []tui.Status{st}}, nil
 	}})
 	next, _ := m.Update(tui.PollMsg{})
 	m = next.(tui.Model)
-	for _, want := range []string{"7 on hold", "$38.51", "Decisions 1"} {
+	for _, want := range []string{"0 blocked", "$38.51", "Needs you 1"} {
 		if got := lines(m)[0]; !strings.Contains(got, want) {
 			t.Errorf("header = %q, want %q", got, want)
 		}
@@ -78,7 +78,7 @@ func TestALostConnectionShowsTheLastDataTimeUntilAPollSucceeds(t *testing.T) {
 	for range 2 {
 		next, _ = m.Update(tui.PollMsg{})
 		m = next.(tui.Model)
-		for _, want := range []string{"daemon not available", "15:40:12", "$18.40", "2 on hold"} {
+		for _, want := range []string{"daemon not available", "15:40:12", "$18.40", "0 blocked"} {
 			if got := lines(m)[0]; !strings.Contains(got, want) {
 				t.Errorf("header = %q, want %q", got, want)
 			}
@@ -88,7 +88,7 @@ func TestALostConnectionShowsTheLastDataTimeUntilAPollSucceeds(t *testing.T) {
 	st.Spend, st.OnHold = &tui.Spend{Spent: 38.51}, 21
 	next, _ = m.Update(tui.PollMsg{})
 	m = next.(tui.Model)
-	if got := lines(m)[0]; strings.Contains(got, "daemon not available") || !strings.Contains(got, "$38.51") || !strings.Contains(got, "21 on hold") {
+	if got := lines(m)[0]; strings.Contains(got, "daemon not available") || !strings.Contains(got, "$38.51") || !strings.Contains(got, "0 blocked") {
 		t.Errorf("header after connection = %q, want new data and no connection failure", got)
 	}
 }
@@ -98,7 +98,7 @@ func TestASpendWithoutADailyBudgetShowsNoBudgetAndNoMeter(t *testing.T) {
 	st := billing()
 	st.Spend = &tui.Spend{Spent: 3, Budget: 0} // daily_budget_usd 0: no cap (spec section 7.5)
 	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Projects: []tui.Status{st}})
-	if got := lines(m)[0]; !strings.HasSuffix(got, "◐ 2 on hold  $3") {
+	if got := lines(m)[0]; !strings.HasSuffix(got, "$3") {
 		t.Errorf("header = %q, want it to end with the spend $3, without a budget and a meter", got)
 	}
 }
@@ -122,17 +122,17 @@ func newModel(t *testing.T, o tui.Options) tui.Model {
 
 func lines(m tui.Model) []string { return strings.Split(plain(m.View()), "\n") }
 
-func TestTheHeaderHasTheContentAndOrderOfTheAgentsMockup(t *testing.T) {
+func TestTheHeaderHasTheContentAndOrderOfTheBoardMockup(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor})
-	// docs/tui/agents.png: the istari chip, the project and its
-	// repositories; the tabs; the counters, the spend and the budget meter
-	// (18.40 of 50 is 37%: 4 of 10 cells).
-	want := " istari  billing service · core" + strings.Repeat(" ", 21) +
-		" 1 Agents   2 Tickets   3 Decisions 6 " + strings.Repeat(" ", 21) +
-		"● 3 running  ◐ 2 on hold  $18.40 / $50 ━━━━──────"
-	if got := lines(m)[0]; got != want {
-		t.Errorf("header =\n%q, want\n%q", got, want)
+	got := lines(m)[0]
+	previous := -1
+	for _, want := range []string{"istari", "billing service · core", "Board · Needs you 6", "3/0 slots", "0 blocked", "0 done today", "$18.40 / $50 ━━━━──────"} {
+		at := strings.Index(got, want)
+		if at <= previous {
+			t.Errorf("header = %q, want %q after position %d", got, want, previous)
+		}
+		previous = at
 	}
 }
 
@@ -145,7 +145,7 @@ func TestANarrowHeaderKeepsTheCountersAndTheSpendInTheWidth(t *testing.T) {
 	if w := len([]rune(got)); w > 100 {
 		t.Errorf("header is %d cells wide, want at most 100: %q", w, got)
 	}
-	for _, want := range []string{"◐ 2 on hold", "$18.40 / $50"} {
+	for _, want := range []string{"0 blocked", "$18.40 / $50"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("header = %q, want %q in it", got, want)
 		}
@@ -155,23 +155,20 @@ func TestANarrowHeaderKeepsTheCountersAndTheSpendInTheWidth(t *testing.T) {
 func TestANarrowHeaderShortensALongProjectName(t *testing.T) {
 	t.Parallel()
 	st := billing()
-	st.Project, st.Repos, st.Spend = "billing-platform-and-payments", nil, nil
+	st.Project, st.Repos, st.Spend = "billing-platform-and-payments-infrastructure", nil, nil
 	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor, Width: 100, Projects: []tui.Status{st}})
-	// 100 cells: the tabs take 38, the counters 28 and the gap 2, so the
-	// chip and its space take 9 and the project keeps 23 cells.
-	want := " istari  billing-platform-and-p…  1 Agents   2 Tickets   3 Decisions 6  ● 3 running  ◐ 2 on hold  $—"
-	if got := lines(m)[0]; got != want {
-		t.Errorf("header =\n%q, want\n%q", got, want)
+	got := lines(m)[0]
+	if len([]rune(got)) > 100 || !strings.Contains(got, "billing") || !strings.Contains(got, "…") || !strings.Contains(got, "Needs you 6") {
+		t.Errorf("header = %q, want shortened project and board counter within 100 columns", got)
 	}
 }
 
 func TestTheFooterHasTheKeyHintsOfTheAgentsMockupAndHelpOnTheRight(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor})
-	want := " ⏎  ticket   l  full log   s  stop run   p  pause ticket   /  filter   P  project" +
-		strings.Repeat(" ", 71) + " ?  help"
+	want := " ⏎  ticket   f  filter All   n  Needs You   s  sort priority   /  search   P  project"
 	ls := lines(m)
-	if got := ls[len(ls)-1]; got != want {
+	if got := ls[len(ls)-1]; !strings.HasPrefix(got, want) || !strings.HasSuffix(got, "?  help") || len([]rune(got)) != 160 {
 		t.Errorf("footer =\n%q, want\n%q", got, want)
 	}
 }
@@ -199,7 +196,10 @@ func press(m tui.Model, keys ...string) tui.Model {
 		if typ, ok := special[k]; ok {
 			msg = tea.KeyMsg{Type: typ}
 		}
-		next, _ := m.Update(msg)
+		next, command := m.Update(msg)
+		if k == "y" && command != nil {
+			next, _ = next.Update(command())
+		}
 		m = next.(tui.Model)
 	}
 	return m
@@ -210,24 +210,19 @@ func footerOf(m tui.Model) string {
 	return ls[len(ls)-1]
 }
 
-func TestTheDigitKeysSwitchTheTab(t *testing.T) {
+func TestTheFormerTabKeysKeepTheTicketBoard(t *testing.T) {
 	t.Parallel()
 	m := newModel(t, tui.Options{Profile: tui.ProfileNoColor})
-	// Each screen has the key hints of its mockup.
-	cases := map[string]string{
-		"2": " ⏎  open   r  resume   p  pause",
-		"3": " a  approve   r  reject   g  PR",
-		"1": " ⏎  ticket   l  full log",
-	}
+	before := m.View()
 	for _, key := range []string{"2", "3", "1"} {
 		m = press(m, key)
-		if got := footerOf(m); !strings.HasPrefix(got, cases[key]) {
-			t.Errorf("after %s the footer = %q, want it to start with %q", key, got, cases[key])
+		if got := m.View(); got != before {
+			t.Errorf("after %s the board changed:\n%s", key, plain(got))
 		}
 	}
 }
 
-func TestThreeOpensDecisionsAndFourOpensNothing(t *testing.T) {
+func TestTheBoardKeepsItsControlsAfterUnusedDigitKeys(t *testing.T) {
 	t.Parallel()
 	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor}), "3")
 	before := lines(m)[0]
@@ -235,37 +230,35 @@ func TestThreeOpensDecisionsAndFourOpensNothing(t *testing.T) {
 	if got := lines(m)[0]; got != before {
 		t.Errorf("after 4 the header =\n%q, want it unchanged\n%q", got, before)
 	}
-	if got, want := footerOf(m), " a  approve   r  reject   g  PR"; !strings.HasPrefix(got, want) {
+	if got, want := footerOf(m), " ⏎  ticket   f  filter All   n  Needs You"; !strings.HasPrefix(got, want) {
 		t.Errorf("after 3 and 4 the footer = %q, want it to start with %q", got, want)
 	}
 }
 
-func TestTheActiveTabIsBoldAndUnderlined(t *testing.T) {
+func TestTheBoardCounterIsBoldWithoutColor(t *testing.T) {
 	t.Parallel()
 	m := press(newModel(t, tui.Options{Profile: tui.ProfileNoColor}), "3")
 	header := strings.Split(m.View(), "\n")[0]
-	// The label "Decisions" of the active tab comes as underlined, bold runes.
-	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mD").FindStringSubmatch(header)
+	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mBoard").FindStringSubmatch(header)
 	if m3 == nil {
-		t.Fatalf("the header has no styled Decisions tab:\n%q", header)
+		t.Fatalf("the header has no styled Board counter:\n%q", header)
 	}
-	if ps := strings.Split(m3[1], ";"); !slices.Contains(ps, "1") || !slices.Contains(ps, "4") {
-		t.Errorf("the Decisions tab has the SGR %q, want bold (1) and underline (4)", m3[1])
+	if ps := strings.Split(m3[1], ";"); !slices.Contains(ps, "1") {
+		t.Errorf("the Board counter has the SGR %q, want bold (1)", m3[1])
 	}
 }
 
-func TestTheActiveTabHasTheAccentColor(t *testing.T) {
+func TestTheNeedsYouCounterHasTheWarningColor(t *testing.T) {
 	t.Parallel()
 	m := press(newModel(t, tui.Options{Profile: tui.ProfileTrueColor}), "3")
 	header := strings.Split(m.View(), "\n")[0]
-	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mD").FindStringSubmatch(header)
+	m3 := regexp.MustCompile("\x1b\\[([0-9;]*)mBoard").FindStringSubmatch(header)
 	if m3 == nil {
-		t.Fatalf("the header has no styled Decisions tab:\n%q", header)
+		t.Fatalf("the header has no styled Board counter:\n%q", header)
 	}
-	// accent of istari-dark is #8ab4ff; termenv shows it as 138;179;255
-	// (see TestInTrueColorTheThemeColorsAreUsedAsTheyAre).
-	if !strings.Contains(m3[1], "38;2;138;179;255") {
-		t.Errorf("the Decisions tab has the SGR %q, want the accent foreground 38;2;138;179;255", m3[1])
+	// The warning role of istari-dark is #e6c36a.
+	if !strings.Contains(m3[1], "38;2;230;195;105") {
+		t.Errorf("the Board counter has the SGR %q, want the warning foreground 38;2;230;195;105", m3[1])
 	}
 }
 
@@ -287,7 +280,7 @@ func TestQuestionMarkOpensTheHelpAndEscapeClosesIt(t *testing.T) {
 	closed := m.View()
 	m = press(m, "?")
 	help := strings.Join(lines(m), "\n")
-	for _, want := range []string{"Keys", "1-3", "switch tab", "P", "switch project", "T", "next theme", "esc", "close help", "q", "quit", "stop run"} {
+	for _, want := range []string{"Keys", "Board", "P", "switch project", "T", "next theme", "esc", "close help", "q", "quit", "Tab / Shift+Tab", "stop active run"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("the help has no %q:\n%s", want, help)
 		}
@@ -303,7 +296,7 @@ func TestQuestionMarkOpensTheHelpAndEscapeClosesIt(t *testing.T) {
 func TestTheHelpListsTheActionKeysOfEachScreen(t *testing.T) {
 	t.Parallel()
 	cases := map[string][]string{
-		"1": {"s     stop run", "p     pause ticket", "l     full log", "o     tracker", "g     PR"},
+		"1": {"S     stop active run", "p     pause ticket", "l     full log", "o     tracker", "g     PR"},
 		"2": {"p     pause", "r     resume", "t     retry", "x     cancel", "o     tracker", "g     PR"},
 		"3": {"o     tracker", "g     PR"},
 	}

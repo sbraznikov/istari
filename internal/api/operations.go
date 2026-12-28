@@ -331,6 +331,7 @@ func (s *Server) operations() map[string]operation {
 		"task.cancel":   write(okAgain, func(ctx context.Context, r TaskActRequest) (any, error) { return ok(t.Cancel(ctx, r.Actor, r.ID)) }),
 		"task.retry":    write(okAgain, func(ctx context.Context, r TaskActRequest) (any, error) { return ok(t.Retry(ctx, r.Actor, r.ID)) }),
 
+		"ticket.content": read(s.ticketContent),
 		"ticket.list": read(func(ctx context.Context, _ Empty) (any, error) {
 			all, err := k.List(ctx)
 			if err != nil {
@@ -690,8 +691,7 @@ func (s *Server) operations() map[string]operation {
 			}
 			return OK{OK: true}, nil
 		}),
-		// checkpoint is istari checkpoint (spec sections 4.6 and 7.7): commit,
-		// checks run by code, push, journal entry. The implementer's.
+		// checkpoint saves local recovery content and metadata (spec sections 4.6 and 7.7).
 		"checkpoint": write(okAgain, func(ctx context.Context, r CheckpointRequest) (any, error) {
 			run, isAgent := runOf(ctx)
 			switch {

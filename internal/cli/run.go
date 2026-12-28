@@ -194,7 +194,7 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 	complete.Flags().StringVar(&ciUnrelated, "ci-unrelated", "", "for the implementer: the red CI is not caused by the change, and why; istari reruns the failed jobs, at most twice per head")
 	checkpoint := writeCommand(opts, &cobra.Command{
 		Use:   "checkpoint \"<done>; <next>\"",
-		Short: "For the implementer: commit, run the checks, push and record the step in the ticket",
+		Short: "For the implementer: save a local recovery snapshot and record the next work",
 		Args:  Args(cobra.ExactArgs(1)),
 	}, func(cmd *cobra.Command, args []string, key string) error {
 		actor, err := opts.actor(cmd)
@@ -206,10 +206,22 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 			return err
 		}
 		state := "green"
+		if len(cp.Checks) == 0 {
+			state = "unknown"
+		}
+		for _, result := range cp.Checks {
+			if result != "green" {
+				state = "unknown"
+			}
+		}
 		if cp.Red {
 			state = "red"
 		}
 		rows := [][]string{{"commit", cp.Commit}, {"checks", state}, {"files", strings.Join(cp.Files, " ")}}
+		if cp.Snapshot != "" {
+			rows[0] = []string{"snapshot", cp.Snapshot}
+			rows = append(rows, []string{"content", cp.Content})
+		}
 		for _, n := range cp.Notes {
 			rows = append(rows, []string{"note", n})
 		}

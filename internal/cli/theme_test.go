@@ -203,7 +203,7 @@ func TestTopShowsTheProjectWithItsCountersInTheHeader(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	cfg := themeInstall(t, billingConfig, nil)
 	header := strings.Split(sgrRe.ReplaceAllString(top(t, "--config", cfg), ""), "\n")[0]
-	for _, want := range []string{" istari  billing service · core ", " 3 Decisions 1 ", "● 0 running  ◐ 1 on hold  $0"} {
+	for _, want := range []string{" istari  billing service · core ", "Board · Needs you 1", "0/4 slots · 1 blocked · 0 done today  $0"} {
 		if !strings.Contains(header, want) {
 			t.Errorf("header = %q, want %q in it", header, want)
 		}
@@ -236,7 +236,7 @@ func TestTheDecisionsNumberCountsOnlyTheItemsThatWaitForAHuman(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	cfg := themeInstall(t, billingConfig, nil)
 	header := strings.Split(sgrRe.ReplaceAllString(top(t, "--config", cfg), ""), "\n")[0]
-	for _, want := range []string{" 3 Decisions 2 ", "◐ 2 on hold"} {
+	for _, want := range []string{"Board · Needs you 2", "2 blocked"} {
 		if !strings.Contains(header, want) {
 			t.Errorf("header = %q, want %q in it", header, want)
 		}
@@ -260,7 +260,7 @@ func TestAHoldThatTheSystemLiftsIsOnHoldButNotADecision(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	cfg := themeInstall(t, billingConfig, nil)
 	header := strings.Split(sgrRe.ReplaceAllString(top(t, "--config", cfg), ""), "\n")[0]
-	for _, want := range []string{" 3 Decisions 1 ", "◐ 3 on hold"} {
+	for _, want := range []string{"Board · Needs you 0", "2 blocked"} {
 		if !strings.Contains(header, want) {
 			t.Errorf("header = %q, want %q in it", header, want)
 		}

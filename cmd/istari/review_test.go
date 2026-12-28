@@ -703,7 +703,7 @@ verify_red = false
   git rev-parse HEAD > "$log.head"
   while [ ! -e "$log.watch" ]; do sleep 0.05; done
   "$istari" complete "premature" >> "$log" 2>&1 && exit 0
-` + implementerOpens[strings.Index(implementerOpens, "  \"$istari\" pr open"):] + "\n"
+` + implementerOpens[strings.Index(implementerOpens, "  \"$istari\" pr open"):] + "\n  git rev-parse HEAD > \"$log.delivered\"\n"
 		return strings.Replace(script, `  "$istari" complete "implemented"`, update+`  "$istari" complete "implemented"`, 1)
 	})
 	ref := fmt.Sprintf("gh:%s#%d", githubtest.Repo, n)
@@ -721,6 +721,12 @@ verify_red = false
 		t.Fatal(err)
 	}
 	endedRuns(t, d, log, "implementer", 1)
+	delivered, err := os.ReadFile(log + ".delivered")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head = strings.TrimSpace(string(delivered))
+	gh.SetHeadSHA(pr, head)
 	if got := d.eventTypes(t, ref, "vcs.pushed"); len(got) != 2 || gh.IssueCount() != pr {
 		out, _ := os.ReadFile(log)
 		t.Fatalf("want two publications on one PR, got %v: %s", got, out)
