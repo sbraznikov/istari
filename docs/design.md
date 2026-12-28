@@ -1206,6 +1206,8 @@ external module dependencies, workspaces, local replacements and unsupported com
 identity is checked again after execution or reuse. Results are disposable and
 local; each hit records its identity and original run. Local results never
 replace CI or required race and flaky repetitions.
+Reuse accepts local package paths and `-short` only. It requires module mode,
+`CGO_ENABLED=0`, empty `GOFLAGS` and no source symlinks. Other inputs run the check.
 
 **Direct final checks.** Code runs full checks and checks configured at `pr` on the immutable candidate at submission.
 `delivery` is an additional moment for direct final checks. Code runs the union of `pr` and `delivery` sets once per check.

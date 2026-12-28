@@ -76,6 +76,8 @@ durations, and cannot satisfy final gates.
 tests can reuse only identical input identities. Unsupported commands, ignored
 files, module dependencies, workspaces and local module replacements cause misses.
 This conservative version reuses dependency-free Go checks only. Race and flaky always run.
+Eligible commands use local package paths and optional `-short`, with modules
+enabled, `CGO_ENABLED=0`, empty `GOFLAGS` and no source symlinks.
 The cache remains local and disposable; CI still runs independently.
 
 The partial implementation checkpoint used main's unchanged configuration:

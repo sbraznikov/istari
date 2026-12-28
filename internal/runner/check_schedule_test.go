@@ -73,12 +73,14 @@ func TestReproduciblePRChecksReuseOnlyIdenticalInputs(t *testing.T) {
 	// Not parallel: sets PATH for the external Go tool fixture.
 	bin := t.TempDir()
 	log := filepath.Join(t.TempDir(), "runs")
-	tool := "#!/bin/sh\ncase $1 in version|env) echo fixture-toolchain; exit 0;; esac\necho run >> " + log + "\n"
+	tool := "#!/bin/sh\ncase $1 in version) echo fixture-toolchain; exit 0;; env) echo '{\"CGO_ENABLED\":\"0\"}'; exit 0;; esac\necho run >> " + log + "\n"
 	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(tool), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	f, _, prs := prFixture(t, "[checks]\nverify_red = false\nfull = {run = 'go test ./...', exclusive = false, reuse = true}\n")
+	const module = "module fixture\n\ngo 1.25\n"
+	write(t, filepath.Join(f.ws.Dir, "go.mod"), module)
 	open := func(want int) {
 		t.Helper()
 		if _, err := prs.Open(ctx, f.run, "Reuse", description); err != nil {
@@ -105,9 +107,7 @@ func TestReproduciblePRChecksReuseOnlyIdenticalInputs(t *testing.T) {
 	write(t, filepath.Join(f.ws.Dir, "go.mod"), "module fixture\nrequire example.com/dependency v1.0.0\n")
 	open(5)
 	open(6) // External dependencies are uncertain, even when source is unchanged.
-	if err := os.Remove(filepath.Join(f.ws.Dir, "go.mod")); err != nil {
-		t.Fatal(err)
-	}
+	write(t, filepath.Join(f.ws.Dir, "go.mod"), module)
 	open(6) // Identical dependency-free content can use the earlier result.
 	seed := filepath.Join(f.root, "seed")
 	gitIn(t, seed, "commit", "--allow-empty", "-qm", "New proposal base")
@@ -116,6 +116,10 @@ func TestReproduciblePRChecksReuseOnlyIdenticalInputs(t *testing.T) {
 	gitIn(t, f.ws.Dir, "merge", "--no-edit", "origin/main")
 	open(7) // The base changed while source contents stayed identical.
 	open(7)
+	f, _, prs = prFixture(t, "[checks]\nverify_red = false\nfull = {run = 'go test -overlay=external.json ./...', exclusive = false, reuse = true}\n")
+	write(t, filepath.Join(f.ws.Dir, "go.mod"), module)
+	open(8)
+	open(9) // Unknown flags can name external inputs and must never reuse.
 }
 
 func TestIndependentChecksOverlapWithinTheLimitAndExclusiveChecksWait(t *testing.T) {

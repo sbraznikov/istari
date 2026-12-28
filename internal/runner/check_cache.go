@@ -25,12 +25,20 @@ func localCheckIdentity(ctx context.Context, dir string, check pipeline.Check, c
 	if !strings.HasPrefix(command, "go test ") || strings.ContainsAny(command, "\n;$`|&<>'\"\\") || strings.Contains(command, "-race") || strings.Contains(command, "-count") {
 		return ""
 	}
+	for _, arg := range strings.Fields(command)[2:] {
+		if arg == "-short" {
+			continue
+		}
+		if (arg != "." && !strings.HasPrefix(arg, "./")) || strings.ContainsAny(arg, "*?[]") || slices.Contains(strings.Split(arg, "/"), "..") {
+			return ""
+		}
+	}
 	ignored, err := gitOut(ctx, dir, "ls-files", "--others", "--ignored", "--exclude-standard")
 	if err != nil || ignored != "" {
 		return ""
 	}
 	mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil {
 		return ""
 	}
 	if strings.Contains(string(mod), "replace") || strings.Contains(string(mod), "require") {
@@ -42,6 +50,15 @@ func localCheckIdentity(ctx context.Context, dir string, check pipeline.Check, c
 	source, err := captureRecoveryContent(ctx, dir)
 	if err != nil {
 		return ""
+	}
+	files, err := gitOut(ctx, dir, "ls-tree", "-r", source)
+	if err != nil {
+		return ""
+	}
+	for _, file := range strings.Split(files, "\n") {
+		if strings.HasPrefix(file, "120000 ") {
+			return ""
+		}
 	}
 	tool, err := exec.LookPath("go")
 	if err != nil {
@@ -56,6 +73,13 @@ func localCheckIdentity(ctx context.Context, dir string, check pipeline.Check, c
 	cmd.Dir, cmd.Env = dir, checkEnv()
 	toolchain, err := cmd.Output()
 	if err != nil {
+		return ""
+	}
+	var values map[string]string
+	if err := json.Unmarshal(toolchain, &values); err != nil {
+		return ""
+	}
+	if values["GOFLAGS"] != "" || (values["GOWORK"] != "" && values["GOWORK"] != "off") || values["CGO_ENABLED"] != "0" || values["GO111MODULE"] == "off" || os.Getenv("GOFLAGS") != "" {
 		return ""
 	}
 	env := checkEnv()
