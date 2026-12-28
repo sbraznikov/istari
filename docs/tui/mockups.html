@@ -8,6 +8,7 @@ header,footer{display:flex;gap:18px}.body{display:flex;gap:12px;flex:1}.column{b
 h3{font-size:13px;color:#8ab4ff;margin:0 0 12px}.card{padding:8px;margin-bottom:8px;background:#222836;border-radius:4px;overflow-wrap:anywhere}.dim{color:#8b93a1}.warn{color:#e6c36a}.focus{outline:1px solid #8ab4ff}.detail{border:1px solid #8ab4ff;border-radius:8px;padding:14px;flex:3}.narrow{width:620px;margin:auto}footer{color:#8b93a1}strong{color:#8ab4ff}h2{font-size:15px}
 .card{border:1px solid #8b93a1}.column:nth-child(2) .card{border-color:#8ab4ff}.column:nth-child(3) .card{border-color:#c49bff}.column:nth-child(4) .card{border-color:#e6c36a}
 .overlay{position:relative}.overlay .detail{position:absolute;inset:7.5%;background:#14161b;font-size:13px;line-height:20px}.overlay p{margin:8px 0}
+.ticket-history .title{font-weight:bold}.ticket-history .history-heading{display:flex;justify-content:space-between;color:#8b93a1;margin-top:12px}.ticket-history .timeline{border-top:1px solid #303644;border-bottom:1px solid #303644;padding:6px 0;margin:6px 0}.ticket-history .work-entry{display:grid;grid-template-columns:42px 12px 82px 105px minmax(0,1fr);column-gap:5px;line-height:19px}.ticket-history .work-entry b{color:#d7dae0}.ticket-history .stamp,.ticket-history .actor,.ticket-history .under{color:#8b93a1}.ticket-history .under{grid-column:2/-1;padding-left:1px}.ticket-history .ok{color:#98c379}.ticket-history .review{color:#c49bff}.ticket-history .err{color:#e06c75}.ticket-history .info{color:#74c7d4}.ticket-history .warn{color:#e6c36a}.ticket-history .detail-keys{border-top:1px solid #303644;padding-top:6px;margin-top:8px;color:#8b93a1}
 </style>
 </head>
 <body>
@@ -32,14 +33,26 @@ h3{font-size:13px;color:#8ab4ff;margin:0 0 12px}.card{padding:8px;margin-bottom:
 <section class="column"><h3>− Implementation (2)</h3><div class="card">service#211 P1<br>Report format<br>35m · implementer-1<br>checkpoint checks<br><span class="warn">◐ paused</span></div><div class="card">service#210 P1<br>Report epic<br>2/3 children done</div></section>
 <section class="column"><h3>− Review (0)</h3></section>
 <section class="column"><h3>− Delivery (2)</h3><div class="card">service#190 P2<br>Webhook retry<br><span class="warn">6h · Approval 1h</span></div><div class="card">core#55 P2<br>Legacy codec<br>2h · direct publication</div></section>
-<section class="detail"><h3>service#209 · Planning</h3>
-<strong>Rate limits</strong>
-<p class="warn">PENDING · 2h<br>QUESTION<br>Which tenant limit applies?</p>
-<p class="warn">PENDING · 1h<br>QUESTION<br>Keep the current burst limit?</p>
-<p class="dim">HISTORY · UTC</p>
-<p>27 Dec 14:32 &nbsp; Use separate limits? · Answer · Yes<br>27 Dec 14:11 &nbsp; Plan · Add tenant configuration<br>27 Dec 14:00 &nbsp; Planning started</p>
+<section class="detail ticket-history"><h3>service#211 · P1</h3>
+<div class="title">Restore the last local checkpoint</div>
+<div class="dim">Implementation · Waiting for your answer</div>
+<p class="warn">PENDING · 5m<br>? Keep the current files if recovery fails?<br>&nbsp; [a] Answer</p>
+<div class="history-heading"><b>WORK HISTORY · UTC</b><span>1–9 of 14</span></div>
+<div class="timeline">
+<div class="work-entry"><span class="stamp">14:32</span><span class="ok">●</span><b>checkpoint</b><span class="actor">implementer-2</span><span>Added recovery tests for a missing worktree and a new branch.</span></div>
+<div class="work-entry"><span class="stamp">14:27</span><span class="review">●</span><b>review</b><span class="actor">reviewer-1</span><span>Changes requested</span></div>
+<div class="work-entry"><span class="stamp">14:23</span><span class="err">●</span><b>ci</b><span class="actor">verify</span><span>test failed · a128b91</span></div>
+<div class="work-entry"><span class="stamp">14:19</span><span class="ok">●</span><b>checkpoint</b><span class="actor">implementer-1</span><span>Saved recovery metadata · a128b91</span></div>
+<div class="work-entry"><span class="stamp">14:12</span><span class="warn">●</span><b>decision</b><span class="actor">planner-1</span><span>Where do we store snapshots?</span><span class="under">│ choice: Local Git refs · owner</span></div>
+<div class="work-entry"><span class="stamp">14:08</span><span class="info">●</span><b>question</b><span class="actor">planner-1</span><span>Can recovery move the branch?</span><span class="under">│ answer: No. Keep the branch unchanged. · owner</span></div>
+<div class="work-entry"><span class="stamp">14:05</span><span class="review">●</span><b>plan</b><span class="actor">planner-1</span><span>3 slices · 2 seams</span></div>
+<div class="work-entry"><span class="stamp">14:02</span><span class="info">●</span><b>comment</b><span class="actor">planner-1</span><span>Checked the recovery rules.</span></div>
+<div class="work-entry"><span class="stamp">14:00</span><span class="review">●</span><b>planning</b><span class="actor">planner-1</span><span>Started planning.</span></div>
+</div>
+<div class="dim">↓ 5 older entries</div>
+<div class="detail-keys">↑↓ scroll · a answer · J journal · R runs · l log · o ticket · Esc back</div>
 </section></div>
-<footer>esc board · J journal · o ticket · l log · a answer · A answers · R runs · ? help</footer>
+<footer>↑↓ scroll · esc board · J journal · o ticket · l log · a answer · A answers · R runs · ? help</footer>
 </div>
 <h2>3 Decisions</h2>
 <div class="frame">

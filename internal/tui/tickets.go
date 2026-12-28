@@ -647,7 +647,12 @@ func (m Model) preview(e entry, w, h int) []string {
 				count = i + 1
 			}
 		}
-		heading := m.st.fg(RoleTextDim).Bold(true).Render(fmt.Sprintf("WORK HISTORY · UTC  %d–%d of %d", first, count, len(history.entries)))
+		dim := m.st.fg(RoleTextDim).Bold(true)
+		rangeText := fmt.Sprintf("%d–%d of %d", first, count, len(history.entries))
+		if first == 0 {
+			rangeText = fmt.Sprintf("%d entries", len(history.entries))
+		}
+		heading := m.st.spread(dim.Render("WORK HISTORY · UTC"), dim.Render(rangeText), w-4)
 		visible = slices.Clone(body[top:end])
 		if sticky {
 			visible = append([]string{heading}, visible...)
@@ -879,7 +884,16 @@ func (m Model) timelineBlocks(entries []journal.Entry, w int) [][]string {
 			under = append(under, choice(*e.Decision))
 		}
 		for _, text := range under {
-			block = append(block, m.wrapSegments(w, seg{dim, "      │ " + text})...)
+			if text == "" {
+				continue
+			}
+			indent := "      │ "
+			if w <= lipgloss.Width(indent) {
+				indent = ""
+			}
+			for _, line := range m.wrapSegments(w-lipgloss.Width(indent), seg{dim, text}) {
+				block = append(block, dim.Render(indent)+line)
+			}
 		}
 		out = append(out, block)
 	}
@@ -947,7 +961,11 @@ func entryText(e journal.Entry) (label, text string, role Role) {
 		}
 		return "transition", text, RoleReview
 	case e.Kind == journal.CI && e.CI != nil:
-		return "ci", e.CI.Check + " · " + shortCommit(e.CI.Commit), RoleErr
+		text = e.CI.Check
+		if e.CI.Commit != "" {
+			text += " · " + shortCommit(e.CI.Commit)
+		}
+		return "ci", text, RoleErr
 	case e.Kind == journal.Question || e.Kind == journal.Answer || e.Kind == journal.Comment:
 		return string(e.Kind), e.Text, RoleInfo
 	case e.Kind == journal.Assumption || e.Kind == journal.Size || e.Kind == journal.FindingReply:
@@ -960,7 +978,14 @@ func entryText(e journal.Entry) (label, text string, role Role) {
 // whom, or its status.
 func choice(d journal.DecisionEntry) string {
 	if d.Chosen == "" {
-		return d.Status + ", recommends " + d.Recommended
+		text := d.Status
+		if d.Recommended != "" {
+			if text != "" {
+				text += ", "
+			}
+			text += "recommends " + d.Recommended
+		}
+		return text
 	}
 	gist := d.Chosen
 	for _, o := range d.Options {

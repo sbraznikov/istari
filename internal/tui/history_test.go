@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/tui"
@@ -55,14 +56,15 @@ func TestWorkTimelineShowsStylesActorsAndAssociatedAnswers(t *testing.T) {
 		entry              journal.Entry
 		label, text, color string
 	}{
+		{"green checkpoint", journal.Entry{Kind: journal.Checkpoint, Checkpoint: &journal.CheckpointEntry{Done: "Saved work"}}, "checkpoint", "Saved work", "ok"},
 		{"checkpoint", journal.Entry{Kind: journal.Checkpoint, Checkpoint: &journal.CheckpointEntry{Done: "Saved tests", Commit: "1234567890", Red: true}}, "checkpoint", "Saved tests · 1234567, red", "err"},
 		{"plan", journal.Entry{Kind: journal.Plan, Plan: &journal.PlanEntry{Summary: "Plan summary", Slices: []string{"one"}, Seams: []string{"model"}}}, "plan", "1 slices · 1 seams · Plan summary", "review"},
 		{"review", journal.Entry{Kind: journal.Review, Review: &journal.ReviewEntry{Verdict: "rework", Summary: "Review summary"}}, "review", "rework · Review summary", "review"},
 		{"ci", journal.Entry{Kind: journal.CI, CI: &journal.CIEntry{Check: "test failed", Commit: "abcdef1234"}}, "ci", "test failed · abcdef1", "err"},
-		{"question", journal.Entry{Kind: journal.Question, Text: "Which target?"}, "question", "Which target?", "text"},
-		{"answer", journal.Entry{Kind: journal.Answer, Text: "Use local refs"}, "answer", "Use local refs", "text"},
+		{"question", journal.Entry{Kind: journal.Question, Text: "Which target?"}, "question", "Which target?", "info"},
+		{"answer", journal.Entry{Kind: journal.Answer, Text: "Use local refs"}, "answer", "Use local refs", "info"},
 		{"decision", journal.Entry{Kind: journal.Decision, Decision: &journal.DecisionEntry{Problem: "Where to save?"}}, "decision", "Where to save?", "warn"},
-		{"comment", journal.Entry{Kind: journal.Comment, Text: "Checked recovery"}, "comment", "Checked recovery", "text"},
+		{"comment", journal.Entry{Kind: journal.Comment, Text: "Checked recovery"}, "comment", "Checked recovery", "info"},
 		{"stage", journal.Entry{Kind: journal.Transition, Transition: &journal.TransitionEntry{From: "ready", To: "planning"}}, "planning", "Started planning.", "review"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -70,7 +72,9 @@ func TestWorkTimelineShowsStylesActorsAndAssociatedAnswers(t *testing.T) {
 			e := tc.entry
 			e.At = time.Date(2026, 12, 28, 16, 32, 0, 0, time.FixedZone("east", 2*60*60))
 			e.Actor = "agent:planner-1"
-			options := tui.Options{Theme: signalTheme(), Profile: tui.ProfileTrueColor, Width: 90, Height: 25, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", Title: "Work", State: "planning", Journal: []journal.Entry{e}}}}}}
+			theme := signalTheme()
+			theme.Colors[tui.RoleInfo] = "#112233"
+			options := tui.Options{Theme: theme, Profile: tui.ProfileTrueColor, Width: 90, Height: 25, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", Title: "Work", State: "planning", Journal: []journal.Entry{e}}}}}}
 			view := press(newModel(t, options), "enter").View()
 			line := lineOf(t, view, "●")
 			for _, want := range []string{"14:32 ● " + tc.label + " planner-1", tc.text} {
@@ -78,8 +82,9 @@ func TestWorkTimelineShowsStylesActorsAndAssociatedAnswers(t *testing.T) {
 					t.Errorf("timeline line = %q, want %q", plain(line), want)
 				}
 			}
-			if got := runeRoles(line, "●"); len(got) != 1 || got[0] != tc.color {
-				t.Errorf("dot roles = %v, want %s", got, tc.color)
+			color := map[string]string{"ok": "38;2;0;255;0", "err": "38;2;255;0;0", "review": "38;2;255;0;255", "warn": "38;2;255;255;0", "info": "38;2;17;34;51"}[tc.color]
+			if !regexp.MustCompile("\x1b\\[[0-9;]*" + color + "[0-9;]*m●").MatchString(line) {
+				t.Errorf("dot line = %q, want %s color", line, tc.color)
 			}
 			if !regexp.MustCompile("\x1b\\[[0-9;]*1[0-9;]*m" + tc.label).MatchString(line) {
 				t.Errorf("entry type is not bold: %q", line)
@@ -125,8 +130,8 @@ func TestHistoryKeepsAllAgentsAndAttemptsForTheSelectedTicket(t *testing.T) {
 		{Kind: journal.Plan, Actor: "agent:planner-1", Plan: &journal.PlanEntry{Summary: "Export plan"}},
 		{Kind: journal.Comment, Actor: "agent:planner-1", Text: "Handoff to implementation"},
 		{Kind: journal.Transition, Transition: &journal.TransitionEntry{From: "planning", To: "in_progress"}},
-		{Kind: journal.Checkpoint, Actor: "agent:implementer-1", Checkpoint: &journal.CheckpointEntry{Done: "Repeated checkpoint"}},
-		{Kind: journal.Checkpoint, Actor: "agent:implementer-2", Checkpoint: &journal.CheckpointEntry{Done: "Repeated checkpoint"}},
+		{Kind: journal.Checkpoint, Actor: "agent:implementer-1", Checkpoint: &journal.CheckpointEntry{Done: "Repeated checkpoint", Commit: "1111111"}},
+		{Kind: journal.Checkpoint, Actor: "agent:implementer-2", Checkpoint: &journal.CheckpointEntry{Done: "Repeated checkpoint", Commit: "2222222"}},
 		{Kind: journal.Comment, Actor: "agent:implementer-2", Text: "Handoff to review"},
 		{Kind: journal.Transition, Transition: &journal.TransitionEntry{From: "in_progress", To: "in_review"}},
 		{Kind: journal.Review, Actor: "agent:reviewer-1", Review: &journal.ReviewEntry{Verdict: "changes_requested"}},
@@ -141,7 +146,7 @@ func TestHistoryKeepsAllAgentsAndAttemptsForTheSelectedTicket(t *testing.T) {
 	}
 	for _, model := range []tui.Model{clicked.(tui.Model), opened} {
 		view := plain(model.View())
-		if strings.Count(view, "Repeated checkpoint") != 2 || strings.Contains(view, "Unrelated history") {
+		if strings.Count(view, "Repeated checkpoint") != 2 || strings.Count(view, "●") != 11 || strings.Contains(view, "Unrelated history") {
 			t.Errorf("history lost distinct attempts or mixed tickets:\n%s", view)
 		}
 		for _, want := range []string{"Newest work", "reviewer-1", "Handoff to review", "implementer-2", "implementer-1", "Handoff to implementation", "planner-1", "Oldest work"} {
@@ -222,8 +227,19 @@ func TestHistoryScrollsByLinesAndPagesAndKeepsLogicalEntryRanges(t *testing.T) {
 			for i := 1; i <= 20; i++ {
 				row.Journal = append(row.Journal, journal.Entry{Kind: journal.Comment, Text: fmt.Sprintf("Entry %02d\ncontinued work\nlast line %02d", i, i)})
 			}
-			m := newModel(t, tui.Options{Width: width, Height: 20, Projects: []tui.Status{{Tickets: []tui.TicketRow{row, {Ref: "#2", Title: "Next ticket", State: "planning", Journal: []journal.Entry{{Kind: journal.Comment, Text: "Next history"}}}}}}})
+			var rows []tui.TicketRow
+			for i := range 6 {
+				rows = append(rows, tui.TicketRow{Ref: fmt.Sprintf("#earlier-%d", i), Title: fmt.Sprintf("Earlier ticket %d", i), State: "planning", Priority: "P0"})
+			}
+			rows = append(rows, row, tui.TicketRow{Ref: "#2", Title: "Next ticket", State: "planning", Journal: []journal.Entry{{Kind: journal.Comment, Text: "Next history"}}})
+			m := newModel(t, tui.Options{Width: width, Height: 20, Projects: []tui.Status{{Tickets: rows}}})
+			for range 6 {
+				m = press(m, "down")
+			}
 			board := m.View()
+			if strings.Contains(plain(board), "Earlier ticket 0") {
+				t.Fatal("board fixture did not scroll before opening detail")
+			}
 			m = press(m, "enter")
 			initial := m.View()
 			view := plain(initial)
@@ -243,7 +259,11 @@ func TestHistoryScrollsByLinesAndPagesAndKeepsLogicalEntryRanges(t *testing.T) {
 			}
 			seen := ""
 			for range 100 {
-				seen += plain(m.View())
+				view := plain(m.View())
+				seen += view
+				if strings.Contains(view, "last line 01") {
+					break
+				}
 				m = press(m, "down")
 			}
 			for i := 1; i <= 20; i++ {
@@ -263,8 +283,8 @@ func TestHistoryScrollsByLinesAndPagesAndKeepsLogicalEntryRanges(t *testing.T) {
 			if !strings.Contains(plain(m.View()), "last line 01") || press(m, "up").View() == m.View() {
 				t.Error("resize did not clamp the oldest position")
 			}
-			for range 100 {
-				m = press(m, "up")
+			for range 10 {
+				m = press(m, "pgup")
 			}
 			if !strings.Contains(plain(m.View()), "Entry 20") {
 				t.Error("cannot return to newest entry")
@@ -276,6 +296,62 @@ func TestHistoryScrollsByLinesAndPagesAndKeepsLogicalEntryRanges(t *testing.T) {
 			}
 			if !strings.Contains(plain(press(m, "esc", "down", "enter").View()), "Next history") {
 				t.Error("another ticket did not reset the detail position")
+			}
+		})
+	}
+}
+
+func TestHistoryWrapsCyrillicAndKeepsIndentedMultilineAnswersAndChoices(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		width, height int
+	}{
+		{"wide", 160, 60},
+		{"narrow", 90, 60},
+		{"boundary", 100, 60},
+		{"small width", 45, 60},
+		{"short", 90, 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			entries := []journal.Entry{
+				{Kind: journal.Comment, Text: "Начало записи\n" + strings.Repeat("Ж", 180) + "КОНЕЦСЛОВА\nОтдельная строка"},
+				{Kind: journal.Question, ID: "q", Actor: "agent:planner-1", Text: "Как сохранить файлы?"},
+				{Kind: journal.Answer, ID: "q", Actor: "human:owner", Text: "Сохранить файлы\nВторая строка ответа"},
+				{Kind: journal.Decision, Decision: &journal.DecisionEntry{Problem: "Место хранения", Chosen: "A", Options: []journal.Option{{Letter: "A", Gist: "Локальные ссылки\nВторая строка выбора"}}}},
+				{Kind: journal.Comment, Text: strings.Repeat("Длинный текст для переноса внутри окна. ", 15) + "Последнее слово"},
+			}
+			m := press(newModel(t, tui.Options{Width: tc.width, Height: tc.height, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", Title: "История работы", State: "planning", Journal: entries}}}}}), "enter")
+			seen := ""
+			for range 100 {
+				view := plain(m.View())
+				seen += view
+				for _, line := range strings.Split(view, "\n") {
+					if lipgloss.Width(line) > tc.width {
+						t.Fatalf("line width = %d, want at most %d: %s", lipgloss.Width(line), tc.width, line)
+					}
+					for _, continuation := range []string{"Вторая строка ответа", "Вторая строка выбора"} {
+						if strings.Contains(line, continuation) && !strings.Contains(line, "      │ "+continuation) {
+							t.Errorf("nested continuation lost its indent: %q", line)
+						}
+					}
+					if strings.Contains(line, "Отдельная строка") && strings.Contains(line, "КОНЕЦСЛОВА") {
+						t.Error("explicit line break was lost")
+					}
+				}
+				if strings.Contains(view, "Отдельная строка") {
+					break
+				}
+				m = press(m, "down")
+			}
+			for _, want := range []string{"Начало записи", "КОНЕЦСЛОВА", "Отдельная строка", "Вторая строка ответа", "Вторая строка выбора", "Последнее слово"} {
+				if !strings.Contains(seen, want) {
+					t.Errorf("scroll cannot reach %q", want)
+				}
+			}
+			if tc.height == 60 && strings.Count(plain(press(m, "pgup", "pgup", "pgup").View()), "Ж") != 180 {
+				t.Error("history cuts the unbroken Cyrillic word")
 			}
 		})
 	}
