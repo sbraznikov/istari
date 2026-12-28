@@ -247,6 +247,14 @@ type MainCheck struct {
 
 // ReviewEntry is the result of the review stage; the details are in the PR.
 type ReviewEntry struct {
+	CandidateIdentity
+
+	ID        string             `json:"id,omitempty"`
+	Standards string             `json:"standards,omitempty"`
+	Spec      string             `json:"spec,omitempty"`
+	Accepted  []ReviewFinding    `json:"accepted,omitempty"`
+	Discarded []DiscardedFinding `json:"discarded,omitempty"`
+
 	Head string `json:"head,omitempty"` // the reviewed worktree commit
 
 	Verdict  string   `json:"verdict"`
@@ -257,9 +265,47 @@ type ReviewEntry struct {
 	Dropped  []string `json:"dropped,omitempty"`  // dropped by code, with why
 }
 
+// Finding is the complete evidence of one reviewer finding.
+type Finding struct {
+	Axis   string `yaml:"axis" json:"axis"`
+	Kind   string `yaml:"kind" json:"kind"`
+	File   string `yaml:"file" json:"file"`
+	Line   int    `yaml:"line" json:"line"`
+	Source string `yaml:"source" json:"source"`
+	Quote  string `yaml:"quote" json:"quote"`
+	Text   string `yaml:"text" json:"text"`
+}
+
+// String renders a finding with its complete quote and location.
+func (f Finding) String() string {
+	return fmt.Sprintf("`%s:%d` %s %s: %s (“%s”, %s)", f.File, f.Line, f.Axis, f.Kind, f.Text, f.Quote, f.Source)
+}
+
+// ReviewFinding gives an accepted finding a report-qualified stable ID.
+type ReviewFinding struct {
+	Finding
+	ID string `json:"id"`
+}
+
+// DiscardedFinding retains the original finding and the reason code discarded it.
+type DiscardedFinding struct {
+	Finding Finding `json:"finding"`
+	Reason  string  `json:"reason"`
+}
+
+// CandidateIdentity binds a direct review to one immutable candidate and round.
+type CandidateIdentity struct {
+	Base      string `json:"base,omitempty"`
+	Candidate string `json:"candidate,omitempty"`
+	Round     string `json:"round,omitempty"`
+}
+
 // ReplyEntry names the finding a reply answers: the review task whose entry
 // holds it and its number there, from 1.
 type ReplyEntry struct {
+	ReportID  string `json:"report_id,omitempty"`
+	FindingID string `json:"finding_id,omitempty"`
+
 	Review  string `json:"review"`
 	Finding int    `json:"finding"`
 }
@@ -525,6 +571,13 @@ func Text(e Entry) string {
 		return fmt.Sprintf("**Check** %s%s\n\nAttempt: %s\nCycle: %s\nPhase: %s\nContent: `%s`\nCommand: %s\nResult: %s (exit %d)\n\n%s", c.Name, by, c.Attempt, c.Cycle, c.Phase, c.Content, c.Expanded, c.Result, c.ExitCode, fence(c.Output))
 	case Review:
 		s := "**Review**" + by + ": " + e.Review.Verdict + "\n\n" + e.Review.Summary
+		if e.Review.ID != "" {
+			s += "\n\nReport: `" + e.Review.ID + "`. Review task: `" + e.Review.Task + "`."
+			s += "\n\nStandards: " + e.Review.Standards + "\n\nSpec: " + e.Review.Spec
+		}
+		if e.Review.Candidate != "" {
+			s += "\n\nBase: `" + e.Review.Base + "`. Candidate: `" + e.Review.Candidate + "`. Round: `" + e.Review.Round + "`."
+		}
 		if len(e.Review.Findings) > 0 {
 			s += "\n\nFindings:" + numbered(e.Review.Findings)
 		}
@@ -533,7 +586,11 @@ func Text(e Entry) string {
 		}
 		return s
 	case FindingReply:
-		return fmt.Sprintf("**Reply** to finding %d of review %s%s\n\n%s", e.Reply.Finding, e.Reply.Review, by, e.Text)
+		s := fmt.Sprintf("**Reply** to finding %d of review %s%s", e.Reply.Finding, e.Reply.Review, by)
+		if e.Reply.ReportID != "" {
+			s += "\n\nReport: `" + e.Reply.ReportID + "`. Finding ID: `" + e.Reply.FindingID + "`."
+		}
+		return s + "\n\n" + e.Text
 	case Transition:
 		t := e.Transition
 		s := "**Transition**" + by + ": `" + t.To + "`"
@@ -680,6 +737,8 @@ func Assumptions(entries []Entry) []string {
 // WorkState is the "Work state" summary (spec section 4.6).
 type WorkState struct {
 	Candidate *CandidateEntry
+	Findings  []string
+	Verdict   string
 
 	Stage          string
 	Hold           string
@@ -724,6 +783,7 @@ func Summarize(entries []Entry) WorkState {
 				w.Next = e.Plan.Slices[0] // until a checkpoint names the next step
 			}
 		case Review:
+			w.Findings, w.Verdict = e.Review.Findings, e.Review.Verdict
 			if e.Review.PR != "" {
 				w.PR = e.Review.PR
 			}
@@ -800,6 +860,7 @@ func (w WorkState) render() string {
 	return blockStart + "\n### Work state\n\n| | |\n|---|---|\n" +
 		line("Stage", stage) + line("Branch", w.Branch) + line("PR", w.PR) + line("Last checkpoint", w.LastCheckpoint) +
 		line("Open questions", questions) + line("Assumptions", strings.Join(w.Assumptions, "<br>")) + line("Next step", w.Next) + delivery +
+		line("Findings", strings.Join(w.Findings, "<br>")) + line("Verdict", w.Verdict) +
 		"\n_Maintained by istari from the ticket journal._\n" + blockEnd + "\n"
 }
 

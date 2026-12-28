@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,56 @@ import (
 	"github.com/sbraznikov/istari/internal/api"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
+
+func TestDirectReviewRetainsTheCompleteReportAfterTrackerRecovery(t *testing.T) {
+	t.Parallel()
+	f := newDirectReviewFixture(t)
+	report := candidateFinding + `  - axis: spec
+    kind: wrong
+    file: source.txt
+    line: 1
+    source: ticket
+    quote: Candidate behavior is required.
+    text: This finding is outside the candidate.
+`
+	if code, body := f.submit(t, report); code != http.StatusOK {
+		t.Fatalf("review.submit = %d: %s", code, body)
+	}
+	before, ok := journal.LatestReview(f.journalAPI(t).Entries)
+	if !ok {
+		t.Fatal("journal has no review")
+	}
+	recovered := journal.New(f.tracker, withRuns(t), nil)
+	if err := recovered.Restore(context.Background(), f.ref); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := recovered.Stored(context.Background(), f.ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, ok := journal.LatestReview(entries)
+	if !ok || !reflect.DeepEqual(after, before) {
+		t.Fatalf("recovered report = %+v, want %+v", after, before)
+	}
+	full := after
+	if full.Standards != "No standards findings." || full.Spec != "One missing requirement." || full.Base != f.candidate.Base || full.Candidate != f.candidate.Candidate || full.Round != directTask("implement") || full.Task != directTask("review") {
+		t.Errorf("report identity and summaries = %+v, want recorded candidate identity and both summaries", full)
+	}
+	if len(full.Accepted) != 1 || full.Accepted[0].ID == "" || full.Accepted[0].File != "candidate.txt" || full.Accepted[0].Line != 1 || full.Accepted[0].Quote != "Candidate behavior is required." || full.Accepted[0].Text != "The candidate omits the required behavior." {
+		t.Errorf("accepted findings = %+v, want complete accepted finding with stable ID", full.Accepted)
+	}
+	if len(full.Discarded) != 1 || full.Discarded[0].Finding.File != "source.txt" || full.Discarded[0].Finding.Quote != "Candidate behavior is required." || full.Discarded[0].Finding.Line != 1 || full.Discarded[0].Reason == "" {
+		t.Errorf("discarded findings = %+v, want complete finding and reason", full.Discarded)
+	}
+	if full.Verdict != "changes_requested" {
+		t.Errorf("verdict = %s, want changes_requested", full.Verdict)
+	}
+	for _, want := range []string{full.ID, full.Base, full.Candidate, full.Round, full.Task, full.Standards, full.Spec, full.Findings[0], full.Dropped[0]} {
+		if !strings.Contains(journal.Text(journal.Entry{Kind: journal.Review, Actor: "agent:reviewer-1", Review: &full}), want) {
+			t.Errorf("readable review misses %q", want)
+		}
+	}
+}
 
 func TestTicketJournalGivesTheEntriesInOrderAndTheWorkState(t *testing.T) {
 	t.Parallel()

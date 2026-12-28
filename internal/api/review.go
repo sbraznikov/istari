@@ -50,7 +50,9 @@ func (s *Server) submitReview(ctx context.Context, r ReviewSubmitRequest) (any, 
 	}
 	// Published before it is recorded: a review the code host cannot take
 	// leaves nothing behind, and the next run does it again (spec section 4.2).
-	err = s.publishReview(ctx, run.Ticket, checked)
+	if checked.Candidate == nil {
+		err = s.publishReview(ctx, run.Ticket, checked)
+	}
 	if errors.Is(err, tickets.ErrUnavailable) {
 		return nil, s.rejectOrYield(ctx, run, err)
 	}
@@ -95,6 +97,21 @@ func (s *Server) checkReview(ctx context.Context, run runner.Run, raw string) (r
 	if err != nil {
 		return runner.ReviewCheck{}, err
 	}
+	tk, err := s.tickets.Get(ctx, run.Ticket)
+	if err != nil {
+		return runner.ReviewCheck{}, err
+	}
+	if tk.Delivery.Mode == "direct" {
+		entries, err := journal.New(nil, s.store, nil).Stored(ctx, ref)
+		if err != nil {
+			return runner.ReviewCheck{}, err
+		}
+		candidate := journal.Summarize(entries).Candidate
+		if candidate == nil || candidate.Base == "" || candidate.Candidate == "" || candidate.Round == "" {
+			return runner.ReviewCheck{}, fmt.Errorf("review: submit a direct candidate before review")
+		}
+		return s.reviews.CheckCandidate(ctx, run, res, journal.StripWorkState(t.Body), candidate)
+	}
 	checked, err := s.reviews.Check(ctx, run, res, journal.StripWorkState(t.Body))
 	if err != nil {
 		return runner.ReviewCheck{}, err
@@ -128,7 +145,7 @@ func (s *Server) checkReview(ctx context.Context, run runner.Run, raw string) (r
 
 // earlyReviewAllowed checks the explicit implement-only dependency (spec 4.2).
 func (s *Server) earlyReviewAllowed(ctx context.Context, run runner.Run, tk core.Ticket) (bool, error) {
-	if tk.State != core.TicketInProgress || s.watch == nil {
+	if tk.State != core.TicketInProgress || tk.Delivery.Mode == "direct" || s.watch == nil {
 		return false, nil
 	}
 	if _, err := s.watch.PullRequestOf(ctx, run.Ticket); err != nil {
@@ -226,6 +243,24 @@ func (s *Server) reviewOf(ctx context.Context, ticket, task string) (int, bool, 
 	}
 	for i := len(entries) - 1; i >= 0; i-- {
 		if e := entries[i]; e.Kind == journal.Review && e.Review.Task == task {
+			tk, err := s.tickets.Get(ctx, ticket)
+			if err != nil {
+				return 0, false, err
+			}
+			if tk.Delivery.Mode == "direct" {
+				changed := &core.Error{Code: core.CodeInvalidState, Message: "the direct report does not match the current candidate; start a review of the current candidate before istari complete", Err: pipeline.ErrReviewHeadChanged}
+				identity, err := s.reviews.DirectIdentity(ctx, ticket, task)
+				if errors.Is(err, runner.ErrReviewCandidateChanged) {
+					return 0, false, changed
+				}
+				if err != nil {
+					return 0, false, err
+				}
+				if identity != e.Review.CandidateIdentity || e.Review.Head != identity.Candidate {
+					return 0, false, changed
+				}
+				return max(len(e.Review.Findings), len(e.Review.Accepted)), true, nil
+			}
 			if s.watch != nil {
 				pr, err := s.watch.PullRequestOf(ctx, ticket)
 				if err != nil {
@@ -266,13 +301,21 @@ func (s *Server) replyToFinding(ctx context.Context, r ReviewReplyRequest) (any,
 		return nil, err
 	}
 	latest, ok := journal.LatestReview(entries)
+	count := len(latest.Findings)
+	if latest.Accepted != nil {
+		count = len(latest.Accepted)
+	}
 	switch {
 	case !ok:
 		return nil, &core.Error{Code: core.CodeInvalidState, Message: run.Ticket + " has no review to reply to; a reply answers a finding of the latest review entry in the journal"}
-	case r.Finding > len(latest.Findings):
-		return nil, &core.Error{Code: core.CodeInvalidState, Message: fmt.Sprintf("finding %d is not in the latest review of %s: it has %d; name one of them by its number in the review entry, from 1", r.Finding, run.Ticket, len(latest.Findings))}
+	case r.Finding < 1 || r.Finding > count:
+		return nil, &core.Error{Code: core.CodeInvalidState, Message: fmt.Sprintf("finding %d is not in the latest review of %s: it has %d; name one of them by its number in the review entry, from 1", r.Finding, run.Ticket, count)}
 	}
 	e := journal.Entry{Kind: journal.FindingReply, Actor: run.Agent(), Text: r.Text, Reply: &journal.ReplyEntry{Review: latest.Task, Finding: r.Finding}}
+	if len(latest.Accepted) > 0 {
+		e.Reply.ReportID = latest.ID
+		e.Reply.FindingID = latest.Accepted[r.Finding-1].ID
+	}
 	if err := j.Append(ctx, ref, e); err != nil {
 		return nil, err
 	}

@@ -3,6 +3,8 @@ package runner
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/tickets"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
@@ -22,15 +25,7 @@ import (
 // Finding is one finding of the reviewer's report (spec section 7.6): an
 // axis, a place in the diff, a kind, and a quote from the ticket, the
 // document or the standard it rests on.
-type Finding struct {
-	Axis   string `yaml:"axis" json:"axis"` // standards | spec
-	Kind   string `yaml:"kind" json:"kind"`
-	File   string `yaml:"file" json:"file"`
-	Line   int    `yaml:"line" json:"line"`
-	Source string `yaml:"source" json:"source"` // ticket, instructions, or the repository path of the document or standard
-	Quote  string `yaml:"quote" json:"quote"`
-	Text   string `yaml:"text" json:"text"`
-}
+type Finding = journal.Finding
 
 // ReviewResult is the reviewer's structured report: one summary line per
 // axis and the findings.
@@ -87,10 +82,11 @@ type DroppedFinding struct {
 
 // ReviewCheck is a report as code checked it.
 type ReviewCheck struct {
-	Head     string
-	Result   ReviewResult
-	Accepted []Finding
-	Dropped  []DroppedFinding
+	Candidate *journal.CandidateEntry
+	Head      string
+	Result    ReviewResult
+	Accepted  []Finding
+	Dropped   []DroppedFinding
 }
 
 // Reviews checks and records the reviewer's reports; code, not the reviewer,
@@ -108,27 +104,105 @@ func NewReviews(ws *Workspaces, j *journal.Journal) *Reviews {
 // Check verifies each finding of a report against the run's diff and the
 // sources it quotes; ticket is the ticket's text.
 func (r *Reviews) Check(ctx context.Context, run Run, res ReviewResult, ticket string) (ReviewCheck, error) {
+	return r.check(ctx, run, res, ticket, nil)
+}
+
+// CheckCandidate checks the recorded direct candidate, without a pull request.
+func (r *Reviews) CheckCandidate(ctx context.Context, run Run, res ReviewResult, ticket string, candidate *journal.CandidateEntry) (ReviewCheck, error) {
+	identity, err := r.DirectIdentity(ctx, run.Ticket, run.Task)
+	if err != nil {
+		return ReviewCheck{}, err
+	}
+	if run.ReviewInput == nil || *run.ReviewInput != identity || identity != (journal.CandidateIdentity{Base: candidate.Base, Candidate: candidate.Candidate, Round: candidate.Round}) {
+		return ReviewCheck{}, fmt.Errorf("review: candidate identity changed or is missing; start a review of the current candidate")
+	}
+	return r.check(ctx, run, res, ticket, candidate)
+}
+
+// ErrReviewCandidateChanged reports a missing candidate or a different round.
+var ErrReviewCandidateChanged = errors.New("review: candidate changed")
+
+// DirectIdentity returns the current candidate identity for the review task.
+// The candidate must belong to the current implement dependency (spec 7.7).
+func (r *Reviews) DirectIdentity(ctx context.Context, ticket, task string) (journal.CandidateIdentity, error) {
+	ref, err := tickets.ParseRef(ticket)
+	if err != nil {
+		return journal.CandidateIdentity{}, err
+	}
+	entries, err := r.journal.Stored(ctx, ref)
+	if err != nil {
+		return journal.CandidateIdentity{}, err
+	}
+	candidate := journal.Summarize(entries).Candidate
+	if candidate == nil || candidate.Mode != "direct" || candidate.Base == "" || candidate.Candidate == "" || candidate.Round == "" {
+		return journal.CandidateIdentity{}, fmt.Errorf("submit a direct candidate before review: %w", ErrReviewCandidateChanged)
+	}
+	tasks := core.NewTasks(r.ws.store, core.TaskOptions{})
+	pending, seen := []string{task}, map[string]bool{}
+	for len(pending) > 0 {
+		id := pending[0]
+		pending = pending[1:]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		t, err := tasks.Get(ctx, id)
+		if err != nil {
+			return journal.CandidateIdentity{}, err
+		}
+		if t.Ticket != ticket {
+			return journal.CandidateIdentity{}, fmt.Errorf("dependency belongs to another ticket; start a review of the current candidate: %w", ErrReviewCandidateChanged)
+		}
+		if t.Role == "implementer" {
+			if id != candidate.Round || t.State != core.TaskCompleted {
+				return journal.CandidateIdentity{}, fmt.Errorf("submit a candidate for the current implement task before review: %w", ErrReviewCandidateChanged)
+			}
+			return journal.CandidateIdentity{Base: candidate.Base, Candidate: candidate.Candidate, Round: candidate.Round}, nil
+		}
+		pending = append(pending, t.Needs...)
+	}
+	return journal.CandidateIdentity{}, fmt.Errorf("candidate belongs to a different round; start a review of the current candidate: %w", ErrReviewCandidateChanged)
+}
+
+func (r *Reviews) check(ctx context.Context, run Run, res ReviewResult, ticket string, candidate *journal.CandidateEntry) (ReviewCheck, error) {
 	ref, err := tickets.ParseRef(run.Ticket)
 	if err != nil {
 		return ReviewCheck{}, err
 	}
-	diff, err := r.ws.reviewDiff(ctx, run.Ticket, run.Dir)
+	var diff reviewDiff
+	if candidate != nil {
+		diff, err = diffBetween(ctx, run.Dir, candidate.Base, candidate.Candidate)
+	} else {
+		diff, err = r.ws.reviewDiff(ctx, run.Ticket, run.Dir)
+	}
 	if err != nil {
 		return ReviewCheck{}, err
 	}
-	src := sources{ticket: ticket}
-	if src.standards, err = r.ws.mainStandards(ctx, ref.Repo); err != nil {
+	src := sources{ticket: ticket, base: "the main branch"}
+	mainFile := func(path string) ([]byte, error) { return r.ws.MainFile(ctx, ref.Repo, path) }
+	if candidate != nil {
+		src.base = "the recorded base"
+		mainFile = func(path string) ([]byte, error) { return fileAt(ctx, run.Dir, candidate.Base, path) }
+		src.standards, err = standardsAt(ctx, run.Dir, candidate.Base)
+	} else {
+		src.standards, err = r.ws.mainStandards(ctx, ref.Repo)
+	}
+	if err != nil {
 		return ReviewCheck{}, err
 	}
-	mainFile := func(path string) ([]byte, error) { return r.ws.MainFile(ctx, ref.Repo, path) }
 	if src.instructions, err = skill.Instruction("reviewer", mainFile); err != nil {
 		return ReviewCheck{}, err
 	}
-	head, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
-	if err != nil {
-		return ReviewCheck{}, err
+	head := ""
+	if candidate != nil {
+		head = candidate.Candidate
+	} else {
+		head, err = gitOut(ctx, run.Dir, "rev-parse", "HEAD")
+		if err != nil {
+			return ReviewCheck{}, err
+		}
 	}
-	out := ReviewCheck{Head: head, Result: res}
+	out := ReviewCheck{Head: head, Result: res, Candidate: candidate}
 	for _, f := range res.Findings {
 		reason := ""
 		if !diff.has(f.File, f.Line) {
@@ -145,11 +219,11 @@ func (r *Reviews) Check(ctx context.Context, run Run, res ReviewResult, ticket s
 	return out, nil
 }
 
-// sources are what a quote may come from (spec sections 7.6 and 7.7): the
-// ticket or any file of the main branch for the Spec axis; a standards file of the main branch for a
-// documented standard; the baseline of code smells in the reviewer's
-// instructions for a smell.
+// sources are the permitted quotes at the review base (spec 7.6 and 7.7):
+// the ticket or repository files for Spec, standards files for a standard,
+// and the reviewer's baseline instructions for a smell.
 type sources struct {
+	base                 string
 	ticket, instructions string
 	standards            []string
 }
@@ -168,7 +242,7 @@ func (s sources) check(f Finding, mainFile skill.ReadFile) (string, error) {
 		}
 		data, err := mainFile(f.Source)
 		if errors.Is(err, fs.ErrNotExist) {
-			return f.Source + " is not a file on the main branch", nil
+			return f.Source + " is not a file on " + s.base, nil
 		}
 		if err != nil {
 			return "", err
@@ -187,7 +261,7 @@ func (s sources) check(f Finding, mainFile skill.ReadFile) (string, error) {
 			return "a standard finding quotes a standards file, not " + f.Source, nil
 		}
 		if !slices.Contains(s.standards, f.Source) {
-			return f.Source + " is not a standards file on the main branch", nil
+			return f.Source + " is not a standards file on " + s.base, nil
 		}
 		data, err := mainFile(f.Source)
 		if err != nil {
@@ -239,23 +313,36 @@ func (r *Reviews) Record(ctx context.Context, run Run, c ReviewCheck) error {
 	if err != nil {
 		return err
 	}
+	if c.Candidate != nil {
+		identity, err := r.DirectIdentity(ctx, run.Ticket, run.Task)
+		if err != nil {
+			return err
+		}
+		if run.ReviewInput == nil || *run.ReviewInput != identity || c.Candidate.Base != identity.Base || c.Candidate.Candidate != identity.Candidate || c.Candidate.Round != identity.Round {
+			return fmt.Errorf("review: candidate changed during validation; start a review of the current candidate")
+		}
+	}
 	verdict := VerdictPassed
 	if len(c.Accepted) > 0 {
 		verdict = VerdictChangesRequested
 	}
-	e := journal.ReviewEntry{Verdict: verdict, Task: run.Task, Head: c.Head}
-	for _, f := range c.Accepted {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	e := journal.ReviewEntry{ID: fmt.Sprintf("%s/%x", run.ID, sha256.Sum256(data)), Verdict: verdict, Task: run.Task, Head: c.Head, Standards: c.Result.Standards, Spec: c.Result.Spec}
+	if c.Candidate != nil {
+		e.Base, e.Candidate, e.Round = c.Candidate.Base, c.Candidate.Candidate, c.Candidate.Round
+	}
+	for i, f := range c.Accepted {
 		e.Findings = append(e.Findings, f.String())
+		e.Accepted = append(e.Accepted, journal.ReviewFinding{ID: e.ID + "/finding:" + strconv.Itoa(i+1), Finding: f})
 	}
 	for _, d := range c.Dropped {
 		e.Dropped = append(e.Dropped, d.Finding.String()+" — dropped: "+d.Reason)
+		e.Discarded = append(e.Discarded, journal.DiscardedFinding{Finding: d.Finding, Reason: d.Reason})
 	}
 	return r.journal.Append(ctx, ref, journal.Entry{Kind: journal.Review, Actor: run.Agent(), Review: &e})
-}
-
-// String renders a finding for the journal and the pull request.
-func (f Finding) String() string {
-	return fmt.Sprintf("`%s:%d` %s %s: %s (“%s”, %s)", f.File, f.Line, f.Axis, f.Kind, f.Text, f.Quote, f.Source)
 }
 
 // Published is the review istari publishes on the pull request: the
@@ -306,16 +393,29 @@ func (w *Workspaces) reviewDiff(ctx context.Context, ticket, dir string) (review
 	if err != nil {
 		return reviewDiff{}, err
 	}
-	out, err := gitOut(ctx, dir, "diff", "--no-color", "--no-ext-diff", base, "HEAD")
+	d, err := diffBetween(ctx, dir, base, "HEAD")
+	d.main = main
+	return d, err
+}
+
+func diffBetween(ctx context.Context, dir, base, candidate string) (reviewDiff, error) {
+	out, err := gitOut(ctx, dir, "diff", "--no-color", "--no-ext-diff", base, candidate, "--")
 	if err != nil {
 		return reviewDiff{}, err
 	}
-	d := reviewDiff{main: main, base: base, files: map[string][][2]int{}}
+	d := reviewDiff{base: base, files: map[string][][2]int{}}
 	var file string
 	for _, line := range strings.Split(out, "\n") {
 		switch {
 		case strings.HasPrefix(line, "+++ "):
-			file = strings.TrimPrefix(strings.TrimPrefix(line, "+++ "), "b/")
+			file, _, _ = strings.Cut(strings.TrimPrefix(line, "+++ "), "\t")
+			if strings.HasPrefix(file, "\"") {
+				file, err = strconv.Unquote(file)
+				if err != nil {
+					return reviewDiff{}, fmt.Errorf("review: decode diff path: %w", err)
+				}
+			}
+			file = strings.TrimPrefix(file, "b/")
 			if file == "/dev/null" {
 				file = ""
 			} else {
@@ -341,6 +441,8 @@ func (w *Workspaces) reviewDiff(ctx context.Context, ticket, dir string) (review
 // plan's change zone, the standards sources and the checks on the main
 // branch: what the tooling already enforces (spec section 7.6).
 type ReviewInput struct {
+	Candidate   string
+	Round       string
 	Base        string
 	Files       []string
 	OutsideZone []string
@@ -363,11 +465,36 @@ var standardsFiles = []string{"CODING_STANDARDS.md", "CONTRIBUTING.md", "GLOSSAR
 // review then covers the ticket's files changed since that head, not what
 // came from the main branch.
 func (w *Workspaces) ReviewInput(ctx context.Context, ticket, dir string, zone []string, reviewed string) (ReviewInput, error) {
-	d, err := w.reviewDiff(ctx, ticket, dir)
+	return w.reviewInput(ctx, ticket, dir, zone, reviewed, nil)
+}
+
+func (w *Workspaces) reviewInput(ctx context.Context, ticket, dir string, zone []string, reviewed string, identity *journal.CandidateIdentity) (ReviewInput, error) {
+	var d reviewDiff
+	var err error
+	if identity != nil {
+		d, err = diffBetween(ctx, dir, identity.Base, identity.Candidate)
+		reviewed = "" // Direct review always covers the complete candidate (spec 7.6).
+	} else {
+		d, err = w.reviewDiff(ctx, ticket, dir)
+	}
 	if err != nil {
 		return ReviewInput{}, err
 	}
 	in := ReviewInput{Base: d.base, Files: d.order}
+	if identity != nil {
+		in.Candidate, in.Round = identity.Candidate, identity.Round
+		// NUL records keep exact paths. Status precedes the first path so
+		// gitOut's whitespace trim cannot remove a leading space in it.
+		out, err := gitOut(ctx, dir, "diff", "--name-status", "-z", "--no-renames", identity.Base, identity.Candidate, "--")
+		if err != nil {
+			return ReviewInput{}, err
+		}
+		in.Files = nil
+		records := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
+		for i := 1; i < len(records); i += 2 {
+			in.Files = append(in.Files, records[i])
+		}
+	}
 	if reviewed != "" {
 		out, err := gitOut(ctx, dir, "diff", "--name-only", "--no-renames", reviewed, "HEAD", "--")
 		if err != nil {
@@ -401,10 +528,29 @@ func (w *Workspaces) ReviewInput(ctx context.Context, ticket, dir string, zone [
 	if err != nil {
 		return ReviewInput{}, err
 	}
-	if in.Standards, err = w.mainStandards(ctx, ref.Repo); err != nil {
+	if identity != nil {
+		in.Standards, err = standardsAt(ctx, dir, identity.Base)
+	} else {
+		in.Standards, err = w.mainStandards(ctx, ref.Repo)
+	}
+	if err != nil {
 		return ReviewInput{}, err
 	}
-	checks, err := w.checks(ctx, ref.Repo)
+	var checks pipeline.Checks
+	if identity != nil {
+		data, readErr := fileAt(ctx, dir, identity.Base, pipeline.Path)
+		switch {
+		case errors.Is(readErr, fs.ErrNotExist):
+		case readErr != nil:
+			err = readErr
+		default:
+			var p pipeline.Pipeline
+			p, err = pipeline.Parse(data)
+			checks = p.Checks
+		}
+	} else {
+		checks, err = w.checks(ctx, ref.Repo)
+	}
 	if err != nil {
 		return ReviewInput{}, err
 	}
@@ -435,7 +581,21 @@ func (w *Workspaces) mainStandards(ctx context.Context, repo string) ([]string, 
 	if err != nil {
 		return nil, err
 	}
-	out, err := gitOut(ctx, clone, "ls-tree", "-r", "--name-only", "origin/"+main)
+	return standardsAt(ctx, clone, "origin/"+main)
+}
+
+func fileAt(ctx context.Context, dir, base, path string) ([]byte, error) {
+	rev := base + ":" + path
+	kind, err := gitOut(ctx, dir, "cat-file", "-t", rev)
+	if err != nil || kind != "blob" {
+		return nil, fmt.Errorf("%s: %w", rev, fs.ErrNotExist)
+	}
+	out, err := gitOut(ctx, dir, "show", rev)
+	return []byte(out), err
+}
+
+func standardsAt(ctx context.Context, dir, base string) ([]string, error) {
+	out, err := gitOut(ctx, dir, "ls-tree", "-r", "--name-only", base)
 	if err != nil {
 		return nil, err
 	}
