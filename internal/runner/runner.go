@@ -847,11 +847,14 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 	} {
 		env[k] = v
 	}
-	// The instruction comes from the main branch: the ticket's own branch
-	// must not rewrite the instructions of the roles that check it.
+	// The instruction comes from the trusted review base. The ticket branch
+	// cannot rewrite the instructions of the roles that check it (spec 7.7).
 	var mainFile skill.ReadFile
 	if ref, err := tickets.ParseRef(task.Ticket); err == nil {
 		mainFile = func(path string) ([]byte, error) { return r.ws.MainFile(bg, ref.Repo, path) }
+	}
+	if run.ReviewInput != nil {
+		mainFile = func(path string) ([]byte, error) { return fileAt(bg, run.Dir, run.ReviewInput.Base, path) }
 	}
 	instructions, err := skill.Instruction(slot.Role, mainFile)
 	if err != nil {
@@ -884,7 +887,7 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 	if n, ok := h.(harness.RefusalNoter); ok {
 		note = n.RefusalNote()
 	}
-	spec.Brief = r.brief(bg, task, tk, run.Dir, conflicts, siblings, spec.Permissions.Commands, note)
+	spec.Brief = r.brief(bg, task, tk, run.Dir, conflicts, siblings, spec.Permissions.Commands, note, run.ReviewInput)
 	// The run starts with a whole lease, or not at all.
 	renewed, err := started()
 	if err != nil {
@@ -1170,7 +1173,7 @@ func (r *Runner) end(ctx context.Context, run Run, res harness.Result, usage har
 }
 
 // brief assembles the run's brief from the ticket and its journal.
-func (r *Runner) brief(ctx context.Context, task core.Task, tk core.Ticket, dir string, conflicts []string, siblings []Sibling, cmds []harness.Command, note string) string {
+func (r *Runner) brief(ctx context.Context, task core.Task, tk core.Ticket, dir string, conflicts []string, siblings []Sibling, cmds []harness.Command, note string, identity *journal.CandidateIdentity) string {
 	in := BriefInput{Role: task.Role, Task: task.ID, Ref: tk.Ref, Title: tk.Title, SelfReview: true, Conflicts: conflicts, Siblings: siblings, Commands: cmds, RefusalNote: note}
 	ref, err := tickets.ParseRef(tk.Ref)
 	if err != nil {
@@ -1210,7 +1213,7 @@ func (r *Runner) brief(ctx context.Context, task core.Task, tk core.Ticket, dir 
 		if pipeline.InConflictRound(task) {
 			reviewed = reviewedHead(in.Journal)
 		}
-		if review, err := r.ws.ReviewInput(ctx, tk.Ref, dir, zone, reviewed); err != nil {
+		if review, err := r.ws.reviewInput(ctx, tk.Ref, dir, zone, reviewed, identity); err != nil {
 			log.Printf("istari: brief of %s: the review: %v", tk.Ref, err)
 		} else {
 			in.Review = &review
