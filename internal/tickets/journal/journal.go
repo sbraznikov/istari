@@ -157,10 +157,11 @@ type CheckpointEntry struct {
 	Checks map[string]string `json:"checks,omitempty"` // check name → its result, as code ran it
 	Red    bool              `json:"red,omitempty"`    // a check failed: code calls the checkpoint red, whatever the agent said
 	// Failures is the end of a red check's output, by check.
-	Failures map[string]string `json:"failures,omitempty"`
-	Notes    []string          `json:"notes,omitempty"` // what code found, e.g. a slice without a test change
-	Files    []string          `json:"files,omitempty"`
-	PR       string            `json:"pr,omitempty"`
+	Failures  map[string]string  `json:"failures,omitempty"`
+	Notes     []string           `json:"notes,omitempty"` // what code found, e.g. a slice without a test change
+	Files     []string           `json:"files,omitempty"`
+	Durations map[string]float64 `json:"durations,omitempty"` // elapsed seconds by check, including zero for work that did not start
+	PR        string             `json:"pr,omitempty"`
 	// Zone is the zone extension: the changed files outside the ticket's
 	// change zone, which the checkpoint added to it (spec 4.9).
 	Zone []string `json:"zone,omitempty"`

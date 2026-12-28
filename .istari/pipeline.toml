@@ -10,14 +10,15 @@ max_assumptions = 3
 self_review = true
 
 [checks]                              # run by istari, not by an agent
-typecheck = { run = "go vet ./...", at = ["pr"] }
-test      = "go test -short {dirs}"          # a checkpoint runs the packages whose tests the slice changed (#145); full runs before istari pr open
-full      = "go test ./..."
-format    = { run = "test -z \"$(gofmt -l .)\"", at = ["checkpoint", "pr"] }   # S0.1
-tidy      = { run = "go mod tidy -diff", at = ["pr"] }
-lint      = { run = "golangci-lint run ./...", at = ["pr"] }   # the linters of .golangci.yml, as in CI (#228)
-race      = { run = "go test -race ./...", at = ["pr"] }
-flaky     = { run = "sh scripts/flaky.sh {files}", at = ["pr"] }   # full-change selection follows in #550
+concurrency = 2                       # independent readers only; exclusive commands run alone
+typecheck = { run = "go vet ./...", at = ["pr"], needs = ["full"], exclusive = false }
+test      = { run = "go test -short {dirs}", at = ["checkpoint"], needs = ["format"], exclusive = false, reuse = true }
+full      = { run = "go test ./...", at = ["pr"], needs = ["format"], exclusive = false }
+format    = { run = "test -z \"$(gofmt -l .)\"", at = ["checkpoint", "pr"], exclusive = false }   # S0.1
+tidy      = { run = "go mod tidy -diff", at = ["pr"], needs = ["full"] }
+lint      = { run = "golangci-lint run ./...", at = ["pr"], needs = ["full"], exclusive = false }
+race      = { run = "go test -race ./...", at = ["pr"], needs = ["full"], exclusive = false }
+flaky     = { run = "sh scripts/flaky.sh --base {base} {files}", at = ["pr"], needs = ["full", "typecheck", "lint", "tidy", "race"] }   # always twenty race repetitions
 mockups   = { run = "sh scripts/mockups.sh", at = [] }   # never run by istari: it needs Chrome; the check gives the implementer the command (#443)
 verify_red = true                     # a new test must fail on the code of the previous checkpoint
 

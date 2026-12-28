@@ -1,13 +1,210 @@
 package runner_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
+
+func TestCanceledChecksStopTheirChildProcessesAndEmitTerminalEvents(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"failure", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			config := "[checks]\nconcurrency = 2\nverify_red = false\na = {run = 'sleep 100 & echo $! > " + dir + "/child; wait', at = ['checkpoint'], exclusive = false}\n"
+			if mode == "failure" {
+				config += "b = {run = 'while ! test -f " + dir + "/child; do sleep 0.01; done; exit 1', at = ['checkpoint'], exclusive = false}\n"
+			}
+			f := newCheckpointsWith(t, config)
+			bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := f.cp.Make(bounded, f.run, "Cancel checks")
+				done <- err
+			}()
+			waitForCheckFile(t, bounded, filepath.Join(dir, "child"))
+			if mode == "cancel" {
+				cancel()
+			}
+			if err := <-done; err != nil && mode == "failure" {
+				t.Fatal(err)
+			}
+			if events := f.checkEvents(t, "r_1"); !strings.Contains(events, "check.ended a checkpoint canceled") {
+				t.Fatalf("events = %s, want canceled terminal event", events)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "child"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.After(5 * time.Second)
+			ticker := time.NewTicker(5 * time.Millisecond)
+			defer ticker.Stop()
+			for syscall.Kill(pid, 0) == nil {
+				select {
+				case <-deadline:
+					t.Fatalf("child %d still runs after cancellation", pid)
+				case <-ticker.C:
+				}
+			}
+		})
+	}
+}
+
+func TestReproduciblePRChecksReuseOnlyIdenticalInputs(t *testing.T) {
+	// Not parallel: sets PATH for the external Go tool fixture.
+	bin := t.TempDir()
+	log := filepath.Join(t.TempDir(), "runs")
+	tool := "#!/bin/sh\ncase $1 in version|env) echo fixture-toolchain; exit 0;; esac\necho run >> " + log + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(tool), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	f, _, prs := prFixture(t, "[checks]\nverify_red = false\nfull = {run = 'go test ./...', exclusive = false, reuse = true}\n")
+	open := func(want int) {
+		t.Helper()
+		if _, err := prs.Open(ctx, f.run, "Reuse", description); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(string(data), "run\n"); got != want {
+			t.Fatalf("invocations = %d, want %d", got, want)
+		}
+	}
+	open(1)
+	open(1)
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "changed\n")
+	open(2)
+	t.Setenv("CHECK_REUSE_INPUT", "changed")
+	open(3)
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(tool+"# new toolchain\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	open(4)
+	write(t, filepath.Join(f.ws.Dir, "go.mod"), "module fixture\nrequire example.com/dependency v1.0.0\n")
+	open(5)
+	open(6) // External dependencies are uncertain, even when source is unchanged.
+	if err := os.Remove(filepath.Join(f.ws.Dir, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+	open(6) // Identical dependency-free content can use the earlier result.
+}
+
+func TestIndependentChecksOverlapWithinTheLimitAndExclusiveChecksWait(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	config := "[checks]\nconcurrency = 2\nverify_red = false\n"
+	for _, name := range []string{"a", "b", "c"} {
+		command := "touch " + dir + "/" + name + ".started " + dir + "/" + name + ".active; while ! test -f " + dir + "/release; do sleep 0.01; done; rm " + dir + "/" + name + ".active"
+		config += name + " = {run = '" + command + "', exclusive = false, at = ['checkpoint']}\n"
+	}
+	config += "z = {run = 'test -f " + dir + "/c.started && test ! -f " + dir + "/a.active && test ! -f " + dir + "/b.active && test ! -f " + dir + "/c.active', at = ['checkpoint']}\n"
+	f := newCheckpointsWith(t, config)
+	bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		entry, err := f.cp.Make(bounded, f.run, "Overlap")
+		if err == nil && entry.Checkpoint.Red {
+			err = fmt.Errorf("overlap checks = %v, want green", entry.Checkpoint.Checks)
+		}
+		done <- err
+	}()
+	defer func() {
+		if t.Failed() {
+			cancel()
+		}
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	for _, name := range []string{"a", "b"} {
+		waitForCheckFile(t, bounded, filepath.Join(dir, name+".started"))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "c.started")); !os.IsNotExist(err) {
+		t.Fatalf("third check started before a slot was free: %v", err)
+	}
+	write(t, filepath.Join(dir, "release"), "release")
+}
+
+func waitForCheckFile(t *testing.T, ctx context.Context, path string) {
+	t.Helper()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("check did not create %s: %v", path, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func TestFailedPrerequisitesSkipDependentChecksAtCheckpoint(t *testing.T) {
+	t.Parallel()
+	log := filepath.Join(t.TempDir(), "expensive")
+	f := newCheckpointsWith(t, "[checks]\ntest = 'exit 1'\nverify_red = false\nexpensive = {run = 'echo started > "+log+"', at = ['checkpoint'], needs = ['test']}\n")
+	c := f.checkpoint(t, "Fail fast")
+	if c.Checks["test"] != "red" || c.Checks["expensive"] != "skipped" || !c.Red {
+		t.Fatalf("checks = %v, red = %v, want failed prerequisite and skipped dependent", c.Checks, c.Red)
+	}
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Fatalf("dependent command started: %v", err)
+	}
+}
+
+func TestPRChecksSelectTestsAcrossSnapshotsAndAMainMerge(t *testing.T) {
+	t.Parallel()
+	log := filepath.Join(t.TempDir(), "selection")
+	f, _, prs := prFixture(t, "[checks]\nverify_red = false\ntest = 'true'\nfull = 'true'\nselected = {run = 'echo {base} {files} >> "+log+"', at = ['pr']}\n")
+	write(t, filepath.Join(f.ws.Dir, "tests", "first.sh"), "true\n")
+	write(t, filepath.Join(f.ws.Dir, "tests", "rename.sh"), "true\n")
+	write(t, filepath.Join(f.ws.Dir, "tests", "removed.sh"), "true\n")
+	f.checkpoint(t, "First step")
+	gitIn(t, f.ws.Dir, "add", ".")
+	gitIn(t, f.ws.Dir, "commit", "-qm", "first")
+	seed := filepath.Join(f.root, "seed")
+	write(t, filepath.Join(seed, "main.txt"), "main moved\n")
+	gitIn(t, seed, "add", ".")
+	gitIn(t, seed, "commit", "-qm", "main")
+	gitIn(t, seed, "push", "-q", "origin", "main")
+	gitIn(t, f.ws.Dir, "fetch", "origin")
+	gitIn(t, f.ws.Dir, "merge", "--no-edit", "origin/main")
+	gitIn(t, f.ws.Dir, "mv", "tests/rename.sh", "tests/moved.sh")
+	if err := os.Remove(filepath.Join(f.ws.Dir, "tests", "removed.sh")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.ws.Dir, "tests", "last.sh"), "true\n")
+	f.checkpoint(t, "Last step")
+	if _, err := prs.Open(ctx, f.run, "Full change", description); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := string(data)
+	if !strings.Contains(selection, "tests/first.sh") || !strings.Contains(selection, "tests/last.sh") || !strings.Contains(selection, "tests/moved.sh") || strings.Contains(selection, "removed.sh") || strings.Contains(selection, "{base}") {
+		t.Fatalf("selection = %q, want both steps and a resolved base", selection)
+	}
+}
 
 func TestThreeStepsMeasureTheProjectCheckSchedule(t *testing.T) {
 	t.Parallel()
@@ -18,7 +215,7 @@ func TestThreeStepsMeasureTheProjectCheckSchedule(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "commands")
 	config := string(data)
 	// External tools log their arguments. The test command checks real slice behaviour.
-	for _, command := range []string{"go vet ./...", "go test -short {dirs}", "go test ./...", "go test -race ./...", "go mod tidy -diff", "golangci-lint run ./...", "sh scripts/flaky.sh {files}", "sh scripts/flaky.sh", "test -z \\\"$(gofmt -l .)\\\""} {
+	for _, command := range []string{"go vet ./...", "go test -short {dirs}", "go test ./...", "go test -race ./...", "go mod tidy -diff", "golangci-lint run ./...", "sh scripts/flaky.sh --base {base} {files}", "test -z \\\"$(gofmt -l .)\\\""} {
 		replacement := "echo '" + command + "' >> " + log
 		if strings.HasPrefix(command, "go test -short") {
 			replacement += "; sh run-tests.sh"
@@ -38,7 +235,7 @@ func TestThreeStepsMeasureTheProjectCheckSchedule(t *testing.T) {
 			t.Fatalf("step %d: checks=%v notes=%v", step, c.Checks, c.Notes)
 		}
 		for _, name := range []string{"full", "typecheck", "lint", "race", "flaky", "tidy"} {
-			if result := c.Checks[name]; result != "" {
+			if result := c.Checks[name]; result != "" && result != "unknown" {
 				t.Errorf("checkpoint step %d ran %s: %s", step, name, result)
 			}
 		}

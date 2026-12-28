@@ -12,14 +12,18 @@ import (
 const (
 	AtCheckpoint = "checkpoint" // at every istari checkpoint
 	AtPR         = "pr"         // before istari pr open
+	AtDelivery   = "delivery"   // final candidate checks, including all PR checks
 )
 
 // Check is one named check of [checks]: a command code runs through sh -c,
 // and when.
 type Check struct {
-	Name string
-	Run  string
-	At   []string // AtCheckpoint, AtPR
+	Name      string
+	Run       string
+	At        []string // AtCheckpoint, AtPR, AtDelivery
+	Needs     []string // successful prerequisites in the selected plan
+	Exclusive bool     // true by default: serializes commands that can mutate shared state
+	Reuse     bool     // explicit reproducibility promise; exclusive checks cannot reuse
 }
 
 // RunsAt tells whether the check runs at a moment.
@@ -61,6 +65,17 @@ func (c Check) CommandFor(tests []string) (command string, ok bool) {
 	return strings.NewReplacer(FilesPlaceholder, strings.Join(files, " "), DirsPlaceholder, strings.Join(slices.Compact(dirs), " ")).Replace(c.Run), true
 }
 
+// ProposalCommand fills final-check inputs from the complete proposed change.
+// An empty selection removes the placeholders; the command still runs.
+func (c Check) ProposalCommand(tests []string, base string) string {
+	c.Run = strings.ReplaceAll(c.Run, "{base}", shellQuote(base))
+	if len(tests) == 0 {
+		return strings.NewReplacer(FilesPlaceholder, "", DirsPlaceholder, ".").Replace(c.Run)
+	}
+	command, _ := c.CommandFor(tests)
+	return command
+}
+
 // shellQuote quotes a word for sh unless it is plain.
 func shellQuote(s string) string {
 	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-+@:") == "" {
@@ -71,9 +86,10 @@ func shellQuote(s string) string {
 
 // Checks are the [checks] of a pipeline (spec sections 7.7 and 12).
 type Checks struct {
-	List      []Check  // typecheck, test and full first, then the rest by name
-	TestFiles []string // glob patterns of test files; empty: the usual conventions
-	VerifyRed bool     // a new test must fail on the previous checkpoint's code; true by default
+	List        []Check  // typecheck, test and full first, then the rest by name
+	TestFiles   []string // glob patterns of test files; empty: the usual conventions
+	VerifyRed   bool     // a new test must fail on the previous checkpoint's code; true by default
+	Concurrency int      // maximum independent checks; default 1
 }
 
 // Get returns the check of a name.
@@ -83,6 +99,20 @@ func (c Checks) Get(name string) (Check, bool) {
 		return Check{}, false
 	}
 	return c.List[i], true
+}
+
+// Plan selects checks without Git operations. Delivery includes every PR check
+// (spec section 7.7). Final verification falls back to test without full.
+func (c Checks) Plan(moment string) []Check {
+	var out []Check
+	_, full := c.Get("full")
+	final := moment == AtPR || moment == AtDelivery
+	for _, check := range c.List {
+		if check.RunsAt(moment) || (moment == AtDelivery && check.RunsAt(AtPR)) || (final && !full && check.Name == "test") {
+			out = append(out, check)
+		}
+	}
+	return out
 }
 
 // IsTest tells whether a path from the repository root is a test file: one
@@ -153,7 +183,7 @@ func builtinRank(name string) int {
 // parseChecks reads the [checks] table raw of a pipeline file, data. What it
 // cannot read is refused with its line (CODING_STANDARDS S1.3).
 func parseChecks(data []byte, raw map[string]any) (Checks, error) {
-	out := Checks{VerifyRed: true}
+	out := Checks{VerifyRed: true, Concurrency: 1}
 	var named []Check
 	for _, name := range slices.Sorted(maps.Keys(raw)) {
 		v := raw[name]
@@ -164,6 +194,13 @@ func parseChecks(data []byte, raw map[string]any) (Checks, error) {
 			return fmt.Errorf("%s line %d: %s %s", Path, checkLine(data, name, ""), name, says)
 		}
 		switch name {
+		case "concurrency":
+			n, ok := v.(int64)
+			if !ok || n < 1 || n > 32 {
+				return Checks{}, setting("must be an integer from 1 to 32")
+			}
+			out.Concurrency = int(n)
+			continue
 		case "verify_red":
 			b, ok := v.(bool)
 			if !ok {
@@ -185,7 +222,7 @@ func parseChecks(data []byte, raw map[string]any) (Checks, error) {
 			}
 			continue
 		}
-		c := Check{Name: name, At: []string{AtCheckpoint, AtPR}}
+		c := Check{Name: name, At: []string{AtCheckpoint, AtPR}, Exclusive: true}
 		if i := builtinRank(name); i < len(builtin) {
 			c.At = builtin[i].At
 		}
@@ -194,23 +231,52 @@ func parseChecks(data []byte, raw map[string]any) (Checks, error) {
 			c.Run = val
 		case map[string]any:
 			for _, key := range slices.Sorted(maps.Keys(val)) {
-				if key != "run" && key != "at" {
-					return Checks{}, refuse(key, "unknown key %q; a check table takes run and at", key)
+				if key != "run" && key != "at" && key != "needs" && key != "exclusive" && key != "reuse" {
+					return Checks{}, refuse(key, "unknown key %q; a check table takes run, at, needs, exclusive and reuse", key)
 				}
 			}
 			var ok bool
 			if c.Run, ok = val["run"].(string); !ok {
 				return Checks{}, refuse("", "a check table needs run, a command")
 			}
+			for _, key := range []string{"exclusive", "reuse"} {
+				target := &c.Exclusive
+				if key == "reuse" {
+					target = &c.Reuse
+				}
+				if value, exists := val[key]; exists {
+					b, ok := value.(bool)
+					if !ok {
+						return Checks{}, refuse(key, "%s is true or false", key)
+					}
+					*target = b
+				}
+			}
+			if c.Reuse && (c.Exclusive || name == "flaky" || name == "race") {
+				return Checks{}, refuse("reuse", "reuse requires a non-exclusive check without required repetitions")
+			}
+			if value, exists := val["needs"]; exists {
+				list, ok := value.([]any)
+				if !ok {
+					return Checks{}, refuse("needs", "needs is a list of check names")
+				}
+				for _, value := range list {
+					s, ok := value.(string)
+					if !ok {
+						return Checks{}, refuse("needs", "needs is a list of check names")
+					}
+					c.Needs = append(c.Needs, s)
+				}
+			}
 			if at, ok := val["at"]; ok {
 				list, ok := at.([]any)
 				if !ok {
-					return Checks{}, refuse("at", "at is a list of checkpoint and pr")
+					return Checks{}, refuse("at", "at is a list of checkpoint, pr and delivery")
 				}
 				c.At = nil
 				for _, a := range list {
-					if s, _ := a.(string); s != AtCheckpoint && s != AtPR {
-						return Checks{}, refuse("at", "at %q is not checkpoint or pr", fmt.Sprint(a))
+					if s, _ := a.(string); s != AtCheckpoint && s != AtPR && s != AtDelivery {
+						return Checks{}, refuse("at", "at %q is not checkpoint or pr or delivery", fmt.Sprint(a))
 					}
 					c.At = append(c.At, a.(string))
 				}
@@ -227,6 +293,39 @@ func parseChecks(data []byte, raw map[string]any) (Checks, error) {
 		return strings.Compare(a.Name, b.Name)
 	})
 	out.List = named
+	state := map[string]int{}
+	var visit func(string) error
+	visit = func(name string) error {
+		fail := func(message string) error {
+			return fmt.Errorf("%s line %d: check %q: %s", Path, checkLine(data, name, "needs"), name, message)
+		}
+		if state[name] == 1 {
+			return fail("prerequisite cycle")
+		}
+		if state[name] == 2 {
+			return nil
+		}
+		c, ok := out.Get(name)
+		if !ok {
+			return fail("unknown prerequisite " + name)
+		}
+		state[name] = 1
+		for _, need := range c.Needs {
+			if _, ok := out.Get(need); !ok {
+				return fail("unknown prerequisite " + need)
+			}
+			if err := visit(need); err != nil {
+				return err
+			}
+		}
+		state[name] = 2
+		return nil
+	}
+	for _, c := range named {
+		if err := visit(c.Name); err != nil {
+			return Checks{}, err
+		}
+	}
 	return out, nil
 }
 

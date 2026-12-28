@@ -119,15 +119,8 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	if cp.Zone, err = c.zoneExtension(ctx, ws, run.Dir, entries, content); err != nil {
 		return journal.Entry{}, err
 	}
-	for _, check := range checkPlan(checks, pipeline.AtCheckpoint) {
-		cp.Checks[check.Name] = "unknown"
-		if command, ok := check.CommandFor(tests); ok {
-			if _, _, err := c.ws.recordCheck(ctx, checked, MomentCheckpoint, cp, check.Name, command); err != nil {
-				return journal.Entry{}, err
-			}
-		} else {
-			cp.Notes = append(cp.Notes, check.Name+": not run, no changed tests to fill {files} or {dirs}")
-		}
+	if err := c.ws.schedule(ctx, checked, pipeline.AtCheckpoint, checks, tests, previous, cp); err != nil {
+		return journal.Entry{}, err
 	}
 	if test, ok := checks.Get("test"); ok && checks.VerifyRed && len(tests) > 0 {
 		prev, prevTest, err := c.previous(ctx, run, ws, entries)

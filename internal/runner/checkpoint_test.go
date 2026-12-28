@@ -810,7 +810,7 @@ func TestAProjectsOwnCheckRunsAtACheckpointByItsName(t *testing.T) {
 	}
 	write(t, filepath.Join(f.ws.Dir, "messy.txt"), "trailing  \n")
 	c := f.checkpoint(t, "Messy")
-	if !c.Red || c.Checks["format"] != "red" || c.Checks["lint"] != "green" {
+	if !c.Red || c.Checks["format"] != "red" || c.Checks["lint"] != "skipped" {
 		t.Fatalf("checks = %v red %v, want format red", c.Checks, c.Red)
 	}
 	if !strings.Contains(c.Failures["format"], "messy.txt") {
@@ -897,7 +897,7 @@ names = "echo names {files} >> ` + log + `"
 		t.Fatalf("runs = %v, want no check with the slice's tests run", got)
 	}
 	notes := strings.Join(c.Notes, " ")
-	if result := c.Checks["test"]; result != "unknown" || !strings.Contains(notes, "test: not run") || !strings.Contains(notes, "names: not run") {
+	if result := c.Checks["test"]; result != "skipped" || !strings.Contains(notes, "test: skipped") || !strings.Contains(notes, "names: skipped") {
 		t.Fatalf("checks = %v notes %v, want test and names not run and noted", c.Checks, c.Notes)
 	}
 }

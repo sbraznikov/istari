@@ -44,6 +44,8 @@ type CheckEvent struct {
 	Moment string   `json:"moment"`
 	Result string   `json:"result,omitempty"`
 	Took   *float64 `json:"took,omitempty"`
+	Reason string   `json:"reason,omitempty"`
+	Reuse  string   `json:"reuse,omitempty"`
 }
 
 const (

@@ -9,7 +9,7 @@ go test ./internal/runner -run '^TestThreeStepsMeasureTheProjectCheckSchedule$' 
 This scenario uses three steps through the public runner checkpoint API,
 then the PR API. External commands log arguments instead of running Go tools.
 Slice tests use real shell processes. These times measure fixture scheduling,
-not production verification cost. CLI coverage remains to be added.
+not production verification cost.
 
 Before the change, the scenario logged 19 commands in 2.236513041 seconds.
 Each checkpoint ran `go vet ./...`, `go test -short ./tests`,
@@ -18,9 +18,65 @@ Each step also ran the test command on the previous snapshot.
 PR verification ran full, format, lint and tidy once each.
 The assertion then failed for typecheck and flaky at all three checkpoints.
 
-After the initial schedule change, checkpoints run test and format only,
-plus previous-snapshot verification. Full-change flaky selection, prerequisite
-scheduling, concurrency, cancellation, reuse and CLI evidence remain pending.
+After the scheduling change, the runner scenario logs 16 commands in
+3.069640875 seconds. The three checkpoints finish in 1.694356167 seconds.
+Each checkpoint runs format and fast tests, plus previous-snapshot verification.
+PR verification runs format, full, vet, lint, race, module checks and flaky.
+Flaky receives the resolved base and tests from steps 1, 2 and 3.
+
+Run the public CLI comparison with:
+
+```
+go test ./cmd/istari -run '^TestCheckpointAndPRCommandsMeasureThreeStepsBeforeAndAfterScheduling$' -v -count=1
+```
+
+The scenario runs these commands through a stepped daemon and real Git repositories:
+
+```
+istari checkpoint "Step 1; next step"
+istari checkpoint "Step 2; next step"
+istari checkpoint "Step 3; next step"
+istari pr open --title "Add the feature" --body-file -
+```
+
+The selected tests are `tests/step1.sh`, `tests/step2.sh` and `tests/step3.sh`.
+Each checkpoint selects its step. Final selection includes all three steps.
+External tools log their commands. Fast tests use actual shell test files.
+Both configurations run on the same fixtures, without network services.
+
+| Check | Legacy checkpoints | Project checkpoints | Project PR |
+|---|---:|---:|---:|
+| format | 3 | 3 | 1 |
+| fast test | 3 | 3 | 0 |
+| verify_red | 3 | 3 | 0 |
+| vet | 3 | 0 | 1 |
+| flaky | 3 | 0 | 1 |
+| full, lint, race, tidy (each) | 0 | 0 | 1 |
+
+Measured CLI elapsed times were 7.538408875 seconds for legacy scheduling and
+7.538025708 seconds for project scheduling. These fixture times include daemon
+startup and Git operations; they do not estimate production tool cost.
+The command logs contain 21 legacy invocations and 16 project invocations.
+The context sample reported 285 seconds in 53 flaky invocations after a fast
+failure. `TestFailedPrerequisitesSkipDependentChecksAtCheckpoint` now verifies
+that a failed fast prerequisite starts zero dependent invocations.
+
+Additional runner scenarios cover bounded overlap, exclusive admission,
+child-process cleanup, reuse invalidation and first/last tests after a main merge.
+The CLI comparison verifies that local success cannot complete required CI.
+The pipeline test verifies the PR/delivery union and the full-to-test fallback.
+#528 supplies candidate submission; #573 covers integration and end-to-end direct verification.
+
+`concurrency` bounds independent readers. `needs` names required successful
+prerequisites. Exclusive checks run alone. A required failure stops admission
+and cancels running work. Skipped and canceled outcomes retain reasons and
+durations, and cannot satisfy final gates.
+
+`reuse = true` is an explicit reproducibility promise. Supported read-only Go
+tests can reuse only identical input identities. Unsupported commands, ignored
+files, module dependencies, workspaces and local module replacements cause misses.
+This conservative version reuses dependency-free Go checks only. Race and flaky always run.
+The cache remains local and disposable; CI still runs independently.
 
 The partial implementation checkpoint used main's unchanged configuration:
 
