@@ -85,12 +85,16 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 	if _, err := gitOut(ctx, dir, "reset", "--hard", base); err != nil {
 		return nil, err
 	}
-	if _, err := gitOut(ctx, dir, "merge", "--squash", source); err != nil {
-		return nil, fmt.Errorf("delivery: resolve integration conflicts and submit again: %w", err)
+	env := append(checkEnv(), "GIT_AUTHOR_NAME=istari", "GIT_AUTHOR_EMAIL=istari@localhost", "GIT_COMMITTER_NAME=istari", "GIT_COMMITTER_EMAIL=istari@localhost")
+	merge := exec.CommandContext(ctx, "git", "merge", "--squash", source)
+	merge.Dir = dir
+	merge.Env = env
+	if out, err := merge.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("delivery: resolve integration conflicts and submit again: git merge --squash: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Integrate ticket\n\nTicket: "+run.Ticket)
 	cmd.Dir = dir
-	cmd.Env = append(checkEnv(), "GIT_AUTHOR_NAME=istari", "GIT_AUTHOR_EMAIL=istari@localhost", "GIT_COMMITTER_NAME=istari", "GIT_COMMITTER_EMAIL=istari@localhost")
+	cmd.Env = env
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("delivery: commit: %v: %s", err, strings.TrimSpace(string(out)))
 	}

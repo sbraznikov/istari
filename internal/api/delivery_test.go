@@ -39,6 +39,18 @@ func TestDeliverySubmitIntegratesAnAdvancedTargetWithoutChangingTheSource(t *tes
 	testDeliverySubmit(t, deliveryScenario{advance: true})
 }
 
+func TestDeliverySubmitIntegratesAnAdvancedTargetWithoutUserGitConfiguration(t *testing.T) {
+	// Not parallel: disables the process environment's Git configuration.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "user.useConfigOnly")
+	t.Setenv("GIT_CONFIG_VALUE_0", "true")
+	t.Setenv("GIT_COMMITTER_NAME", "")
+	t.Setenv("GIT_COMMITTER_EMAIL", "")
+	testDeliverySubmit(t, deliveryScenario{advance: true})
+}
+
 func TestDeliverySubmitRefusesConflictsWithoutChangingTheSourceOrTarget(t *testing.T) {
 	t.Parallel()
 	testDeliverySubmit(t, deliveryScenario{advance: true, conflict: true})
