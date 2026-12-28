@@ -119,7 +119,32 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	if cp.Zone, err = c.zoneExtension(ctx, ws, run.Dir, entries, content); err != nil {
 		return journal.Entry{}, err
 	}
-	if err := c.ws.schedule(ctx, checked, pipeline.AtCheckpoint, checks, tests, previous, cp); err != nil {
+	scheduled := checks
+	scheduled.List = slices.Clone(checks.List)
+	for i, check := range scheduled.List {
+		if check.Name != "test" || !strings.Contains(check.Run, pipeline.DirsPlaceholder) || strings.Contains(check.Run, pipeline.FilesPlaceholder) {
+			continue
+		}
+		affected := slices.Clone(tests)
+		for _, file := range cp.Files {
+			if strings.HasSuffix(file, ".go") {
+				files, err := os.ReadDir(filepath.Join(scratch, filepath.Dir(file)))
+				if err != nil {
+					continue
+				}
+				for _, current := range files {
+					if !current.IsDir() && strings.HasSuffix(current.Name(), ".go") {
+						affected = append(affected, file)
+						break
+					}
+				}
+			}
+		}
+		if command, ok := check.CommandFor(affected); ok {
+			scheduled.List[i].Run = command
+		}
+	}
+	if err := c.ws.schedule(ctx, checked, pipeline.AtCheckpoint, scheduled, tests, previous, cp); err != nil {
 		return journal.Entry{}, err
 	}
 	if test, ok := checks.Get("test"); ok && checks.VerifyRed && len(tests) > 0 {

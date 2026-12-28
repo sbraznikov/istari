@@ -68,7 +68,7 @@ func localCheckIdentity(ctx context.Context, dir string, check pipeline.Check, c
 	return hex.EncodeToString(sum[:])
 }
 
-// executeOrReuse records the local identity and original run in the event.
+// executeOrReuse returns the local identity and original run for the event.
 // The caller alone owns the disposable cache; it never feeds CI gates.
 func (w *Workspaces) executeOrReuse(ctx context.Context, run Run, moment, name, command, key, provenance string) scheduledResult {
 	if key == "" || provenance == "" || ctx.Err() != nil {

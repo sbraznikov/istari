@@ -3,7 +3,6 @@ package runner
 import (
 	"context"
 	"errors"
-	"path"
 	"strings"
 	"sync"
 
@@ -11,31 +10,16 @@ import (
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
-// proposalTests includes changed tests and tests beside changed production
-// files. A failed diff or inventory is an error, never an empty selection.
+// proposalTests selects changed test files across the complete proposal.
+// A failed diff is an error, never an empty successful selection.
 func proposalTests(ctx context.Context, dir, base, head string, checks pipeline.Checks) ([]string, error) {
-	diff, err := gitOut(ctx, dir, "diff", "--name-only", "-z", "--diff-filter=ACDMRT", base, head)
+	diff, err := gitOut(ctx, dir, "diff", "--name-only", "-z", "--diff-filter=ACMRT", base, head)
 	if err != nil {
 		return nil, err
-	}
-	files, err := gitOut(ctx, dir, "ls-files", "-z")
-	if err != nil {
-		return nil, err
-	}
-	changed, dirs := map[string]bool{}, map[string]bool{}
-	all := false
-	for _, file := range strings.Split(diff, "\x00") {
-		if file == "" {
-			continue
-		}
-		changed[file], dirs[path.Dir(file)] = true, true
-		if !checks.IsTest(file) && path.Ext(file) != ".md" && path.Ext(file) != ".go" {
-			all = true
-		}
 	}
 	var tests []string
-	for _, file := range strings.Split(files, "\x00") {
-		if checks.IsTest(file) && (all || changed[file] || dirs[path.Dir(file)]) {
+	for _, file := range strings.Split(diff, "\x00") {
+		if file != "" && checks.IsTest(file) {
 			tests = append(tests, file)
 		}
 	}
@@ -73,7 +57,11 @@ func (w *Workspaces) schedule(ctx context.Context, run Run, moment string, check
 	terminal := func(name, status, reason string) {
 		entry.Checks[name] = status
 		if status != "green" {
-			entry.Red = true
+			// Checkpoints save progress even without selected tests. Final
+			// gates still run every required command on the complete proposal.
+			if status != "skipped" || reason != "no changed tests to fill {files} or {dirs}" {
+				entry.Red = true
+			}
 			if entry.Failures == nil {
 				entry.Failures = map[string]string{}
 			}
@@ -169,7 +157,7 @@ func (w *Workspaces) schedule(ctx context.Context, run Run, moment string, check
 	return errs
 }
 
-// executeCheck always emits a terminal event, including after cancellation.
+// executeCheck records a start and returns the terminal outcome to its owner.
 func (w *Workspaces) executeCheck(ctx context.Context, run Run, moment, name, command string) scheduledResult {
 	result := scheduledResult{name: name, status: "red"}
 	started := w.opts.Clock()

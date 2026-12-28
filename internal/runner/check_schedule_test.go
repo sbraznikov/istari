@@ -14,11 +14,14 @@ import (
 
 func TestCanceledChecksStopTheirChildProcessesAndEmitTerminalEvents(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"failure", "cancel"} {
+	for _, mode := range []string{"failure", "cancel", "early exit"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			config := "[checks]\nconcurrency = 2\nverify_red = false\na = {run = 'sleep 100 & echo $! > " + dir + "/child; wait', at = ['checkpoint'], exclusive = false}\n"
+			if mode == "early exit" {
+				config = strings.Replace(config, "; wait", "; exit 1", 1)
+			}
 			if mode == "failure" {
 				config += "b = {run = 'while ! test -f " + dir + "/child; do sleep 0.01; done; exit 1', at = ['checkpoint'], exclusive = false}\n"
 			}
@@ -37,8 +40,12 @@ func TestCanceledChecksStopTheirChildProcessesAndEmitTerminalEvents(t *testing.T
 			if err := <-done; err != nil && mode == "failure" {
 				t.Fatal(err)
 			}
-			if events := f.checkEvents(t, "r_1"); !strings.Contains(events, "check.ended a checkpoint canceled") {
-				t.Fatalf("events = %s, want canceled terminal event", events)
+			status := "canceled"
+			if mode == "early exit" {
+				status = "red"
+			}
+			if events := f.checkEvents(t, "r_1"); !strings.Contains(events, "check.ended a checkpoint "+status) {
+				t.Fatalf("events = %s, want %s terminal event", events, status)
 			}
 			data, err := os.ReadFile(filepath.Join(dir, "child"))
 			if err != nil {
@@ -102,6 +109,13 @@ func TestReproduciblePRChecksReuseOnlyIdenticalInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	open(6) // Identical dependency-free content can use the earlier result.
+	seed := filepath.Join(f.root, "seed")
+	gitIn(t, seed, "commit", "--allow-empty", "-qm", "New proposal base")
+	gitIn(t, seed, "push", "-q", "origin", "main")
+	gitIn(t, f.ws.Dir, "fetch", "origin")
+	gitIn(t, f.ws.Dir, "merge", "--no-edit", "origin/main")
+	open(7) // The base changed while source contents stayed identical.
+	open(7)
 }
 
 func TestIndependentChecksOverlapWithinTheLimitAndExclusiveChecksWait(t *testing.T) {
@@ -170,6 +184,41 @@ func TestFailedPrerequisitesSkipDependentChecksAtCheckpoint(t *testing.T) {
 	}
 }
 
+func TestANoTestCheckpointCanProceedToRequiredFinalVerification(t *testing.T) {
+	t.Parallel()
+	f, _, prs := prFixture(t, "[checks]\nverify_red = false\ntest = 'true {dirs}'\nfull = 'true'\n")
+	write(t, filepath.Join(f.ws.Dir, "notes.md"), "Documentation only.\n")
+	c := f.checkpoint(t, "Documentation")
+	if c.Red || c.Checks["test"] != "skipped" {
+		t.Fatalf("checkpoint = %+v, want skipped test without a failure", c)
+	}
+	if _, err := prs.Open(ctx, f.run, "Documentation", description); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckpointDirectoryChecksIncludeChangedGoPackagesWithoutNewTests(t *testing.T) {
+	t.Parallel()
+	log := filepath.Join(t.TempDir(), "directories")
+	f := newCheckpointsWith(t, "[checks]\nverify_red = false\ntest = 'echo {dirs} > "+log+"'\n")
+	write(t, filepath.Join(f.ws.Dir, "feature", "feature.go"), "package feature\n")
+	write(t, filepath.Join(f.ws.Dir, "feature", "remaining.go"), "package feature\n")
+	c := f.checkpoint(t, "Production code")
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Checks["test"] != "green" || strings.TrimSpace(string(data)) != "./feature" {
+		t.Fatalf("checks = %v, selection = %q, want ./feature", c.Checks, data)
+	}
+	if err := os.Remove(filepath.Join(f.ws.Dir, "feature", "feature.go")); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.checkpoint(t, "Delete production code"); c.Checks["test"] != "green" {
+		t.Fatalf("checks after deletion = %v, want the affected package checked", c.Checks)
+	}
+}
+
 func TestPRChecksSelectTestsAcrossSnapshotsAndAMainMerge(t *testing.T) {
 	t.Parallel()
 	log := filepath.Join(t.TempDir(), "selection")
@@ -182,6 +231,7 @@ func TestPRChecksSelectTestsAcrossSnapshotsAndAMainMerge(t *testing.T) {
 	gitIn(t, f.ws.Dir, "commit", "-qm", "first")
 	seed := filepath.Join(f.root, "seed")
 	write(t, filepath.Join(seed, "main.txt"), "main moved\n")
+	write(t, filepath.Join(seed, "tests", "unchanged.sh"), "true\n")
 	gitIn(t, seed, "add", ".")
 	gitIn(t, seed, "commit", "-qm", "main")
 	gitIn(t, seed, "push", "-q", "origin", "main")
@@ -201,7 +251,7 @@ func TestPRChecksSelectTestsAcrossSnapshotsAndAMainMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	selection := string(data)
-	if !strings.Contains(selection, "tests/first.sh") || !strings.Contains(selection, "tests/last.sh") || !strings.Contains(selection, "tests/moved.sh") || strings.Contains(selection, "removed.sh") || strings.Contains(selection, "{base}") {
+	if !strings.Contains(selection, "tests/first.sh") || !strings.Contains(selection, "tests/last.sh") || !strings.Contains(selection, "tests/moved.sh") || strings.Contains(selection, "removed.sh") || strings.Contains(selection, "unchanged.sh") || strings.Contains(selection, "{base}") {
 		t.Fatalf("selection = %q, want both steps and a resolved base", selection)
 	}
 }

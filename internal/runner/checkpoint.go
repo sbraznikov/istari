@@ -279,6 +279,13 @@ func runCheckStatus(ctx context.Context, dir, command string) (bool, string, boo
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
+	// A shell can exit while a background child still runs. Stop the group
+	// also after ordinary exit; Wait has already reaped the command itself.
+	if cmd.Process != nil {
+		if cleanup := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); cleanup != nil && !errors.Is(cleanup, syscall.ESRCH) {
+			err = errors.Join(err, cleanup)
+		}
+	}
 	tail := string(out)
 	if len(tail) > 1500 {
 		tail = "…" + tail[len(tail)-1500:]

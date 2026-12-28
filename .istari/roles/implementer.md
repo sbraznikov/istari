@@ -29,6 +29,11 @@ When the reviewer flags a code smell, either fix the code or reply why it is not
 When the work shows that the size turned out larger than the ticket says, report it in a comment with your reasons.
 When CI on your pull request is red only in a test your change does not touch (a known flake), change nothing and answer with `istari complete --ci-unrelated "<which test and why it is not this change>" --evidence -`: istari reruns the failed jobs instead of starting another round. If the rerun is red too, the next round starts; it does not count toward `max_review_rounds`. One head is rerun at most twice: a third answer on it holds the ticket for a human.
 
+Run affected tests during each TDD step. At checkpoints, run formatting and
+fast affected-package tests. Retain verify_red against the previous snapshot,
+including its baseline preflight. Run full, vet, lint, module, race and flaky
+checks before PR opening or update. Checkpoints run no race or flaky checks.
+
 A green slice requires no checkpoint, commit or push. Use `istari checkpoint`
 to save local recovery content and the next work. This save is separate from
 TDD evidence. Until cycle evidence commands are available, configured checkpoint
