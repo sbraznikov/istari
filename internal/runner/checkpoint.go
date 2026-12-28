@@ -108,6 +108,15 @@ func (c *Checkpoints) MakeWithin(ctx context.Context, limit time.Duration, reach
 // errLimitReached is why a stop checkpoint's work was cut short at its limit.
 var errLimitReached = errors.New("the stop checkpoint reached its limit")
 
+// push pushes a worktree's branch to the ticket's remote branch.
+func (c *Checkpoints) push(ctx context.Context, ws Workspace, dir string) error {
+	spec, err := c.pushSpec(ctx, ws, dir)
+	if err != nil {
+		return err
+	}
+	return vcs.Push(ctx, spec)
+}
+
 // pushSpec is the push of a worktree's branch to the ticket's remote branch.
 func (c *Checkpoints) pushSpec(ctx context.Context, ws Workspace, dir string) (vcs.PushSpec, error) {
 	url, private := c.ws.PushTarget(ws.Repo)
@@ -284,6 +293,25 @@ func runCheck(ctx context.Context, dir, command string) (bool, string) {
 		tail += "\n[stopped after " + checkTimeout.String() + "]"
 	}
 	return err == nil, strings.TrimSpace(tail)
+}
+
+// recordCheck retains candidate check results until direct submission uses
+// the shared evidence executor in #573 (spec section 7.7).
+func (w *Workspaces) recordCheck(ctx context.Context, run Run, moment string, entry *journal.CheckpointEntry, name, command string) (bool, string, error) {
+	passed, output, err := w.timedCheck(ctx, run, moment, name, func() (bool, string) { return runCheck(ctx, run.Dir, command) })
+	if err != nil {
+		return false, "", err
+	}
+	if passed {
+		entry.Checks[name] = "green"
+		return true, output, nil
+	}
+	entry.Checks[name], entry.Red = "red", true
+	if entry.Failures == nil {
+		entry.Failures = map[string]string{}
+	}
+	entry.Failures[name] = output
+	return false, output, nil
 }
 
 // timedCheck runs check between a check.started and a check.ended of the

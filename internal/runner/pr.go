@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/sbraznikov/istari/internal/core"
@@ -75,6 +76,18 @@ func mainRed(cp *journal.CheckpointEntry) bool { return cp.Main != nil && cp.Mai
 // anyCheckpoint accepts every checkpoint entry.
 func anyCheckpoint(*journal.CheckpointEntry) bool { return true }
 
+// failedChecks lists the red checks in a stable order.
+func failedChecks(cp *journal.CheckpointEntry) string {
+	var names []string
+	for name, result := range cp.Checks {
+		if result == "red" {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(names, ", ")
+}
+
 // shortCommit is the form of a commit the journal keeps: its first 12
 // characters, so that entries compare by the same string.
 func shortCommit(sha string) string { return sha[:min(12, len(sha))] }
@@ -111,8 +124,8 @@ func NewPullRequests(cp *Checkpoints, c *vcs.Client, w *vcs.Watcher, t *core.Tic
 	return &PullRequests{cp: cp, client: c, watch: w, tickets: t}
 }
 
-// Open runs the full checks of the main branch's pipeline in the run's
-// worktree, checks the description, pushes the branch and opens a draft pull
+// Open runs the full checks of the main branch's pipeline on captured
+// content, checks the description, pushes the branch and opens a draft pull
 // request linked to the ticket, which istari then watches for CI and reviews.
 func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (vcs.Opened, error) {
 	p.cp.mu.Lock()
@@ -404,7 +417,7 @@ func (p *PullRequests) onMain(ctx context.Context, run Run, ws Workspace, name, 
 }
 
 // RequirePublished keeps the implementer in its run until the current
-// commit passes pr open. A checkpoint alone also pushes the branch.
+// content passes pr open and the checked commit is published.
 func (p *PullRequests) RequirePublished(ctx context.Context, run Run, pr vcs.Tracked) error {
 	status, err := gitOut(ctx, run.Dir, "status", "--porcelain")
 	if err != nil {
