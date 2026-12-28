@@ -13,6 +13,7 @@ import (
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/harness"
 	"github.com/sbraznikov/istari/internal/store"
+	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
 // Event types of runs (spec section 8: run.*). The transcript itself is in a
@@ -67,6 +68,8 @@ const (
 
 // Run is one attempt to execute a task by one agent (spec section 2).
 type Run struct {
+	ReviewInput *journal.CandidateIdentity `json:"review_input,omitempty"`
+
 	ID         string        `json:"id"`
 	Task       string        `json:"task"`
 	Ticket     string        `json:"ticket"`

@@ -1053,6 +1053,12 @@ func (e *Engine) verdict(ctx context.Context, tk core.Ticket, r round, fire func
 	case findings > 0 || errors.Is(err, ErrReviewHeadChanged):
 		return e.reviewRework(ctx, tk, fire)
 	}
+	if tk.Delivery.Mode == "direct" {
+		if !r.done(StageVerify) {
+			return nil
+		}
+		return fire("review_passed") // T8; direct verification precedes approval (spec 4.3).
+	}
 	ref, err := tickets.ParseRef(tk.Ref)
 	if err != nil {
 		return err
