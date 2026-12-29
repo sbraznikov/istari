@@ -1254,16 +1254,32 @@ Check scheduling is separate from Git publication. A failed required check stops
 admission and cancels running checks. Each selected check ends as green, red,
 skipped or canceled, with duration and reason. Only green satisfies a prerequisite
 or final gate. Independent readers can overlap within the configured limit.
-Exclusive checks run alone. Scheduler invocations and baseline worktree resets
-are serialized within the workspace manager. Child process groups are killed
+An exclusive check runs alone in its proposal. The scheduler serializes
+checks and baseline resets per ticket. Other tickets share four light
+slots, two test slots, two full-suite slots and one slot each for race
+and flaky. The total limit is at most four, bounded by GOMAXPROCS and
+one slot per 2 GiB of the Go memory limit or physical memory on macOS.
+The minimum is one. Cache access has a separate lock. Child process groups are killed
 and reaped on cancellation or timeout.
 
 Final test selection compares the full proposed content with the resolved target
 base, including earlier steps after a merge. The previous recovery snapshot
 remains the separate input for verify_red. Selection errors stop verification.
 Changed helpers select affected tests conservatively. Deleted tests are excluded.
-Flaky always receives the explicit proposal base and runs twenty race repetitions.
+The Go selector compares declarations with the proposal base and follows
+references from changed helpers across test files. It ignores import
+additions alone when mapping changed functions. An uncertain selection
+runs the package. Flaky always receives the explicit proposal base and runs twenty race repetitions.
 Source contents and HEAD must still match after checks, before PR publication.
+
+With `istari pr open --async`, the daemon captures HEAD and the proposed
+tree. The harness stops before verification. The daemon keeps the task
+lease and releases the agent slot. The agent timeout ends with the run.
+The daemon applies the same checks and publication rules as synchronous
+PR opening. It records the result and releases the task for corrections
+or completion evidence. Shutdown cancels active verification. A released
+or expired claim permits a new run to recover from the last checkpoint.
+The synchronous command remains available.
 
 Local reuse requires an explicit reproducibility declaration. Only successful
 non-exclusive Go tests without required repetitions are eligible. Identity covers

@@ -116,6 +116,9 @@ func NewPullRequests(cp *Checkpoints, c *vcs.Client, w *vcs.Watcher, t *core.Tic
 // worktree, checks the description, pushes the branch and opens a draft pull
 // request linked to the ticket, which istari then watches for CI and reviews.
 func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (vcs.Opened, error) {
+	return p.open(ctx, run, title, body, nil)
+}
+func (p *PullRequests) open(ctx context.Context, run Run, title, body string, job *publication) (vcs.Opened, error) {
 	if err := CheckDescription(body); err != nil {
 		return vcs.Opened{}, err
 	}
@@ -132,6 +135,15 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 	}
 	if err := OnBranch(ctx, ws, run.Dir); err != nil {
 		return vcs.Opened{}, fmt.Errorf("pr: %w", err)
+	}
+	if job != nil {
+		head, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
+		if err != nil {
+			return vcs.Opened{}, err
+		}
+		if head != job.head {
+			return vcs.Opened{}, fmt.Errorf("pr: HEAD changed after submission")
+		}
 	}
 	// Delivery commits the final content. Recovery saves leave HEAD alone.
 	if err := commitLeftovers(ctx, run, title); err != nil {
@@ -152,6 +164,9 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 	content, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD^{tree}")
 	if err != nil {
 		return vcs.Opened{}, err
+	}
+	if job != nil && job.tree != content {
+		return vcs.Opened{}, fmt.Errorf("pr: source changed after submission")
 	}
 	entries, err := p.cp.journal.Stored(ctx, ref)
 	if err != nil {
@@ -245,6 +260,15 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 	if verified != content || currentHead != head {
 		return vcs.Opened{}, fmt.Errorf("pr: source changed during checks; save a checkpoint and run istari pr open again")
 	}
+	if job != nil {
+		ticket, err := p.tickets.Get(ctx, run.Ticket)
+		if err != nil {
+			return vcs.Opened{}, err
+		}
+		if ticket.Hold != "" || ticket.State.Finished() {
+			return vcs.Opened{}, fmt.Errorf("pr: ticket is held or finished")
+		}
+	}
 	if err := p.cp.push(ctx, ws, run.Dir); err != nil {
 		return vcs.Opened{}, err
 	}
@@ -332,8 +356,11 @@ const mainSuffix = ".main"
 // commit: a result the journal has for the tip is used again; otherwise the
 // command runs in a scratch checkout of the tip, and a red run once more.
 func (p *PullRequests) onMain(ctx context.Context, ticket string, ws Workspace, main, name, cmd string, entries []journal.Entry) (*journal.MainCheck, error) {
-	p.cp.ws.scheduler.mu.Lock()
-	defer p.cp.ws.scheduler.mu.Unlock()
+	release, err := p.cp.ws.scheduler.baseline(ctx, ticket, name)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	tip, err := gitOut(ctx, p.cp.ws.clonePath(ws.Repo), "rev-parse", "refs/remotes/origin/"+main)
 	if err != nil {
 		return nil, err

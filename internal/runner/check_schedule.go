@@ -36,15 +36,18 @@ type scheduledResult struct {
 }
 
 type checkScheduler struct {
-	mu         sync.Mutex        // serializes plans, the cache and shared baseline worktrees
+	checkCapacity
+	mu         sync.Mutex        // protects successful
 	successful map[string]string // disposable successful results; only the collector writes
 }
 
-// schedule owns all result collection. Separate invocations share one admission
-// lock, so their combined activity cannot exceed a configured limit.
+// schedule owns all result collection. Each ticket has an independent plan.
 func (w *Workspaces) schedule(ctx context.Context, run Run, moment string, checks pipeline.Checks, tests []string, base string, entry *journal.CheckpointEntry) error {
-	w.scheduler.mu.Lock()
-	defer w.scheduler.mu.Unlock()
+	unlock, err := w.scheduler.lock(ctx, run.Ticket)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	limited, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -115,9 +118,17 @@ func (w *Workspaces) schedule(ctx context.Context, run Run, moment string, check
 			pending = append(pending[:i], pending[i+1:]...)
 			running[check.Name], exclusive = true, check.Exclusive
 			key := localCheckIdentity(limited, run.Dir, check, command, checks, tests, base)
+			w.scheduler.mu.Lock()
 			provenance := w.scheduler.successful[key]
+			w.scheduler.mu.Unlock()
 			timeout := check.Limit(entry.Durations["race"])
 			wg.Go(func() {
+				release, err := w.scheduler.reserve(limited, check.Name)
+				if err != nil {
+					results <- scheduledResult{name: check.Name, status: "canceled", output: err.Error(), err: err}
+					return
+				}
+				defer release()
 				result := w.runScheduled(limited, run, moment, check, command, key, provenance, timeout)
 				if result.status == "green" && key != "" {
 					if localCheckIdentity(limited, run.Dir, check, command, checks, tests, base) == key {
@@ -145,10 +156,12 @@ func (w *Workspaces) schedule(ctx context.Context, run Run, moment string, check
 			entry.Notes = append(entry.Notes, result.name+": local reuse "+result.cached)
 		}
 		if result.key != "" && result.status == "green" && result.err == nil {
+			w.scheduler.mu.Lock()
 			if w.scheduler.successful == nil {
 				w.scheduler.successful = map[string]string{}
 			}
 			w.scheduler.successful[result.key] = run.ID + "/" + moment
+			w.scheduler.mu.Unlock()
 		}
 		errs = errors.Join(errs, result.err)
 		if result.status != "green" || result.err != nil {

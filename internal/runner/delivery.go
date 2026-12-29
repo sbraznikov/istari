@@ -294,8 +294,11 @@ func (c *Checkpoints) deliveryBaseline(ctx context.Context, run Run, base, name,
 			}
 		}
 	}
-	c.ws.scheduler.mu.Lock()
-	defer c.ws.scheduler.mu.Unlock()
+	release, err := c.ws.scheduler.baseline(ctx, run.Ticket, name)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	dir := run.Dir + "-delivery-base"
 	remove, err := c.ws.Scratch(ctx, run.Ticket, dir)
 	if err != nil {

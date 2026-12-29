@@ -182,8 +182,12 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 				note = "optimization: require a configured measure, changed tests and green checks"
 				return false, note
 			}
-			c.ws.scheduler.mu.Lock()
-			defer c.ws.scheduler.mu.Unlock()
+			var release func()
+			release, err = c.ws.scheduler.baseline(ctx, run.Ticket, "optimization")
+			if err != nil {
+				return false, err.Error()
+			}
+			defer release()
 			var judged, preserved bool
 			judged, preserved, err = c.onPrevious(ctx, ws, scratch, previous, prevTest, tests, gone, test)
 			if err != nil || !judged || !preserved {
@@ -207,8 +211,12 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 		var judged, passed bool
 		// verify_red is red only when the new tests pass on the previous code.
 		_, _, eventErr := c.ws.timedCheck(ctx, run, MomentCheckpoint, "verify_red", func() (bool, string) {
-			c.ws.scheduler.mu.Lock()
-			defer c.ws.scheduler.mu.Unlock()
+			var release func()
+			release, err = c.ws.scheduler.baseline(ctx, run.Ticket, "verify_red")
+			if err != nil {
+				return false, err.Error()
+			}
+			defer release()
 			judged, passed, err = c.onPrevious(ctx, ws, scratch, previous, prevTest, tests, gone, test)
 			return err == nil && (!judged || !passed), ""
 		})

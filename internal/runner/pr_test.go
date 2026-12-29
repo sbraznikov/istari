@@ -1,11 +1,14 @@
 package runner_test
 
 import (
+	"context"
 	"fmt"
+	"github.com/sbraznikov/istari/internal/harness"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
@@ -518,5 +521,61 @@ func TestPrOpenInALaterRoundUpdatesTheTicketsPullRequest(t *testing.T) {
 	}
 	if f.head() != strings.TrimSpace(gitIn(t, f.ws.Dir, "rev-parse", "HEAD")) {
 		t.Fatal("the rework was not pushed")
+	}
+}
+
+func TestQueuedPRReleasesTheAgentAndReturnsTheResult(t *testing.T) {
+	t.Parallel()
+	for _, failure := range []bool{false, true} {
+		t.Run(fmt.Sprint(failure), func(t *testing.T) {
+			t.Parallel()
+			f := newRunner(t, runner.RunnerOptions{})
+			dir := t.TempDir()
+			command := "touch " + dir + "/start; while ! test -f " + dir + "/release; do sleep 0.02; done"
+			if failure {
+				command += "; if test -f feature; then echo broken-check; exit 1; fi"
+			}
+			seedMain(t, f, ".istari/pipeline.toml", "[checks]\nfull = '"+command+"'\n")
+			f.readyTask(t, 1)
+			gh := githubtest.New(t)
+			c := vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token))
+			spaces := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+			prs := runner.NewPullRequests(runner.NewCheckpoints(spaces, journal.New(nil, f.store, nil), nil, "warn"), c, vcs.NewWatcher(c, f.store, vcs.WatcherOptions{}), f.tickets)
+			f.start(t)
+			first := f.session(t)
+			run, err := f.runner.Runs().Get(ctx, first.spec.Env["ISTARI_RUN"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(run.Dir, "feature"), "new")
+			if err := f.runner.QueuePR(ctx, prs, run, "Feature", description); err != nil {
+				t.Fatal(err)
+			}
+			bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			waitForCheckFile(t, bounded, filepath.Join(dir, "start"))
+			ended, err := f.runner.Runs().Get(ctx, run.ID)
+			if err != nil || ended.State != runner.RunEnded {
+				t.Fatalf("agent still running: %v %v", ended.State, err)
+			}
+			f.readyTask(t, 2)
+			next := f.session(t)
+			if next.spec.Env["ISTARI_TICKET"] == run.Ticket {
+				t.Fatal("task released during verification")
+			}
+			write(t, filepath.Join(dir, "release"), "yes")
+			if _, err := f.runner.Runs().Complete(ctx, next.spec.Env["ISTARI_RUN"], "done"); err != nil {
+				t.Fatal(err)
+			}
+			next.finish <- harness.Result{}
+			resumed := f.session(t)
+			want := "PR verification succeeded"
+			if failure {
+				want = "broken-check"
+			}
+			if !strings.Contains(resumed.spec.Brief, want) {
+				t.Fatalf("expected %s in %s", want, resumed.spec.Brief)
+			}
+		})
 	}
 }

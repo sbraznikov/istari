@@ -92,6 +92,7 @@ type (
 		Plan  tickets.Plan `json:"plan"`
 	}
 	PROpenRequest struct {
+		Async bool   `json:"async,omitempty"`
 		Actor string `json:"actor"`
 		Title string `json:"title"`
 		Body  string `json:"body"` // Summary, Evidence, Merge Danger
@@ -618,6 +619,15 @@ func (s *Server) operations() map[string]operation {
 			}
 			if s.prs == nil {
 				return nil, &core.Error{Code: core.CodeInvalidState, Message: "pull requests are off: istari has no GitHub access"}
+			}
+			if r.Async {
+				if s.runner == nil {
+					return nil, &core.Error{Code: core.CodeInvalidState, Message: "pr: the runner is not available"}
+				}
+				if err := s.runner.QueuePR(ctx, s.prs, run, r.Title, r.Body); err != nil {
+					return nil, &core.Error{Code: core.CodeInvalidState, Message: err.Error()}
+				}
+				return map[string]bool{"queued": true}, nil
 			}
 			pr, err := s.prs.Open(ctx, run, r.Title, r.Body)
 			if errors.Is(err, runner.ErrMainRed) {

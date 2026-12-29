@@ -287,3 +287,22 @@ func TestFlakyShRunsPackageTestsWhenASeparateHelperChanges(t *testing.T) {
 		t.Fatalf("exit = %d, output = %s, want the package tests to run", code, out)
 	}
 }
+
+func TestFlakyFollowsSharedHelpersAcrossFiles(t *testing.T) {
+	t.Parallel()
+	r := newFlakyRepo(t)
+	r.write("p/helper_test.go", "package p\ntype sample struct{}\nfunc (sample) value() int {return 1}\n")
+	r.write("p/p_test.go", `package p
+import "testing"
+func indirect() int { return sample{}.value() }
+func TestUses(t *testing.T){ _ = indirect() }
+func TestIndependent(t *testing.T){t.Fatal("unrelated")}
+`)
+	r.commit("baseline")
+	r.write("p/helper_test.go", "package p\nimport \"strings\"\ntype sample struct{}\nfunc (sample) value() int {return len(strings.TrimSpace(\"abc\"))}\n")
+	r.commit("helper")
+	out, code := r.flaky(t, "p/helper_test.go")
+	if code != 0 || !strings.Contains(out, "^(TestUses)$") {
+		t.Fatal(out)
+	}
+}

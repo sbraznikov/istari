@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sbraznikov/istari/internal/pipeline"
+	"github.com/sbraznikov/istari/internal/runner"
 )
 
 func TestCanceledChecksStopTheirChildProcessesAndEmitTerminalEvents(t *testing.T) {
@@ -418,4 +419,40 @@ func TestADeadlineCannotRepeatChecksAfterASourceChange(t *testing.T) {
 	if err != nil || string(calls) != "call\n" {
 		t.Fatalf("calls = %q, %v, want one", calls, err)
 	}
+}
+
+func TestAFlakyCheckDoesNotBlockAnotherTicketsFormat(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	f := newCheckpointsWith(t, "[checks]\nverify_red=false\nformat={run='touch "+dir+"/format',at=['checkpoint']}\nflaky={run='if test -f slow; then touch "+dir+"/started; while ! test -f "+dir+"/release; do sleep 0.02; done; fi',needs=['format'],at=['checkpoint']}\n")
+	tk := f.ticket(t, 22, "Other ticket")
+	spaces := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + filepath.Join(f.root, "remotes")})
+	w, err := spaces.Ensure(ctx, tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := f.run
+	other.ID = "r_2"
+	other.Dir = w.Dir
+	other.Ticket = tk.Ref
+	write(t, filepath.Join(f.ws.Dir, "slow"), "yes")
+	bounded, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	done := make(chan error, 2)
+	start := func(run runner.Run) { go func() { _, err := f.cp.Make(bounded, run, "checkpoint"); done <- err }() }
+	start(f.run)
+	waitForCheckFile(t, bounded, filepath.Join(dir, "started"))
+	if err := os.Remove(filepath.Join(dir, "format")); err != nil {
+		t.Fatal(err)
+	}
+	start(other)
+	defer func() {
+		write(t, filepath.Join(dir, "release"), "yes")
+		for range 2 {
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	waitForCheckFile(t, bounded, filepath.Join(dir, "format"))
 }

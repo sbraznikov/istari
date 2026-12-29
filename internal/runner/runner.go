@@ -153,10 +153,13 @@ type Runner struct {
 	runs    *Runs
 	opts    RunnerOptions
 
-	mu     sync.Mutex
-	active map[string]chan string  // run id → who asks it to stop
-	paused map[string]PausedSlot   // slot profile → its pause
-	limits map[string]harnessLimit // harness name → its usage-limit pause
+	mu      sync.Mutex
+	jobs    sync.WaitGroup
+	handoff map[string]chan struct{}
+	pending map[string]*publication
+	active  map[string]chan string  // run id → who asks it to stop
+	paused  map[string]PausedSlot   // slot profile → its pause
+	limits  map[string]harnessLimit // harness name → its usage-limit pause
 }
 
 // New returns a runner.
@@ -554,6 +557,7 @@ func (r *Runner) Run(ctx context.Context) {
 		go func() { defer wg.Done(); r.slot(ctx, slot) }()
 	}
 	wg.Wait()
+	r.jobs.Wait()
 }
 
 func (r *Runner) slot(ctx context.Context, slot Slot) {
@@ -914,8 +918,19 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 	stop := make(chan string, 1)
 	r.mu.Lock()
 	r.active[run.ID] = stop
+	ready := make(chan struct{})
+	if r.handoff == nil {
+		r.handoff = make(map[string]chan struct{})
+	}
+	r.handoff[run.ID] = ready
 	r.mu.Unlock()
-	gone := func() { r.mu.Lock(); delete(r.active, run.ID); r.mu.Unlock() }
+	gone := func() {
+		r.mu.Lock()
+		delete(r.active, run.ID)
+		delete(r.handoff, run.ID)
+		delete(r.pending, run.ID)
+		r.mu.Unlock()
+	}
 	defer gone()
 	sess, err := h.Start(bg, spec)
 	if err != nil {
@@ -1001,6 +1016,9 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 				stopWith(ending{reason: reason, outcome: r.failWith(reason), save: true})
 			case reason := <-over:
 				stopWith(ending{reason: reason, outcome: r.blockForBudget(tk.Ref), save: true})
+			case <-ready:
+				ready = nil
+				stopWith(ending{reason: "queued PR verification", outcome: r.tasks.Release, released: true})
 			case who := <-stop:
 				reason := "stopped by " + who
 				stopWith(ending{reason: reason, outcome: r.failWith(reason), save: true})
@@ -1093,6 +1111,14 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 		r.limit(bg, run, *seen.limit)
 	} else {
 		r.unlimit(run.Harness)
+	}
+	r.mu.Lock()
+	job := r.pending[run.ID]
+	delete(r.handoff, run.ID)
+	r.mu.Unlock()
+	if job != nil && (end == nil || end.reason == "queued PR verification") && ctx.Err() == nil && !completed && seen.limit == nil {
+		r.jobs.Go(func() { r.verifyPR(ctx, run, lease, job) })
+		return nil
 	}
 	if err := outcome(bg, lease); err != nil {
 		log.Printf("istari: runner %s: task %s: %v", slot.Profile, lease.Task, err)

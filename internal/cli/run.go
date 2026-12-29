@@ -312,6 +312,7 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 	review.AddCommand(reviewSubmit, reviewReply)
 	pr := &cobra.Command{Use: "pr", Short: "For the implementer: open the pull request", Args: Args(cobra.NoArgs)}
 	var prTitle, prBody string
+	var async bool
 	prOpen := writeCommand(opts, &cobra.Command{
 		Use: "open --title <title> --body-file <file|->", Short: "Run the full checks and open a draft pull request linked to the ticket", Args: Args(cobra.NoArgs),
 	}, func(cmd *cobra.Command, _ []string, key string) error {
@@ -323,12 +324,25 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 		if err != nil {
 			return err
 		}
+		if async {
+			var queued struct {
+				Queued bool `json:"queued"`
+			}
+			if err := opts.call(cmd, "pr.open", key, api.PROpenRequest{Actor: actor, Title: prTitle, Body: string(body), Async: true}, &queued); err != nil {
+				return err
+			}
+			if !queued.Queued {
+				return fmt.Errorf("daemon did not confirm queued verification")
+			}
+			return render(cmd.OutOrStdout(), opts, queued, []string{"STATUS"}, [][]string{{"queued"}})
+		}
 		var opened vcs.Opened
 		if err := opts.call(cmd, "pr.open", key, api.PROpenRequest{Actor: actor, Title: prTitle, Body: string(body)}, &opened); err != nil {
 			return err
 		}
 		return render(cmd.OutOrStdout(), opts, opened, []string{"PR", "URL"}, [][]string{{fmt.Sprint(opened.Number), opened.URL}})
 	})
+	prOpen.Flags().BoolVar(&async, "async", false, "release the agent during PR checks and resume it with the result")
 	prOpen.Flags().StringVar(&prTitle, "title", "", "the pull request's title")
 	prOpen.Flags().StringVar(&prBody, "body-file", "", "the description: Summary, Evidence, Merge Danger; - reads standard input")
 	pr.AddCommand(prOpen)

@@ -17,55 +17,7 @@ list=$(mktemp)
 summary=$(mktemp)
 trap 'rm -f "$list" "$summary"' EXIT
 
-# changed prints the names of the Test functions of a Go test file that hold
-# a line changed since base: a line the diff adds, or the line a removal
-# follows. A helper change selects every test in the package conservatively.
-# Every line of a file that is new since base counts as changed.
-changed() {
-	if git cat-file -e "$base:./$1" 2>/dev/null; then
-		all=0
-		lines=$(git diff -U0 --no-color "$base" -- "$1" | awk '
-			/^@@ / {
-				split(substr($3, 2), a, ",")
-				n = (a[2] == "") ? 1 : a[2]
-				if (n == 0) printf "%d ", a[1]
-				for (i = 0; i < n; i++) printf "%d ", a[1] + i
-			}')
-		# The caller also selects unchanged tests affected by production edits.
-		[ -n "$lines" ] || all=1
-	else
-		all=1
-		lines=
-	fi
-	awk -v all="$all" -v lines="$lines" '
-		BEGIN { n = split(lines, l, " "); for (i = 1; i <= n; i++) hit[l[i]] = 1 }
-		/^func / {
-			cur = ""
-			if ($0 ~ /^func Test[^ (]*[ \t]*\(/) {
-				cur = substr($0, 6)
-				sub(/[ \t(].*/, "", cur)
-				names[cur] = 1
-			}
-		}
-		/^(var|const|type|import|package)[ \t(]/ { cur = "" }
-		(all || NR in hit) && cur != "" { found[cur] = 1 }
-		NR in hit && cur == "" && $0 !~ /^[ \t]*$/ { uncertain = 1 }
-		/^}/ || /^func .*}[ \t]*(\/\/.*)?$/ { cur = "" }
-		END {
-			if (uncertain || (all && length(names) == 0)) print "Test.*"
-			else { for (name in found) print name }
-		}' "$1"
-}
-
-for file in "$@"; do
-	case $file in *_test.go) ;; *) continue ;; esac
-	[ -f "$file" ] || continue
-	file=${file#./}
-	dir=$(dirname "$file")
-	for name in $(changed "$file"); do
-		printf '%s %s\n' "./${dir#./}" "$name" >>"$list"
-	done
-done
+go run "$(dirname "$0")/testselect/main.go" "$base" "$@" >"$list" || exit 2
 
 if [ ! -s "$list" ]; then
 	echo "flaky: no new or changed tests"
