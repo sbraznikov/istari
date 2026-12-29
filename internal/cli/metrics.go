@@ -6,10 +6,12 @@ import (
 	"io"
 	"time"
 
+	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 )
 
 type ticketMetrics struct {
+	Partial        bool               `json:"partial_history"`
 	TimeoutRetries int                `json:"timeout_retries"`
 	Runs           int                `json:"runs"`
 	RepeatedTasks  int                `json:"repeated_tasks"`
@@ -27,9 +29,16 @@ type ticketMetrics struct {
 	OpenHold       string             `json:"open_hold,omitempty"`
 }
 
-func renderMetrics(out io.Writer, opts *Options, events []store.Event) error {
+func renderMetrics(out io.Writer, opts *Options, events []store.Event, runs []runner.Run, f store.Filter) error {
 	m := ticketMetrics{HoldSeconds: map[string]float64{}}
-	starts := map[string]time.Time{}
+	starts := map[string]bool{}
+	ends := map[string]bool{}
+	saved := map[string]bool{}
+	for _, r := range runs {
+		if r.Ticket == f.Ticket && (f.Project == "" || r.Project == f.Project) {
+			saved[r.ID] = true
+		}
+	}
 	seen := map[string]bool{}
 	var held time.Time
 	for _, e := range events {
@@ -39,30 +48,27 @@ func renderMetrics(out io.Writer, opts *Options, events []store.Event) error {
 			continue
 		}
 		var p struct {
-			Retry                                bool
-			Run, Task, Result, Reuse, Reason, To string
-			Took                                 float64
-			Usage                                struct {
-				Cost float64 `json:"cost_usd"`
-			}
+			Retry                          bool
+			Run, Result, Reuse, Reason, To string
+			Took                           float64
 		}
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return fmt.Errorf("metrics: event %s: %w", e.Cursor, err)
 		}
 		switch e.Type {
-		case "run.started":
-			m.Runs++
-			if seen[p.Task] && p.Task != "" {
-				m.RepeatedTasks++
+		case "run.started", "run.exited":
+			if p.Run == "" {
+				m.Partial = true
+				continue
 			}
-			seen[p.Task] = true
-			starts[p.Run] = e.At
-		case "run.exited":
-			if start, ok := starts[p.Run]; ok {
-				m.RunSeconds += e.At.Sub(start).Seconds()
-				delete(starts, p.Run)
+			if e.Type == "run.started" {
+				starts[p.Run] = true
+			} else {
+				ends[p.Run] = true
 			}
-			m.Cost += p.Usage.Cost
+			if _, ok := saved[p.Run]; !ok {
+				m.Partial = true
+			}
 		case "check.ended":
 			if p.Retry {
 				m.TimeoutRetries++
@@ -99,8 +105,36 @@ func renderMetrics(out io.Writer, opts *Options, events []store.Event) error {
 			}
 		}
 	}
+	// Use the saved record once, even if both lifecycle events remain.
+	for _, r := range runs {
+		if _, ok := saved[r.ID]; !ok {
+			continue
+		}
+		delete(saved, r.ID)
+		m.Runs++
+		if seen[r.Task] && r.Task != "" {
+			m.RepeatedTasks++
+		}
+		seen[r.Task] = true
+		if !starts[r.ID] || (!r.Ended.IsZero() && !ends[r.ID]) || (r.Ended.IsZero() && ends[r.ID]) {
+			m.Partial = true
+		}
+		if !r.Ended.IsZero() {
+			if r.Started.IsZero() || r.Ended.Before(r.Started) {
+				m.Partial = true
+			} else {
+				m.RunSeconds += r.Ended.Sub(r.Started).Seconds()
+			}
+		}
+		m.Cost += r.Usage.CostUSD
+	}
 	if opts.JSON {
 		return json.NewEncoder(out).Encode(m)
+	}
+	if m.Partial {
+		if _, err := fmt.Fprintln(out, "Incomplete event history. Check and hold totals can be incomplete."); err != nil {
+			return err
+		}
 	}
 	_, err := fmt.Fprintf(out, "Runs %d (repeated tasks %d), %.1f s, $%.2f\nChecks %d (green %d, red %d, canceled %d, skipped %d, reused %d, timeout retries %d), %.1f s\nQuestions %d, closed holds (s) %v, open hold %s\n", m.Runs, m.RepeatedTasks, m.RunSeconds, m.Cost, m.Checks, m.Green, m.Red, m.Canceled, m.Skipped, m.Reused, m.TimeoutRetries, m.CheckSeconds, m.Questions, m.HoldSeconds, orDash(m.OpenHold))
 	return err

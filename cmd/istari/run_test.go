@@ -72,3 +72,25 @@ func TestRunLogsOfARemovedTranscriptSaysItIsRemoved(t *testing.T) {
 		t.Errorf("istari --json run logs = %q, %q, exit %d; want an object with run and removed", out, stderr, code)
 	}
 }
+
+func TestMetricsKeepSavedRunsWhenEventsAreMissing(t *testing.T) {
+	t.Parallel()
+	d := removedTranscriptDaemon(t)
+	var m struct {
+		Runs    int
+		Seconds float64 `json:"run_seconds"`
+		Partial bool    `json:"partial_history"`
+	}
+	d.mustCLI(t, &m, "tail", "--ticket", "gh:acme/web#1", "--metrics")
+	if m.Runs != 1 || m.Seconds != 3600 || !m.Partial {
+		t.Fatalf("metrics = %+v, want one hour and partial history", m)
+	}
+	out, stderr, code := run(t, "--config", d.config, "tail", "--ticket", "gh:acme/web#1", "--metrics")
+	if code != 0 || !strings.Contains(out, "Incomplete event history") {
+		t.Fatalf("output = %s, %s, exit %d", out, stderr, code)
+	}
+	d.mustCLI(t, &m, "tail", "--ticket", "gh:acme/web#1", "--project", "another", "--metrics")
+	if m.Runs != 0 || m.Seconds != 0 {
+		t.Fatalf("unrelated project = %+v, want no runs", m)
+	}
+}

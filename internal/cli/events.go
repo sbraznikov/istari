@@ -10,6 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/sbraznikov/istari/internal/api"
+	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
 )
 
@@ -63,7 +65,11 @@ func newTailCommand(opts *Options) *cobra.Command {
 				cursor = page[len(page)-1].Cursor
 			}
 			if metrics {
-				return renderMetrics(out, opts, all)
+				var runs []runner.Run
+				if err := opts.call(cmd, "run.list", "", api.Empty{}, &runs); err != nil {
+					return err
+				}
+				return renderMetrics(out, opts, all, runs, f)
 			}
 			if all == nil {
 				all = []store.Event{}

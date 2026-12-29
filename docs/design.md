@@ -1292,7 +1292,10 @@ Record each attempt. A retry in one schedule preserves its successful prerequisi
 Separate submissions still require the local reuse conditions above.
 
 Use `istari tail --ticket <ref> --metrics --json` for one complete retained event history.
-Runs count starts. Repeated tasks count additional starts for the same task ID.
+Use saved run records for the selected ticket and project. Count each run ID once.
+Repeated tasks count additional starts for the same task ID. A running task contributes no elapsed time until it ends.
+When run records and start or exit events disagree, report `partial_history: true` and warn in text output.
+Check and hold totals use retained events only. A matching set of run events cannot prove that every check event remains.
 Run time sums completed intervals. Check time sums recorded command durations, including concurrent work.
 Do not add these two totals. Questions count entries into `needs_input`, including technical holds.
 Closed hold durations exclude a current open hold. Costs include only reported run usage.
