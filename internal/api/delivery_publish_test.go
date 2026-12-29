@@ -19,12 +19,14 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/sbraznikov/istari/internal/api"
 	"github.com/sbraznikov/istari/internal/config"
 	"github.com/sbraznikov/istari/internal/core"
+	"github.com/sbraznikov/istari/internal/harness"
 	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/store"
@@ -435,6 +437,70 @@ func TestDaemonRecordsRebuildConflictsAndRetainsWork(t *testing.T) {
 	if got := f.git(t, f.dir, "rev-parse", "HEAD"); got != f.candidate.SourceHead {
 		t.Errorf("source = %s, want unchanged %s", got, f.candidate.SourceHead)
 	}
+}
+
+func TestDirectConflictReworkStartsAgainstTheConfiguredTarget(t *testing.T) {
+	// Not parallel: sets PATH and CODEX_HOME for the controlled harness.
+	f := approvedPublication(t)
+	seed := filepath.Join(f.root, "seed")
+	if err := os.WriteFile(filepath.Join(seed, "source.txt"), []byte("target change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.git(t, seed, "add", ".")
+	f.git(t, seed, "commit", "-m", "target conflict")
+	f.git(t, seed, "push", "origin", "HEAD:dev")
+	f.step(t)
+	dir := t.TempDir()
+	ready, conflicts, pipe := filepath.Join(dir, "ready"), filepath.Join(dir, "conflicts"), filepath.Join(dir, "stop")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keepOpen, err := os.OpenFile(pipe, os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := keepOpen.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+	script := "#!/bin/sh\ncat >/dev/null\ngit diff --name-only --diff-filter=U > " + quote(conflicts) + "\nprintf '%s\\n' '{\"type\":\"thread.started\",\"thread_id\":\"conflict\"}'\necho ready > " + quote(ready) + "\nread -r stop < " + quote(pipe) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CODEX_HOME", t.TempDir())
+	f.srv.Close()
+	f.srv = api.NewServer(f.store, api.ServerOptions{Tracker: f.tracker, Workspaces: f.wsOpts, Stepped: true, Repos: []tickets.SyncRepo{{Repo: "acme/web", Project: "web"}}, Runner: runner.RunnerOptions{DataDir: t.TempDir(), Poll: time.Millisecond, Slots: []runner.Slot{{Profile: "implementer-2", Role: "implementer", Harness: harness.Profile{Harness: "codex"}}}}})
+	t.Cleanup(f.srv.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Go(func() { f.srv.Runner().Run(ctx) })
+	t.Cleanup(func() { cancel(); wg.Wait() })
+	deadline := time.NewTimer(30 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("implementer did not start in 30 seconds")
+		case <-tick.C:
+		}
+	}
+	data, err := os.ReadFile(conflicts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "source.txt\n" {
+		t.Errorf("rework conflict paths = %q, want source.txt", data)
+	}
+	cancel()
+	wg.Wait()
 }
 
 func TestDaemonPreservesAProtectionRefusalWithoutRepeatingThePush(t *testing.T) {
