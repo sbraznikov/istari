@@ -618,12 +618,59 @@ func fit(w int, parts ...seg) string {
 
 // preview renders the selected ticket at the current scroll position.
 func (m Model) preview(e entry, w, h int) []string {
-	body, note := m.previewContent(e, w)
+	body, note, history := m.previewContent(e, w)
+	room := max(h-2, 0)
 	top := 0
 	if m.previewRef == e.row.Ref {
-		top = min(m.previewTop, max(len(body)-max(h-2, 0), 0))
+		top = min(m.previewTop, previewBottom(len(body), room, history))
 	}
-	return m.panel(ticketRef(e.row.Ref), note, body[top:], w, h, false, fillRange{})
+	visible := body[top:]
+	if len(history.entries) > 0 && room > 3 {
+		sticky := top > history.heading
+		if sticky {
+			room--
+		}
+		// Reserve one line for the older-entry indication only when needed.
+		end := min(top+room, len(body))
+		last := history.entries[len(history.entries)-1].to
+		if end < last {
+			end--
+		}
+		first, count, older := 0, 0, 0
+		for i, span := range history.entries {
+			if span.from >= end {
+				older++
+			} else if span.to > top {
+				if first == 0 {
+					first = i + 1
+				}
+				count = i + 1
+			}
+		}
+		dim := m.st.fg(RoleTextDim).Bold(true)
+		rangeText := fmt.Sprintf("%d–%d of %d", first, count, len(history.entries))
+		if first == 0 {
+			rangeText = fmt.Sprintf("%d entries", len(history.entries))
+		}
+		heading := m.st.spread(dim.Render("WORK HISTORY · UTC"), dim.Render(rangeText), w-4)
+		visible = slices.Clone(body[top:end])
+		if sticky {
+			visible = append([]string{heading}, visible...)
+		} else if history.heading < end {
+			visible[history.heading-top] = heading
+		}
+		if older > 0 {
+			visible = append(visible, m.st.fg(RoleTextDim).Render(fmt.Sprintf("↓ %d older entries", older)))
+		}
+	}
+	return m.panel(ticketRef(e.row.Ref), note, visible, w, h, false, fillRange{})
+}
+
+func previewBottom(lines, room int, history historyLayout) int {
+	if len(history.entries) > 0 && room > 3 && lines > room {
+		room-- // A scrolled history keeps its heading.
+	}
+	return max(lines-room, 0)
 }
 
 // scrollPreview moves within the selected ticket without moving the table row.
@@ -641,14 +688,14 @@ func (m Model) scrollPreview(delta int) Model {
 	if m.opts.Width < narrowWidth {
 		w = m.opts.Width - 4
 	}
-	body, _ := m.previewContent(e, w)
+	body, _, _ := m.previewContent(e, w)
 	bottom := max(len(body)-max(m.bodyHeight()-len(m.failureLines())-2, 0), 0)
 	m.previewTop = min(max(min(m.previewTop, bottom)+delta, 0), bottom)
 	return m
 }
 
 // previewContent is the complete content of the ticket preview before scrolling.
-func (m Model) previewContent(e entry, w int) ([]string, string) {
+func (m Model) previewContent(e entry, w int) ([]string, string, historyLayout) {
 	s := m.st
 	r := e.row
 	inner := w - 4
@@ -657,7 +704,7 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 	body := m.wrapSegments(inner, seg{text.Bold(true), r.Title})
 	if m.journalOpen && len(r.Journal) > 0 {
 		body = append(body, "", dim.Bold(true).Render("JOURNAL [J]"))
-		return append(body, m.timeline(r.Journal, inner)...), note
+		return append(body, m.timeline(r.Journal, inner)...), note, historyLayout{}
 	}
 	pendingPR, pendingHold, pendingQuestion := false, false, false
 	for _, it := range m.waiting() {
@@ -693,6 +740,19 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 		for _, q := range r.WorkState.OpenQuestions {
 			body = append(body, m.wrapSegments(inner, seg{s.fg(RoleWarn), "? " + q})...)
 		}
+	}
+	latestDecision := map[string]int{}
+	for i, e := range r.Journal {
+		if e.Kind == journal.Decision && e.Decision != nil {
+			latestDecision[e.Decision.Problem] = i
+		}
+	}
+	for i, e := range r.Journal {
+		if e.Kind != journal.Decision || e.Decision == nil || latestDecision[e.Decision.Problem] != i || e.Decision.Status != "proposed" || e.Decision.Chosen != "" {
+			continue
+		}
+		body = append(body, dim.Bold(true).Render("PENDING · DECISION"))
+		body = append(body, m.wrapSegments(inner, seg{s.fg(RoleWarn), e.Decision.Problem})...)
 	}
 	active := false
 	for _, slot := range m.opts.Agents.Slots {
@@ -764,29 +824,45 @@ func (m Model) previewContent(e entry, w int) ([]string, string) {
 		}
 		if len(answers) > 0 {
 			body = append(body, "", dim.Bold(true).Render("PREVIOUS ANSWERS [A]"))
-			return append(body, m.timeline(answers, inner)...), note
+			return append(body, m.timeline(answers, inner)...), note, historyLayout{}
 		}
 	}
-	return append(body, m.ticketHistory(r, inner)...), note
+	lines, history := m.ticketHistory(r, inner)
+	history.heading += len(body)
+	for i := range history.entries {
+		history.entries[i].from += len(body)
+		history.entries[i].to += len(body)
+	}
+	return append(body, lines...), note, history
 }
 
 // timeline is the journal as the preview shows it, the newest entry first:
 // the time, a sign in the color of the entry's kind, the kind and its text.
 // An answer shows under its question, a choice under its decision.
 func (m Model) timeline(entries []journal.Entry, w int) []string {
+	var out []string
+	for _, block := range m.timelineBlocks(entries, w) {
+		out = append(out, block...)
+	}
+	return out
+}
+
+func (m Model) timelineBlocks(entries []journal.Entry, w int) [][]string {
 	s := m.st
 	dim := s.fg(RoleTextDim)
-	answers := map[string]journal.Entry{}
+	answers := map[string][]journal.Entry{}
 	asked := map[string]bool{}
 	for _, e := range entries {
 		switch e.Kind {
 		case journal.Answer:
-			answers[e.ID] = e
+			answers[e.ID] = append(answers[e.ID], e)
 		case journal.Question:
-			asked[e.ID] = true
+			if e.ID != "" {
+				asked[e.ID] = true
+			}
 		}
 	}
-	var out []string
+	var out [][]string
 	for _, e := range slices.Backward(entries) {
 		if e.Kind == journal.Answer && asked[e.ID] {
 			continue
@@ -796,17 +872,36 @@ func (m Model) timeline(entries []journal.Entry, w int) []string {
 		if label != "" {
 			line = append(line, seg{s.fg(RoleText).Bold(true), label + " "})
 		}
-		out = append(out, m.wrapSegments(w, append(line, seg{s.fg(RoleText), text})...)...)
-		under := ""
-		if a, ok := answers[e.ID]; ok && e.Kind == journal.Question {
-			under = "answer: " + a.Text + " · " + actorName(a.Actor)
+		if e.Actor != "" {
+			line = append(line, seg{dim, actorName(e.Actor) + "  "})
+		}
+		block := m.wrapSegments(w, append(line, seg{s.fg(RoleText), text})...)
+		var under []string
+		if e.Kind == journal.Question && e.ID != "" {
+			for _, a := range slices.Backward(answers[e.ID]) {
+				text := "answer: " + a.Text
+				if a.Actor != "" {
+					text += " · " + actorName(a.Actor)
+				}
+				under = append(under, text)
+			}
 		}
 		if e.Kind == journal.Decision && e.Decision != nil {
-			under = choice(*e.Decision)
+			under = append(under, choice(*e.Decision))
 		}
-		if under != "" {
-			out = append(out, m.wrapSegments(w, seg{dim, "      │ " + under})...)
+		for _, text := range under {
+			if text == "" {
+				continue
+			}
+			indent := "      │ "
+			if w <= lipgloss.Width(indent) {
+				indent = ""
+			}
+			for _, line := range m.wrapSegments(w-lipgloss.Width(indent), seg{dim, text}) {
+				block = append(block, dim.Render(indent)+line)
+			}
 		}
+		out = append(out, block)
 	}
 	return out
 }
@@ -843,18 +938,40 @@ func entryText(e journal.Entry) (label, text string, role Role) {
 	case e.Kind == journal.Decision && e.Decision != nil:
 		return "decision", e.Decision.Problem, RoleWarn
 	case e.Kind == journal.Plan && e.Plan != nil:
-		return "plan", strconv.Itoa(len(e.Plan.Slices)) + " slices · " + strconv.Itoa(len(e.Plan.Seams)) + " seams", RoleReview
+		text = strconv.Itoa(len(e.Plan.Slices)) + " slices · " + strconv.Itoa(len(e.Plan.Seams)) + " seams"
+		if e.Plan.Summary != "" {
+			text += " · " + e.Plan.Summary
+		}
+		return "plan", text, RoleReview
 	case e.Kind == journal.Review && e.Review != nil:
-		return "review", e.Review.Verdict, RoleReview
+		text = e.Review.Verdict
+		if e.Review.Summary != "" {
+			text += " · " + e.Review.Summary
+		}
+		return "review", text, RoleReview
 	case e.Kind == journal.Transition && e.Transition != nil:
 		t := e.Transition
+		if t.From != t.To {
+			switch t.To {
+			case "planning", "in_progress", "in_review", "awaiting_approval":
+				return strings.ToLower(stageTitle(t.To)), "Started " + strings.ToLower(stageTitle(t.To)) + ".", RoleReview
+			case "done":
+				return "done", "Ticket completed.", RoleReview
+			case "canceled":
+				return "canceled", "Ticket canceled.", RoleReview
+			}
+		}
 		text = t.From + " → " + t.To
 		if t.Hold != "" {
 			text += " · hold " + t.Hold
 		}
-		return "", text, RoleReview
+		return "transition", text, RoleReview
 	case e.Kind == journal.CI && e.CI != nil:
-		return "ci", e.CI.Check + " · " + shortCommit(e.CI.Commit), RoleErr
+		text = e.CI.Check
+		if e.CI.Commit != "" {
+			text += " · " + shortCommit(e.CI.Commit)
+		}
+		return "ci", text, RoleErr
 	case e.Kind == journal.Question || e.Kind == journal.Answer || e.Kind == journal.Comment:
 		return string(e.Kind), e.Text, RoleInfo
 	case e.Kind == journal.Assumption || e.Kind == journal.Size || e.Kind == journal.FindingReply:
@@ -867,15 +984,26 @@ func entryText(e journal.Entry) (label, text string, role Role) {
 // whom, or its status.
 func choice(d journal.DecisionEntry) string {
 	if d.Chosen == "" {
-		return d.Status + ", recommends " + d.Recommended
+		text := d.Status
+		if d.Recommended != "" {
+			if text != "" {
+				text += ", "
+			}
+			text += "recommends " + d.Recommended
+		}
+		return text
 	}
-	gist := ""
+	gist := d.Chosen
 	for _, o := range d.Options {
 		if o.Letter == d.Chosen {
-			gist = ": " + o.Gist
+			gist = o.Gist
 		}
 	}
-	return "chosen " + d.Chosen + gist + " · " + actorName(d.ChosenBy)
+	text := "choice: " + gist
+	if d.ChosenBy != "" {
+		text += " · " + actorName(d.ChosenBy)
+	}
+	return text
 }
 
 // ticketRef is the short ticket reference of docs/tui/tickets.png:

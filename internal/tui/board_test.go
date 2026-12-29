@@ -96,7 +96,7 @@ func TestBoardDetailShowsTheRecordedPlan(t *testing.T) {
 		}},
 	}}}})
 	view := plain(press(m, "enter").View())
-	for _, want := range []string{"Plan · Replace the ticket screens"} {
+	for _, want := range []string{"plan", "2 slices · 1 seams · Replace the ticket screens"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("detail omits plan content %q:\n%s", want, view)
 		}

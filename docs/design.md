@@ -1485,13 +1485,23 @@ Keep the board layout behind the overlay. Use full-screen detail below 100 colum
 Enter and click open the same view. Escape restores the selected card and the board scroll position.
 Show the ticket title and stage. Show pending questions and decisions first, followed by recorded work, blockers and delivery links.
 Use the active agent, current operation and elapsed time when available. Keep direct delivery separate from PR actions.
-Show up to eight recent outcomes in reverse journal order with UTC timestamps. Combine consecutive duplicates.
-Use stage milestones, plan summaries, answers, decisions, checkpoints, review results and CI failures.
+Show the complete recorded work history of the selected ticket across all agents, stages, runs, retries and handoffs.
+Use reverse journal order. Preserve distinct entries, including repeated text. Do not filter by the active run or agent.
+Use the original Tickets timeline: UTC time in HH:MM format, a colored ●, a bold type label and the text.
+Show the recorded actor name or role when available. Omit absent actor fields; do not generate identities or missing history.
+Use stage milestones, plan summaries, questions, answers, decisions, checkpoints, review results, CI failures and work comments.
+Keep recorded assumptions, size changes and finding replies. Keep pending questions and proposed decisions above the history.
+Indent every recorded answer under its own question and each choice under its decision, with the recorded chooser.
+Keep orphan answers visible. Preserve line breaks and wrap long text, including unbroken words, inside the window.
+Use section 10.5 color roles and keep type labels readable without color. A red checkpoint uses the err role.
+Show WORK HISTORY · UTC with the visible entry range. Count entries, not wrapped lines.
+Show the number of older entries below the viewport. The operator can scroll to the oldest entry without opening the journal.
 Show the latest checkpoint checks and the child tickets with their recorded states and titles.
 Omit missing fields, empty sections, commands, raw events and technical notes from the summary.
 Do not request the tracker description or acceptance criteria. The operator can open the tracker with o.
-J switches between the summary and journal. A shows previous answers. R shows run history.
-Opening another ticket starts with the summary.
+J switches between work history and journal. A shows previous answers. R shows run history.
+Keep recorded-run selection and on-demand full run log access. Keep full transcripts out of default history.
+Opening another ticket starts with work history at its newest entry.
 Wrap journal text and retain line breaks. Open full logs only on demand.
 Use `ctrl+d`/`ctrl+u` for half-page scrolling and `pgdown`/`pgup` for pages.
 
