@@ -105,6 +105,7 @@ func TestMonitoringBoundsConcurrentReplacementsToItsEvents(t *testing.T) {
 	ctx := context.Background()
 	failure := make(chan error, 1)
 	var wg sync.WaitGroup
+	defer wg.Wait()
 	wg.Go(func() {
 		for i := range 100 {
 			data, err := json.Marshal(i)

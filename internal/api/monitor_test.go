@@ -128,30 +128,28 @@ func TestTopPollKeepsSpendQueueAndHoldsCorrectAcrossClients(t *testing.T) {
 		}, 1.25, "-"},
 		{"local midnight", func() { now = at.Add(2 * time.Minute) }, 0, "-"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// Not parallel: each case advances the same monitoring clients.
-			tc.change()
-			for _, previous := range []string{token, ""} {
-				body, err := json.Marshal(api.TopPollRequest{Token: previous})
-				if err != nil {
-					t.Fatal(err)
-				}
-				code, response := post(t, srv, "top.poll", string(body))
-				if code != http.StatusOK {
-					t.Fatalf("poll = %d: %s", code, response)
-				}
-				var poll api.TopPoll
-				if err := json.Unmarshal([]byte(response), &poll); err != nil {
-					t.Fatal(err)
-				}
-				if poll.Daily.SpentUSD != tc.spent {
-					t.Errorf("spend = %v, want %v", poll.Daily.SpentUSD, tc.spent)
-				}
-				if len(poll.Tickets) > 0 && poll.Tickets[0].Waiting != tc.waiting {
-					t.Errorf("waiting = %q, want %q", poll.Tickets[0].Waiting, tc.waiting)
-				}
-				token = poll.Token
+		t.Logf("state change: %s", tc.name)
+		tc.change()
+		for _, previous := range []string{token, ""} {
+			body, err := json.Marshal(api.TopPollRequest{Token: previous})
+			if err != nil {
+				t.Fatal(err)
 			}
-		})
+			code, response := post(t, srv, "top.poll", string(body))
+			if code != http.StatusOK {
+				t.Fatalf("poll = %d: %s", code, response)
+			}
+			var poll api.TopPoll
+			if err := json.Unmarshal([]byte(response), &poll); err != nil {
+				t.Fatal(err)
+			}
+			if poll.Daily.SpentUSD != tc.spent {
+				t.Errorf("spend = %v, want %v", poll.Daily.SpentUSD, tc.spent)
+			}
+			if len(poll.Tickets) > 0 && poll.Tickets[0].Waiting != tc.waiting {
+				t.Errorf("waiting = %q, want %q", poll.Tickets[0].Waiting, tc.waiting)
+			}
+			token = poll.Token
+		}
 	}
 }
