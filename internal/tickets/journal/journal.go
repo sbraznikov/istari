@@ -52,8 +52,11 @@ const FindingReply Kind = "reply"
 // member's comment verbatim, and Link; reply uses Text and Reply; the others
 // their own part.
 type Entry struct {
-	Delivery  *core.DeliverySettings `json:"delivery,omitempty"`
-	Candidate *CandidateEntry        `json:"candidate,omitempty"`
+	TargetCI    *TargetCIEntry         `json:"target_ci,omitempty"`
+	Approval    *ApprovalEntry         `json:"approval,omitempty"`
+	Publication *PublicationEntry      `json:"publication,omitempty"`
+	Delivery    *core.DeliverySettings `json:"delivery,omitempty"`
+	Candidate   *CandidateEntry        `json:"candidate,omitempty"`
 
 	Completion *CompletionRecord `json:"completion,omitempty"`
 	Kind       Kind              `json:"kind"`
@@ -71,6 +74,37 @@ type Entry struct {
 	Reply      *ReplyEntry       `json:"reply,omitempty"`
 	Transition *TransitionEntry  `json:"transition,omitempty"`
 	CI         *CIEntry          `json:"ci,omitempty"`
+}
+
+// TargetCIEntry retains exact-SHA status and its original timeout deadline.
+type TargetCIEntry struct {
+	CandidateIdentity
+	Phase    string    `json:"phase"`
+	SHA      string    `json:"sha"`
+	State    string    `json:"state"`
+	Deadline time.Time `json:"deadline"`
+	Held     bool      `json:"held,omitempty"`
+	Details  *CIEntry  `json:"details,omitempty"`
+}
+
+// ApprovalEntry binds a trusted human approval to a direct candidate.
+type ApprovalEntry struct {
+	CandidateIdentity
+	By string `json:"by"`
+}
+
+// PublicationEntry records intent and remote proof for one delivery operation.
+type PublicationEntry struct {
+	CandidateIdentity
+	Refused    string           `json:"refused,omitempty"`
+	Report     *ReviewEntry     `json:"report,omitempty"`
+	Operation  string           `json:"operation"`
+	Target     string           `json:"target"`
+	Published  string           `json:"published,omitempty"`
+	RemoteHead string           `json:"remote_head,omitempty"`
+	Approval   string           `json:"approval"`
+	Review     string           `json:"review"`
+	Checks     *CheckpointEntry `json:"checks"`
 }
 
 // CandidateEntry identifies an immutable direct integration candidate.

@@ -81,6 +81,20 @@ type mergeGate struct {
 // configured, the ticket awaits approval in a merge mode other than manual
 // and no gate approval stands at its pull request's head.
 func (s *Server) openMergeGate(ctx context.Context, task core.Task) (g mergeGate, open bool, err error) {
+	if isOpenApproveTask(task) {
+		tk, err := s.tickets.Get(ctx, task.Ticket)
+		if err != nil {
+			return mergeGate{}, false, err
+		}
+		if tk.Delivery.Mode == "direct" {
+			ref, err := tickets.ParseRef(tk.Ref)
+			if err != nil || tk.State != core.TicketAwaitingApproval || tk.Hold != "" {
+				return mergeGate{}, false, err
+			}
+			by, err := s.directApproval(ctx, tk.Ref)
+			return mergeGate{ticket: tk, ref: ref}, by == "" && err == nil, err
+		}
+	}
 	if !isOpenApproveTask(task) || s.githubApp || s.watch == nil {
 		return mergeGate{}, false, nil
 	}
@@ -110,6 +124,13 @@ func (s *Server) openMergeGate(ctx context.Context, task core.Task) (g mergeGate
 // member, and only from the pull request's author, whose own review GitHub
 // refuses. The next reconcile completes the approve task with it.
 func (s *Server) approveMerge(ctx context.Context, actor string, task core.Task) (core.Task, error) {
+	ticket, err := s.tickets.Get(ctx, task.Ticket)
+	if err != nil {
+		return core.Task{}, err
+	}
+	if ticket.Delivery.Mode == "direct" {
+		return s.approveDelivery(ctx, actor, task)
+	}
 	if s.githubApp {
 		return core.Task{}, &core.Error{Code: core.CodeInvalidTask, Message: fmt.Sprintf("%s is approved by a GitHub review from a member listed in CODEOWNERS: with [github_app] the pull request is the App's, so GitHub takes your review (spec 4.3)", task.ID)}
 	}
