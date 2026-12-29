@@ -779,21 +779,22 @@ func ReplayTicket(events []store.Event) (Ticket, error) {
 	}
 	for _, e := range events {
 		switch e.Type {
-		case EventTicketTransitioned, EventTicketHoldSet, EventTicketHoldCleared, EventTicketPrioritized, EventTicketSized, EventTicketNeedsSet, EventTicketChildrenSet, EventTicketBudgetOwned, EventTicketRoundGranted:
+		case EventTicketTransitioned, EventTicketHoldSet, EventTicketHoldCleared, EventTicketPrioritized, EventTicketSized, EventTicketNeedsSet, EventTicketChildrenSet, EventTicketBudgetOwned, EventTicketRoundGranted, "ticket.delivery_selected", "ticket.delivery_migrated":
 		default:
 			continue
 		}
 		var p struct {
-			From     TicketState `json:"from"`
-			To       TicketState `json:"to"`
-			Trigger  string      `json:"trigger"`
-			Reason   string      `json:"reason"`
-			Priority string      `json:"priority"`
-			Size     string      `json:"size"`
-			Needs    []string    `json:"needs"`
-			Soft     []string    `json:"soft"`
-			Children []string    `json:"children"`
-			BudgetOf string      `json:"budget_of"`
+			Delivery DeliverySettings `json:"delivery"`
+			From     TicketState      `json:"from"`
+			To       TicketState      `json:"to"`
+			Trigger  string           `json:"trigger"`
+			Reason   string           `json:"reason"`
+			Priority string           `json:"priority"`
+			Size     string           `json:"size"`
+			Needs    []string         `json:"needs"`
+			Soft     []string         `json:"soft"`
+			Children []string         `json:"children"`
+			BudgetOf string           `json:"budget_of"`
 		}
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return Ticket{}, invalid(e, "%v", err)
@@ -825,6 +826,8 @@ func ReplayTicket(events []store.Event) (Ticket, error) {
 			if p.Trigger == triggerReopen {
 				ticket.reopen(e.At)
 			}
+		case "ticket.delivery_selected", "ticket.delivery_migrated":
+			ticket.Delivery = p.Delivery
 		case EventTicketHoldSet:
 			ticket.Hold = p.Reason
 		case EventTicketHoldCleared:
@@ -848,4 +851,19 @@ func ReplayTicket(events []store.Event) (Ticket, error) {
 		return Ticket{}, errorf(CodeNotFound, "no ticket events")
 	}
 	return ticket, nil
+}
+
+// MigrateDelivery replaces the selection on the exact held revision that
+// the server checked (spec section 4.3). A concurrent resume invalidates it.
+func (m *Tickets) MigrateDelivery(ctx context.Context, actor string, checked Ticket, settings DeliverySettings) (Ticket, error) {
+	tk, err := m.Get(ctx, checked.Ref)
+	if err != nil {
+		return Ticket{}, err
+	}
+	if tk.version != checked.version || tk.Delivery.Mode != "pull_request" || settings.Mode != "direct" || settings.TargetBranch == "" || tk.Hold == "" || (tk.State != TicketInProgress && tk.State != TicketPlanning) || !strings.HasPrefix(actor, "human:") {
+		return Ticket{}, &Error{Code: CodeInvalidState, Message: "pause an active pull request ticket and check its revision before migration"}
+	}
+	tk.Delivery = settings
+	tk.Updated = m.opts.Clock()
+	return tk, m.commit(ctx, actor, "ticket.delivery_migrated", tk, map[string]any{"delivery": settings})
 }

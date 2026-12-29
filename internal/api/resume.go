@@ -301,12 +301,9 @@ func (s *Server) recoverTickets(ctx context.Context, actor string) (tickets.Sync
 		if err != nil {
 			return err
 		}
-		for _, entry := range entries {
-			if entry.Delivery != nil {
-				if _, err := s.tickets.SelectDelivery(ctx, actor, ref.String(), *entry.Delivery); err != nil {
-					return err
-				}
-				break
+		if delivery := journal.Summarize(entries).Delivery; delivery != nil {
+			if _, err := s.tickets.SelectDelivery(ctx, actor, ref.String(), *delivery); err != nil {
+				return err
 			}
 		}
 		if s.watch == nil || journal.Summarize(entries).DirectTarget() != "" {

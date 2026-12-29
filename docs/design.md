@@ -283,6 +283,8 @@ Direct `auto` retains all size, path, line, file and assumption restrictions of 
 No installation or project configuration migration is required. Invalid direct settings stop admission with a useful configuration error.
 Existing active PR tickets retain PR mode. Code records direct settings at ticket start. An active settings change requires an explicit human decision and a new candidate. Code must not silently redirect queued work.
 
+**Explicit migration.** A trusted human can run `istari ticket migrate <ref> --delivery direct` after the repository selects direct delivery. Pause the ticket first. Stop its run and wait for the lease to end. Keep an existing hold if one applies. Close any tracked PR without merging it. The daemon checks the remote target and refuses open or merged PRs. Migration applies to planning or unfinished implementation. It preserves the hold, worktree, checkpoints and task history. Recovery reads the last delivery selection. Repeating the command keeps the selection. Resume a paused ticket with `istari ticket resume <ref>`. The implementer must submit a new candidate. Previous PR reviews and approvals cannot authorize publication.
+
 **Direct submission.** `istari delivery submit` is available to the implementer of the current ticket. Code saves a checkpoint and creates an immutable integration candidate in a separate scratch worktree.
 The candidate is one squash commit. Its sole parent is the fetched target base. Its tree integrates the ticket branch into that base. Code preserves the ticket trailer.
 Code records mode, target, base SHA, source branch, source head, candidate SHA and round. The daemon pushes a candidate ref for recovery. It never uses a shared checkout.

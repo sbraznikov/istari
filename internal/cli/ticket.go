@@ -88,6 +88,20 @@ func newTicketCommand(opts *Options) *cobra.Command {
 			return err
 		},
 	})
+	var delivery string
+	migrate := writeCommand(opts, &cobra.Command{Use: "migrate <ref> --delivery direct", Short: "Move a held ticket to direct delivery (trusted humans only)", Args: Args(cobra.ExactArgs(1))}, func(cmd *cobra.Command, args []string, key string) error {
+		actor, err := opts.actor(cmd)
+		if err != nil {
+			return err
+		}
+		var ticket core.Ticket
+		if err := opts.call(cmd, "ticket.migrate", key, api.TicketMigrateRequest{Actor: actor, Ref: args[0], Delivery: delivery}, &ticket); err != nil {
+			return err
+		}
+		return render(cmd.OutOrStdout(), opts, ticket, ticketHeader, ticketRows(ticket))
+	})
+	migrate.Flags().StringVar(&delivery, "delivery", "", "new mode (direct)")
+	cmd.AddCommand(migrate)
 	cmd.AddCommand(writeCommand(opts, &cobra.Command{
 		Use:   "priority <ref> <P0|P1|P2|P3>",
 		Short: "Set the ticket's priority (humans only)",

@@ -451,7 +451,8 @@ func (e *Engine) Reconcile(ctx context.Context, all []core.Ticket) error {
 	return errors.Join(errs...)
 }
 
-func (e *Engine) recordDelivery(ctx context.Context, tk core.Ticket) error {
+// RecordDelivery saves the current selection for recovery (spec section 4.3).
+func (e *Engine) RecordDelivery(ctx context.Context, tk core.Ticket) error {
 	if tk.Delivery.Mode == "" || e.opts.Journal == nil {
 		return nil
 	}
@@ -463,14 +464,14 @@ func (e *Engine) recordDelivery(ctx context.Context, tk core.Ticket) error {
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(entries, func(en journal.Entry) bool { return en.Delivery != nil }) {
+	if current := journal.Summarize(entries).Delivery; current != nil && (*current == tk.Delivery || current.Mode == "direct") {
 		return nil
 	}
 	return e.opts.Journal.Append(ctx, ref, journal.Entry{Kind: journal.Note, Actor: e.opts.Actor, Text: "Delivery settings selected", Delivery: &tk.Delivery})
 }
 
 func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task) error {
-	if err := e.recordDelivery(ctx, tk); err != nil {
+	if err := e.RecordDelivery(ctx, tk); err != nil {
 		return err
 	}
 	if tk.Delivery.Mode != "" && (tk.State == core.TicketPlanning || tk.State == core.TicketInProgress || tk.State == core.TicketInReview || tk.State == core.TicketAwaitingApproval) {
@@ -700,7 +701,7 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		if err != nil {
 			return err
 		}
-		if err := e.recordDelivery(ctx, tk); err != nil {
+		if err := e.RecordDelivery(ctx, tk); err != nil {
 			return err
 		}
 		if err := fire("start"); err != nil {

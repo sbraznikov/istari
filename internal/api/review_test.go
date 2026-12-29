@@ -903,7 +903,9 @@ func newTargetReviewFixture(t *testing.T, target string, submit bool, modes ...s
 		f.journal = journal.New(tracker, f.store, nil)
 		f.srv = api.NewServer(f.store, api.ServerOptions{Tracker: tracker, VCS: vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token)), Workspaces: opts, Stepped: true, Repos: []tickets.SyncRepo{{Repo: "acme/web", Project: "web"}}})
 		t.Cleanup(f.srv.Close)
-		f.submitImplementation(t)
+		if tk.Delivery.Mode == "direct" {
+			f.submitImplementation(t)
+		}
 		return f
 	}
 	base := f.git(t, f.dir, "rev-parse", "HEAD")

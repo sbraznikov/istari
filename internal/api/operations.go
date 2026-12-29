@@ -383,6 +383,7 @@ func (s *Server) operations() map[string]operation {
 			}
 			return k.Fire(ctx, r.Actor, r.Ref, r.Trigger)
 		}),
+		"ticket.migrate": write(ticketAgain, s.migrate),
 		"ticket.resume": write(s.resumeAgain, func(ctx context.Context, r TicketResumeRequest) (any, error) {
 			return s.resume(ctx, r.Actor, r.Ref)
 		}),
