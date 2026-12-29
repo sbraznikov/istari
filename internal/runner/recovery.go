@@ -3,11 +3,14 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sbraznikov/istari/internal/pipeline"
@@ -73,7 +76,26 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	if err != nil {
 		return journal.Entry{}, err
 	}
-	previous, _, err := c.previous(ctx, run, ws, entries)
+	correction := strings.HasPrefix(cp.Done, "test-only:")
+	metric, _, _ := strings.Cut(cp.Done, " ")
+	metric, optimize := strings.CutPrefix(metric, "optimization:")
+	history := entries
+	// Recheck the original delta on a retry of the same captured tree (7.7).
+	if correction {
+		for i := len(entries) - 1; i >= 0; i-- {
+			if last := entries[i].Checkpoint; last != nil {
+				if last.Content != tree {
+					break
+				}
+				history = entries[:i]
+			}
+		}
+	}
+	previous, prevTest, err := c.previous(ctx, run, ws, history)
+	if optimize && err == nil {
+		previous, err = c.mainBase(ctx, ws, run.Dir)
+		prevTest = ""
+	}
 	if err != nil {
 		return journal.Entry{}, err
 	}
@@ -141,15 +163,53 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	if err := c.ws.schedule(ctx, checked, pipeline.AtCheckpoint, scheduled, tests, previous, cp); err != nil {
 		return journal.Entry{}, err
 	}
-	if test, ok := checks.Get("test"); ok && checks.VerifyRed && len(tests) > 0 {
-		prev, prevTest, err := c.previous(ctx, run, ws, entries)
-		if err != nil {
-			return journal.Entry{}, err
+	test, hasTest := checks.Get("test")
+	switch {
+	case correction:
+		if len(tests) == 0 || len(tests) != len(cp.Files) || len(gone) > 0 || cp.Checks["test"] != "green" {
+			cp.Red = true
+			cp.Checks["verify_red"] = "red"
+			cp.Notes = append(cp.Notes, "test-only: change only test files and pass the test check")
+		} else {
+			cp.Checks["verify_red"] = "skipped"
+			cp.Notes = append(cp.Notes, "test-only: test correction, no behavior slice counted")
 		}
+	case optimize:
+		measure, configured := checks.Get("measure_" + metric)
+		var note string
+		pass, _, eventErr := c.ws.timedCheck(ctx, run, MomentCheckpoint, "optimization", func() (bool, string) {
+			if !configured || metric == "" || !hasTest || len(tests) == 0 || len(gone) > 0 || cp.Checks["test"] != "green" || cp.Red {
+				note = "optimization: require a configured measure, changed tests and green checks"
+				return false, note
+			}
+			c.ws.scheduler.mu.Lock()
+			defer c.ws.scheduler.mu.Unlock()
+			var judged, preserved bool
+			judged, preserved, err = c.onPrevious(ctx, ws, scratch, previous, prevTest, tests, gone, test)
+			if err != nil || !judged || !preserved {
+				note = "optimization: tests must pass on both versions"
+				return false, note
+			}
+			var improved bool
+			improved, note = lowerCost(ctx, redDir(ws), scratch, measure.Run)
+			return improved, note
+		})
+		if err != nil || eventErr != nil {
+			return journal.Entry{}, errors.Join(err, eventErr)
+		}
+		cp.Notes = append(cp.Notes, note)
+		cp.Checks["optimization"] = "green"
+		if !pass {
+			cp.Red = true
+			cp.Checks["optimization"] = "red"
+		}
+	case hasTest && checks.VerifyRed && len(tests) > 0:
 		var judged, passed bool
 		// verify_red is red only when the new tests pass on the previous code.
 		_, _, eventErr := c.ws.timedCheck(ctx, run, MomentCheckpoint, "verify_red", func() (bool, string) {
-			judged, passed, err = c.onPrevious(ctx, ws, scratch, prev, prevTest, tests, gone, test)
+			c.ws.scheduler.mu.Lock()
+			defer c.ws.scheduler.mu.Unlock()
+			judged, passed, err = c.onPrevious(ctx, ws, scratch, previous, prevTest, tests, gone, test)
 			return err == nil && (!judged || !passed), ""
 		})
 		if err == nil {
@@ -378,4 +438,24 @@ func publishRecovery(ctx context.Context, j *journal.Journal, ref tickets.Ref) e
 		}
 	}
 	return nil
+}
+
+// lowerCost compares three samples per tree with the same main-branch command.
+func lowerCost(ctx context.Context, base, candidate, command string) (bool, string) {
+	var samples [2][3]float64
+	for i := range 3 {
+		for j, dir := range []string{base, candidate} {
+			ok, out := runCheck(ctx, dir, command)
+			value, err := strconv.ParseFloat(strings.TrimSpace(out), 64)
+			if !ok || err != nil || value < 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+				return false, "optimization: expected one finite nonnegative cost per run: " + out
+			}
+			samples[j][i] = value
+		}
+	}
+	for i := range samples {
+		slices.Sort(samples[i][:])
+	}
+	before, after := samples[0][1], samples[1][1]
+	return after < before, fmt.Sprintf("optimization: median cost before %g, after %g", before, after)
 }

@@ -1053,3 +1053,41 @@ at = ["checkpoint"]
 		})
 	}
 }
+
+func TestOnlyTestChangesCanUseTheTestCorrectionMode(t *testing.T) {
+	t.Parallel()
+	f := newCheckpoints(t)
+	write(t, filepath.Join(f.ws.Dir, "tests", "a.sh"), "true\n")
+	if c := f.checkpoint(t, "Ordinary change"); !c.Red {
+		t.Fatal("passing baseline counted as a behavior change")
+	}
+	if c := f.checkpoint(t, "test-only: correct the test"); c.Red || c.Checks["test"] != "green" || c.Checks["verify_red"] != "skipped" {
+		t.Fatalf("test correction = %+v", c)
+	}
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "new\n")
+	write(t, filepath.Join(f.ws.Dir, "tests", "a.sh"), "true\ntrue\n")
+	if c := f.checkpoint(t, "test-only: mixed"); !c.Red {
+		t.Fatal("mixed change accepted")
+	}
+}
+
+func TestOptimizationRequiresPreservationAndLowerCost(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, source, test string
+		red                bool
+	}{
+		{"faster", "x", "true", false}, {"slower", "longer", "true", true}, {"different", "x", "grep -q x src.txt", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newCheckpointsWith(t, pipelineFile+"measure_size = {run = \"wc -c < src.txt\", at = []}\n")
+			write(t, filepath.Join(f.ws.Dir, "src.txt"), tc.source+"\n")
+			write(t, filepath.Join(f.ws.Dir, "tests", "a.sh"), tc.test+"\n")
+			c := f.checkpoint(t, "optimization:size Reduce size")
+			if c.Red != tc.red || (!tc.red && c.Checks["optimization"] != "green") {
+				t.Fatalf("measurement = %+v", c)
+			}
+		})
+	}
+}
