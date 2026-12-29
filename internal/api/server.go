@@ -40,6 +40,7 @@ import (
 // references contain '/' and '#'. A refusal by the core answers with its code:
 // 404 for not_found, 409 for the others; a malformed request answers 400.
 type Server struct {
+	monitor        monitoringState
 	deliveryBudget func(context.Context, core.Ticket, string) (bool, error)
 
 	store     store.Store

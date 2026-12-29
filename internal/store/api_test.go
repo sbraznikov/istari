@@ -19,6 +19,7 @@ import (
 var allowedAPI = []string{
 	// types
 	"Change", "Cursor", "Event", "Filter", "Record", "SQLite", "Store",
+	"Monitoring",
 	// functions
 	"Open",
 	// variables
@@ -26,11 +27,14 @@ var allowedAPI = []string{
 	// fields: plain data, no handles
 	"Change.Kind", "Change.ID", "Change.Data", "Change.IfVersion", "Change.CursorField",
 	"Record.Kind", "Record.ID", "Record.Data", "Record.Version",
+	"Monitoring.Cursor", "Monitoring.Records", "Monitoring.Events",
 	"Filter.Project", "Filter.Ticket", "Filter.TypePrefix",
 	"Event.Cursor", "Event.Type", "Event.At", "Event.Actor", "Event.Project",
 	"Event.Ticket", "Event.Task", "Event.Run", "Event.Payload",
 	// methods of SQLite and Store
 	"SQLite.Append", "SQLite.Close", "SQLite.Get", "SQLite.List", "SQLite.Read", "SQLite.DeleteEvents",
+	"SQLite.Monitor",
+	"Store.Monitor",
 	"Store.Append", "Store.Close", "Store.Get", "Store.List", "Store.Read", "Store.DeleteEvents",
 }
 

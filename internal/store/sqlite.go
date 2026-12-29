@@ -38,6 +38,8 @@ var migrations = []string{
 		version INTEGER NOT NULL,
 		PRIMARY KEY (kind, id)
 	);`,
+	`ALTER TABLE records ADD COLUMN last_seq INTEGER NOT NULL DEFAULT 0;
+	CREATE INDEX records_last_seq ON records (kind, last_seq);`,
 }
 
 // SQLite is the Store on a SQLite database in WAL mode.
@@ -128,6 +130,9 @@ func (s *SQLite) Append(ctx context.Context, e Event, changes ...Change) (Event,
 		}
 		if err := applyChange(ctx, tx, c); err != nil {
 			return Event{}, fmt.Errorf("store: append %s: %w", e.Type, err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE records SET last_seq = ? WHERE kind = ? AND id = ?`, seq, c.Kind, c.ID); err != nil {
+			return Event{}, fmt.Errorf("store: append change sequence: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {

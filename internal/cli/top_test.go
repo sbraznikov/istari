@@ -153,6 +153,112 @@ func TestBoardDetailShowsTheRecordedDirectDeliverySelection(t *testing.T) {
 	}
 }
 
+func TestTopAppliesActivityChecksQuestionsAndApprovalByTheNextPoll(t *testing.T) {
+	// Not parallel: sets the daemon socket and NO_COLOR environment.
+	at := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	now := at
+	s := serveStore(t, api.ServerOptions{Clock: func() time.Time { return now }})
+	const ref = "gh:acme/service#1"
+	tk := core.Ticket{Ref: ref, Project: "billing", Title: "Live activity", State: core.TicketInProgress, Size: "M", Updated: at}
+	task := core.Task{ID: "s_0123456789_r1_implement", Ticket: ref, Project: "billing", Role: "implementer", State: core.TaskReady}
+	run := runner.Run{ID: "r_live", Task: task.ID, Ticket: ref, Project: "billing", Profile: "implementer-1", State: runner.RunRunning, Started: at}
+	write := func(kind, id string, value any) {
+		t.Helper()
+		var version int64
+		if old, err := s.Get(context.Background(), kind, id); err == nil {
+			version = old.Version
+		}
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Append(context.Background(), store.Event{Type: kind + ".updated", Ticket: ref, At: now}, store.Change{Kind: kind, ID: id, Data: data, IfVersion: version}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	event := func(kind string, value any) {
+		t.Helper()
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Append(context.Background(), store.Event{Type: kind, Ticket: ref, Task: task.ID, Run: run.ID, At: now, Payload: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("ticket", ref, tk)
+	write("task", task.ID, task)
+	m := topOn(t, "1")
+	for _, tc := range []struct {
+		name   string
+		change func()
+		want   string
+	}{
+		{"queue", func() {}, "implement: queued"},
+		{"run start", func() {
+			task.State = core.TaskClaimed
+			task.Owner = "agent:implementer-1"
+			task.LeaseUntil = at.Add(time.Minute)
+			write("task", task.ID, task)
+			write("run", run.ID, run)
+		}, "1/4 slots"},
+		{"check start", func() {
+			event(runner.EventCheckStarted, runner.CheckEvent{Moment: runner.MomentCheckpoint, Check: "test"})
+		}, "checkpoint: test running"},
+		{"check time", func() { now = at.Add(time.Minute) }, "checkpoint: test running 1m"},
+		{"check end", func() {
+			event(runner.EventCheckEnded, runner.CheckEvent{Moment: runner.MomentCheckpoint, Check: "test"})
+		}, "implementer-1"},
+		{"lease renewal", func() { task.LeaseUntil = at.Add(3 * time.Minute); write("task", task.ID, task) }, "1/4 slots"},
+		{"usage", func() { run.Usage.CostUSD = 2; write("run", run.ID, run) }, "$2"},
+		{"usage correction", func() { run.Usage.CostUSD = 1; write("run", run.ID, run) }, "$1"},
+		{"hold", func() { tk.Hold = "needs_input"; write("ticket", ref, tk) }, "Needs you 1"},
+		{"question", func() {
+			event(journal.EventPrefix+string(journal.Question), journal.Entry{ID: "q_live", Kind: journal.Question, At: now, Text: "Choose the region?"})
+		}, "Choose the region?"},
+		{"answer", func() {
+			event(journal.EventPrefix+string(journal.Answer), journal.Entry{ID: "q_live", Kind: journal.Answer, At: now, Text: "Europe"})
+			tk.Hold = ""
+			write("ticket", ref, tk)
+		}, "Needs you 0"},
+		{"checkpoint", func() {
+			event(journal.EventPrefix+string(journal.Checkpoint), journal.Entry{ID: "cp_live", Kind: journal.Checkpoint, At: now, Checkpoint: &journal.CheckpointEntry{Done: "Saved live work"}})
+		}, "1/4 slots"},
+		{"run complete", func() {
+			run.State = runner.RunEnded
+			run.Ended = now
+			write("run", run.ID, run)
+			task.State = core.TaskCompleted
+			write("task", task.ID, task)
+		}, "0/4 slots"},
+		{"approval", func() {
+			tk.State = core.TicketAwaitingApproval
+			write("ticket", ref, tk)
+			task.ID = "s_0123456789_r1_approve"
+			task.Role = "github_review"
+			task.State = core.TaskReady
+			task.Owner = ""
+			write("task", task.ID, task)
+		}, "Needs you 1"},
+		{"approval complete", func() { task.State = core.TaskCompleted; write("task", task.ID, task) }, "Needs you 0"},
+		{"daily rollover", func() { now = at.Add(24 * time.Hour) }, "$0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Not parallel: cases advance one client and daemon clock.
+			tc.change()
+			next, _ := m.Update(tui.PollMsg{})
+			m = next.(tui.Model)
+			frame := sgrRe.ReplaceAllString(m.View(), "")
+			if tc.name == "check end" && strings.Contains(frame, "test running") {
+				t.Errorf("ended check remains in frame: %s", frame)
+			}
+			if !strings.Contains(frame, tc.want) {
+				t.Fatalf("frame has no %q: %s", tc.want, frame)
+			}
+		})
+	}
+}
+
 func TestTopHelpDescribesTheTicketBoard(t *testing.T) {
 	t.Parallel()
 	code, stdout, stderr := run(t, "top", "--help")
