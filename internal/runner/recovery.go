@@ -88,6 +88,9 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 			status, paths := fields[0], fields[1:]
 			path := paths[len(paths)-1]
 			cp.Files = append(cp.Files, path)
+			if strings.HasPrefix(status, "R") {
+				cp.Files = append(cp.Files, paths[0])
+			}
 			if (status == "D" || strings.HasPrefix(status, "R")) && checks.IsTest(paths[0]) {
 				gone = append(gone, paths[0])
 			}

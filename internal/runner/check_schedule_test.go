@@ -230,6 +230,27 @@ func TestCheckpointDirectoryChecksIncludeChangedGoPackagesWithoutNewTests(t *tes
 	}
 }
 
+func TestCheckpointDirectoryChecksIncludeBothPackagesOfARename(t *testing.T) {
+	t.Parallel()
+	log := filepath.Join(t.TempDir(), "directories")
+	f := newCheckpointsWith(t, "[checks]\nverify_red = false\ntest = 'echo {dirs} > "+log+"'\n")
+	write(t, filepath.Join(f.ws.Dir, "a", "move.go"), "package example\nfunc Value() int { return 42 }\n")
+	write(t, filepath.Join(f.ws.Dir, "a", "remaining.go"), "package example\n")
+	write(t, filepath.Join(f.ws.Dir, "b", "remaining.go"), "package example\n")
+	f.checkpoint(t, "Initial packages")
+	if err := os.Rename(filepath.Join(f.ws.Dir, "a", "move.go"), filepath.Join(f.ws.Dir, "b", "move.go")); err != nil {
+		t.Fatal(err)
+	}
+	c := f.checkpoint(t, "Move production code")
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Checks["test"] != "green" || strings.TrimSpace(string(data)) != "./a ./b" {
+		t.Fatalf("checks = %v, selection = %q, want ./a ./b", c.Checks, data)
+	}
+}
+
 func TestPRChecksSelectTestsAcrossSnapshotsAndAMainMerge(t *testing.T) {
 	t.Parallel()
 	log := filepath.Join(t.TempDir(), "selection")

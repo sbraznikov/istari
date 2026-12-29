@@ -47,6 +47,7 @@ changed() {
 				names[cur] = 1
 			}
 		}
+		/^(var|const|type|import|package)[ \t(]/ { cur = "" }
 		(all || NR in hit) && cur != "" { found[cur] = 1 }
 		NR in hit && cur == "" { uncertain = 1 }
 		/^}/ { cur = "" }

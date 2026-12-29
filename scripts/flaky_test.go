@@ -246,6 +246,20 @@ func TestFlakyShSelectsATestWithAMultilineSignature(t *testing.T) {
 	}
 }
 
+func TestFlakyShRunsPackageTestsWhenAVariableAfterAOneLineTestChanges(t *testing.T) {
+	t.Parallel()
+	r := newFlakyRepo(t)
+	base := "package p\nimport \"testing\"\nfunc TestA(t *testing.T) {}\nvar expected = 42\nfunc TestB(t *testing.T) {\n if Answer() != expected { t.Fatal(\"shared variable changed\") }\n}\n"
+	r.write("p/answer_test.go", base)
+	r.commit("base tests")
+	r.write("p/answer_test.go", strings.Replace(base, "expected = 42", "expected = 41", 1))
+	r.commit("changed shared variable")
+	out, code := r.flaky(t, "p/answer_test.go")
+	if code == 0 || !strings.Contains(out, "TestB failed on run 1 of 20") {
+		t.Fatalf("exit = %d, output = %s, want the test that uses the shared variable to run", code, out)
+	}
+}
+
 func TestFlakyShRunsPackageTestsWhenASeparateHelperChanges(t *testing.T) {
 	t.Parallel()
 	r := newFlakyRepo(t)
