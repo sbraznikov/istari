@@ -23,7 +23,7 @@ const autoRefusedAt = "auto-merge refused at "
 // a human. A needs_input hold
 // with an open question shows as its questions: the last answer lifts it.
 func (tr topRows) waiting(st *tui.Status, tickets []api.TicketView) error {
-	var questions, prs, holds []tui.WaitingItem
+	var questions, prs, direct, holds []tui.WaitingItem
 	for _, tk := range tickets {
 		if tk.Project != st.Project || tk.State.Finished() {
 			continue
@@ -40,21 +40,27 @@ func (tr topRows) waiting(st *tui.Status, tickets []api.TicketView) error {
 			})
 		}
 		if tk.State == core.TicketAwaitingApproval && tr.approve[tk.Ref] != "" {
-			prs = append(prs, tui.WaitingItem{
-				Kind: tui.WaitingPullRequest, Ticket: tk.Ref, Title: tk.Title, Gate: tr.approve[tk.Ref],
-				PR: j.WorkState.PR, Refusal: autoMergeRefusal(tk, j.Entries), Age: tr.now.Sub(inStateSince(tk.Ticket, j.Entries)),
-			})
+			if tk.Delivery.Mode == "direct" {
+				if tk.Hold == "" {
+					direct = append(direct, tui.WaitingItem{Kind: tui.WaitingDirect, Ticket: tk.Ref, Title: tk.Title, Gate: tr.approve[tk.Ref], DirectTarget: tk.Delivery.TargetBranch, Evidence: strings.Join(j.WorkState.DirectStatus(), "\n"), Age: tr.now.Sub(inStateSince(tk.Ticket, j.Entries))})
+				}
+			} else {
+				prs = append(prs, tui.WaitingItem{
+					Kind: tui.WaitingPullRequest, Ticket: tk.Ref, Title: tk.Title, Gate: tr.approve[tk.Ref],
+					PR: j.WorkState.PR, Refusal: autoMergeRefusal(tk, j.Entries), Age: tr.now.Sub(inStateSince(tk.Ticket, j.Entries)),
+				})
+			}
 		}
 		if tk.Hold != "paused" && core.HumanHold(tk.Hold) && (tk.Hold != "needs_input" || len(asked) == 0) {
 			holds = append(holds, tui.WaitingItem{Kind: tui.WaitingHold, Ticket: tk.Ref, Title: tk.Title, Hold: tk.Hold, Age: tr.now.Sub(tk.Updated)})
 		}
 	}
-	st.Waiting = append(append(questions, prs...), holds...)
+	st.Waiting = append(append(append(questions, prs...), direct...), holds...)
 	// o opens the ticket and g the pull request on each item (spec 10.4).
 	for i := range st.Waiting {
 		it := &st.Waiting[i]
 		it.URL = tr.byRef[it.Ticket].URL
-		if it.PR == "" {
+		if it.PR == "" && tr.byRef[it.Ticket].Delivery.Mode != "direct" {
 			it.PR = tr.journals[it.Ticket].WorkState.PR
 		}
 	}

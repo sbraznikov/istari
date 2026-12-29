@@ -949,7 +949,8 @@ func repoName(repo string) string {
 	return name
 }
 
-// MergeMain brings the main branch, fetched just now, into the ticket's
+// MergeMain brings the configured target for direct delivery, or the remote
+// default branch for PR delivery, into the ticket's
 // worktree (spec section 4.6, resuming: step 2). It returns the files in
 // conflict, left with their markers for the worker: resolving them is its
 // first step. A fetch that fails twice is an error, and the worktree is left
@@ -970,7 +971,7 @@ func (w *Workspaces) MergeMain(ctx context.Context, ticket string) (conflicts []
 	if err != nil {
 		return nil, err
 	}
-	main, err := mainBranch(ctx, clone)
+	main, err := w.integrationBranch(ctx, ticket, clone)
 	if err != nil {
 		return nil, err
 	}
@@ -1014,9 +1015,22 @@ func (w *Workspaces) BasedOnMain(ctx context.Context, ws Workspace, dir string) 
 	if err != nil {
 		return false, "", err
 	}
-	main, err := mainBranch(ctx, clone)
+	main, err := w.integrationBranch(ctx, ws.Ticket, clone)
 	if err != nil {
 		return false, "", err
 	}
 	return isAncestor(ctx, dir, "refs/remotes/origin/"+main, "HEAD"), main, nil
+}
+
+func (w *Workspaces) integrationBranch(ctx context.Context, ticket, clone string) (string, error) {
+	tk, err := core.NewTickets(w.store, core.TicketOptions{}).Get(ctx, ticket)
+	if err != nil {
+		if missing, ok := errors.AsType[*core.Error](err); !ok || missing.Code != core.CodeNotFound {
+			return "", err
+		}
+	}
+	if tk.Delivery.Mode == "direct" {
+		return tk.Delivery.TargetBranch, nil
+	}
+	return mainBranch(ctx, clone)
 }

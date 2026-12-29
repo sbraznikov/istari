@@ -245,6 +245,9 @@ func githubCheck(s ratelimit.Stats) doctorCheck {
 // bypass it. A rule that cannot be read only warns.
 func mergeCheck(m api.MergeRules, appID int64) doctorCheck {
 	c := doctorCheck{Name: "merge " + m.Repo, OK: true}
+	if m.DirectTarget != "" {
+		c.Name = "direct " + m.Repo + " " + m.DirectTarget
+	}
 	if m.Error != "" {
 		c.OK, c.Warn, c.Detail = false, true, fmt.Sprintf("%s; the branch rules cannot be read: %s", orDash(m.Mode), m.Error)
 		return c
@@ -267,6 +270,12 @@ func mergeCheck(m api.MergeRules, appID int64) doctorCheck {
 		rules = []string{"no rule requires a review"}
 	}
 	c.Detail = fmt.Sprintf("%s; %s: %s", m.Mode, m.Rules.Branch, strings.Join(rules, "; "))
+	if m.DirectTarget != "" && len(blocking) > 0 {
+		c.OK = false
+		c.Warn = true
+		c.Detail += ". Check target protection and push permissions or use pull_request delivery."
+		return c
+	}
 	if m.Mode == pipeline.MergeAuto && len(blocking) > 0 {
 		who := "istari has no [github_app] to bypass it"
 		if appID != 0 {
@@ -308,6 +317,9 @@ func pipelineCheck(root string) (doctorCheck, bool) {
 		c.OK, c.Detail = false, err.Error()
 	} else if w := p.Warnings(); len(w) > 0 {
 		c.OK, c.Warn, c.Detail = false, true, strings.Join(w, "; ")
+	}
+	if err == nil && p.Delivery.Mode == "direct" {
+		c.Detail = strings.TrimSpace("direct target " + p.Delivery.TargetBranch + " " + c.Detail)
 	}
 	return c, true
 }

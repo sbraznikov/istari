@@ -29,6 +29,22 @@ type Files interface {
 
 // EngineOptions configures an Engine.
 type EngineOptions struct {
+	// Publish delivers a direct candidate; false keeps the target queue blocked.
+	Publish func(ctx context.Context, ticket, review string) (bool, error)
+	// DirectApproval returns the trusted approver of the current direct candidate.
+	DirectApproval func(ctx context.Context, ticket string) (string, error)
+	// DirectChanges reads the complete candidate diff for auto policy.
+	DirectChanges func(ctx context.Context, ticket string) (vcs.Changes, error)
+	// Rebuild constructs a checked candidate for a changed target in a new round.
+	Rebuild func(ctx context.Context, ticket, implement string) (bool, error)
+	// ResumeDelivery clears only a direct CI hold when the same SHA is green.
+	ResumeDelivery func(ctx context.Context, tk core.Ticket) (bool, error)
+	// DirectQueueKey identifies a remote repository and full target ref.
+	DirectQueueKey func(repo, target string) string
+	// ReconcilePublication checks an existing intent without pushing again.
+	ReconcilePublication func(context.Context, core.Ticket) (handled, ready bool, err error)
+	// DirectQueueBlocked retains ownership while published CI waits on a held ticket.
+	DirectQueueBlocked func(ctx context.Context, ticket string) (bool, error)
 	// ValidateDelivery checks the exact remote target before T3.
 	ValidateDelivery func(context.Context, string, core.DeliverySettings) error
 	Defaults         config.Defaults
@@ -404,11 +420,32 @@ func (e *Engine) Reconcile(ctx context.Context, all []core.Ticket) error {
 		e.states[tk.Ref] = tk.State
 	}
 	e.waiting = map[string][]queued{}
+	var recovering []string
+	// Restore target ownership before considering any new delivery, including after a restart.
+	for _, tk := range all {
+		if tk.Delivery.Mode != "direct" || tk.State != core.TicketAwaitingApproval || e.opts.DirectQueueBlocked == nil {
+			continue
+		}
+		blocked, err := e.opts.DirectQueueBlocked(ctx, tk.Ref)
+		if err != nil {
+			return err
+		}
+		if blocked {
+			ref, err := tickets.ParseRef(tk.Ref)
+			if err != nil {
+				return err
+			}
+			recovering = append(recovering, e.deliveryKey(ref, tk))
+		}
+	}
 	var errs []error
 	for _, tk := range all {
 		if err := e.reconcile(ctx, tk, tasks); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", tk.Ref, err))
 		}
+	}
+	for _, key := range recovering {
+		delete(e.waiting, key)
 	}
 	errs = append(errs, e.mergeQueue(ctx))
 	return errors.Join(errs...)
@@ -506,7 +543,13 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 		}
 	}
 	if tk.Hold == "needs_input" {
-		lift, err := e.checksAppeared(ctx, tk, all)
+		var lift bool
+		var err error
+		if tk.Delivery.Mode == "direct" && e.opts.ResumeDelivery != nil {
+			lift, err = e.opts.ResumeDelivery(ctx, tk)
+		} else {
+			lift, err = e.checksAppeared(ctx, tk, all)
+		}
 		if err != nil || !lift {
 			return err
 		}
@@ -552,6 +595,31 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 	}
 	switch tk.State {
 	case core.TicketInProgress, core.TicketInReview, core.TicketAwaitingApproval:
+		if tk.Delivery.Mode == "direct" {
+			if tk.State == core.TicketAwaitingApproval && e.opts.ReconcilePublication != nil {
+				handled, ready, err := e.opts.ReconcilePublication(ctx, tk)
+				if err != nil {
+					return err
+				}
+				if handled {
+					if !ready {
+						return nil
+					}
+					if a, ok := approveTask(r); ok && a.State == core.TaskReady {
+						if err := e.complete(ctx, a.ID); err != nil {
+							return err
+						}
+					}
+					if m, ok := r.tasks[StageMerge]; ok && m.State != core.TaskCompleted {
+						if err := e.complete(ctx, m.ID); err != nil {
+							return err
+						}
+					}
+					return e.finishMerged(ctx, tk.Ref, fire)
+				}
+			}
+			break
+		}
 		if e.opts.Merged == nil {
 			break
 		}
@@ -671,6 +739,9 @@ func (e *Engine) reconcile(ctx context.Context, tk core.Ticket, all []core.Task)
 	case core.TicketInProgress:
 		if held, err := e.zoneStop(ctx, tk, all); err != nil || held {
 			return err
+		}
+		if tk.Delivery.Mode == "direct" && !r.done(StageVerify) {
+			return e.verifyDelivery(ctx, tk, r, fire)
 		}
 		if r.done("review") && e.opts.Review != nil {
 			findings, submitted, err := e.opts.Review(ctx, tk.Ref, r.tasks["review"].ID)

@@ -34,8 +34,13 @@ func (c *Client) BranchRules(ctx context.Context, repo string) (BranchRules, err
 	if err := c.do(ctx, repo, http.MethodGet, "/repos/"+repo, nil, &r); err != nil {
 		return BranchRules{}, err
 	}
-	out := BranchRules{Branch: r.DefaultBranch}
-	branch := url.PathEscape(r.DefaultBranch)
+	return c.BranchRulesFor(ctx, repo, r.DefaultBranch)
+}
+
+// BranchRulesFor checks protection on the specified target.
+func (c *Client) BranchRulesFor(ctx context.Context, repo, target string) (BranchRules, error) {
+	out := BranchRules{Branch: target}
+	branch := url.PathEscape(target)
 	var p struct {
 		Reviews *struct {
 			Approvals  int  `json:"required_approving_review_count"`

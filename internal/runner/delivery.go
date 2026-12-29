@@ -2,15 +2,104 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/pipeline"
+	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/vcs"
 )
+
+// DeliveryBudget checks the ticket's accounting before delivery or rebuild.
+// A human waiver retains its authority for the implement run it authorized.
+func (r *Runner) DeliveryBudget(ctx context.Context, tk core.Ticket, implement string) (bool, error) {
+	left, _, capped, err := r.budgetLeft(ctx, tk)
+	if err != nil || !capped || left > 0 {
+		return err == nil, err
+	}
+	if record, err := r.store.Get(ctx, budgetWaiverKind, tk.Ref); err == nil {
+		var waiver budgetWaiver
+		if err := json.Unmarshal(record.Data, &waiver); err != nil {
+			return false, err
+		}
+		if waiver.Run == "" {
+			return true, nil
+		}
+		run, err := r.runs.Get(ctx, waiver.Run)
+		if err != nil {
+			return false, err
+		}
+		if run.Task == implement && run.BudgetUSD > run.Usage.CostUSD {
+			return true, nil
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return false, err
+	}
+	all, err := r.tasks.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, task := range all {
+		if task.Ticket != tk.Ref || task.Role != pipeline.RoleMerge || task.State != core.TaskReady {
+			continue
+		}
+		lease, err := r.tasks.Claim(ctx, "system", task.ID)
+		if err != nil {
+			return false, err
+		}
+		return false, r.blockForBudget(tk.Ref)(ctx, lease)
+	}
+	_, err = r.tickets.SetHold(ctx, "system", tk.Ref, blockBudget)
+	return false, err
+}
+
+// CandidateChanges reads the complete direct diff for auto policy (spec section 4.8).
+func (w *Workspaces) CandidateChanges(ctx context.Context, ticket string, c journal.CandidateEntry) (vcs.Changes, error) {
+	ws, err := w.Get(ctx, ticket)
+	if err != nil {
+		return vcs.Changes{}, err
+	}
+	out, err := gitOut(ctx, ws.Dir, "diff", "--numstat", "-z", "--find-renames", c.Base, c.Candidate)
+	if err != nil {
+		return vcs.Changes{}, err
+	}
+	changes := vcs.Changes{Head: c.Candidate}
+	records := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
+	for i := 0; i < len(records); i++ {
+		record := records[i]
+		if record == "" {
+			continue
+		}
+		fields := strings.SplitN(record, "\t", 3)
+		if len(fields) != 3 {
+			return vcs.Changes{}, fmt.Errorf("delivery: invalid diff statistics")
+		}
+		added, addErr := strconv.Atoi(fields[0])
+		deleted, delErr := strconv.Atoi(fields[1])
+		if addErr != nil || delErr != nil {
+			// A binary file has no bounded line count; require human approval.
+			changes.MergeDanger = "one-way binary change"
+		}
+		changes.Lines += added + deleted
+		changes.Files++
+		if fields[2] != "" {
+			changes.Paths = append(changes.Paths, fields[2])
+			continue
+		}
+		if i+2 >= len(records) {
+			return vcs.Changes{}, fmt.Errorf("delivery: incomplete renamed paths")
+		}
+		changes.Paths = append(changes.Paths, records[i+1], records[i+2])
+		i += 2
+	}
+	return changes, nil
+}
 
 // Submit saves the source and records a squash candidate (spec section 4.3).
 func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.DeliverySettings) (*journal.CandidateEntry, error) {
@@ -94,6 +183,13 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 	merge.Dir = dir
 	merge.Env = env
 	if out, err := merge.CombinedOutput(); err != nil {
+		paths, pathErr := gitOut(ctx, dir, "diff", "--name-only", "--diff-filter=U")
+		if pathErr != nil {
+			return nil, pathErr
+		}
+		if journalErr := c.journal.Append(ctx, ref, journal.Entry{Kind: journal.Note, Actor: "system", Text: "Integration conflict at " + base + ":\n" + paths + "\nResolve the conflict in the ticket worktree and submit a new candidate. Full review and approval are required."}); journalErr != nil {
+			return nil, journalErr
+		}
 		return nil, fmt.Errorf("delivery: resolve integration conflicts and submit again: git merge --squash: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Integrate ticket\n\nTicket: "+run.Ticket)

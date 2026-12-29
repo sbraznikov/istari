@@ -40,6 +40,8 @@ import (
 // references contain '/' and '#'. A refusal by the core answers with its code:
 // 404 for not_found, 409 for the others; a malformed request answers 400.
 type Server struct {
+	deliveryBudget func(context.Context, core.Ticket, string) (bool, error)
+
 	store     store.Store
 	tasks     *core.Tasks
 	tickets   *core.Tickets
@@ -202,6 +204,11 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 			ws.Retention = runner.WorkspaceRetention{Keep: rule.Mode == config.RetentionKeep, After: rule.Age()}
 		}
 		srv.spaces = runner.NewWorkspaces(ns, ws)
+		if len(opts.Runner.Budgets) > 0 {
+			budgetOptions := opts.Runner
+			budgetOptions.Clock = opts.Clock
+			srv.deliveryBudget = runner.New(ns, srv.tasks, srv.tickets, srv.spaces, budgetOptions).DeliveryBudget
+		}
 		var tokens vcs.Tokens
 		if opts.VCS != nil {
 			tokens = opts.VCS.Tokens()
@@ -311,6 +318,19 @@ func NewServer(s store.Store, opts ServerOptions) *Server {
 	// The engine's notes go to the ticket when the tracker takes comments.
 	eo := pipeline.EngineOptions{Defaults: opts.Defaults, Files: files, Clock: opts.Clock, NeedsRefine: needsRefine, HasPlan: hasPlan, Checks: checks, MainChecks: mainChecks, Rerun: rerun, Spent: spent, Ready: ready, Review: srv.reviewOf, Unpublished: srv.unpublished, Merged: merged, Conflict: conflict, Journal: j, Log: ns}
 	eo.ResolvePlan = srv.resolveSplit
+	eo.Publish = srv.publishDelivery
+	eo.ReconcilePublication = srv.reconcilePublication
+	eo.DirectApproval = srv.directApproval
+	eo.DirectChanges = srv.directChanges
+	eo.Rebuild = srv.rebuildDelivery
+	eo.ResumeDelivery = srv.resumeDelivery
+	eo.DirectQueueBlocked = srv.deliveryQueueBlocked
+	if srv.spaces != nil {
+		eo.DirectQueueKey = func(repo, target string) string {
+			remote, _ := srv.spaces.PushTarget(repo)
+			return remote + "\x00" + target
+		}
+	}
 	eo.Released = func(repo string) bool {
 		return slices.ContainsFunc(opts.Repos, func(r tickets.SyncRepo) bool { return r.Released && strings.EqualFold(r.Repo, repo) })
 	}
@@ -539,6 +559,26 @@ func (s *Server) mergedCommits(ctx context.Context, ref string) ([]vcs.Commit, e
 // for the brief of a ticket that needs it (spec 4.4); "" when istari tracks
 // no pull request of the ticket.
 func (s *Server) mergeCommit(ctx context.Context, ref string) (string, error) {
+	tk, err := s.tickets.Get(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	if tk.Delivery.Mode == "direct" {
+		r, err := tickets.ParseRef(ref)
+		if err != nil {
+			return "", err
+		}
+		entries, err := s.journal.Stored(ctx, r)
+		if err != nil {
+			return "", err
+		}
+		for i := len(entries) - 1; i >= 0; i-- {
+			if p := entries[i].Publication; p != nil && p.Published != "" {
+				return p.Published, nil
+			}
+		}
+		return "", nil
+	}
 	pr, err := s.watch.PullRequestOf(ctx, ref)
 	if errors.Is(err, store.ErrNotFound) {
 		return "", nil
@@ -569,10 +609,11 @@ func (s *Server) updateBranch(ctx context.Context, ref string) (current bool, er
 // branch, for istari doctor (spec 11). Error is why the rules could not be
 // read.
 type MergeRules struct {
-	Repo  string          `json:"repo"`
-	Mode  string          `json:"mode"`
-	Rules vcs.BranchRules `json:"rules"`
-	Error string          `json:"error,omitempty"`
+	DirectTarget string          `json:"direct_target,omitempty"`
+	Repo         string          `json:"repo"`
+	Mode         string          `json:"mode"`
+	Rules        vcs.BranchRules `json:"rules"`
+	Error        string          `json:"error,omitempty"`
 }
 
 // mergeRules reads the merge rules of each configured repository; none
@@ -587,7 +628,19 @@ func (s *Server) mergeRules(ctx context.Context) []MergeRules {
 		settings, err := s.engine.SettingsOf(ctx, repo)
 		if err == nil {
 			r.Mode = settings.Merge.Mode
-			r.Rules, err = s.vcs.BranchRules(ctx, repo)
+			if settings.Delivery.Mode == "direct" {
+				r.DirectTarget = settings.Delivery.TargetBranch
+				if s.spaces != nil {
+					err = s.spaces.ValidateDelivery(ctx, repo, settings.Delivery)
+				} else {
+					err = fmt.Errorf("cannot verify the target without repository access")
+				}
+				if err == nil {
+					r.Rules, err = s.vcs.BranchRulesFor(ctx, repo, r.DirectTarget)
+				}
+			} else {
+				r.Rules, err = s.vcs.BranchRules(ctx, repo)
+			}
 		}
 		if err != nil {
 			r.Error = err.Error()

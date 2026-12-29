@@ -26,6 +26,7 @@ const (
 	WaitingQuestion WaitingKind = iota
 	// WaitingPullRequest is a pull request in awaiting_approval.
 	WaitingPullRequest
+	WaitingDirect
 	// WaitingHold is a hold that a human lifts.
 	WaitingHold
 )
@@ -45,6 +46,8 @@ type WaitingItem struct {
 	// Gate is the id of the approve task of a pull request, PR its URL and
 	// Refusal the reason auto-merge did not merge it ("": not known).
 	Gate, PR, Refusal string
+	DirectTarget      string
+	Evidence          string
 	// Hold is the hold reason of a hold.
 	Hold string
 	// Age is how long the item waits.
@@ -58,6 +61,7 @@ var waitingGroups = [...]struct {
 }{
 	WaitingQuestion:    {"QUESTIONS", RoleWarn},
 	WaitingPullRequest: {"PULL REQUESTS", RoleNote},
+	WaitingDirect:      {"DIRECT APPROVALS", RoleNote},
 	WaitingHold:        {"HOLDS", RoleErr},
 }
 
@@ -174,6 +178,8 @@ func (m Model) waitingLines(it WaitingItem, w int, selected bool) []string {
 		if it.Spec {
 			first += s.space(1) + s.fg(RoleWarn).Render("spec")
 		}
+	case WaitingDirect:
+		first += s.space(1) + s.fg(RoleNote).Render("direct "+it.DirectTarget)
 	case WaitingPullRequest:
 		if it.PR != "" {
 			first += s.space(1) + dim.Render(prName(it))
@@ -280,6 +286,9 @@ func (m Model) decisionsKey(msg tea.KeyMsg) (_ Model, ok bool) {
 		case "o":
 			return m.open(it.URL), true
 		case "g":
+			if it.Kind == WaitingDirect {
+				return m, true
+			}
 			return m.open(it.PR), true
 		case "a", "r":
 			// The approve task closed after the last refresh: the pull
@@ -345,8 +354,11 @@ func actionPrompt(it WaitingItem, key string) *prompt {
 		case it.Spec && key == "r":
 			return text(DecisionReject, "reason to reject the spec change of "+ref, "reject the spec change of "+ref+":")
 		}
-	case WaitingPullRequest:
+	case WaitingPullRequest, WaitingDirect:
 		pr := prName(it) + " of " + ref
+		if it.Kind == WaitingDirect {
+			pr = "direct delivery of " + ref + " to " + it.DirectTarget
+		}
 		switch key {
 		case "a":
 			return ask(DecisionApprove, "approve "+pr)
@@ -456,7 +468,7 @@ func (m Model) actionFooter(hints string) string {
 }
 
 // itemTitles are the titles of the right panel for each group.
-var itemTitles = [...]string{WaitingQuestion: "Question", WaitingPullRequest: "Pull request", WaitingHold: "Hold"}
+var itemTitles = [...]string{WaitingQuestion: "Question", WaitingPullRequest: "Pull request", WaitingDirect: "Direct approval", WaitingHold: "Hold"}
 
 // itemPanel is the panel of the selected item (spec section 10.3): the
 // ticket title and the age, then a question's text, the spec change of the
@@ -489,6 +501,9 @@ func (m Model) itemPanel(it WaitingItem, w, h int) []string {
 		markdownSection("SPEC CHANGE", it.Text)
 	case it.Kind == WaitingQuestion:
 		markdownSection("QUESTION", it.Text)
+	case it.Kind == WaitingDirect:
+		section("TARGET", it.DirectTarget)
+		section("DELIVERY", strings.Split(it.Evidence, "\n")...)
 	case it.Kind == WaitingPullRequest:
 		markdownSection("PULL REQUEST", cmp.Or(it.PR, "—"))
 		section("AUTO-MERGE", cmp.Or(it.Refusal, "—"))

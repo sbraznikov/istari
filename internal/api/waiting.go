@@ -22,7 +22,8 @@ import (
 // it: the ticket and what it waits for (spec section 9).
 type TicketView struct {
 	core.Ticket
-	Waiting string `json:"waiting"`
+	DeliveryStatus []string `json:"delivery_status,omitempty"`
+	Waiting        string   `json:"waiting"`
 }
 
 // noWait is the value of a ticket that waits for nothing.
@@ -50,6 +51,17 @@ func (s *Server) views(ctx context.Context, all []core.Ticket) ([]TicketView, er
 			return nil, err
 		}
 		out[i] = TicketView{Ticket: tk, Waiting: w}
+		if tk.Delivery.Mode == "direct" && s.journal != nil {
+			ref, err := tickets.ParseRef(tk.Ref)
+			if err != nil {
+				return nil, err
+			}
+			entries, err := s.journal.Stored(ctx, ref)
+			if err != nil {
+				return nil, err
+			}
+			out[i].DeliveryStatus = journal.Summarize(entries).DirectStatus()
+		}
 	}
 	return out, nil
 }
@@ -89,6 +101,23 @@ func (s *Server) waitingForTasks(ctx context.Context, tk core.Ticket, open []cor
 	stages := map[string]core.Task{}
 	for _, task := range open {
 		stages[stageOf(task)] = task
+	}
+	if tk.Delivery.Mode == "direct" {
+		if _, ok := stages[pipeline.StageVerify]; ok {
+			return "candidate verification", nil
+		}
+		if _, ok := stages["approve"]; ok {
+			return "direct approval", nil
+		}
+		if _, ok := stages[pipeline.StageMerge]; ok {
+			return "direct publication or target CI", nil
+		}
+		for _, task := range open {
+			if task.State == core.TaskReady {
+				return stageOf(task) + ": queued", nil
+			}
+		}
+		return noWait, nil
 	}
 	pr, watched, err := s.pullRequestOf(ctx, tk)
 	if err != nil {

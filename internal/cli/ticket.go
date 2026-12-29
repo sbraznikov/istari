@@ -29,6 +29,9 @@ var viewHeader = append(slices.Clone(ticketHeader), "WAITING")
 func viewRows(views ...api.TicketView) [][]string {
 	rows := make([][]string, len(views))
 	for i, v := range views {
+		if v.Delivery.Mode == "direct" {
+			v.Waiting = "direct " + v.Delivery.TargetBranch + " · " + v.Waiting
+		}
 		rows[i] = append(ticketRows(v.Ticket)[0], v.Waiting)
 	}
 	return rows
@@ -74,6 +77,12 @@ func newTicketCommand(opts *Options) *cobra.Command {
 			}
 			if err := render(cmd.OutOrStdout(), opts, view, ticketHeader, ticketRows(view.Ticket)); err != nil || opts.JSON {
 				return err
+			}
+			if view.Delivery.Mode == "direct" {
+				fmt.Fprintf(cmd.OutOrStdout(), "Delivery direct\nTarget %s\n", view.Delivery.TargetBranch)
+				for _, status := range view.DeliveryStatus {
+					fmt.Fprintln(cmd.OutOrStdout(), status)
+				}
 			}
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Waiting for: %s\n", view.Waiting)
 			return err

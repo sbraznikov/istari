@@ -458,6 +458,11 @@ func TestBranchRulesReadTheReviewsTheDefaultBranchRequiresAndWhoBypassesThem(t *
 	if err != nil || len(rules.Reviews) != 0 || rules.Branch != "main" {
 		t.Fatalf("BranchRules of an unprotected main = %+v, %v; want main without review rules", rules, err)
 	}
+	gh.ProtectBranch("dev", githubtest.Protection{Approvals: 2})
+	dev, err := c.BranchRulesFor(ctx, githubtest.Repo, "dev")
+	if err != nil || dev.Branch != "dev" || len(dev.Reviews) != 1 || dev.Reviews[0].Approvals != 2 {
+		t.Fatalf("dev rules = %+v, %v", dev, err)
+	}
 	gh.ProtectBranch("main", githubtest.Protection{Approvals: 1, BypassApps: []int64{77}})
 	gh.AddRuleset(githubtest.Ruleset{ID: 9, Name: "main rules", Branch: "main", Approvals: 2, CodeOwners: true})
 	gh.AddRuleset(githubtest.Ruleset{ID: 10, Name: "release", Branch: "release"})

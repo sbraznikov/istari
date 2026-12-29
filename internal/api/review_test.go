@@ -783,8 +783,10 @@ func (f *directReviewFixture) addRun(t *testing.T, id, task, role, profile, toke
 	t.Helper()
 	ctx := context.Background()
 	tasks := core.NewTasks(f.store, core.TaskOptions{})
-	if _, err := tasks.Create(ctx, "system", core.NewTask{ID: task, Ticket: ticketRef, Role: role, Needs: needs}); err != nil {
-		t.Fatal(err)
+	if _, err := tasks.Get(ctx, task); err != nil {
+		if _, err := tasks.Create(ctx, "system", core.NewTask{ID: task, Ticket: ticketRef, Role: role, Needs: needs}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	lease, err := tasks.Claim(ctx, "agent:"+profile, task)
 	if err != nil {
@@ -836,6 +838,9 @@ type directReviewFixture struct {
 }
 
 func newDirectReviewFixture(t *testing.T, modes ...string) *directReviewFixture {
+	return newTargetReviewFixture(t, "dev", false, modes...)
+}
+func newTargetReviewFixture(t *testing.T, target string, submit bool, modes ...string) *directReviewFixture {
 	t.Helper()
 	ctx := context.Background()
 	f := &directReviewFixture{store: withRuns(t), root: t.TempDir()}
@@ -860,16 +865,22 @@ func newDirectReviewFixture(t *testing.T, modes ...string) *directReviewFixture 
 	f.git(t, seed, "push", "origin", "HEAD:dev")
 	gh := githubtest.New(t)
 	f.gh = gh
-	gh.Seed("Review candidate", "Candidate behavior is required.", "alex", "istari:in_review")
-	gh.SetFile(".istari/pipeline.toml", "[delivery]\nmode = \"direct\"\ntarget_branch = \"dev\"\n[merge]\nmode = \"after_approval\"\n")
+	state := core.TicketInReview
+	if submit {
+		state = core.TicketInProgress
+		gh.Seed("Review candidate", checkedSplitBody, "alex", "istari:in_progress")
+	} else {
+		gh.Seed("Review candidate", "Candidate behavior is required.", "alex", "istari:in_review")
+	}
+	gh.SetFile(".istari/pipeline.toml", "[delivery]\nmode = \"direct\"\ntarget_branch = \""+target+"\"\n[merge]\nmode = \"after_approval\"\n")
 	tracker := github.New(github.Options{BaseURL: gh.URL, Token: gh.Token})
 	f.tracker = tracker
 	tks := core.NewTickets(f.store, core.TicketOptions{})
-	tk, err := tks.Recover(ctx, "system", core.NewTicket{Ref: ticketRef, Title: "Review candidate"}, core.TicketInReview, "")
+	tk, err := tks.Recover(ctx, "system", core.NewTicket{Ref: ticketRef, Title: "Review candidate"}, state, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings := core.DeliverySettings{Mode: "direct", TargetBranch: "dev", TargetCITimeout: 30 * time.Minute}
+	settings := core.DeliverySettings{Mode: "direct", TargetBranch: target, TargetCITimeout: 30 * time.Minute}
 	if len(modes) > 0 {
 		settings = core.DeliverySettings{Mode: modes[0], TargetCITimeout: 30 * time.Minute}
 	}
@@ -884,6 +895,17 @@ func newDirectReviewFixture(t *testing.T, modes ...string) *directReviewFixture 
 		t.Fatal(err)
 	}
 	f.dir = ws.Dir
+	if submit {
+		f.ref, err = tickets.ParseRef(ticketRef)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.journal = journal.New(tracker, f.store, nil)
+		f.srv = api.NewServer(f.store, api.ServerOptions{Tracker: tracker, VCS: vcs.NewClient(gh.URL, vcs.StaticToken(gh.Token)), Workspaces: opts, Stepped: true, Repos: []tickets.SyncRepo{{Repo: "acme/web", Project: "web"}}})
+		t.Cleanup(f.srv.Close)
+		f.submitImplementation(t)
+		return f
+	}
 	base := f.git(t, f.dir, "rev-parse", "HEAD")
 	f.sources(t, "candidate")
 	if err := os.Remove(filepath.Join(f.dir, "deleted.txt")); err != nil {
@@ -901,7 +923,7 @@ func newDirectReviewFixture(t *testing.T, modes ...string) *directReviewFixture 
 	f.write(t, "source.txt", "source change\n")
 	f.git(t, f.dir, "add", ".")
 	f.git(t, f.dir, "commit", "-m", "source")
-	f.candidate = journal.CandidateEntry{Mode: "direct", Target: "dev", Base: base, Candidate: candidate, SourceBranch: ws.Branch, SourceHead: f.git(t, f.dir, "rev-parse", "HEAD"), Round: directTask("implement")}
+	f.candidate = journal.CandidateEntry{Mode: "direct", Target: target, Base: base, Candidate: candidate, SourceBranch: ws.Branch, SourceHead: f.git(t, f.dir, "rev-parse", "HEAD"), Round: directTask("implement")}
 	f.ref, err = tickets.ParseRef(ticketRef)
 	if err != nil {
 		t.Fatal(err)

@@ -309,7 +309,7 @@ func (s *Server) recoverTickets(ctx context.Context, actor string) (tickets.Sync
 				break
 			}
 		}
-		if s.watch == nil {
+		if s.watch == nil || journal.Summarize(entries).DirectTarget() != "" {
 			return nil
 		}
 		pr, ok := vcs.PullRequestAt(journal.Summarize(entries).PR)

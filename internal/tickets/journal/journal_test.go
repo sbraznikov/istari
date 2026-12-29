@@ -510,3 +510,29 @@ func TestRepeatingARecoverySnapshotPublishesOneJournalEntry(t *testing.T) {
 		t.Fatalf("tracker comments = %v, %v, want one", comments, err)
 	}
 }
+
+func TestDirectStatusTracksOneCandidateAndItsRecoveryActions(t *testing.T) {
+	t.Parallel()
+	id := journal.CandidateIdentity{Base: "base", Candidate: "candidate", Round: "first"}
+	entries := []journal.Entry{
+		{Candidate: &journal.CandidateEntry{Mode: "direct", Target: "dev", Base: id.Base, Candidate: id.Candidate, Round: id.Round}},
+		{Kind: journal.Review, Review: &journal.ReviewEntry{Findings: []string{"missing validation"}, Verdict: "changes_requested"}},
+		{Kind: journal.FindingReply, Text: "validation added"},
+		{Publication: &journal.PublicationEntry{CandidateIdentity: id, Refused: "protected branch", Approval: "alex"}},
+	}
+	w := journal.Summarize(entries)
+	for _, want := range []string{"missing validation", "validation added", "changes_requested", "protected branch", "push permissions", "alex"} {
+		if !strings.Contains(strings.Join(w.DirectStatus(), " "), want) {
+			t.Errorf("status omits %q", want)
+		}
+	}
+	entries = append(entries, journal.Entry{Publication: &journal.PublicationEntry{CandidateIdentity: id, Published: id.Candidate, Target: "refs/heads/dev"}}, journal.Entry{TargetCI: &journal.TargetCIEntry{CandidateIdentity: id, Phase: "published", SHA: id.Candidate, State: "failure", Held: true, Details: &journal.CIEntry{URL: "https://ci.example/run"}}})
+	status := strings.Join(journal.Summarize(entries).DirectStatus(), " ")
+	if !strings.Contains(status, "Published candidate") || !strings.Contains(status, "rerun CI for candidate") || !strings.Contains(status, "https://ci.example/run") || strings.Contains(status, "protected branch") {
+		t.Fatal(status)
+	}
+	entries = append(entries, journal.Entry{Candidate: &journal.CandidateEntry{Mode: "direct", Target: "dev", Candidate: "next"}})
+	if status := strings.Join(journal.Summarize(entries).DirectStatus(), " "); strings.Contains(status, "Published") || !strings.Contains(status, "validation added") || strings.Contains(status, "failure") {
+		t.Fatal(status)
+	}
+}

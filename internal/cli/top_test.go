@@ -129,8 +129,24 @@ func TestBoardDetailShowsTheRecordedDirectDeliverySelection(t *testing.T) {
 	if _, err := k.SelectDelivery(context.Background(), "system", ref, core.DeliverySettings{Mode: "direct", TargetBranch: "release"}); err != nil {
 		t.Fatal(err)
 	}
+	ctx := context.Background()
+	r, err := tickets.ParseRef(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := journal.New(nil, s, nil)
+	if err := j.Append(ctx, r, journal.Entry{Actor: "system", Kind: journal.Note, Text: "Candidate", Candidate: &journal.CandidateEntry{Mode: "direct", Target: "release", Base: "abc", Candidate: "def", Round: "one", Results: &journal.CheckpointEntry{Checks: map[string]string{"lint": "green"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.NewTasks(s, core.TaskOptions{}).Create(ctx, "system", core.NewTask{ID: "s_0123456789_r1_approve", Ticket: ref, Project: "billing", Role: "human"}); err != nil {
+		t.Fatal(err)
+	}
+	code, out, stderr := run(t, "ticket", "show", ref)
+	if code != 0 || !strings.Contains(out, "direct approval") || !strings.Contains(out, "Check lint green") || strings.Contains(out, "pull request") {
+		t.Fatalf("ticket show %d %s %s", code, out, stderr)
+	}
 	view := sgrRe.ReplaceAllString(topOn(t, "1", "enter").View(), "")
-	for _, want := range []string{"Delivery direct", "Target release"} {
+	for _, want := range []string{"Delivery direct", "Target release", "DIRECT APPROVAL", "Check lint green"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("detail omits %q:\n%s", want, view)
 		}

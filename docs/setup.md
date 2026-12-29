@@ -286,6 +286,41 @@ istari: 3 deviation(s) from the ticket standard
 
 ## 7. The pipeline file
 
+### Select the delivery mode
+
+The default mode is `pull_request`. It uses a tracked pull request, CI, review and the configured merge policy.
+For direct delivery, edit the existing sections in `.istari/pipeline.toml`.
+Select an existing branch explicitly. The daemon does not infer the target from the default branch.
+
+To publish to `main`, use this configuration.
+
+```toml
+[delivery]
+mode = "direct"
+target_branch = "main"
+target_ci_timeout = "30m"
+
+[merge]
+mode = "after_approval"
+require_ci = true
+```
+
+To publish to `dev` while the default branch is `main`, replace the delivery section with this section.
+Keep the merge section above.
+
+```toml
+[delivery]
+mode = "direct"
+target_branch = "dev"
+target_ci_timeout = "30m"
+```
+
+Run `istari doctor` to check the target and its review rules. Configure CI to run on pushes to the selected branch.
+The daemon needs permission to push. Branch protection can still refuse a push.
+Use `pull_request` if the repository requires a pull request.
+
+### Pull request verification
+
 The default reviewer waits for both implementation and verification.
 For early review of the tracked draft PR, use this reviewer stage:
 
@@ -484,7 +519,26 @@ The unit carries the `PATH` of the shell you run `istari daemon install` in, bec
 
 Add the workflow and make `istari/ticket-link` a required status check of the main branch, as described in the README: [Required check: `istari/ticket-link`](../README.md#required-check-istariticket-link). istari's own branches (`istari/<issue>/<slug>`) and commits (`Ticket: gh:owner/repo#<n>`) always pass it.
 
-## 11. The first ticket, up to a draft pull request
+## 11. The first ticket
+
+### Direct delivery
+
+The implementer works in the ticket worktree. The implementer runs `istari delivery submit` before `istari complete`.
+The daemon builds a squash candidate with the recorded target commit as its only parent.
+It runs local checks on that candidate. The reviewer examines the full diff from the recorded base.
+No agent creates or registers a pull request.
+
+Use `istari ticket show <ref>` or the ticket detail in `istari top` to inspect the candidate, checks, findings, replies and verdict.
+Use `istari gate list` to find the gate. A trusted human can run `istari gate approve <gate>` after a clean review.
+Manual mode also requires human approval. Auto mode preserves the size, risk and review restrictions.
+Only the daemon can publish. It uses a fast-forward push. If the base changes, the daemon rebuilds the candidate.
+The new candidate needs new checks, review and approval. A conflict returns the ticket for rework.
+
+Required CI must pass on the base before publication and on the published SHA before completion.
+With `require_ci = false`, the daemon records CI status and does not wait for it. Local checks and review remain mandatory.
+If the repository requires a release, the ticket waits for a release that contains the published commit.
+
+### Pull request delivery up to a draft pull request
 
 Every open issue of a registered repository becomes a ticket at the first sync. Only a ticket that would be admitted gets a refiner run, which costs money: one by a trusted author, or one a trusted member asked to admit (step 2 below). Anyone else's ticket that falls short waits in `new`.
 
@@ -551,6 +605,19 @@ istari task unblock <task-id>
 A task unblocked with no budget left is blocked again.
 
 ## 13. When something fails
+
+### Direct delivery recovery
+
+- Inspect the target, base, candidate and publication record with `istari ticket show <ref>`.
+- After a restart, the daemon checks the remote history for the recorded candidate. After database loss, run `istari recover` first.
+  A matching tip or ancestor confirms the push. If the result is uncertain, keep the worktree and candidate refs.
+  Inspect the target history before you resolve the hold. Do not push the candidate again.
+- If the remote refuses publication, inspect its error and the target rules. Resolve the permission problem before you lift the hold.
+  The daemon does not change branch protection.
+- Failed or cancelled required CI holds the ticket. Missing or pending CI holds it when the original deadline expires.
+  Fix or rerun CI for the recorded SHA. The daemon resumes when the same SHA passes.
+  Required published CI blocks further publication to that target. The daemon does not revert the commit.
+- Closing the issue does not prove delivery.
 
 Holds stop a ticket's tasks from being handed out; the ticket keeps its state. The hold is the label `istari:hold:<reason>`. Removing that label by hand does not lift it: istari puts it back and comments.
 

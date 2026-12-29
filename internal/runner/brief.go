@@ -257,7 +257,14 @@ func workState(w journal.WorkState) string {
 	if w.Hold != "" {
 		stage += " (hold: " + w.Hold + ")"
 	}
-	return line("Stage", stage) + line("Branch", w.Branch) + line("PR", w.PR) + line("Last checkpoint", w.LastCheckpoint) +
+	delivery := line("PR", w.PR)
+	if target := w.DirectTarget(); target != "" {
+		delivery = line("Delivery", "direct") + line("Target", target)
+		for _, status := range w.DirectStatus() {
+			delivery += "- " + status + "\n"
+		}
+	}
+	return line("Stage", stage) + line("Branch", w.Branch) + delivery + line("Last checkpoint", w.LastCheckpoint) +
 		line("Open questions", strings.Join(w.OpenQuestions, "; ")) + line("Findings", strings.Join(w.Findings, "; ")) + line("Verdict", w.Verdict)
 }
 

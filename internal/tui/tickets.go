@@ -711,6 +711,8 @@ func (m Model) previewContent(e entry, w int) ([]string, string, historyLayout) 
 		if it.Ticket == r.Ref && actionable(it) {
 			body = append(body, dim.Bold(true).Render("PENDING · "+age(it.Age)))
 			switch it.Kind {
+			case WaitingDirect:
+				body = append(body, dim.Bold(true).Render("DIRECT APPROVAL"))
 			case WaitingPullRequest:
 				pendingPR = it.PR != ""
 				body = append(body, dim.Bold(true).Render("PULL REQUEST"))
@@ -790,6 +792,9 @@ func (m Model) previewContent(e entry, w int) ([]string, string, historyLayout) 
 		body = append(body, dim.Render("Delivery direct"))
 		if r.TargetBranch != "" {
 			body = append(body, m.wrapSegments(inner, seg{dim, "Target "}, seg{text, r.TargetBranch})...)
+		}
+		for _, status := range r.WorkState.DirectStatus() {
+			body = append(body, m.wrapSegments(inner, seg{text, status})...)
 		}
 	}
 	if !pendingPR && r.WorkState.PR != "" && r.DeliveryMode != "direct" {

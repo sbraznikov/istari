@@ -52,8 +52,11 @@ const FindingReply Kind = "reply"
 // member's comment verbatim, and Link; reply uses Text and Reply; the others
 // their own part.
 type Entry struct {
-	Delivery  *core.DeliverySettings `json:"delivery,omitempty"`
-	Candidate *CandidateEntry        `json:"candidate,omitempty"`
+	TargetCI    *TargetCIEntry         `json:"target_ci,omitempty"`
+	Approval    *ApprovalEntry         `json:"approval,omitempty"`
+	Publication *PublicationEntry      `json:"publication,omitempty"`
+	Delivery    *core.DeliverySettings `json:"delivery,omitempty"`
+	Candidate   *CandidateEntry        `json:"candidate,omitempty"`
 
 	Completion *CompletionRecord `json:"completion,omitempty"`
 	Kind       Kind              `json:"kind"`
@@ -71,6 +74,37 @@ type Entry struct {
 	Reply      *ReplyEntry       `json:"reply,omitempty"`
 	Transition *TransitionEntry  `json:"transition,omitempty"`
 	CI         *CIEntry          `json:"ci,omitempty"`
+}
+
+// TargetCIEntry retains exact-SHA status and its original timeout deadline.
+type TargetCIEntry struct {
+	CandidateIdentity
+	Phase    string    `json:"phase"`
+	SHA      string    `json:"sha"`
+	State    string    `json:"state"`
+	Deadline time.Time `json:"deadline"`
+	Held     bool      `json:"held,omitempty"`
+	Details  *CIEntry  `json:"details,omitempty"`
+}
+
+// ApprovalEntry binds a trusted human approval to a direct candidate.
+type ApprovalEntry struct {
+	CandidateIdentity
+	By string `json:"by"`
+}
+
+// PublicationEntry records intent and remote proof for one delivery operation.
+type PublicationEntry struct {
+	CandidateIdentity
+	Refused    string           `json:"refused,omitempty"`
+	Report     *ReviewEntry     `json:"report,omitempty"`
+	Operation  string           `json:"operation"`
+	Target     string           `json:"target"`
+	Published  string           `json:"published,omitempty"`
+	RemoteHead string           `json:"remote_head,omitempty"`
+	Approval   string           `json:"approval"`
+	Review     string           `json:"review"`
+	Checks     *CheckpointEntry `json:"checks"`
 }
 
 // CandidateEntry identifies an immutable direct integration candidate.
@@ -668,9 +702,14 @@ func Assumptions(entries []Entry) []string {
 
 // WorkState is the "Work state" summary (spec section 4.6).
 type WorkState struct {
-	Candidate *CandidateEntry
-	Findings  []string
-	Verdict   string
+	Delivery    *core.DeliverySettings
+	Publication *PublicationEntry
+	TargetCI    *TargetCIEntry
+	ApprovedBy  string
+	Replies     []string
+	Candidate   *CandidateEntry
+	Findings    []string
+	Verdict     string
 
 	Stage          string
 	Hold           string
@@ -690,7 +729,30 @@ func Summarize(entries []Entry) WorkState {
 	answered := map[string]bool{}
 	for _, e := range entries {
 		if e.Candidate != nil {
+			if old := w.Candidate; old != nil && (old.Candidate != e.Candidate.Candidate || old.Round != e.Candidate.Round || old.Base != e.Candidate.Base) {
+				w.Publication, w.TargetCI, w.ApprovedBy = nil, nil, ""
+
+			}
 			w.Candidate = e.Candidate
+		}
+		if e.Delivery != nil {
+			w.Delivery = e.Delivery
+		}
+		if c := w.Candidate; c != nil {
+			id := CandidateIdentity{Base: c.Base, Candidate: c.Candidate, Round: c.Round}
+			if e.Approval != nil && e.Approval.CandidateIdentity == id {
+				w.ApprovedBy = e.Approval.By
+			}
+			if e.Publication != nil && e.Publication.CandidateIdentity == id {
+				w.Publication = e.Publication
+				w.ApprovedBy = e.Publication.Approval
+			}
+			if e.TargetCI != nil && e.TargetCI.CandidateIdentity == id {
+				w.TargetCI = e.TargetCI
+			}
+		}
+		if e.Kind == FindingReply && w.DirectTarget() != "" {
+			w.Replies = append(w.Replies, e.Text)
 		}
 		switch e.Kind {
 		case Transition:
@@ -715,6 +777,7 @@ func Summarize(entries []Entry) WorkState {
 				w.Next = e.Plan.Slices[0] // until a checkpoint names the next step
 			}
 		case Review:
+			w.Replies = nil
 			w.Findings, w.Verdict = e.Review.Findings, e.Review.Verdict
 			if e.Review.PR != "" {
 				w.PR = e.Review.PR
@@ -765,6 +828,62 @@ func blocks(body string) (found [][2]int, clean bool) {
 	return found, clean
 }
 
+// DirectStatus gives the same delivery evidence to operators and agents.
+func (w WorkState) DirectStatus() []string {
+	var lines []string
+	if c := w.Candidate; c != nil {
+		lines = append(lines, "Base "+c.Base, "Candidate "+c.Candidate)
+		if c.Results != nil {
+			for _, name := range slices.Sorted(maps.Keys(c.Results.Checks)) {
+				lines = append(lines, "Check "+name+" "+c.Results.Checks[name])
+			}
+		}
+	}
+	for _, f := range w.Findings {
+		lines = append(lines, "Finding "+f)
+	}
+	for _, r := range w.Replies {
+		lines = append(lines, "Reply "+r)
+	}
+	if w.Verdict != "" {
+		lines = append(lines, "Verdict "+w.Verdict)
+	}
+	if w.ApprovedBy != "" {
+		lines = append(lines, "Direct approval by "+w.ApprovedBy)
+	}
+	if p := w.Publication; p != nil {
+		switch {
+		case p.Refused != "":
+			lines = append(lines, "Publication refused. Check target protection and push permissions. "+p.Refused)
+		case p.Published != "":
+			lines = append(lines, "Published "+p.Published+" to "+p.Target)
+		default:
+			lines = append(lines, "Publication unconfirmed. Verify remote history before retrying "+p.Operation)
+		}
+	}
+	if ci := w.TargetCI; ci != nil {
+		lines = append(lines, "CI "+ci.Phase+" "+ci.State+" "+ci.SHA)
+		if d := ci.Details; d != nil {
+			lines = append(lines, strings.TrimSpace(d.Check+" "+d.URL+" "+d.Error))
+		}
+		if ci.Held {
+			lines = append(lines, "Fix or rerun CI for "+ci.SHA+" and wait for success.")
+		}
+	}
+	return lines
+}
+
+// DirectTarget returns the selected target even before the first candidate.
+func (w WorkState) DirectTarget() string {
+	if w.Delivery != nil && w.Delivery.Mode == "direct" {
+		return w.Delivery.TargetBranch
+	}
+	if w.Candidate != nil && w.Candidate.Mode == "direct" {
+		return w.Candidate.Target
+	}
+	return ""
+}
+
 // render returns the block, markers included.
 func (w WorkState) render() string {
 	line := func(name, value string) string {
@@ -789,8 +908,17 @@ func (w WorkState) render() string {
 			delivery += line("Candidate checks", strings.Join(results, ", "))
 		}
 	}
+	pr := line("PR", w.PR)
+	if target := w.DirectTarget(); target != "" {
+		pr = ""
+		if w.Candidate == nil {
+			delivery = line("Delivery mode", "direct") + line("Target", target)
+		}
+		status := strings.NewReplacer("|", "&#124;", "\n", "<br>").Replace(strings.Join(w.DirectStatus(), "<br>"))
+		delivery += line("Delivery status", status)
+	}
 	return blockStart + "\n### Work state\n\n| | |\n|---|---|\n" +
-		line("Stage", stage) + line("Branch", w.Branch) + line("PR", w.PR) + line("Last checkpoint", w.LastCheckpoint) +
+		line("Stage", stage) + line("Branch", w.Branch) + pr + line("Last checkpoint", w.LastCheckpoint) +
 		line("Open questions", questions) + line("Assumptions", strings.Join(w.Assumptions, "<br>")) + line("Next step", w.Next) + delivery +
 		line("Findings", strings.Join(w.Findings, "<br>")) + line("Verdict", w.Verdict) +
 		"\n_Maintained by istari from the ticket journal._\n" + blockEnd + "\n"

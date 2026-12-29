@@ -318,7 +318,10 @@ func (m Model) ticketCard(row TicketRow, width int, role Role, selected bool) []
 			continue
 		}
 		label := questionPreview(item.Text)
-		if item.Kind == WaitingPullRequest {
+		switch item.Kind {
+		case WaitingDirect:
+			label = "Direct approval · " + item.DirectTarget
+		case WaitingPullRequest:
 			label = "Approval"
 		}
 		suffix := " · " + age(item.Age)
