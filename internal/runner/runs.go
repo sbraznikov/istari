@@ -38,13 +38,15 @@ const (
 	MomentPR         = "pr"         // istari pr open
 )
 
-// CheckEvent is the payload of a check.* event. Result (green or red) and
+// CheckEvent is the payload of a check.* event. Result (green, red, skipped or canceled) and
 // Took, the duration in seconds, are only in check.ended.
 type CheckEvent struct {
 	Check  string   `json:"check"`
 	Moment string   `json:"moment"`
 	Result string   `json:"result,omitempty"`
 	Took   *float64 `json:"took,omitempty"`
+	Reason string   `json:"reason,omitempty"`
+	Reuse  string   `json:"reuse,omitempty"`
 }
 
 const (

@@ -6,6 +6,12 @@
 set -u
 
 base=${BASE:-HEAD~1}
+if [ "${1:-}" = "--base" ]; then
+	[ "$#" -ge 2 ] || { echo "flaky: --base needs a commit" >&2; exit 2; }
+	base=$2
+	shift 2
+fi
+git rev-parse --verify "$base^{commit}" >/dev/null 2>&1 || { echo "flaky: cannot resolve base $base" >&2; exit 2; }
 count=20
 list=$(mktemp)
 summary=$(mktemp)
@@ -13,7 +19,7 @@ trap 'rm -f "$list" "$summary"' EXIT
 
 # changed prints the names of the Test functions of a Go test file that hold
 # a line changed since base: a line the diff adds, or the line a removal
-# follows. A change outside a Test function, in a helper, counts for none.
+# follows. A helper change selects every test in the package conservatively.
 # Every line of a file that is new since base counts as changed.
 changed() {
 	if git cat-file -e "$base:./$1" 2>/dev/null; then
@@ -25,6 +31,8 @@ changed() {
 				if (n == 0) printf "%d ", a[1]
 				for (i = 0; i < n; i++) printf "%d ", a[1] + i
 			}')
+		# The caller also selects unchanged tests affected by production edits.
+		[ -n "$lines" ] || all=1
 	else
 		all=1
 		lines=
@@ -33,14 +41,20 @@ changed() {
 		BEGIN { n = split(lines, l, " "); for (i = 1; i <= n; i++) hit[l[i]] = 1 }
 		/^func / {
 			cur = ""
-			if ($0 ~ /^func Test[A-Za-z0-9_]*\([A-Za-z0-9_]* \*testing\.T\)/) {
+			if ($0 ~ /^func Test[^ (]*[ \t]*\(/) {
 				cur = substr($0, 6)
-				sub(/\(.*/, "", cur)
+				sub(/[ \t(].*/, "", cur)
+				names[cur] = 1
 			}
 		}
+		/^(var|const|type|import|package)[ \t(]/ { cur = "" }
 		(all || NR in hit) && cur != "" { found[cur] = 1 }
-		/^}/ { cur = "" }
-		END { for (name in found) print name }' "$1"
+		NR in hit && cur == "" && $0 !~ /^[ \t]*$/ { uncertain = 1 }
+		/^}/ || /^func .*}[ \t]*(\/\/.*)?$/ { cur = "" }
+		END {
+			if (uncertain || (all && length(names) == 0)) print "Test.*"
+			else { for (name in found) print name }
+		}' "$1"
 }
 
 for file in "$@"; do

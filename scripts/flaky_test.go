@@ -176,7 +176,7 @@ func TestOK(t *testing.T) {
 	}
 }
 
-func TestFlakyShSaysSoWhenNoTestFunctionChanged(t *testing.T) {
+func TestFlakyShRunsAffectedTestsWhenOnlyAHelperChanged(t *testing.T) {
 	t.Parallel()
 	r := newFlakyRepo(t)
 	r.write("p/p_test.go", `package p
@@ -209,9 +209,81 @@ func TestAlwaysFails(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			out, code := r.flaky(t, files...)
+			if len(files) > 0 {
+				if code == 0 || !strings.Contains(out, "TestAlwaysFails failed on run 1 of 20") {
+					t.Errorf("helper change: exit = %d, output = %s, want the affected test to run", code, out)
+				}
+				return
+			}
 			if code != 0 || strings.TrimSpace(out) != "flaky: no new or changed tests" {
 				t.Errorf("flaky.sh exited %d with:\n%s\nwant 0 with %q", code, out, "flaky: no new or changed tests")
 			}
 		})
+	}
+}
+
+func TestFlakyShUsesTheProposalBaseForFirstAndLastSteps(t *testing.T) {
+	t.Parallel()
+	r := newFlakyRepo(t)
+	r.write("p/first_test.go", "package p\nimport \"testing\"\nfunc TestFirst(t *testing.T) {}\n")
+	r.commit("first step")
+	r.write("p/last_test.go", "package p\nimport \"testing\"\nfunc TestLast(t *testing.T) {}\n")
+	r.commit("last step")
+	out, code := r.flaky(t, "--base", "HEAD~2", "p/first_test.go", "p/last_test.go")
+	if code != 0 || !strings.Contains(out, "TestFirst|TestLast") || !strings.Contains(out, "-race -count=20") {
+		t.Fatalf("exit = %d, output = %s, want both steps with 20 race repetitions", code, out)
+	}
+}
+
+func TestFlakyShSelectsATestWithAMultilineSignature(t *testing.T) {
+	t.Parallel()
+	r := newFlakyRepo(t)
+	r.write("p/answer_test.go", "package p\nimport \"testing\"\nfunc TestAnswer(\n t *testing.T,\n) {\n t.Fatal(\"selected test ran\")\n}\n")
+	r.commit("multiline test")
+	out, code := r.flaky(t, "p/answer_test.go")
+	if code == 0 || !strings.Contains(out, "TestAnswer failed on run 1 of 20") {
+		t.Fatalf("exit = %d, output = %s, want the multiline test to run", code, out)
+	}
+}
+
+func TestFlakyShSelectsOnlyTheAddedTestWithATrailingBlankLine(t *testing.T) {
+	t.Parallel()
+	r := newFlakyRepo(t)
+	base := "package p\nimport \"testing\"\nfunc TestUnchanged(t *testing.T) { t.Fatal(\"unchanged test ran\") }\n"
+	r.write("p/answer_test.go", base)
+	r.commit("base tests")
+	r.write("p/answer_test.go", base+"\nfunc TestAdded(t *testing.T) {\n t.Log(\"added test ran\")\n}\n\n")
+	r.commit("added test")
+	out, code := r.flaky(t, "p/answer_test.go")
+	if code != 0 || !strings.Contains(out, "-run '^(TestAdded)$'") {
+		t.Fatalf("exit = %d, output = %s, want only TestAdded", code, out)
+	}
+}
+
+func TestFlakyShRunsPackageTestsWhenAVariableAfterAOneLineTestChanges(t *testing.T) {
+	t.Parallel()
+	r := newFlakyRepo(t)
+	base := "package p\nimport \"testing\"\nfunc TestA(t *testing.T) {}\nvar expected = 42\nfunc TestB(t *testing.T) {\n if Answer() != expected { t.Fatal(\"shared variable changed\") }\n}\n"
+	r.write("p/answer_test.go", base)
+	r.commit("base tests")
+	r.write("p/answer_test.go", strings.Replace(base, "expected = 42", "expected = 41", 1))
+	r.commit("changed shared variable")
+	out, code := r.flaky(t, "p/answer_test.go")
+	if code == 0 || !strings.Contains(out, "TestB failed on run 1 of 20") {
+		t.Fatalf("exit = %d, output = %s, want the test that uses the shared variable to run", code, out)
+	}
+}
+
+func TestFlakyShRunsPackageTestsWhenASeparateHelperChanges(t *testing.T) {
+	t.Parallel()
+	r := newFlakyRepo(t)
+	r.write("p/helper_test.go", "package p\nfunc want() int { return 42 }\n")
+	r.write("p/answer_test.go", "package p\nimport \"testing\"\nfunc TestAnswer(t *testing.T) {\n if want() != 42 { t.Fatal(\"helper changed\") }\n}\n")
+	r.commit("base tests")
+	r.write("p/helper_test.go", "package p\nfunc want() int { return 41 }\n")
+	r.commit("changed helper")
+	out, code := r.flaky(t, "p/helper_test.go")
+	if code == 0 || !strings.Contains(out, "TestAnswer failed on run 1 of 20") {
+		t.Fatalf("exit = %d, output = %s, want the package tests to run", code, out)
 	}
 }

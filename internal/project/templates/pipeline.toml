@@ -15,9 +15,15 @@ verify_red = true                     # a new test must fail on the code of the 
 
 # Checks of your own (spec section 12). typecheck and test run at every
 # checkpoint, full before istari pr open; any other name runs at both, and a
-# table says when: at = ["checkpoint"], ["pr"] or both. {files} and {dirs}
+# table says when: at = ["checkpoint"], ["pr"], ["delivery"] or a combination.
+# Delivery runs the union of pr and delivery checks. {files} and {dirs}
 # are the test files a slice changed and their directories, so a checkpoint
 # runs the slice's tests; test_files says which files are tests.
+# Final checks use the complete proposal diff; {base} is its resolved base.
+# concurrency defaults to 1. needs lists successful prerequisites.
+# exclusive defaults to true. Set false only for independent readers.
+# reuse defaults to false. Only reproducible non-exclusive Go tests can reuse;
+# race, flaky and required repetitions always run. CI remains independent.
 # Go:
 #   test       = "go test -short {dirs}"
 #   format     = "test -z \"$(gofmt -l .)\""

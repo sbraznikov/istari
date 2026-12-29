@@ -47,6 +47,15 @@ It does not move HEAD, change the worktree index or push the ticket branch.
 Configured checkpoint checks run on the captured content. A recovery save is separate from TDD evidence.
 `istari pr open` commits and publishes final content after the required delivery checks.
 
+In this repository, checkpoints run formatting and fast affected-package tests.
+They retain `verify_red` against the previous snapshot. Checkpoints run no vet,
+lint, full suite, race or flaky check. Before each PR opening or update, code
+runs all final checks. Flaky selects tests across the complete proposal diff,
+including earlier steps, and runs 20 repetitions under `-race`.
+Failed required checks stop admission. Skipped and canceled checks cannot pass a gate.
+Legacy custom pipelines retain their configured moments and commands.
+See [check scheduling](docs/check-scheduling.md) for measurements and configuration.
+
 Private snapshot refs and recovery metadata stay in the local repository clone.
 They survive daemon restart, implementer change and worktree loss while that clone remains.
 Cleanup keeps recovery refs and their owning clone by default, including for unfinished tickets without a worktree.

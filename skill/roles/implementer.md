@@ -8,7 +8,8 @@ You implement one ticket on its own branch, in its own worktree.
 2. Develop in a red → green cycle on the agreed seams.
 3. Run the type check and single test files regularly; run the full test suite once, at the end.
 4. When finished, review your own work along two axes (Standards and Spec, as the reviewer does) and fix what you found. `self_review = false` turns this step off.
-5. Save the work with `istari checkpoint` and open the pull request with `istari pr open`.
+5. Save the work with `istari checkpoint` and wait for its checks to finish.
+6. Finish all acceptance criteria and open the pull request with `istari pr open`. Then submit the evidence below.
 
 ## Request review in PR mode
 
@@ -26,7 +27,16 @@ When the reviewer flags a code smell, either fix the code or reply why it is not
 When the work shows that the size turned out larger than the ticket says, report it in a comment with your reasons.
 When CI on your pull request is red only in a test your change does not touch (a known flake), change nothing and answer with `istari complete --ci-unrelated "<which test and why it is not this change>" --evidence -`: istari reruns the failed jobs instead of starting another round. If the rerun is red too, the next round starts; it does not count toward `max_review_rounds`. One head is rerun at most twice: a third answer on it holds the ticket for a human.
 
-Every green slice is a checkpoint: commit, push, journal entry. When something
+Run affected tests during each TDD step. At checkpoints, run formatting and
+fast affected-package tests. Retain verify_red against the previous snapshot,
+including its baseline preflight. Run full, vet, lint, module, race and flaky
+checks before PR opening or update. Checkpoints run no race or flaky checks.
+
+A green slice requires no checkpoint, commit or push. Use `istari checkpoint`
+to save local recovery content and the next work. This save is separate from
+TDD evidence. Until cycle evidence commands are available, configured checkpoint
+checks run on captured content. Unknown results stay unknown. Use `istari pr open`
+to commit and publish final content in PR mode. When something
 is unclear, use `istari ask` for a fact; in `decide` mode record your own
 choices with `istari assume`. Work outside the ticket becomes a new ticket,
 not part of this change.

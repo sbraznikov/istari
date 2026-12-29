@@ -195,6 +195,8 @@ func (c *Checkpoints) zoneExtension(ctx context.Context, ws Workspace, dir strin
 // first. It reports whether it could judge, and whether the slice's tests
 // passed there.
 func (c *Checkpoints) onPrevious(ctx context.Context, ws Workspace, dir, prev, prevTest string, tests, gone []string, test pipeline.Check) (judged, passed bool, err error) {
+	c.ws.scheduler.mu.Lock()
+	defer c.ws.scheduler.mu.Unlock()
 	if prevTest == "red" {
 		return false, false, nil
 	}
@@ -270,6 +272,12 @@ func commitLeftovers(ctx context.Context, run Run, message string) error {
 // the end of its output. The agent wrote the code it runs, so it runs without
 // the daemon's secrets, and its whole process group ends at the timeout.
 func runCheck(ctx context.Context, dir, command string) (bool, string) {
+	passed, output, _ := runCheckStatus(ctx, dir, command)
+	return passed, output
+}
+
+// runCheckStatus distinguishes interrupted work from a command failure.
+func runCheckStatus(ctx context.Context, dir, command string) (bool, string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
@@ -279,6 +287,13 @@ func runCheck(ctx context.Context, dir, command string) (bool, string) {
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
+	// A shell can exit while a background child still runs. Stop the group
+	// also after ordinary exit; Wait has already reaped the command itself.
+	if cmd.Process != nil {
+		if cleanup := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); cleanup != nil && !errors.Is(cleanup, syscall.ESRCH) {
+			err = errors.Join(err, cleanup)
+		}
+	}
 	tail := string(out)
 	if len(tail) > 1500 {
 		tail = "…" + tail[len(tail)-1500:]
@@ -286,28 +301,7 @@ func runCheck(ctx context.Context, dir, command string) (bool, string) {
 	if ctx.Err() != nil {
 		tail += "\n[stopped after " + checkTimeout.String() + "]"
 	}
-	return err == nil, strings.TrimSpace(tail)
-}
-
-// recordCheck runs the command of a check in the run's worktree and records
-// it in entry by name: green, or red with its output kept. It tells whether
-// the check passed, with that output. The log gets check.started and
-// check.ended of the run at moment (spec section 8).
-func (w *Workspaces) recordCheck(ctx context.Context, run Run, moment string, entry *journal.CheckpointEntry, name, command string) (bool, string, error) {
-	passed, output, err := w.timedCheck(ctx, run, moment, name, func() (bool, string) { return runCheck(ctx, run.Dir, command) })
-	if err != nil {
-		return false, "", err
-	}
-	if passed {
-		entry.Checks[name] = "green"
-		return true, output, nil
-	}
-	entry.Checks[name], entry.Red = "red", true
-	if entry.Failures == nil {
-		entry.Failures = map[string]string{}
-	}
-	entry.Failures[name] = output
-	return false, output, nil
+	return err == nil, strings.TrimSpace(tail), ctx.Err() != nil
 }
 
 // timedCheck runs check between a check.started and a check.ended of the

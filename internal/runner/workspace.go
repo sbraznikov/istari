@@ -92,6 +92,8 @@ type Workspaces struct {
 	checked map[string]time.Time
 
 	fetches fetches
+
+	scheduler checkScheduler
 }
 
 // fetches are the git fetches running, one per clone at most.
