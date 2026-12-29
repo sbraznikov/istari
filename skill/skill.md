@@ -21,3 +21,13 @@ When istari starts you as an agent, your identity is in the environment:
 - `istari checkpoint` — record progress; istari runs the checks itself.
 
 You have no GitHub token: pushing and opening pull requests go through istari.
+
+## Requests and recovery
+
+When the project configures `[requests]`, put progress in a checkpoint. Ask one question in the project language.
+Use `istari ask "<question>?" --kind technical --context "<evidence>"` for a technical blocker.
+After a failed format checkpoint, use `--kind format`. Leave the files unchanged and stop on the hold.
+Use `--kind dependency --dependency <ref>` for an open hard need.
+Use `--kind owner` with context, two or more `--option "choice | consequence"` values, `--recommend <number>` and `--reason "<reason>"` for an owner decision.
+A technical answer cannot authorize a change to requirements. Keep the spec approval process.
+Save the remaining work after the semicolon in a checkpoint. A checkpoint does not replace accepted completion.

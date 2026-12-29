@@ -52,6 +52,9 @@ const FindingReply Kind = "reply"
 // member's comment verbatim, and Link; reply uses Text and Reply; the others
 // their own part.
 type Entry struct {
+	Route       string                 `json:"route,omitempty"`
+	Recipient   string                 `json:"recipient,omitempty"`
+	Evidence    string                 `json:"evidence,omitempty"`
 	TargetCI    *TargetCIEntry         `json:"target_ci,omitempty"`
 	Approval    *ApprovalEntry         `json:"approval,omitempty"`
 	Publication *PublicationEntry      `json:"publication,omitempty"`

@@ -65,7 +65,15 @@ type Limits struct {
 }
 
 // Pipeline is a repository's pipeline.
+type Requests struct {
+	Owner       string `toml:"owner"`
+	Coordinator string `toml:"coordinator"`
+	Language    string `toml:"language"`
+	GoFormat    bool   `toml:"go_format"`
+}
+
 type Pipeline struct {
+	Requests Requests `toml:"requests"`
 	Delivery struct {
 		Mode            string `toml:"mode"`
 		TargetBranch    string `toml:"target_branch"`
@@ -224,6 +232,9 @@ func (p Pipeline) Warnings() []string {
 // And it checks the [merge] keys the merge stage reads: a mistyped
 // irreversible_paths would let auto mode merge what it protects (spec 4.8).
 func (p Pipeline) Validate() error {
+	if q := p.Requests; q != (Requests{}) && (strings.TrimSpace(q.Owner) == "" || (q.Language != "ru" && q.Language != "en")) {
+		return fmt.Errorf("requests requires owner and language ru or en")
+	}
 	if p.Delivery.Mode != "" && p.Delivery.Mode != "pull_request" && p.Delivery.Mode != "direct" {
 		return fmt.Errorf("%s: delivery.mode must be pull_request or direct", Path)
 	}

@@ -157,3 +157,9 @@ func (t *Tasks) setPause(ctx context.Context, actor, project string, paused bool
 		return err
 	})
 }
+
+// DispatchPaused checks both the installation and the project.
+func (t *Tasks) DispatchPaused(ctx context.Context, project string) (bool, error) {
+	d, err := t.dispatchState(ctx)
+	return d.PausedAll || slices.Contains(d.PausedProjects, project), err
+}

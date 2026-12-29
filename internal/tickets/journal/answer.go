@@ -13,6 +13,7 @@ import (
 
 // Reply is an answer to one of a ticket's open questions (spec section 4.6).
 type Reply struct {
+	FormatRecovery bool
 	// Question is the id of the question it answers. Empty: the open
 	// question whose id the text names, else the oldest open one.
 	Question string
@@ -63,6 +64,11 @@ func (j *Journal) Answer(ctx context.Context, holds *core.Tickets, ref tickets.R
 				id = q
 				break
 			}
+		}
+	}
+	for _, q := range entries {
+		if q.Kind == Question && q.ID == id && q.Route != "" && r.Actor != "human:"+q.Recipient && (q.Route != "format" || r.Actor != "system" || !r.FormatRecovery) {
+			return Entry{}, &core.Error{Code: core.CodeInvalidState, Message: "only the assigned recipient can answer this request"}
 		}
 	}
 	if r.Rejected && !specApproval(entries, id) {

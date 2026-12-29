@@ -332,6 +332,7 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 	prOpen.Flags().StringVar(&prTitle, "title", "", "the pull request's title")
 	prOpen.Flags().StringVar(&prBody, "body-file", "", "the description: Summary, Evidence, Merge Danger; - reads standard input")
 	pr.AddCommand(prOpen)
+	var request api.AskRequest
 	ask := writeCommand(opts, &cobra.Command{
 		Use: "ask \"<question>\"", Short: "For an agent: ask a human; the ticket is held needs_input and the run ends until the answer", Args: Args(cobra.ExactArgs(1)),
 	}, func(cmd *cobra.Command, args []string, key string) error {
@@ -340,12 +341,22 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 			return err
 		}
 		var q journal.Entry
-		if err := opts.call(cmd, "ask", key, api.AskRequest{Actor: actor, Question: args[0]}, &q); err != nil {
+		request.Actor, request.Question = actor, args[0]
+		if err := opts.call(cmd, "ask", key, request, &q); err != nil {
 			return err
 		}
-		rows := [][]string{{q.ID, q.Text}, {"", heldNote}}
+		rows := [][]string{{q.ID, q.Text}}
+		if q.Kind == journal.Question {
+			rows = append(rows, []string{"", heldNote})
+		}
 		return render(cmd.OutOrStdout(), opts, q, []string{"QUESTION", "TEXT"}, rows)
 	})
+	ask.Flags().StringVar(&request.Kind, "kind", "", "technical, owner, format or dependency")
+	ask.Flags().StringVar(&request.Context, "context", "", "diagnostic evidence or decision context")
+	ask.Flags().StringArrayVar(&request.Options, "option", nil, "choice | consequence (repeat for each choice)")
+	ask.Flags().IntVar(&request.Recommend, "recommend", 0, "recommended option number, starting at 1")
+	ask.Flags().StringVar(&request.Reason, "reason", "", "reason for the recommendation")
+	ask.Flags().StringVar(&request.Dependency, "dependency", "", "existing hard dependency ref")
 	assume := writeCommand(opts, &cobra.Command{
 		Use: "assume \"<assumption>\"", Short: "For an agent: record a choice it made on its own; refused in the questions mode hold", Args: Args(cobra.ExactArgs(1)),
 	}, func(cmd *cobra.Command, args []string, key string) error {

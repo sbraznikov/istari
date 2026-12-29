@@ -1014,3 +1014,42 @@ func TestTheRunOfTheNewTestsOnThePreviousCodeIsTheCheckVerifyRed(t *testing.T) {
 		t.Fatalf("check events = %q, want %q", got, want)
 	}
 }
+
+func TestFormatRecoveryUsesOnlyTheFailedSnapshot(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"format", "newer", "symlink"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newCheckpointsWith(t, `[checks.format]
+run = 'test -z "$(gofmt -l .)"'
+at = ["checkpoint"]
+`)
+			path := filepath.Join(f.ws.Dir, "example.go")
+			write(t, path, "package example\nfunc  example( ){}\n")
+			cp := f.checkpoint(t, "partial; run tests")
+			if mode == "newer" {
+				write(t, path, "package newer\n")
+			}
+			if mode == "symlink" {
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("src.txt", path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			entry, err := f.cp.RepairFormat(ctx, f.ws, cp)
+			if mode != "format" {
+				if err == nil {
+					t.Fatal("accepted changed work")
+				}
+				return
+			}
+			if err != nil || entry.Checkpoint.Checks["format"] != "green" {
+				t.Fatalf("repair %v %+v", err, entry)
+			}
+			if _, err := f.cp.RepairFormat(ctx, f.ws, cp); err == nil {
+				t.Fatal("repeated stale repair")
+			}
+		})
+	}
+}

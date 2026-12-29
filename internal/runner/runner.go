@@ -888,6 +888,19 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 		note = n.RefusalNote()
 	}
 	spec.Brief = r.brief(bg, task, tk, run.Dir, conflicts, siblings, spec.Permissions.Commands, note, run.ReviewInput)
+	if mainFile != nil {
+		if data, readErr := mainFile(pipeline.Path); readErr == nil {
+			if config, parseErr := pipeline.Parse(data); parseErr == nil && config.Requests.Owner != "" {
+				spec.Brief += "\nRequest policy. Write one question in " + config.Requests.Language + ". Use istari ask --kind technical --context <evidence> for technical blockers. Use --kind format after a red format checkpoint. Use --kind dependency --dependency <ref> for open hard needs. For decisions use --kind owner --context <context> --option 'choice | consequence' (repeat) --recommend <number> --reason <why>. Only the owner can approve requirement changes. Never send a progress report as a question."
+			}
+		}
+	}
+	var baseline string
+	canContinue := run.Harness == "codex" && run.Role == "implementer"
+	if canContinue {
+		baseline, err = captureRecoveryContent(bg, run.Dir)
+		canContinue = err == nil
+	}
 	// The run starts with a whole lease, or not at all.
 	renewed, err := started()
 	if err != nil {
@@ -919,81 +932,118 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 
 	over := make(chan string, 1) // why the run budget is spent
 	var seen streamed
-	streamDone := make(chan struct{})
-	go func() {
-		defer close(streamDone)
-		seen = r.stream(bg, run, sess.Events(), over)
-	}()
-	waited := make(chan harness.Result, 1)
-	go func() {
-		res, err := sess.Wait()
-		if err != nil {
-			res.ExitCode, res.Reason = -1, err.Error()
-		}
-		waited <- res
-	}()
-
 	renew := time.NewTicker(r.opts.Lease / 3)
 	defer renew.Stop()
+	deadline := time.Now().Add(r.opts.Timeout)
 	timeout := time.NewTimer(r.opts.Timeout)
 	defer timeout.Stop()
 	var end *ending
-	stopWith := func(e ending) {
-		if end == nil {
-			end = &e
-			if err := sess.Stop(stopGrace); err != nil {
-				log.Printf("istari: run %s: stop: %v", run.ID, err)
-			}
-		}
-	}
 	var res harness.Result
-	done := ctx.Done()
-loop:
-	for {
-		select {
-		case res = <-waited:
-			break loop
-		case <-renew.C:
-			current, err := r.tickets.Get(bg, task.Ticket)
-			switch {
-			case err == nil && current.State.Finished():
-				// The ticket ended and canceled its tasks with it (spec 4.1):
-				// the run stops, its work is saved, and the task stays
-				// canceled.
-				stopWith(ending{reason: "the ticket is " + string(current.State), outcome: func(context.Context, core.Lease) error { return nil }, save: true})
-				continue
-			case err == nil && current.Hold != "":
-				// The ticket was put on hold (paused): the run stops, its work
-				// is saved, and the task waits until the hold is lifted.
-				// The lease is still renewed while the agent stops.
-				stopWith(ending{reason: "the ticket is on hold (" + current.Hold + ")", outcome: r.tasks.Release, released: true, save: true})
+	var prior harness.Usage
+	for attempt := 0; ; attempt++ {
+		streamDone := make(chan struct{})
+		go func() {
+			defer close(streamDone)
+			seen = r.stream(bg, run, sess.Events(), over, prior)
+		}()
+		waited := make(chan harness.Result, 1)
+		go func() {
+			res, err := sess.Wait()
+			if err != nil {
+				res.ExitCode, res.Reason = -1, err.Error()
 			}
-			l, err := r.tasks.Renew(bg, lease)
-			var e *core.Error
-			switch {
-			case err == nil:
-				lease = l
-			case errors.As(err, &e):
-				// The claim is gone (expired, taken): the work is not this
-				// run's any more.
-				stopWith(ending{reason: "the lease was lost: " + err.Error(), outcome: func(context.Context, core.Lease) error { return nil }})
-			default:
-				log.Printf("istari: run %s: renewing the lease: %v; trying again", run.ID, err)
+			waited <- res
+		}()
+
+		stopWith := func(e ending) {
+			if end == nil {
+				end = &e
+				if err := sess.Stop(stopGrace); err != nil {
+					log.Printf("istari: run %s: stop: %v", run.ID, err)
+				}
 			}
-		case <-timeout.C:
-			reason := fmt.Sprintf("timeout after %s", r.opts.Timeout)
-			stopWith(ending{reason: reason, outcome: r.failWith(reason), save: true})
-		case reason := <-over:
-			stopWith(ending{reason: reason, outcome: r.blockForBudget(tk.Ref), save: true})
-		case who := <-stop:
-			reason := "stopped by " + who
-			stopWith(ending{reason: reason, outcome: r.failWith(reason), save: true})
-		case <-done:
-			done = nil // once: then wait for the process
-			stopWith(ending{reason: "the runner stopped", outcome: r.tasks.Release, released: true})
+		}
+		done := ctx.Done()
+	loop:
+		for {
+			select {
+			case res = <-waited:
+				break loop
+			case <-renew.C:
+				current, err := r.tickets.Get(bg, task.Ticket)
+				switch {
+				case err == nil && current.State.Finished():
+					// The ticket ended and canceled its tasks with it (spec 4.1):
+					// the run stops, its work is saved, and the task stays
+					// canceled.
+					stopWith(ending{reason: "the ticket is " + string(current.State), outcome: func(context.Context, core.Lease) error { return nil }, save: true})
+					continue
+				case err == nil && current.Hold != "":
+					// The ticket was put on hold (paused): the run stops, its work
+					// is saved, and the task waits until the hold is lifted.
+					// The lease is still renewed while the agent stops.
+					stopWith(ending{reason: "the ticket is on hold (" + current.Hold + ")", outcome: r.tasks.Release, released: true, save: true})
+				}
+				l, err := r.tasks.Renew(bg, lease)
+				var e *core.Error
+				switch {
+				case err == nil:
+					lease = l
+				case errors.As(err, &e):
+					// The claim is gone (expired, taken): the work is not this
+					// run's any more.
+					stopWith(ending{reason: "the lease was lost: " + err.Error(), outcome: func(context.Context, core.Lease) error { return nil }})
+				default:
+					log.Printf("istari: run %s: renewing the lease: %v; trying again", run.ID, err)
+				}
+			case <-timeout.C:
+				reason := fmt.Sprintf("timeout after %s", r.opts.Timeout)
+				stopWith(ending{reason: reason, outcome: r.failWith(reason), save: true})
+			case reason := <-over:
+				stopWith(ending{reason: reason, outcome: r.blockForBudget(tk.Ref), save: true})
+			case who := <-stop:
+				reason := "stopped by " + who
+				stopWith(ending{reason: reason, outcome: r.failWith(reason), save: true})
+			case <-done:
+				done = nil // once: then wait for the process
+				stopWith(ending{reason: "the runner stopped", outcome: r.tasks.Release, released: true})
+			}
+		}
+		<-streamDone
+		if res.Usage.CostUSD > 0 {
+			seen.usage = prior.Add(res.Usage)
+		} else if canContinue {
+			seen.usage.InputTokens = max(seen.usage.InputTokens, prior.InputTokens+res.Usage.InputTokens)
+			seen.usage.OutputTokens = max(seen.usage.OutputTokens, prior.OutputTokens+res.Usage.OutputTokens)
+		}
+		res.Usage = seen.usage
+		if end != nil || !canContinue || seen.limit != nil || res.BudgetSpent || res.ExitCode != 0 || res.Failed || ctx.Err() != nil {
+			break
+		}
+		if attempt > 0 || len(stop) > 0 || len(over) > 0 || !time.Now().Before(deadline) {
+			break
+		}
+		msg, ok := r.continuation(ctx, &run, baseline, seen.usage)
+		if !ok {
+			break
+		}
+		renewed, err := r.tasks.Renew(ctx, lease)
+		if err != nil || len(stop) > 0 || ctx.Err() != nil || !time.Now().Before(deadline) {
+			break
+		}
+		lease = renewed
+		prior = seen.usage
+		if run.BudgetUSD > 0 {
+			spec.MaxBudgetUSD = run.BudgetUSD - prior.CostUSD
+		}
+		spec.Brief += "\n\n" + msg
+		sess, err = h.Start(bg, spec)
+		if err != nil {
+			res.ExitCode = -1
+			res.Reason = err.Error()
+			break
 		}
 	}
-	<-streamDone
 	if end == nil && res.BudgetSpent {
 		// The harness ended the run at its own cap, the run budget: the same
 		// end as istari's own budget stop (spec sections 7.2 and 7.5).
@@ -1025,6 +1075,13 @@ loop:
 		// A runner that stops while the agent finishes its work keeps the
 		// work: a completed run completes its task even then.
 		reason, outcome = end.reason, end.outcome
+	}
+	if canContinue && end == nil && !completed && strings.Contains(reason, "without istari complete") {
+		if ref, err := tickets.ParseRef(run.Ticket); err == nil {
+			if err := r.opts.Journal.Append(bg, ref, journal.Entry{Kind: journal.Note, Actor: "system", ID: run.ID + "-exit", Text: reason + ". No further continuation is available for this run."}); err != nil {
+				log.Printf("record exit: %v", err)
+			}
+		}
 	}
 	r.end(bg, run, res, seen.usage, reason)
 	if held, err := ended(); err == nil {
@@ -1103,14 +1160,13 @@ type streamed struct {
 // stream writes the harness's events to the transcript and the log, and
 // returns what it saw. It sends over why, when the run passes its cost or its
 // token limit.
-func (r *Runner) stream(ctx context.Context, run Run, events <-chan harness.Event, over chan<- string) streamed {
+func (r *Runner) stream(ctx context.Context, run Run, events <-chan harness.Event, over chan<- string, total harness.Usage) streamed {
 	t := &transcript{path: run.Transcript, max: r.opts.TranscriptMax}
 	defer func() {
 		if err := t.close(); err != nil {
 			log.Printf("istari: run %s: transcript: %v", run.ID, err)
 		}
 	}()
-	var total harness.Usage
 	var seen streamed
 	worked := false
 	for e := range events {
@@ -1351,4 +1407,77 @@ func checkCommands(checks pipeline.Checks) []harness.Command {
 		cmds = append(cmds, harness.Command{Words: w})
 	}
 	return cmds
+}
+
+// continuation uses the persisted checkpoint and the existing lease. The
+// previous process has exited and its event stream has drained.
+func (r *Runner) continuation(ctx context.Context, run *Run, baseline string, used harness.Usage) (string, bool) {
+	ref, err := tickets.ParseRef(run.Ticket)
+	if err != nil {
+		return "", false
+	}
+	current, err := r.runs.Get(ctx, run.ID)
+	if err != nil || current.Completed != "" || current.Yielded != "" || current.Rejected != "" || current.State != RunRunning {
+		return "", false
+	}
+	tk, err := r.tickets.Get(ctx, run.Ticket)
+	if err != nil || tk.Hold != "" || tk.State.Finished() {
+		return "", false
+	}
+	if paused, err := r.tasks.DispatchPaused(ctx, tk.Project); err != nil || paused {
+		return "", false
+	}
+	// The running record has no final usage yet. Charge the first session
+	// against both limits before handing the remainder to the next session.
+	if r.opts.DailyBudgetUSD > 0 {
+		runs, err := r.runs.List(ctx)
+		if err != nil {
+			return "", false
+		}
+		left := r.opts.DailyBudgetUSD - DailySpend(runs, r.opts.Clock())
+		if left <= used.CostUSD {
+			return "", false
+		}
+		if run.BudgetUSD == 0 || left < run.BudgetUSD {
+			run.BudgetUSD = left
+		}
+	}
+	if left, _, capped, err := r.budgetLeft(ctx, tk); err != nil {
+		return "", false
+	} else if capped {
+		if left <= used.CostUSD {
+			return "", false
+		}
+		if left < run.BudgetUSD {
+			run.BudgetUSD = left
+		}
+	}
+	if run.BudgetUSD > 0 && used.CostUSD >= run.BudgetUSD || r.opts.MaxRunTokens > 0 && used.InputTokens+used.OutputTokens >= int64(r.opts.MaxRunTokens) {
+		return "", false
+	}
+	entries, err := r.opts.Journal.Stored(ctx, ref)
+	if err != nil || len(journal.Summarize(entries).OpenQuestions) > 0 {
+		return "", false
+	}
+	var cp *journal.CheckpointEntry
+	for _, e := range entries {
+		if e.Checkpoint != nil && e.Actor == run.Agent() && !e.At.Before(run.Started) {
+			cp = e.Checkpoint
+		}
+	}
+	if cp == nil || cp.Snapshot == "" || cp.Content == "" || cp.Content == baseline || cp.Next == "" {
+		return "", false
+	}
+	actual, err := captureRecoveryContent(ctx, run.Dir)
+	if err != nil || actual != cp.Content {
+		return "", false
+	}
+	message := "Codex exited without accepted completion. Continue once from checkpoint " + cp.Snapshot + ". Remaining work: " + cp.Next
+	if current.CompletionRefusal != "" {
+		message += "\nPrevious refusal: " + current.CompletionRefusal
+	}
+	if err := r.opts.Journal.Append(ctx, ref, journal.Entry{Kind: journal.Note, Actor: "system", ID: run.ID + "-continue", Text: message}); err != nil {
+		return "", false
+	}
+	return message, true
 }

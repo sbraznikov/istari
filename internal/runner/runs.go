@@ -68,7 +68,8 @@ const (
 
 // Run is one attempt to execute a task by one agent (spec section 2).
 type Run struct {
-	ReviewInput *journal.CandidateIdentity `json:"review_input,omitempty"`
+	CompletionRefusal string                     `json:"completion_refusal,omitempty"`
+	ReviewInput       *journal.CandidateIdentity `json:"review_input,omitempty"`
 
 	ID         string        `json:"id"`
 	Task       string        `json:"task"`
@@ -368,4 +369,10 @@ func randomHex(n int) string {
 		panic(err)
 	}
 	return hex.EncodeToString(b)
+}
+
+// RefuseCompletion retains the most recent refusal without rejecting a later valid submission.
+func (r *Runs) RefuseCompletion(ctx context.Context, id, reason string) error {
+	_, err := r.update(ctx, id, "run.completion_refused", map[string]any{"run": id, "reason": reason}, func(run *Run) { run.CompletionRefusal = reason })
+	return err
 }

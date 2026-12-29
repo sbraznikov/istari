@@ -688,3 +688,33 @@ func TestWithoutColorsAMarkdownSpecChangeHasTheWrappedLinesOfItsText(t *testing.
 			"|---|---|\n"+
 			"| `size` | M |\n")
 }
+
+func TestMultilineAnswerKeepsSourceAndDraftThroughResizeAndRefusal(t *testing.T) {
+	t.Parallel()
+	item := waitingItems()[1]
+	item.Text = "Пример\ncode()\nЕщё?"
+	d := &decided{err: errors.New("access denied")}
+	m := decisionsScreen(t, []tui.WaitingItem{item}, tui.Options{Decide: d.decide})
+	send := func(key tea.KeyType) { next, _ := m.Update(tea.KeyMsg{Type: key}); m = next.(tui.Model) }
+	m = press(m, "e", "Ответ", "enter")
+	send(tea.KeyTab)
+	m = press(m, "down")
+	send(tea.KeyEnd)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 42, Height: 16})
+	m = next.(tui.Model)
+	m = press(m, "c", "да")
+	send(tea.KeyCtrlS)
+	if len(d.got) != 0 || !strings.Contains(m.View(), "> Пример\n> code()") {
+		t.Fatal(m.View())
+	}
+	m = press(m, "y")
+	if len(d.got) != 1 || d.got[0].Text != "Ответ\n> Пример\n> code()\n\n**Comment** да" || d.got[0].Item != item || !strings.Contains(m.View(), "access denied") || !strings.Contains(m.View(), "Ответ") {
+		t.Fatalf("%+v %s", d.got, m.View())
+	}
+	m = press(m, "esc", "esc", "e")
+	send(tea.KeyCtrlS)
+	press(m, "y", "esc")
+	if len(d.got) != 1 {
+		t.Fatal("empty draft sent")
+	}
+}

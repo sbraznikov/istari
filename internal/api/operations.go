@@ -110,8 +110,14 @@ type (
 		Text    string `json:"text"`    // why it is not a flaw in this place
 	}
 	AskRequest struct {
-		Actor    string `json:"actor"`
-		Question string `json:"question"` // verbatim, as the agent wrote it
+		Kind       string   `json:"kind,omitempty"`
+		Context    string   `json:"context,omitempty"`
+		Options    []string `json:"options,omitempty"`
+		Recommend  int      `json:"recommend,omitempty"`
+		Reason     string   `json:"reason,omitempty"`
+		Dependency string   `json:"dependency,omitempty"`
+		Actor      string   `json:"actor"`
+		Question   string   `json:"question"` // verbatim, as the agent wrote it
 	}
 	AssumeRequest struct {
 		Actor      string `json:"actor"`
@@ -529,6 +535,11 @@ func (s *Server) operations() map[string]operation {
 					return ok(nil)
 				}
 				if err := s.requirePullRequest(ctx, run, r.Evidence); err != nil {
+					if run.Harness == "codex" {
+						if recordErr := s.runs.RefuseCompletion(ctx, run.ID, err.Error()); recordErr != nil {
+							return nil, recordErr
+						}
+					}
 					return nil, err
 				}
 			}
@@ -636,7 +647,7 @@ func (s *Server) operations() map[string]operation {
 			if !isAgent {
 				return nil, &core.Error{Code: runner.CodeTokenInvalid, Message: "istari ask is for an agent: it needs the run token in ISTARI_TOKEN"}
 			}
-			q, err := s.questions.Ask(ctx, run, r.Question)
+			q, err := s.routeRequest(ctx, run, r)
 			return s.yieldOnQuestion(ctx, run, q, err)
 		}),
 		// assume is istari assume (spec 7.1): an agent's assumption in the

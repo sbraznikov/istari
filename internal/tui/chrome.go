@@ -239,6 +239,7 @@ func (m Model) helpLines() []string {
 	out = append(out, key(hint{"R", "expand run history in detail"}))
 	out = append(out, key(hint{"[ / ]", "select a recorded run; l opens its log"}))
 	out = append(out, key(hint{"d", "open PR diff"}))
+	out = append(out, key(hint{"e", "multiline answer · Tab select · v mark · q quote · c comment · Ctrl+S preview"}))
 	out = append(out, key(hint{"J / A", "toggle journal / previous answers"}))
 	return append(out, m.legendLines()...)
 }

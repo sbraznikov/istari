@@ -242,6 +242,9 @@ A hold set on a ticket with a running run stops the run with a checkpoint, as a 
 
 ### 4.2 Task states
 
+A successful process exit does not complete an implementation task. A Codex implementer can continue once in the same run under section 7.2.
+Only accepted completion advances the task. An exit without completion after the continuation uses the usual failure rules.
+
 An explicit reviewer dependency on implement alone permits a report in `in_progress` after implementation completes and a tracked PR exists.
 The report binds to the reviewed head and the task's round. A report for an old head or round remains history.
 It cannot advance the current work. Code checks the tracked PR head before acceptance and consumption, also after a daemon restart.
@@ -440,6 +443,48 @@ The project key `admission` (section 12) says whether the first condition applie
 **Checking in advance.** `istari ticket check` shows the deviations from the standard without changing anything. An agent with which a human is writing a specification can call it before creating the ticket.
 
 ### 4.6 The ticket as a journal and resuming work
+
+**Request policy.** A repository can enable structured questions in the pipeline file. The policy applies to new agent requests.
+Existing questions, system holds and repositories without the policy keep their previous behavior.
+The journal retains the route, recipient, author, evidence and answer. Retries use the original question ID.
+The local Decisions queue works without Slack. The configured decisions channel receives the normal question event.
+
+```toml
+[requests]
+owner = "alex"
+coordinator = "sam"
+language = "ru"
+go_format = true
+```
+
+Use a tracker login for each recipient. The owner and language are required. The language is `ru` or `en`.
+The coordinator is optional. The daemon checks project trust before routing technical requests.
+If the coordinator is missing or unavailable, the owner receives the queued request with a warning.
+Only the named recipient can answer the routed question. A technical answer cannot approve requirements or a spec change.
+A requirement change still uses the spec approval process. No new role or permanent agent is created.
+
+An agent sends one question of up to 200 characters and separate context.
+A report belongs in a checkpoint. An owner decision needs two or more choices, a consequence for each choice, a valid recommendation and a reason.
+For example, use the following command for a Russian project.
+
+```sh
+istari ask 'Какой срок хранения выбрать?' --kind owner --context 'Срок влияет на доступный объём диска.' \
+  --option '7 дней | Расход места ниже' --option '30 дней | Доступна история за месяц' \
+  --recommend 1 --reason 'Места хватит на все проекты.'
+```
+
+Use `--kind technical --context "…"` for diagnostic evidence.
+Use `istari ask "Waiting" --kind dependency --dependency gh:acme/web#7` for an existing open hard need during planning or implementation.
+The daemon uses `waiting_dependency`. It resumes through the dependency check and creates no question.
+
+**Format recovery.** The implementer saves a checkpoint and uses `--kind format` with evidence for a failed format check.
+The pipeline pass checks inactive worktrees on hold. It requires explicit `go_format` permission and the checkpoint check `test -z "$(gofmt -l .)"`.
+Only changed regular Go files in the matching worktree qualify. The daemon checks the snapshot, branch, base and content before writing.
+It sends file bytes to gofmt. Question text cannot select a command. The repair has a two-minute limit.
+The daemon records intent once per content tree. It verifies formatting and saves a checkpoint before answering only the matching question.
+If permission, evidence or verification is missing, the original question stays available for human action.
+An interrupted attempt stays visible without a second write. New content requires a fresh checkpoint.
+This procedure does not waive later checks, holds, dependencies, budgets or review.
 
 **Direct evidence.** The journal records complete accepted findings, discarded findings with reasons, stable finding IDs, replies, axis summaries and verdict. Every report records base, candidate and round.
 It also records the delivery intent and publication evidence of section 4.8. Recovery reconstructs delivery from this journal and remote refs.
@@ -846,6 +891,13 @@ In both modes a question that cannot be answered from the ticket and the code le
 For istari this session is an ordinary ticket author with no special role or permissions. `istari init` puts a skill into the repository so that the agent in the session knows the ticket standard and the `istari ticket create` and `istari ticket check` commands.
 
 ### 7.2 Runner and workspace
+
+After a clean Codex process exit without accepted completion, the runner can start one more session on the same task.
+The first process must have stopped. The latest checkpoint from this run must record changed content and a next step.
+The worktree must still match. The runner renews the lease and keeps the original timer, run token, transcript and cumulative usage limits.
+The continuation receives the remaining work and the last completion refusal. Model output cannot request a continuation.
+A stop, pause, open question, lost lease, usage limit, exhausted budget or timeout prevents continuation.
+The runner records the continuation or the failed exit in the journal.
 
 Recovery content and metadata live in private local Git refs in the repository clone.
 Worktree deletion does not delete these refs. A recreated worktree restores new, modified and deleted files from the latest complete save.
@@ -1507,6 +1559,10 @@ Use `ctrl+d`/`ctrl+u` for half-page scrolling and `pgdown`/`pgup` for pages.
 
 ### 10.3 Needs you
 
+For an ordinary question, `e` opens a multiline draft beside the original question. The draft stays bound to its ticket and question ID.
+The editor keeps source offsets across refresh, scrolling and resizing. A closed question or a refused write leaves the draft available to copy.
+Spec approval and rejection use their existing actions.
+
 ![Narrow detail](tui/decisions.png)
 
 Needs you counts unique tickets with actionable items. Multiple questions on one ticket count once.
@@ -1519,6 +1575,12 @@ Question and decision text keeps Markdown signs and wrapping. Use theme roles fo
 Reserve the footer input area for the current single-line answer prompt. The answer editor in #544 is separate.
 
 ### 10.4 Operator actions
+
+In the multiline editor, Enter adds a line. Use arrows, Home, End, Backspace and Delete to edit.
+Tab switches to the source. Move to the first character, press v to mark it and move to the end of the passage.
+Press q to insert a Markdown quote or c to add a quote with a comment. Edit each passage as ordinary text.
+Ctrl+S previews the complete draft. Use the arrow keys to scroll. Only y in preview sends the answer.
+Esc returns from preview to editing. Esc in the editor discards the draft.
 
 Use the existing API and operator identity. Preserve confirmations, prompt cancellation, authorization and refusal messages.
 Actions give pending feedback before their API command completes, then success or refusal, including pause and stop.

@@ -250,7 +250,9 @@ type Decision struct {
 // prompt is a decision in the footer: first its text input when it takes a
 // text, then its confirmation.
 type prompt struct {
-	d Decision
+	multiline bool
+	editor    answerEditor
+	d         Decision
 	// typing reports whether the text input is open.
 	typing bool
 	// label is what the text input asks for; question is the confirmation
@@ -347,6 +349,10 @@ func actionPrompt(it WaitingItem, key string) *prompt {
 	switch it.Kind {
 	case WaitingQuestion:
 		switch {
+		case !it.Spec && key == "e":
+			p := text(DecisionAnswer, "", "")
+			p.multiline = true
+			return p
 		case !it.Spec && key == "a":
 			return text(DecisionAnswer, "answer "+ref, "answer "+ref+" with")
 		case it.Spec && key == "a":

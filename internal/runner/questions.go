@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/tickets"
@@ -14,6 +15,7 @@ import (
 // Questions writes an agent's questions and assumptions to the ticket
 // journal (spec 4.6, 7.1): istari ask and istari assume.
 type Questions struct {
+	routing sync.Mutex
 	journal *journal.Journal
 	tickets *core.Tickets
 }
@@ -34,7 +36,7 @@ func (q *Questions) Ask(ctx context.Context, run Run, text string) (journal.Entr
 	if err != nil {
 		return journal.Entry{}, err
 	}
-	return q.ask(ctx, run, ref, entries, text)
+	return q.ask(ctx, run, ref, entries, text, journal.Entry{})
 }
 
 // QuestionSettings are the repository's [limits] for agent questions (spec
@@ -61,7 +63,7 @@ func (q *Questions) Assume(ctx context.Context, run Run, text string, s Question
 	if len(journal.Assumptions(entries)) >= s.MaxAssumptions {
 		// Beyond the limit a human decides, whatever the mode (spec 7.1).
 		question := fmt.Sprintf("The ticket has the limit of assumptions (max_assumptions = %d): a human decides. Is this assumption correct? %s", s.MaxAssumptions, text)
-		return q.ask(ctx, run, ref, entries, question)
+		return q.ask(ctx, run, ref, entries, question, journal.Entry{})
 	}
 	e := journal.Entry{Kind: journal.Assumption, Actor: run.Agent(), Text: text}
 	if err := q.journal.Append(ctx, ref, e); err != nil {
@@ -71,7 +73,7 @@ func (q *Questions) Assume(ctx context.Context, run Run, text string, s Question
 }
 
 // ask writes the question with the next id of the run and holds the ticket.
-func (q *Questions) ask(ctx context.Context, run Run, ref tickets.Ref, entries []journal.Entry, text string) (journal.Entry, error) {
+func (q *Questions) ask(ctx context.Context, run Run, ref tickets.Ref, entries []journal.Entry, text string, e journal.Entry) (journal.Entry, error) {
 	prefix := run.ID + "-q"
 	n := 1
 	for _, e := range entries {
@@ -79,7 +81,7 @@ func (q *Questions) ask(ctx context.Context, run Run, ref tickets.Ref, entries [
 			n++
 		}
 	}
-	e := journal.Entry{Kind: journal.Question, Actor: run.Agent(), ID: fmt.Sprintf("%s%d", prefix, n), Text: text}
+	e.Kind, e.Actor, e.ID, e.Text = journal.Question, run.Agent(), fmt.Sprintf("%s%d", prefix, n), text
 	if err := q.journal.Append(ctx, ref, e); err != nil {
 		return journal.Entry{}, err
 	}
@@ -90,4 +92,24 @@ func (q *Questions) ask(ctx context.Context, run Run, ref tickets.Ref, entries [
 		err = nil
 	}
 	return e, err
+}
+
+// Route records one addressed question and keeps the original routing on retries.
+func (q *Questions) Route(ctx context.Context, run Run, e journal.Entry) (journal.Entry, error) {
+	q.routing.Lock()
+	defer q.routing.Unlock()
+	ref, err := tickets.ParseRef(run.Ticket)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	entries, err := q.journal.Stored(ctx, ref)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	for _, old := range entries {
+		if old.Kind == journal.Question && strings.HasPrefix(old.ID, run.ID+"-q") && old.Route == e.Route && old.Text == e.Text && old.Evidence == e.Evidence {
+			return old, nil
+		}
+	}
+	return q.ask(ctx, run, ref, entries, e.Text, e)
 }

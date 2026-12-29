@@ -429,7 +429,22 @@ func (s *Server) RunWorkspaces(ctx context.Context) {
 func (s *Server) reconcile(ctx context.Context) {
 	all, err := s.tickets.List(ctx)
 	if err == nil {
-		err = s.engine.Reconcile(ctx, s.configured(all))
+		recheck := false
+		for _, tk := range s.configured(all) {
+			if tk.Hold != "needs_input" || tk.State != core.TicketInProgress {
+				continue
+			}
+			recheck = true
+			if recoveryErr := s.recoverFormat(ctx, tk); recoveryErr != nil {
+				log.Printf("format recovery %s: %v", tk.Ref, recoveryErr)
+			}
+		}
+		if recheck {
+			all, err = s.tickets.List(ctx)
+		}
+		if err == nil {
+			err = s.engine.Reconcile(ctx, s.configured(all))
+		}
 	}
 	if err != nil && ctx.Err() == nil {
 		log.Printf("istari: pipeline: %v", err)

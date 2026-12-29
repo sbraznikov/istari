@@ -26,6 +26,7 @@ import (
 // fakeHarness records what it was started with; each session ends when the
 // test says so, or when it is stopped.
 type fakeHarness struct {
+	codex   atomic.Bool
 	name    string
 	mu      sync.Mutex
 	started chan fakeSession
@@ -59,7 +60,12 @@ const fakeRefusalNote = "The fake harness refuses a command no rule allows."
 
 func (h *fakeHarness) RefusalNote() string { return fakeRefusalNote }
 
-func (h *fakeHarness) Name() string                { return h.name }
+func (h *fakeHarness) Name() string {
+	if h.codex.Load() {
+		return "codex"
+	}
+	return h.name
+}
 func (h *fakeHarness) Check(context.Context) error { return nil }
 
 // ReadHook and RunsGuard make the fake a harness that runs the git guard as
@@ -1206,5 +1212,40 @@ func TestRunnerPreservesNewerRecoveryEditsBeforeMainIntegration(t *testing.T) {
 	}
 	if !strings.Contains(s.spec.Brief, "newer.txt") || !strings.Contains(s.spec.Brief, "resume recovery work") {
 		t.Fatalf("startup brief = %s, want conflict path and recovery journal", s.spec.Brief)
+	}
+}
+
+func TestCodexContinuesOnceAfterSavingProgress(t *testing.T) {
+	t.Parallel()
+	f := newRunner(t, runner.RunnerOptions{DailyBudgetUSD: 5})
+	f.h.codex.Store(true)
+	_, task := f.readyTask(t, 81)
+	f.start(t)
+	first := f.session(t)
+	runs := runner.NewRuns(f.store, f.tasks, nil)
+	run, err := runs.ByToken(ctx, first.spec.Env["ISTARI_TOKEN"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(run.Dir, "new.txt"), "saved")
+	ws := runner.NewWorkspaces(f.store, runner.WorkspaceOptions{DataDir: f.data, Server: "file://" + f.root + "/remotes"})
+	cp := runner.NewCheckpoints(ws, journal.New(nil, f.store, nil), nil, "serialize")
+	if _, err := cp.Make(ctx, run, "part one; finish part two"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runs.RefuseCompletion(ctx, run.ID, "missing review evidence"); err != nil {
+		t.Fatal(err)
+	}
+	first.finish <- harness.Result{Usage: harness.Usage{CostUSD: 2}}
+	second := f.session(t)
+	if second.spec.MaxBudgetUSD != 3 {
+		t.Fatalf("remaining budget = %v", second.spec.MaxBudgetUSD)
+	}
+	if second.spec.Env["ISTARI_TOKEN"] != first.spec.Env["ISTARI_TOKEN"] || !strings.Contains(second.spec.Brief, "finish part two") || !strings.Contains(second.spec.Brief, "missing review evidence") {
+		t.Fatal(second.spec.Brief)
+	}
+	second.finish <- harness.Result{}
+	if failed := f.waitEvent(t, "task.failed"); failed.Ticket != task.Ticket {
+		t.Fatal(failed)
 	}
 }

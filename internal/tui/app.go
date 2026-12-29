@@ -192,6 +192,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.refusal = msg.err.Error()
 			return m, nil
 		}
+		if m.prompt != nil && m.prompt.multiline {
+			m.prompt = nil
+		}
 		m.opts.Projects = msg.statuses
 		m.project = min(m.project, max(len(msg.statuses)-1, 0))
 		m.feedback = "action completed"
@@ -224,9 +227,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The refusal of the last action shows until the next key.
 		m.refusal = ""
 		if m.prompt != nil && !m.help {
+			if m.prompt.multiline && (!m.prompt.editor.preview || msg.String() != "y" || !m.answerOpen(m.prompt) || m.opts.Decide == nil) {
+				return m.editAnswer(msg), nil
+			}
 			if !m.prompt.typing && msg.String() == "y" && m.opts.Decide != nil {
 				d, decide := m.prompt.d, m.opts.Decide
-				m.prompt, m.pending, m.feedback = nil, true, "action pending"
+				if !m.prompt.multiline {
+					m.prompt = nil
+				}
+				m.pending, m.feedback = true, "action pending"
 				return m, func() tea.Msg {
 					statuses, err := decide(d)
 					return decisionResult{statuses: statuses, err: err}
@@ -386,6 +395,9 @@ func (m Model) nextTheme() Model {
 // View draws the header, the body and the footer. The body is the help
 // when it is open, else the screen of the tab.
 func (m Model) View() string {
+	if m.prompt != nil && m.prompt.multiline {
+		return m.answerView()
+	}
 	height := m.bodyHeight()
 	body := m.failureLines()
 	switch {
