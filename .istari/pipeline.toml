@@ -20,6 +20,8 @@ lint      = { run = "golangci-lint run ./...", at = ["pr"], needs = ["format"], 
 race      = { run = "go test -race ./...", at = ["pr"], needs = ["full"], exclusive = false }
 flaky     = { run = "sh scripts/flaky.sh --base {base} {files}", at = ["pr"], needs = ["full", "typecheck", "lint", "tidy", "race"] }   # always twenty race repetitions
 mockups   = { run = "sh scripts/mockups.sh", at = [] }   # never run by istari: it needs Chrome; the check gives the implementer the command (#443)
+# Lower median ns/op for the 320-ticket priority graph. Only optimization:priority uses this command.
+measure_priority = { run = """out=$(go test ./internal/core -run '^$' -bench '^BenchmarkIdleGraph$/^priorities$/^32$' -count=1 -benchtime=300ms) || exit 1; echo "$out" | awk '/^BenchmarkIdleGraph\\/priorities\\/32(-[0-9]+)?[[:space:]]/ && $4=="ns/op" {print $3}'""", at = [] }
 verify_red = true                     # a new test must fail on the code of the previous checkpoint
 
 [merge]
