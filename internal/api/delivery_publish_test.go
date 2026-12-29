@@ -1013,7 +1013,7 @@ func TestABlockedTargetDoesNotBlockAnotherTargetInTheSameRemote(t *testing.T) {
 
 func TestDaemonRestoresComponentLinksBeforeDirectPublication(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"package", "python release", "python stale release", "submodule", "relative submodule", "restored relative submodule", "path"} {
+	for _, kind := range []string{"package", "python release", "python extras", "python marker", "python extras and marker", "python source override", "python stale release", "submodule", "relative submodule", "restored relative submodule", "path"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			f := newDirectReviewFixture(t)
@@ -1063,12 +1063,23 @@ func TestDaemonRestoresComponentLinksBeforeDirectPublication(t *testing.T) {
 			switch kind {
 			case "package":
 				f.write(t, "package.json", `{"dependencies":{"component":"github:acme/component#`+ws.Branch+`"}}`)
-			case "python release", "python stale release":
+			case "python release", "python extras", "python marker", "python extras and marker", "python source override", "python stale release":
 				version := "1.2.3"
 				if kind == "python stale release" {
 					version = "1.2.2"
 				}
-				f.write(t, "pyproject.toml", "[project]\ndependencies = [\"acme-component=="+version+"\"]\n")
+				name := "acme-component"
+				if kind == "python extras" || kind == "python extras and marker" {
+					name += "[fast]"
+				}
+				if kind == "python marker" || kind == "python extras and marker" {
+					version += "; python_version >= '3.10'"
+				}
+				manifest := "[project]\ndependencies = [\"" + name + "==" + version + "\"]\n"
+				if kind == "python source override" {
+					manifest += "[tool.uv.sources]\nacme-component = { git = \"https://github.com/acme/component.git\", branch = \"" + ws.Branch + "\" }\n"
+				}
+				f.write(t, "pyproject.toml", manifest)
 				if err := journal.New(nil, f.store, nil).Append(ctx, tickets.Ref{Provider: "gh", Repo: "acme/component", Number: 2}, journal.Entry{Kind: journal.Note, Actor: "system", Text: "released as v1.2.3: component release"}); err != nil {
 					t.Fatal(err)
 				}
@@ -1129,7 +1140,7 @@ func TestDaemonRestoresComponentLinksBeforeDirectPublication(t *testing.T) {
 			}
 			f.step(t)
 			f.step(t)
-			if kind == "path" || kind == "python release" || kind == "restored relative submodule" {
+			if kind == "path" || kind == "python release" || kind == "python extras" || kind == "python marker" || kind == "python extras and marker" || kind == "restored relative submodule" {
 				f.assertState(t, core.TicketDone)
 				if got := f.git(t, primaryRemote, "rev-parse", "dev"); got != f.candidate.Candidate {
 					t.Errorf("published target = %s, want %s", got, f.candidate.Candidate)

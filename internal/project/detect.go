@@ -240,7 +240,7 @@ func pythonLinks(dir string, id identity) []Proposal {
 		case table["path"] != nil:
 			out = append(out, proposal(LinkPath, fmt.Sprintf("pyproject.toml tool.uv.sources %s path = %v", name, table["path"])))
 		case table["git"] != nil:
-			out = append(out, proposal(LinkNone, fmt.Sprintf("pyproject.toml tool.uv.sources %s git = %v has no version", name, table["git"])))
+			return []Proposal{proposal(LinkNone, fmt.Sprintf("pyproject.toml tool.uv.sources %s git = %v has no version", name, table["git"]))}
 		}
 	}
 	deps := slices.Clone(py.Project.Dependencies)
@@ -265,6 +265,10 @@ func pythonLinks(dir string, id identity) []Proposal {
 			out = append(out, proposal(LinkNone, "pyproject.toml dependency "+dep+" has no version"))
 		default:
 			version := strings.TrimSpace(strings.TrimPrefix(dep, pyNameRe.FindString(dep)))
+			if strings.HasPrefix(version, "[") {
+				_, version, _ = strings.Cut(version, "]")
+			}
+			version, _, _ = strings.Cut(version, ";")
 			out = append(out, packageProposal("pyproject.toml dependency "+dep, version))
 		}
 	}
