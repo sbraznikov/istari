@@ -1362,6 +1362,21 @@ A repeat is refused without running anything: when the last `istari pr open` of 
 
 Until #557 supplies cycle evidence commands, configured checkpoint checks remain a compatibility path. They run in a detached worktree of captured content. Available results remain factual; absent results stay unknown. A recovery save does not prove a TDD cycle.
 
+For a behavior change, the new tests must fail on the previous code.
+Two explicit checkpoint message prefixes select other evidence. Neither
+prefix changes the final checks for a PR or direct delivery.
+
+- `test-only:` requires a nonempty change to test files only. The test
+  check must pass. Deletions and renames are excluded. Code skips
+  `verify_red` and counts no behavior slice. For a retry of the same
+  tree, code compares with the last distinct snapshot.
+- `optimization:<name>` compares the candidate with the branch point at
+  the delivery target. The changed tests must pass on both versions.
+  Code runs the main-branch check `measure_<name>` on both versions in
+  turn, three times each. Each run must return one finite nonnegative
+  number. Only a lower median passes. Use `at = []` for measurements.
+  The journal records the medians. A missing measurement blocks the change.
+
 The configured "red first" compatibility check is run by code: at a checkpoint it runs the slice's new tests on the code of the previous checkpoint and expects a failure. If a test passes there, the slice is not counted: the test verifies nothing. The check is enabled by default and is disabled by the `verify_red` parameter.
 
 That the previous code passes on its own is taken from the journal: the previous checkpoint's `test` result. Only when there is none, on the first slice of a branch or after a checkpoint without a `test` result, is the `test` command run on the previous code without the new tests first; if it fails there, red first cannot be judged and the entry says so. `verify_red` runs in a worktree of its own, one per ticket, at a fixed path next to the ticket's worktree, so the test caches of the toolchain, keyed by the path, stay warm between slices. Each use resets it to the previous snapshot (or legacy checkpoint commit) and removes untracked files; it is removed together with the ticket's worktree. When the `test` command carries `{files}` or `{dirs}`, the run with the new tests fills them with the slice's test files, so only the new tests are judged; without them red first is judged on the exit code of the whole command, and the entry notes this.

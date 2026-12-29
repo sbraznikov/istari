@@ -34,6 +34,11 @@ fast affected-package tests. Retain verify_red against the previous snapshot,
 including its baseline preflight. Run full, vet, lint, module, race and flaky
 checks before PR opening or update. Checkpoints run no race or flaky checks.
 
+For a test correction alone, start the checkpoint message with `test-only:`.
+For a priority graph optimization, start it with `optimization:priority`.
+Keep the same tests on both versions. The daemon compares median run time.
+Use the normal red-first check for behavior changes.
+
 A green slice requires no checkpoint, commit or push. Use `istari checkpoint`
 to save local recovery content and the next work. This save is separate from
 TDD evidence. Until cycle evidence commands are available, configured checkpoint

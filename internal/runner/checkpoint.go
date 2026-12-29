@@ -194,9 +194,8 @@ func (c *Checkpoints) zoneExtension(ctx context.Context, ws Workspace, dir strin
 // test result; without one a command of the whole suite runs there as it is
 // first. It reports whether it could judge, and whether the slice's tests
 // passed there.
+// The caller holds the scheduler lock through any measurements.
 func (c *Checkpoints) onPrevious(ctx context.Context, ws Workspace, dir, prev, prevTest string, tests, gone []string, test pipeline.Check) (judged, passed bool, err error) {
-	c.ws.scheduler.mu.Lock()
-	defer c.ws.scheduler.mu.Unlock()
 	if prevTest == "red" {
 		return false, false, nil
 	}
