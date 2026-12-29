@@ -999,6 +999,15 @@ func (s *Syncer) request(ctx context.Context, x *syncing, tracker side) error {
 	default:
 		target, kind, label, c.what = local, "labeled", "istari:hold:"+tracker.Hold, "the hold label"
 	}
+	if kind == "closed" && x.tk.Delivery.Mode == "direct" && target == core.TicketDone {
+		text := "Issue closure does not confirm direct publication. The daemon must confirm publication and target CI before completion."
+		if s.opts.Note != nil {
+			if err := s.opts.Note(ctx, x.t.Ref, text); err != nil {
+				return err
+			}
+		}
+		return s.revert(ctx, x, c, text)
+	}
 	if kind == "closed" && x.tk.Hold != core.HoldWaitingRelease {
 		// A ticket that waits for a release has a merged pull request
 		// already: releaseClose let only a human's close through.
@@ -1150,6 +1159,9 @@ func (s *Syncer) fireMerged(ctx context.Context, ref string) (core.Ticket, error
 // reports whether it repaired; the tracker then gets done on the reconcile
 // that follows.
 func (s *Syncer) repairCompleted(ctx context.Context, ref Ref, tk core.Ticket, base baseRecord, version int64) (bool, error) {
+	if tk.Delivery.Mode == "direct" {
+		return false, nil
+	}
 	if tk.State != core.TicketCanceled || base.CloseRead || tk.Hold == core.HoldWaitingRelease {
 		return false, nil
 	}

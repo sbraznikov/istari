@@ -61,6 +61,15 @@ const EventAutoMergeWaited = "merge.auto_waited"
 // the merge task has merged nothing.
 func (e *Engine) mergeStage(ctx context.Context, tk core.Ticket, r round, fire func(string) error) error {
 	if m, ok := r.tasks[StageMerge]; ok && m.State == core.TaskCompleted {
+		if tk.Delivery.Mode == "direct" {
+			if e.opts.Publish == nil {
+				return nil
+			}
+			confirmed, err := e.opts.Publish(ctx, tk.Ref, r.tasks["review"].ID)
+			if err != nil || !confirmed {
+				return err
+			}
+		}
 		return e.finishMerged(ctx, tk.Ref, fire)
 	}
 	ref, err := tickets.ParseRef(tk.Ref)
@@ -87,7 +96,10 @@ func (e *Engine) mergeStage(ctx context.Context, tk core.Ticket, r round, fire f
 			return err
 		}
 	}
-	if s.Merge.Mode == MergeManual || tk.Delivery.Mode == "direct" {
+	if tk.Delivery.Mode == "direct" {
+		return e.directStage(ctx, tk, r, softOpen)
+	}
+	if s.Merge.Mode == MergeManual {
 		return nil
 	}
 	if a, ok := approveTask(r); ok && a.State == core.TaskReady {
@@ -132,6 +144,7 @@ func (e *Engine) softNeedsOpen(ctx context.Context, tk core.Ticket) (bool, error
 // queued is a ticket in the merge queue of its repository: its merge task
 // is ready.
 type queued struct {
+	review string
 	tk     core.Ticket
 	repo   string
 	method string
@@ -150,6 +163,16 @@ func (e *Engine) mergeQueue(ctx context.Context) error {
 	}
 	var errs []error
 	for _, repo := range slices.Sorted(maps.Keys(e.waiting)) {
+		if owner := e.queue[repo]; owner != "" && e.opts.DirectQueueBlocked != nil && !slices.ContainsFunc(e.waiting[repo], func(q queued) bool { return q.tk.Ref == owner }) {
+			blocked, err := e.opts.DirectQueueBlocked(ctx, owner)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if blocked {
+				continue
+			}
+		}
 		head := e.headOf(repo, e.waiting[repo], priorities)
 		if err := e.mergeHead(ctx, head); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", head.tk.Ref, err))
@@ -178,6 +201,25 @@ func (e *Engine) headOf(repo string, in []queued, priorities map[string]string) 
 // updated from main, and the merge waits for a complete green CI run on the
 // updated head (spec 4.9).
 func (e *Engine) mergeHead(ctx context.Context, q queued) error {
+	if q.tk.Delivery.Mode == "direct" {
+		done, err := e.opts.Publish(ctx, q.tk.Ref, q.review)
+		if errors.Is(err, vcs.ErrTargetChanged) {
+			return e.rebuildDelivery(ctx, q.tk)
+		}
+		if errors.Is(err, vcs.ErrMergeRefused) {
+			return e.mergeRefused(ctx, q.tk, err.Error())
+		}
+		if err != nil || !done {
+			return err
+		}
+		if err := e.complete(ctx, q.merge.ID); err != nil {
+			return err
+		}
+		return e.finishMerged(ctx, q.tk.Ref, func(event string) error {
+			_, err := e.tickets.Fire(ctx, e.opts.Actor, q.tk.Ref, event)
+			return err
+		})
+	}
 	s, err := e.SettingsOf(ctx, q.repo)
 	if err != nil {
 		return err
@@ -395,7 +437,7 @@ func (e *Engine) autoRefusals(ctx context.Context, tk core.Ticket, r round, s Me
 			refuse(CondReview, "the round has no submitted agent review")
 		}
 	}
-	if s.RequireCI {
+	if s.RequireCI && tk.Delivery.Mode != "direct" {
 		if e.opts.Checks == nil {
 			refuse(CondCI, "CI is not watched")
 		} else if state, ok := e.opts.Checks(ctx, tk.Ref); !ok {
@@ -404,11 +446,15 @@ func (e *Engine) autoRefusals(ctx context.Context, tk core.Ticket, r round, s Me
 			refuse(CondCI, "CI is %q, not green", state)
 		}
 	}
-	if e.opts.Changes == nil {
+	readChanges := e.opts.Changes
+	if tk.Delivery.Mode == "direct" {
+		readChanges = e.opts.DirectChanges
+	}
+	if readChanges == nil {
 		refuse(CondIrreversible, "the diff is not read")
 		return "", out, nil
 	}
-	changes, err := e.opts.Changes(ctx, tk.Ref)
+	changes, err := readChanges(ctx, tk.Ref)
 	if err != nil {
 		return "", nil, err
 	}
