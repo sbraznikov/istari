@@ -176,6 +176,25 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 	return entry, nil
 }
 
+// recordCheck retains direct submission's check contract until its scheduler
+// integration in #573. PR and checkpoint checks use schedule.
+func (w *Workspaces) recordCheck(ctx context.Context, run Run, moment string, entry *journal.CheckpointEntry, name, command string) (bool, string, error) {
+	passed, output, err := w.timedCheck(ctx, run, moment, name, func() (bool, string) { return runCheck(ctx, run.Dir, command) })
+	if err != nil {
+		return false, "", err
+	}
+	if passed {
+		entry.Checks[name] = "green"
+		return true, output, nil
+	}
+	entry.Checks[name], entry.Red = "red", true
+	if entry.Failures == nil {
+		entry.Failures = map[string]string{}
+	}
+	entry.Failures[name] = output
+	return false, output, nil
+}
+
 // deliveryBaseline diagnoses a red suite on the recorded base (spec section 7.7).
 func (c *Checkpoints) deliveryBaseline(ctx context.Context, run Run, base, name, command string, entries []journal.Entry) (*journal.MainCheck, error) {
 	for i := len(entries) - 1; i >= 0; i-- {

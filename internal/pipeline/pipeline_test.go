@@ -15,6 +15,58 @@ type step struct {
 	Needs       []string
 }
 
+func TestFinalChecksKeepThePRAndDeliveryUnionAndTestFallback(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, config string
+		want         []string
+	}{
+		{"legacy", "test = 'tests'\ncustom = 'custom'", []string{"test", "custom"}},
+		{"union", "full = 'suite'\npr = {run = 'pr', at = ['pr']}\ndirect = {run = 'direct', at = ['delivery']}\nboth = {run = 'both', at = ['pr', 'delivery']}\noff = {run = 'off', at = []}", []string{"full", "both", "direct", "pr"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p, err := pipeline.Parse([]byte("[checks]\n" + tc.config))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, c := range p.Checks.Plan("delivery") {
+				names = append(names, c.Name)
+			}
+			if !reflect.DeepEqual(names, tc.want) {
+				t.Fatalf("checks = %v, want %v", names, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckSchedulingSettingsRejectUnsafeGraphs(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, config, says string }{
+		{"limit", "concurrency = 0", "concurrency"},
+		{"unknown", "test = {run = 'test', needs = ['absent']}", "absent"},
+		{"cycle", "test = {run = 'test', needs = ['full']}\nfull = {run = 'full', needs = ['test']}", "cycle"},
+		{"reuse mutation", "test = {run = 'test', reuse = true}", "exclusive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := pipeline.Parse([]byte("[checks]\n" + tc.config))
+			if err == nil || !strings.Contains(err.Error(), tc.says) || !strings.Contains(err.Error(), ".istari/pipeline.toml line") {
+				t.Fatalf("error = %v, want file, line and %q", err, tc.says)
+			}
+		})
+	}
+	p, err := pipeline.Parse([]byte("[checks]\nconcurrency = 2\ntest = {run = 'test', exclusive = false, reuse = true}\nfull = {run = 'full', needs = ['test'], exclusive = false}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := p.Checks.Get("test")
+	if p.Checks.Concurrency != 2 || c.Exclusive || !c.Reuse {
+		t.Fatalf("settings = %+v, check = %+v", p.Checks, c)
+	}
+}
+
 func TestRepositoryCIPolicyDefaultsAndOverrides(t *testing.T) {
 	t.Parallel()
 	optional := false

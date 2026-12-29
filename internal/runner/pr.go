@@ -48,14 +48,7 @@ func CheckDescription(body string) error {
 // prChecks are the checks that run before istari pr open: every check at pr,
 // and the tests when there is no full suite.
 func prChecks(checks pipeline.Checks) []pipeline.Check {
-	var out []pipeline.Check
-	_, full := checks.Get("full")
-	for _, c := range checks.List {
-		if c.RunsAt(pipeline.AtPR) || (c.Name == "test" && !full) {
-			out = append(out, c)
-		}
-	}
-	return out
+	return checks.Plan(pipeline.AtPR)
 }
 
 // ErrMainRed is the error of a pr open whose full checks fail on the main
@@ -187,23 +180,36 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 	if _, ok := checks.Get(suite); !ok {
 		suite = "test"
 	}
+	proposalBase, err := p.cp.mainBase(ctx, ws, run.Dir)
+	if err != nil {
+		return vcs.Opened{}, err
+	}
+	tests, err := proposalTests(ctx, run.Dir, proposalBase, head, checks)
+	if err != nil {
+		return vcs.Opened{}, err
+	}
+	// Resolve placeholders before scheduling. Snapshot and proposal identities
+	// have different purposes and must not be substituted for each other.
+	finalChecks := checks
+	finalChecks.List = slices.Clone(checks.List)
+	commands := map[string]string{}
+	for i, check := range finalChecks.List {
+		command := check.ProposalCommand(tests, proposalBase)
+		commands[check.Name] = command
+		finalChecks.List[i].Run = command
+	}
+	if err := p.cp.ws.schedule(ctx, run, MomentPR, finalChecks, tests, proposalBase, entry); err != nil {
+		return vcs.Opened{}, err
+	}
 	var red []string // the outputs of the red checks
 	for _, check := range prChecks(checks) {
-		if check.TakesTests() {
-			entry.Notes = append(entry.Notes, check.Name+": not run, it runs the slice's tests through {files} or {dirs}; the whole suite is full")
+		if entry.Checks[check.Name] == "green" {
 			continue
 		}
-		passed, output, err := p.cp.ws.recordCheck(ctx, run, MomentPR, entry, check.Name, check.Run)
-		if err != nil {
-			return vcs.Opened{}, err
-		}
-		if passed {
-			continue
-		}
-		red = append(red, check.Name+":\n"+output)
+		red = append(red, check.Name+" ("+entry.Checks[check.Name]+"):\n"+entry.Failures[check.Name])
 		// Whether a red suite is the ticket's failure, the main branch tells.
-		if check.Name == suite {
-			if entry.Main, err = p.onMain(ctx, run.Ticket, ws, main, check.Name, check.Run, entries); err != nil {
+		if check.Name == suite && entry.Checks[check.Name] == "red" {
+			if entry.Main, err = p.onMain(ctx, run.Ticket, ws, main, check.Name, commands[check.Name], entries); err != nil {
 				return vcs.Opened{}, err
 			}
 		}
@@ -227,6 +233,17 @@ func (p *PullRequests) Open(ctx context.Context, run Run, title, body string) (v
 			return vcs.Opened{}, err
 		}
 		return vcs.Opened{}, fmt.Errorf("pr: the full checks fail, so the pull request is not opened:\n%s", strings.Join(red, "\n\n"))
+	}
+	verified, err := captureRecoveryContent(ctx, run.Dir)
+	if err != nil {
+		return vcs.Opened{}, err
+	}
+	currentHead, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
+	if err != nil {
+		return vcs.Opened{}, err
+	}
+	if verified != content || currentHead != head {
+		return vcs.Opened{}, fmt.Errorf("pr: source changed during checks; save a checkpoint and run istari pr open again")
 	}
 	if err := p.cp.push(ctx, ws, run.Dir); err != nil {
 		return vcs.Opened{}, err
@@ -315,6 +332,8 @@ const mainSuffix = ".main"
 // commit: a result the journal has for the tip is used again; otherwise the
 // command runs in a scratch checkout of the tip, and a red run once more.
 func (p *PullRequests) onMain(ctx context.Context, ticket string, ws Workspace, main, name, cmd string, entries []journal.Entry) (*journal.MainCheck, error) {
+	p.cp.ws.scheduler.mu.Lock()
+	defer p.cp.ws.scheduler.mu.Unlock()
 	tip, err := gitOut(ctx, p.cp.ws.clonePath(ws.Repo), "rev-parse", "refs/remotes/origin/"+main)
 	if err != nil {
 		return nil, err

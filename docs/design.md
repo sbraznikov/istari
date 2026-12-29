@@ -1176,6 +1176,39 @@ Any finding returns the ticket for rework. For a code smell the implementer eith
 
 ### 7.7 The boundary between the model and code
 
+The Istari project runs affected tests during each TDD step. Checkpoints run
+formatting and fast affected-package tests. Each step retains verify_red against
+the previous snapshot and its baseline preflight. Before PR opening or update,
+code runs full, vet, lint, module, race and flaky checks. Checkpoints run no
+race or flaky checks. Check selection has no Git side effects; callers retain
+Git operations and checkpoint persistence.
+
+Check scheduling is separate from Git publication. A failed required check stops
+admission and cancels running checks. Each selected check ends as green, red,
+skipped or canceled, with duration and reason. Only green satisfies a prerequisite
+or final gate. Independent readers can overlap within the configured limit.
+Exclusive checks run alone. Scheduler invocations and baseline worktree resets
+are serialized within the workspace manager. Child process groups are killed
+and reaped on cancellation or timeout.
+
+Final test selection compares the full proposed content with the resolved target
+base, including earlier steps after a merge. The previous recovery snapshot
+remains the separate input for verify_red. Selection errors stop verification.
+Changed helpers select affected tests conservatively. Deleted tests are excluded.
+Flaky always receives the explicit proposal base and runs twenty race repetitions.
+Source contents and HEAD must still match after checks, before PR publication.
+
+Local reuse requires an explicit reproducibility declaration. Only successful
+non-exclusive Go tests without required repetitions are eligible. Identity covers
+source content, selected tests, base, commands, scheduler settings, tool binary,
+toolchain configuration, dependencies, environment and platform. Ignored inputs,
+external module dependencies, workspaces, local replacements and unsupported commands cause a miss. The source
+identity is checked again after execution or reuse. Results are disposable and
+local; each hit records its identity and original run. Local results never
+replace CI or required race and flaky repetitions.
+Reuse accepts local package paths and `-short` only. It requires module mode,
+`CGO_ENABLED=0`, empty `GOFLAGS` and regular source files only. Links and submodules cause misses. Other inputs run the check.
+
 **Direct final checks.** Code runs full checks and checks configured at `pr` on the immutable candidate at submission.
 `delivery` is an additional moment for direct final checks. Code runs the union of `pr` and `delivery` sets once per check.
 The full-to-test fallback remains. Checkpoint and red-first checks remain unchanged. A failing local check prevents publication.
@@ -1271,6 +1304,9 @@ The prohibitions are enforced by a harness hook and by the token's permissions, 
 ## 8. Events and observability
 
 Checkpoint journal events record the full local snapshot ID, content identity, completed work, remaining work, reason and available check results.
+Check outcomes are green (passed), red (failed), skipped (not admitted) and canceled (interrupted).
+Each `check.ended` records duration, reason when applicable, and local reuse identity and provenance on a hit.
+Skipped checks have zero execution duration. Every started check receives a terminal event even when its context ends.
 A missing result stays unknown. A private ref is the completion marker; partial objects do not advertise a completed save.
 
 One ordered log per installation. A record:
@@ -1576,6 +1612,11 @@ A role color can also be `default`: the TUI sets no color for the role, and the 
 
 ## 12. Configuration
 
+For the Istari project, explicit `at` lists select formatting and fast
+affected-package tests at checkpoint. Full, vet, lint, module, race and flaky
+checks run at `pr`. The scheduling boundary does not change legacy defaults
+or custom commands. Each step retains previous-snapshot verify_red evidence.
+
 Local recovery snapshots have no expiry setting and are kept by default.
 Cleanup must protect the latest recovery point of every unfinished ticket and its owning clone, including after worktree loss.
 Event retention must keep the recovery journal. Local snapshots provide no remote backup and do not survive machine or clone storage loss.
@@ -1692,11 +1733,13 @@ The delete of `events` keeps some kinds of events at all ages, because istari re
 
 `.istari/pipeline.toml` — in the repository, versioned together with the code. Its `[checks]` (section 7.7) are read from the main branch:
 
-- **Named checks.** Each key of `[checks]` other than `test_files` and `verify_red` is a check: a name and a command, run through `sh -c`, so any language and tool works. `typecheck` and `test` run at every checkpoint, `full` before `istari pr open`; a project without `full` gets `test` there. A check of any other name, such as a format, lint or dependency check, runs at every checkpoint and before `istari pr open`, and a red one fails both the same way a red `test` does.
+- **Named checks.** Each key of `[checks]` other than `concurrency`, `test_files` and `verify_red` is a check: a name and a command, run through `sh -c`, so any language and tool works. `typecheck` and `test` run at every checkpoint, `full` before `istari pr open`; a project without `full` gets `test` there. A check of any other name, such as a format, lint or dependency check, runs at every checkpoint and before `istari pr open`, and a red one fails both the same way a red `test` does.
 - **When a check runs.** A check given as a table, `{ run = "…", at = [...] }`, says when it runs: `at` lists `"checkpoint"`, `"pr"`, `"delivery"` or a combination. Direct final checks use the union of `pr` and `delivery`, once per check (section 7.7). A string keeps the defaults above.
 - **Test files.** `test_files` lists glob patterns of the project's test files, matched against the whole path from the repository root; `**` matches any number of directories, so `"**/*.check.ts"` is every `.check.ts` file. Without `test_files` the usual conventions apply: a name with `_test.`, `test_`, `.test.`, `.spec.` or `_spec.`, or a directory named `test`, `tests`, `__tests__` or `spec`. It decides everything that asks "is this a test?": the slice's change to tests, `verify_red` and the note "no test change in this slice".
-- **The slice's tests.** A command may carry `{files}`, the test files the slice changed, and `{dirs}`, their directories, each as `./<dir>`; both are shell-quoted. At a checkpoint and in `verify_red` they are filled in, so a checkpoint runs the slice's tests, not the whole suite: `go test -short {dirs}`, `pytest -q {files}`. At a checkpoint whose slice has no test change, such a check does not run and the entry says why. Before `istari pr open` such a check does not run either: the whole suite there is `full`. A command without them runs as it is.
-- **Refusal.** A check table with a key other than `run` and `at`, or without `run`, an `at` value other than `checkpoint`, `pr` and `delivery`, a check that is neither a string nor a table, a `verify_red` that is not true or false, or a `test_files` that is not a list of patterns, is refused when the pipeline loads, with the file and the line.
+- **The slice's tests.** `{files}` lists changed test files. `{dirs}` lists their directories as `./<dir>`. Both use shell quoting. Checkpoint and `verify_red` commands use the slice selection. A checkpoint without changed tests records a skipped placeholder check. Before PR opening or update, placeholders use the complete proposal selection. An empty final selection removes `{files}` and uses `.` for `{dirs}`; the configured command still runs. `{base}` is the explicit resolved proposal base for final commands. A command without placeholders runs as configured.
+- **Scheduling.** `concurrency` is an integer from 1 to 32, default 1. A check table can set `needs`, a list of prerequisite check names. Unknown names and cycles are refused. A prerequisite outside the selected moment has no successful result for that invocation. `exclusive` defaults to true; set false only for independent readers. Exclusive checks run alone. Legacy commands remain serial and non-cacheable unless explicitly opted in.
+- **Reuse.** `reuse` defaults to false. True declares reproducibility and requires `exclusive = false`. Only simple `go test` commands without shell expansion, `-race` or `-count` can reuse. Unknown commands run. Race and flaky checks reject reuse. Ignored files, module dependencies, workspaces and local module replacements disable reuse. The local cache is disposable; CI and repetitions remain independent.
+- **Refusal.** Unknown check keys, missing `run`, invalid moments, invalid scheduling settings, prerequisite cycles and unknown dependencies are refused with file and line diagnostics. `verify_red` must be boolean and `test_files` must list patterns.
 
 A stage key `harness` is refused when the pipeline loads: a slot belongs to one harness, and the installation config sets it per role (`[roles]`).
 

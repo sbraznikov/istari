@@ -88,6 +88,9 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 			status, paths := fields[0], fields[1:]
 			path := paths[len(paths)-1]
 			cp.Files = append(cp.Files, path)
+			if strings.HasPrefix(status, "R") {
+				cp.Files = append(cp.Files, paths[0])
+			}
 			if (status == "D" || strings.HasPrefix(status, "R")) && checks.IsTest(paths[0]) {
 				gone = append(gone, paths[0])
 			}
@@ -110,18 +113,33 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	if cp.Zone, err = c.zoneExtension(ctx, ws, run.Dir, entries, content); err != nil {
 		return journal.Entry{}, err
 	}
-	for _, check := range checks.List {
-		if !check.RunsAt(pipeline.AtCheckpoint) {
+	scheduled := checks
+	scheduled.List = slices.Clone(checks.List)
+	for i, check := range scheduled.List {
+		if check.Name != "test" || !strings.Contains(check.Run, pipeline.DirsPlaceholder) || strings.Contains(check.Run, pipeline.FilesPlaceholder) {
 			continue
 		}
-		cp.Checks[check.Name] = "unknown"
-		if command, ok := check.CommandFor(tests); ok {
-			if _, _, err := c.ws.recordCheck(ctx, checked, MomentCheckpoint, cp, check.Name, command); err != nil {
-				return journal.Entry{}, err
+		affected := slices.Clone(tests)
+		for _, file := range cp.Files {
+			if strings.HasSuffix(file, ".go") {
+				files, err := os.ReadDir(filepath.Join(scratch, filepath.Dir(file)))
+				if err != nil {
+					continue
+				}
+				for _, current := range files {
+					if !current.IsDir() && strings.HasSuffix(current.Name(), ".go") {
+						affected = append(affected, file)
+						break
+					}
+				}
 			}
-		} else {
-			cp.Notes = append(cp.Notes, check.Name+": not run, no changed tests to fill {files} or {dirs}")
 		}
+		if command, ok := check.CommandFor(affected); ok {
+			scheduled.List[i].Run = command
+		}
+	}
+	if err := c.ws.schedule(ctx, checked, pipeline.AtCheckpoint, scheduled, tests, previous, cp); err != nil {
+		return journal.Entry{}, err
 	}
 	if test, ok := checks.Get("test"); ok && checks.VerifyRed && len(tests) > 0 {
 		prev, prevTest, err := c.previous(ctx, run, ws, entries)

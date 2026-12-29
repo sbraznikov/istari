@@ -163,7 +163,8 @@ func TestOptionalCIVerifiesARecoveredPullRequest(t *testing.T) {
 	for _, status := range []string{"absent", "pending", "failure"} {
 		t.Run(status, func(t *testing.T) {
 			t.Parallel()
-			r := recoverWith(t, cleanReviewer, "in_progress", "", func(gh *githubtest.Server, pr int) {
+			// Manual task claims must not compete with automatic runner slots.
+			r := recoverWith(t, "#!/bin/sh\nexit 1\n", "in_progress", "", func(gh *githubtest.Server, pr int) {
 				gh.SetFile(".istari/pipeline.toml", "[merge]\nrequire_ci = false\n")
 				gh.SetHeadSHA(pr, "h1")
 				switch status {
