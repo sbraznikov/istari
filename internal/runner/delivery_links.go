@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -105,8 +107,7 @@ func (c *Checkpoints) RestoreDeliveryLinks(ctx context.Context, tk core.Ticket, 
 				version = v
 			}
 		}
-		words := strings.Fields(link.Evidence)
-		matchesRelease := len(words) > 0 && strings.TrimLeft(words[len(words)-1], "^~v=") == strings.TrimPrefix(version, "v")
+		matchesRelease := strings.TrimSpace(strings.TrimLeft(link.Version, "^~v=")) == strings.TrimPrefix(version, "v")
 		if link.Link != project.LinkPackage || version == "" || !matchesRelease {
 			return false, fmt.Errorf("restore the released package version for %s and submit a new candidate: %w", need.Repo, ErrLinkUnrestored)
 		}
@@ -157,6 +158,24 @@ func (c *Checkpoints) submoduleLink(ctx context.Context, dir, repo string) (stri
 		key, remote, ok := strings.Cut(strings.TrimSpace(line), " ")
 		if !ok {
 			continue
+		}
+		if strings.HasPrefix(remote, "./") || strings.HasPrefix(remote, "../") {
+			parent, err := gitOut(ctx, dir, "remote", "get-url", "origin")
+			if err != nil {
+				return "", err
+			}
+			if strings.Contains(parent, "://") {
+				u, err := url.Parse(parent)
+				if err != nil {
+					return "", fmt.Errorf("delivery: resolve submodule remote: %w", err)
+				}
+				u.Path = path.Join(u.Path, remote)
+				remote = u.String()
+			} else if host, repoPath, ok := strings.Cut(parent, ":"); ok {
+				remote = host + ":" + path.Join(repoPath, remote)
+			} else {
+				remote = filepath.Join(parent, remote)
+			}
 		}
 		remote = strings.TrimSuffix(remote, ".git")
 		if remote != strings.TrimSuffix(c.ws.remote(repo), ".git") && !strings.HasSuffix(remote, "/"+repo) && !strings.HasSuffix(remote, ":"+repo) {

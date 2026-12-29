@@ -32,6 +32,7 @@ type Proposal struct {
 	Link     Link
 	DoneWhen string // merged or released
 	Evidence string // where the link was found, for the human
+	Version  string // package version constraint from the manifest
 }
 
 // SoftAvailable tells whether soft dependencies can be used: not while the
@@ -95,6 +96,12 @@ func proposal(link Link, evidence string) Proposal {
 	return Proposal{Link: link, DoneWhen: done, Evidence: evidence}
 }
 
+func packageProposal(evidence, version string) Proposal {
+	p := proposal(LinkPackage, evidence)
+	p.Version = strings.TrimSpace(version)
+	return p
+}
+
 // identity is how other manifests name a repository's package.
 type identity struct {
 	goModule, npmName, pyName string
@@ -149,7 +156,7 @@ func goLinks(dir string, id identity) []Proposal {
 		out = append(out, proposal(LinkPath, fmt.Sprintf("go.mod replaces %s with %s", id.goModule, m[1])))
 	}
 	if m := regexp.MustCompile(`(?m)^\s*(?:require\s+)?` + mod + `\s+(v\S+)`).FindSubmatch(data); m != nil {
-		out = append(out, proposal(LinkPackage, fmt.Sprintf("go.mod requires %s %s", id.goModule, m[1])))
+		out = append(out, packageProposal(fmt.Sprintf("go.mod requires %s %s", id.goModule, m[1]), string(m[1])))
 	}
 	return out
 }
@@ -183,7 +190,7 @@ func npmLinks(dir string, id identity) []Proposal {
 		case npmGitRe.MatchString(spec):
 			out = append(out, proposal(LinkNone, where+" has no version"))
 		default:
-			out = append(out, proposal(LinkPackage, where))
+			out = append(out, packageProposal(where, spec))
 		}
 	}
 	return out
@@ -257,7 +264,8 @@ func pythonLinks(dir string, id identity) []Proposal {
 		case strings.Contains(dep, "@"):
 			out = append(out, proposal(LinkNone, "pyproject.toml dependency "+dep+" has no version"))
 		default:
-			out = append(out, proposal(LinkPackage, "pyproject.toml dependency "+dep))
+			version := strings.TrimSpace(strings.TrimPrefix(dep, pyNameRe.FindString(dep)))
+			out = append(out, packageProposal("pyproject.toml dependency "+dep, version))
 		}
 	}
 	poetry := []map[string]any{py.Tool.Poetry.Dependencies}
@@ -276,7 +284,11 @@ func pythonLinks(dir string, id identity) []Proposal {
 			case isTable && table["git"] != nil:
 				out = append(out, proposal(LinkNone, fmt.Sprintf("pyproject.toml poetry %s git = %v has no version", name, table["git"])))
 			default:
-				out = append(out, proposal(LinkPackage, fmt.Sprintf("pyproject.toml poetry %s = %v", name, spec)))
+				version, _ := spec.(string)
+				if isTable {
+					version, _ = table["version"].(string)
+				}
+				out = append(out, packageProposal(fmt.Sprintf("pyproject.toml poetry %s = %v", name, spec), version))
 			}
 		}
 	}

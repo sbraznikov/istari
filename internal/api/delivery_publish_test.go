@@ -1013,7 +1013,7 @@ func TestABlockedTargetDoesNotBlockAnotherTargetInTheSameRemote(t *testing.T) {
 
 func TestDaemonRestoresComponentLinksBeforeDirectPublication(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"package", "submodule", "path"} {
+	for _, kind := range []string{"package", "python release", "python stale release", "submodule", "relative submodule", "restored relative submodule", "path"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			f := newDirectReviewFixture(t)
@@ -1025,6 +1025,9 @@ func TestDaemonRestoresComponentLinksBeforeDirectPublication(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(filepath.Join(seed, "go.mod"), []byte("module github.com/acme/component\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(seed, "pyproject.toml"), []byte("[project]\nname = \"acme-component\"\nversion = \"1.2.3\"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			f.git(t, seed, "add", ".")
@@ -1060,12 +1063,29 @@ func TestDaemonRestoresComponentLinksBeforeDirectPublication(t *testing.T) {
 			switch kind {
 			case "package":
 				f.write(t, "package.json", `{"dependencies":{"component":"github:acme/component#`+ws.Branch+`"}}`)
-			case "submodule":
-				f.write(t, ".gitmodules", "[submodule \"component\"]\npath = component\nurl = "+componentRemote+"\n")
+			case "python release", "python stale release":
+				version := "1.2.3"
+				if kind == "python stale release" {
+					version = "1.2.2"
+				}
+				f.write(t, "pyproject.toml", "[project]\ndependencies = [\"acme-component=="+version+"\"]\n")
+				if err := journal.New(nil, f.store, nil).Append(ctx, tickets.Ref{Provider: "gh", Repo: "acme/component", Number: 2}, journal.Entry{Kind: journal.Note, Actor: "system", Text: "released as v1.2.3: component release"}); err != nil {
+					t.Fatal(err)
+				}
+			case "submodule", "relative submodule", "restored relative submodule":
+				remote := componentRemote
+				if kind != "submodule" {
+					remote = "../component.git"
+				}
+				f.write(t, ".gitmodules", "[submodule \"component\"]\npath = component\nurl = "+remote+"\n")
 				if err := os.Mkdir(filepath.Join(f.dir, "component"), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				f.git(t, f.dir, "update-index", "--add", "--cacheinfo", "160000,"+componentHead+",component")
+				head := componentHead
+				if kind == "restored relative submodule" {
+					head = componentMain
+				}
+				f.git(t, f.dir, "update-index", "--add", "--cacheinfo", "160000,"+head+",component")
 			case "path":
 				f.write(t, "go.mod", "module github.com/acme/web\nrequire github.com/acme/component v1.2.3\nreplace github.com/acme/component => ../component\n")
 			}
@@ -1109,14 +1129,17 @@ func TestDaemonRestoresComponentLinksBeforeDirectPublication(t *testing.T) {
 			}
 			f.step(t)
 			f.step(t)
-			if kind == "path" {
+			if kind == "path" || kind == "python release" || kind == "restored relative submodule" {
 				f.assertState(t, core.TicketDone)
+				if got := f.git(t, primaryRemote, "rev-parse", "dev"); got != f.candidate.Candidate {
+					t.Errorf("published target = %s, want %s", got, f.candidate.Candidate)
+				}
 				return
 			}
 			if got := f.git(t, primaryRemote, "rev-parse", "dev"); got != f.candidate.Base {
 				t.Errorf("target with unrestored %s link = %s, want unchanged %s", kind, got, f.candidate.Base)
 			}
-			if kind == "submodule" {
+			if kind == "submodule" || kind == "relative submodule" {
 				entries, err := f.journal.Stored(ctx, f.ref)
 				if err != nil {
 					t.Fatal(err)
