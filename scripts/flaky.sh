@@ -49,8 +49,8 @@ changed() {
 		}
 		/^(var|const|type|import|package)[ \t(]/ { cur = "" }
 		(all || NR in hit) && cur != "" { found[cur] = 1 }
-		NR in hit && cur == "" { uncertain = 1 }
-		/^}/ { cur = "" }
+		NR in hit && cur == "" && $0 !~ /^[ \t]*$/ { uncertain = 1 }
+		/^}/ || /^func .*}[ \t]*(\/\/.*)?$/ { cur = "" }
 		END {
 			if (uncertain || (all && length(names) == 0)) print "Test.*"
 			else { for (name in found) print name }

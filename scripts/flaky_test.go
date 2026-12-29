@@ -246,6 +246,20 @@ func TestFlakyShSelectsATestWithAMultilineSignature(t *testing.T) {
 	}
 }
 
+func TestFlakyShSelectsOnlyTheAddedTestWithATrailingBlankLine(t *testing.T) {
+	t.Parallel()
+	r := newFlakyRepo(t)
+	base := "package p\nimport \"testing\"\nfunc TestUnchanged(t *testing.T) { t.Fatal(\"unchanged test ran\") }\n"
+	r.write("p/answer_test.go", base)
+	r.commit("base tests")
+	r.write("p/answer_test.go", base+"\nfunc TestAdded(t *testing.T) {\n t.Log(\"added test ran\")\n}\n\n")
+	r.commit("added test")
+	out, code := r.flaky(t, "p/answer_test.go")
+	if code != 0 || !strings.Contains(out, "-run '^(TestAdded)$'") {
+		t.Fatalf("exit = %d, output = %s, want only TestAdded", code, out)
+	}
+}
+
 func TestFlakyShRunsPackageTestsWhenAVariableAfterAOneLineTestChanges(t *testing.T) {
 	t.Parallel()
 	r := newFlakyRepo(t)
