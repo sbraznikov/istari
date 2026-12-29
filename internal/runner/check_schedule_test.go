@@ -21,6 +21,8 @@ func TestCanceledChecksStopTheirChildProcessesAndEmitTerminalEvents(t *testing.T
 			dir := t.TempDir()
 			config := "[checks]\nconcurrency = 2\nverify_red = false\na = {run = 'sleep 100 & echo $! > " + dir + "/child; wait', at = ['checkpoint'], exclusive = false}\n"
 			if mode == "early exit" {
+				// The child must be stopped even when it does not hold output pipes open.
+				config = strings.Replace(config, "sleep 100 &", "sleep 100 >/dev/null 2>&1 &", 1)
 				config = strings.Replace(config, "; wait", "; exit 1", 1)
 			}
 			if mode == "failure" {

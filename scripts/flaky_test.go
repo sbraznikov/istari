@@ -234,3 +234,28 @@ func TestFlakyShUsesTheProposalBaseForFirstAndLastSteps(t *testing.T) {
 		t.Fatalf("exit = %d, output = %s, want both steps with 20 race repetitions", code, out)
 	}
 }
+
+func TestFlakyShSelectsATestWithAMultilineSignature(t *testing.T) {
+	t.Parallel()
+	r := newFlakyRepo(t)
+	r.write("p/answer_test.go", "package p\nimport \"testing\"\nfunc TestAnswer(\n t *testing.T,\n) {\n t.Fatal(\"selected test ran\")\n}\n")
+	r.commit("multiline test")
+	out, code := r.flaky(t, "p/answer_test.go")
+	if code == 0 || !strings.Contains(out, "TestAnswer failed on run 1 of 20") {
+		t.Fatalf("exit = %d, output = %s, want the multiline test to run", code, out)
+	}
+}
+
+func TestFlakyShRunsPackageTestsWhenASeparateHelperChanges(t *testing.T) {
+	t.Parallel()
+	r := newFlakyRepo(t)
+	r.write("p/helper_test.go", "package p\nfunc want() int { return 42 }\n")
+	r.write("p/answer_test.go", "package p\nimport \"testing\"\nfunc TestAnswer(t *testing.T) {\n if want() != 42 { t.Fatal(\"helper changed\") }\n}\n")
+	r.commit("base tests")
+	r.write("p/helper_test.go", "package p\nfunc want() int { return 41 }\n")
+	r.commit("changed helper")
+	out, code := r.flaky(t, "p/helper_test.go")
+	if code == 0 || !strings.Contains(out, "TestAnswer failed on run 1 of 20") {
+		t.Fatalf("exit = %d, output = %s, want the package tests to run", code, out)
+	}
+}

@@ -108,3 +108,20 @@ at its explicit `git fetch` in the proposal-base change. Its stack showed
 a child-process wait, not a scheduler lock wait. This diagnostic changed no
 required check limit. These failures remain evidence; they do not establish
 twenty successful race repetitions.
+
+The subsequent full-proposal runner selection timed out at 600.427 seconds
+during a later repetition. Tests were active at the deadline. The early-exit
+child fixture kept an output pipe open and consumed the five-second wait
+delay on each repetition. The fixture now closes that child's output pipes
+and still requires the child's PID to disappear. Its isolated race run
+passed in 2.872 seconds; no check limit or repetition count changed.
+
+A process regression also showed that a valid multiline test signature
+produced `flaky: no new or changed tests` with exit zero. The test failed
+before the parser correction and passed after it. Signature selection no
+longer requires the test parameter on the function's first line.
+
+A separate helper-only test file also produced an empty successful selection.
+Its process regression failed before the correction and passed after it.
+Changes outside test functions now select all tests in the package, including
+tests in other files. Changes confined to a test function retain that selection.

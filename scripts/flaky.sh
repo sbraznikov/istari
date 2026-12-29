@@ -19,7 +19,7 @@ trap 'rm -f "$list" "$summary"' EXIT
 
 # changed prints the names of the Test functions of a Go test file that hold
 # a line changed since base: a line the diff adds, or the line a removal
-# follows. A helper change selects every test in the file conservatively.
+# follows. A helper change selects every test in the package conservatively.
 # Every line of a file that is new since base counts as changed.
 changed() {
 	if git cat-file -e "$base:./$1" 2>/dev/null; then
@@ -41,9 +41,9 @@ changed() {
 		BEGIN { n = split(lines, l, " "); for (i = 1; i <= n; i++) hit[l[i]] = 1 }
 		/^func / {
 			cur = ""
-			if ($0 ~ /^func Test[A-Za-z0-9_]*\([A-Za-z0-9_]* \*testing\.T\)/) {
+			if ($0 ~ /^func Test[^ (]*[ \t]*\(/) {
 				cur = substr($0, 6)
-				sub(/\(.*/, "", cur)
+				sub(/[ \t(].*/, "", cur)
 				names[cur] = 1
 			}
 		}
@@ -51,7 +51,7 @@ changed() {
 		NR in hit && cur == "" { uncertain = 1 }
 		/^}/ { cur = "" }
 		END {
-			if (uncertain) { for (name in names) print name }
+			if (uncertain || (all && length(names) == 0)) print "Test.*"
 			else { for (name in found) print name }
 		}' "$1"
 }
