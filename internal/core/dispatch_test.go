@@ -186,3 +186,73 @@ func TestClaimReadySkipsTasksThatCannotBeHandedOutAndTakesTheNext(t *testing.T) 
 	_, err := tasks.ClaimReady(ctx, "agent:any", "")
 	assertCode(t, err, core.CodePaused) // only kept-back tasks are left: the first one's refusal
 }
+
+func TestIdleClaimsObservePauseChangesWithoutSpendingAttempts(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, mode, role, code, claim string
+		projects                      []string
+	}{
+		{name: "global pause", mode: "global", role: "implementer", code: core.CodePaused},
+		{name: "only paused project", mode: "paused", role: "implementer", code: core.CodePaused},
+		{name: "held and finished", mode: "held", role: "implementer", code: core.CodeNoReadyTask},
+		{name: "empty projects", mode: "global", role: "implementer", projects: []string{}, code: core.CodeNoReadyTask},
+		{name: "project restriction", mode: "mixed", role: "implementer", projects: []string{"paused"}, code: core.CodePaused},
+		{name: "role restriction", mode: "global", role: "reviewer", code: core.CodeNoReadyTask},
+		{name: "nil projects", mode: "mixed", role: "implementer", claim: idleRef(0, "a")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newIdleFixture(t, 1, tc.mode)
+			before, err := f.tasks.List(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				lease, err := f.tasks.ClaimReadyIn(ctx, "agent:worker", tc.role, tc.projects)
+				if tc.code != "" {
+					assertCode(t, err, tc.code)
+				} else {
+					if err != nil || lease.Task != tc.claim {
+						t.Fatalf("claim = %v, %v, want %s", lease, err, tc.claim)
+					}
+					if err := f.tasks.Release(ctx, lease); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			after, err := f.tasks.List(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, task := range after {
+				if task.State != before[i].State || task.Attempts != 0 || task.Owner != "" || !task.LeaseUntil.IsZero() {
+					t.Fatalf("task after idle claims = %+v, want state %s, no attempts or lease", task, before[i].State)
+				}
+			}
+			if tc.code != "" {
+				events, err := f.store.Read(ctx, "", store.Filter{TypePrefix: "task.claimed"}, 0)
+				if err != nil || len(events) != 0 {
+					t.Fatalf("claim events = %v, %v, want none", events, err)
+				}
+			}
+			if tc.mode == "global" || tc.mode == "paused" {
+				project := "paused"
+				if tc.mode == "global" {
+					project = ""
+				}
+				if err := f.tasks.Resume(ctx, "human:alex", project); err != nil {
+					t.Fatal(err)
+				}
+				want := idleRef(0, "a")
+				if tc.mode == "paused" {
+					want = idleRef(0, "p")
+				}
+				lease, err := f.tasks.ClaimReadyIn(ctx, "agent:worker", "implementer", nil)
+				if err != nil || lease.Task != want {
+					t.Fatalf("claim after resume = %v, %v, want %s", lease, err, want)
+				}
+			}
+		})
+	}
+}

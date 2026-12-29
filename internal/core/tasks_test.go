@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -12,6 +13,88 @@ import (
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/store"
 )
+
+func TestClaimReadyRetriesAfterAPauseOrHoldCommits(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"pause", "hold"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			tickets := f.staleTask(t)
+			atCommit := make(chan struct{})
+			resume := make(chan struct{})
+			var armed atomic.Bool
+			armed.Store(true)
+			// The public clock stops the first claim after admission, before
+			// Append. The competing mutation then commits on real SQLite.
+			tasks := core.NewTasks(f.store, core.TaskOptions{Clock: func() time.Time {
+				if armed.CompareAndSwap(true, false) {
+					close(atCommit)
+					<-resume
+				}
+				return f.clock.Now()
+			}, Lease: time.Hour})
+			type result struct {
+				lease core.Lease
+				err   error
+			}
+			done := make(chan result, 1)
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				lease, err := tasks.ClaimReadyIn(ctx, "agent:a", "implementer", nil)
+				done <- result{lease, err}
+			})
+			select {
+			case <-atCommit:
+			case got := <-done:
+				t.Fatalf("claim before competing mutation = %v, %v, want pending commit", got.lease, got.err)
+			}
+			var err error
+			if kind == "pause" {
+				err = f.tasks.Pause(ctx, "human:alex", "web")
+			} else {
+				_, err = tickets.SetHold(ctx, "human:alex", "gh:acme/web#1", "paused")
+			}
+			close(resume)
+			wg.Wait()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := <-done
+			code := core.CodePaused
+			if kind == "hold" {
+				code = core.CodeNoReadyTask
+			}
+			assertCode(t, got.err, code)
+			if got.lease.Token != "" {
+				t.Fatalf("refused lease = %+v, want no token", got.lease)
+			}
+			f.assertStillReady(t)
+			if task, err := f.tasks.Get(ctx, "t_1"); err != nil || task.Attempts != 0 {
+				t.Fatalf("attempts = %d, %v, want 0", task.Attempts, err)
+			}
+			if kind == "pause" {
+				err = f.tasks.Resume(ctx, "human:alex", "web")
+			} else {
+				_, err = tickets.ClearHold(ctx, "human:alex", "gh:acme/web#1", "")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			lease, err := tasks.ClaimReadyIn(ctx, "agent:a", "implementer", nil)
+			if err != nil || lease.Task != "t_1" || lease.Owner != "agent:a" || lease.Token == "" || !lease.Until.Equal(f.clock.Now().Add(time.Hour)) {
+				t.Fatalf("lease after resume = %+v, %v, want t_1 owned by agent:a for one hour", lease, err)
+			}
+			if _, err := tasks.Renew(ctx, lease); err != nil {
+				t.Fatal(err)
+			}
+			if err := tasks.Release(ctx, lease); err != nil {
+				t.Fatal(err)
+			}
+			assertCode(t, tasks.Complete(ctx, lease), core.CodeClaimLost)
+		})
+	}
+}
 
 var ctx = context.Background()
 
