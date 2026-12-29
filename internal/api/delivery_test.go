@@ -123,7 +123,7 @@ func TestDeliverySubmitFallsBackToTestWithoutFull(t *testing.T) {
 	testDeliverySubmit(t, deliveryScenario{full: true, checkName: "test"})
 }
 
-func TestDeliverySubmitSkipsTestPlaceholdersWithoutSliceFiles(t *testing.T) {
+func TestDeliverySubmitRunsTestPlaceholdersWithoutSliceFiles(t *testing.T) {
 	t.Parallel()
 	testDeliverySubmit(t, deliveryScenario{full: true, checkName: "placeholder"})
 }
@@ -592,7 +592,7 @@ func testDeliverySubmit(t *testing.T, scenario deliveryScenario) {
 		}
 	}
 	if scenario.checkName == "placeholder" {
-		if got.Results == nil || !strings.Contains(strings.Join(got.Results.Notes, "\n"), "skipped") {
+		if got.Results == nil || got.Results.Checks["test"] != "green" || len(got.Results.Durations) == 0 {
 			t.Fatalf("placeholder check results = %+v", got.Results)
 		}
 	} else if scenario.full {

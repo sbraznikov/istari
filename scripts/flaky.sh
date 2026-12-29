@@ -76,7 +76,7 @@ status=0
 for pkg in $(cut -d' ' -f1 "$list" | sort -u); do
 	names=$(awk -v pkg="$pkg" '$1 == pkg { print $2 }' "$list" | sort -u | paste -sd '|' -)
 	echo "flaky: go test -race -count=$count -run '^($names)\$' $pkg"
-	out=$(go test -race -count="$count" -v -run "^($names)\$" "$pkg" 2>&1)
+	out=$(go test -timeout=40m -race -count="$count" -v -run "^($names)\$" "$pkg" 2>&1)
 	rc=$?
 	[ "$rc" -eq 0 ] && continue
 	status=1

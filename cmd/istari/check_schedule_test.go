@@ -81,6 +81,11 @@ func TestCheckpointAndPRCommandsMeasureThreeStepsBeforeAndAfterScheduling(t *tes
 			}
 			var events []struct{ Payload runner.CheckEvent }
 			d.mustCLI(t, &events, "tail", "--ticket", ref, "--type", "check.ended")
+			var metrics struct{ Checks, Runs, Green int }
+			d.mustCLI(t, &metrics, "tail", "--ticket", ref, "--metrics")
+			if metrics.Checks != len(events) || metrics.Green != len(events) || metrics.Runs < 1 {
+				t.Fatalf("metrics = %+v, want %d green checks and a run", metrics, len(events))
+			}
 			counts := map[string]int{}
 			for _, event := range events {
 				c := event.Payload
@@ -100,6 +105,9 @@ func TestCheckpointAndPRCommandsMeasureThreeStepsBeforeAndAfterScheduling(t *tes
 			output, err := os.ReadFile(commands)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if mode == "project" && strings.Index(string(output), "lint") > strings.Index(string(output), "full") {
+				t.Fatal("lint ran after full")
 			}
 			t.Logf("mode=%s elapsed=%s counts=%v commands:\n%s", mode, time.Since(started), counts, output)
 			// Local checks alone cannot advance the independent required CI gate.

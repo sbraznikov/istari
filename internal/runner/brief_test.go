@@ -548,3 +548,26 @@ func TestWithoutDoneNeedsTheBriefHasNoDoneNeedsSection(t *testing.T) {
 		t.Error("the brief has a Done needs section without done needs")
 	}
 }
+
+func TestTheNextRunGetsTheLastCheckedCandidateAndItsOutcome(t *testing.T) {
+	t.Parallel()
+	in := briefInput()
+	in.Journal = append(in.Journal, journal.Entry{Kind: journal.Note, Actor: "system", Candidate: &journal.CandidateEntry{Candidate: strings.Repeat("a", 40), Results: &journal.CheckpointEntry{Red: true, Checks: map[string]string{"full": "green", "flaky": "canceled"}}}})
+	b := runner.Brief(in)
+	if !strings.Contains(b, "flaky=canceled") || !strings.Contains(b, "full=green") || !strings.Contains(b, strings.Repeat("a", 40)) {
+		t.Fatal("missing candidate or check outcomes")
+	}
+}
+func TestReviewDepthFollowsTheChangedPaths(t *testing.T) {
+	t.Parallel()
+	in := briefInput()
+	in.Role = "reviewer"
+	in.Review = &runner.ReviewInput{Files: []string{"docs/setup.md"}}
+	if !strings.Contains(runner.Brief(in), "Documentation review") {
+		t.Fatal("missing documentation review")
+	}
+	in.Review.Files = append(in.Review.Files, "internal/api/migrate.go")
+	if !strings.Contains(runner.Brief(in), "Integration review") {
+		t.Fatal("missing integration review")
+	}
+}

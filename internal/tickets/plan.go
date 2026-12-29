@@ -24,12 +24,13 @@ type Plan struct {
 
 // PlanTicket is one ticket of a plan.
 type PlanTicket struct {
-	Key    string   `yaml:"key" json:"key"`
-	Title  string   `yaml:"title" json:"title"`
-	Body   string   `yaml:"body" json:"body,omitempty"`
-	Labels []string `yaml:"labels" json:"labels,omitempty"`
-	Needs  []string `yaml:"needs" json:"needs,omitempty"`
-	Parent string   `yaml:"parent" json:"parent,omitempty"`
+	Key       string   `yaml:"key" json:"key"`
+	Title     string   `yaml:"title" json:"title"`
+	Body      string   `yaml:"body" json:"body,omitempty"`
+	Labels    []string `yaml:"labels" json:"labels,omitempty"`
+	SoftNeeds []string `yaml:"soft_needs,omitempty" json:"soft_needs,omitempty"`
+	Needs     []string `yaml:"needs" json:"needs,omitempty"`
+	Parent    string   `yaml:"parent" json:"parent,omitempty"`
 	// Type and Size are a split child's (spec 7.6): code writes them into the
 	// table of its body.
 	Type string `yaml:"type" json:"type,omitempty"`
@@ -167,18 +168,21 @@ func createPlan(ctx context.Context, t Creator, p Plan, defaultRepo, identity st
 			return "", false
 		})
 		var deps []string
-		if len(pt.Needs) > 0 {
+		for _, group := range pt.dependencies() {
+			if len(group.keys) == 0 {
+				continue
+			}
 			var needs []string
-			for _, n := range pt.Needs {
+			for _, n := range group.keys {
 				needs = append(needs, written(n))
 			}
-			own, at, found := needsLine(body)
+			own, at, found := dependencyLine(body, group.prefix)
 			for _, item := range own {
 				if isTicketRef(item) {
 					needs = append(needs, item)
 				}
 			}
-			line := "- Needs: " + strings.Join(oncePerTicket(needs, in), ", ")
+			line := group.prefix + " " + strings.Join(oncePerTicket(needs, in), ", ")
 			if found {
 				lines := strings.Split(body, "\n")
 				lines[at] = line
@@ -241,10 +245,17 @@ func replaceKeys(body string, with func(key string) (string, bool)) string {
 	return strings.Join(parts, "```")
 }
 
-// needsLine returns the items of the body's first "- Needs:" line outside
-// fenced code blocks and the index of that line; found is false if there is
-// none.
-func needsLine(body string) (items []string, at int, found bool) {
+type planDependency struct {
+	prefix string
+	keys   []string
+}
+
+func (pt PlanTicket) dependencies() []planDependency {
+	return []planDependency{{"- Needs:", pt.Needs}, {"- Soft needs:", pt.SoftNeeds}}
+}
+
+// dependencyLine finds the first dependency list outside code blocks.
+func dependencyLine(body, prefix string) (items []string, at int, found bool) {
 	fenced := false
 	for i, line := range strings.Split(body, "\n") {
 		text := strings.TrimSpace(line)
@@ -252,7 +263,7 @@ func needsLine(body string) (items []string, at int, found bool) {
 			fenced = !fenced
 			continue
 		}
-		rest, ok := strings.CutPrefix(text, "- Needs:")
+		rest, ok := strings.CutPrefix(text, prefix)
 		if fenced || !ok {
 			continue
 		}
@@ -339,16 +350,18 @@ func validatePlan(ctx context.Context, t Creator, p Plan) ([]int, error) {
 	}
 	after := make([][]int, len(p.Tickets)) // ticket → the plan's tickets it comes after
 	for i, pt := range p.Tickets {
-		own, _, _ := needsLine(pt.Body)
-		for _, item := range own {
-			key, isKey := strings.CutPrefix(item, "#")
-			_, inPlan := index[key]
-			if item == "none" || isKey && inPlan || isTicketRef(item) || slices.Contains(pt.Needs, item) {
-				continue
+		for _, group := range pt.dependencies() {
+			own, _, _ := dependencyLine(pt.Body, group.prefix)
+			for _, item := range own {
+				key, isKey := strings.CutPrefix(item, "#")
+				_, inPlan := index[key]
+				if item == "none" || isKey && inPlan || isTicketRef(item) || slices.Contains(group.keys, item) {
+					continue
+				}
+				return nil, fmt.Errorf("plan: the %s line of %s names %q, which is no #key of the plan and no ticket: write it as #key or name it in needs", strings.TrimSuffix(strings.TrimPrefix(group.prefix, "- "), ":"), pt.Key, item)
 			}
-			return nil, fmt.Errorf("plan: the Needs line of %s names %q, which is no #key of the plan and no ticket: write it as #key or name it in needs", pt.Key, item)
 		}
-		names := slices.Clone(pt.Needs)
+		names := slices.Concat(pt.Needs, pt.SoftNeeds)
 		if pt.Parent != "" {
 			names = append(names, pt.Parent)
 		}

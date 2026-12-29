@@ -235,25 +235,36 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 		suite = "test"
 		result.Notes = append(result.Notes, "full: no command in the pipeline; use test when configured")
 	}
-	for _, check := range checks.List {
-		runs := check.RunsAt(pipeline.AtPR) || check.RunsAt(pipeline.AtDelivery) || (check.Name == "test" && !full)
-		if !runs {
-			continue
+	tests, err := proposalTests(ctx, dir, base, head, checks)
+	if err != nil {
+		return nil, err
+	}
+	var suiteCommand string
+	for i, check := range checks.List {
+		checks.List[i].Run = check.ProposalCommand(tests, base)
+		if check.Name == suite {
+			suiteCommand = checks.List[i].Run
 		}
-		if check.TakesTests() {
-			result.Notes = append(result.Notes, check.Name+": skipped because the command needs slice test files")
-			continue
-		}
-		passed, _, err := c.ws.recordCheck(ctx, candidateRun, "delivery", result, check.Name, check.Run)
+	}
+	if err := c.ws.schedule(ctx, candidateRun, pipeline.AtDelivery, checks, tests, base, result); err != nil {
+		return nil, err
+	}
+	if result.Checks[suite] == "red" {
+		result.Main, err = c.deliveryBaseline(ctx, run, base, suite, suiteCommand, entries)
 		if err != nil {
 			return nil, err
 		}
-		if !passed && check.Name == suite {
-			result.Main, err = c.deliveryBaseline(ctx, run, base, check.Name, check.Run, entries)
-			if err != nil {
-				return nil, err
-			}
-		}
+	}
+	current, err := gitOut(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	changes, err := gitOut(ctx, dir, "status", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	if current != head || changes != "" {
+		return nil, fmt.Errorf("delivery: candidate changed during checks; restore clean checks and submit again")
 	}
 	entry.Results = result
 	if err := c.journal.Append(ctx, ref, journal.Entry{Kind: journal.Note, Actor: run.Agent(), Text: "Integration candidate submitted", Candidate: entry}); err != nil {
@@ -272,25 +283,6 @@ func (c *Checkpoints) Submit(ctx context.Context, run Run, settings core.Deliver
 	return entry, nil
 }
 
-// recordCheck retains direct submission's check contract until its scheduler
-// integration in #573. PR and checkpoint checks use schedule.
-func (w *Workspaces) recordCheck(ctx context.Context, run Run, moment string, entry *journal.CheckpointEntry, name, command string) (bool, string, error) {
-	passed, output, err := w.timedCheck(ctx, run, moment, name, func() (bool, string) { return runCheck(ctx, run.Dir, command) })
-	if err != nil {
-		return false, "", err
-	}
-	if passed {
-		entry.Checks[name] = "green"
-		return true, output, nil
-	}
-	entry.Checks[name], entry.Red = "red", true
-	if entry.Failures == nil {
-		entry.Failures = map[string]string{}
-	}
-	entry.Failures[name] = output
-	return false, output, nil
-}
-
 // deliveryBaseline diagnoses a red suite on the recorded base (spec section 7.7).
 func (c *Checkpoints) deliveryBaseline(ctx context.Context, run Run, base, name, command string, entries []journal.Entry) (*journal.MainCheck, error) {
 	for i := len(entries) - 1; i >= 0; i-- {
@@ -302,6 +294,8 @@ func (c *Checkpoints) deliveryBaseline(ctx context.Context, run Run, base, name,
 			}
 		}
 	}
+	c.ws.scheduler.mu.Lock()
+	defer c.ws.scheduler.mu.Unlock()
 	dir := run.Dir + "-delivery-base"
 	remove, err := c.ws.Scratch(ctx, run.Ticket, dir)
 	if err != nil {

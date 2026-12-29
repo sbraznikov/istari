@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/sbraznikov/istari/internal/core"
@@ -66,6 +67,9 @@ func (s *Server) recoverFormat(ctx context.Context, tk core.Ticket) error {
 		}
 	}
 	for _, need := range tk.Needs {
+		if slices.Contains(tk.Soft, need) {
+			continue
+		}
 		dep, err := s.tickets.Get(ctx, need)
 		if err != nil || dep.State != core.TicketDone {
 			return err

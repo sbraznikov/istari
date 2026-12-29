@@ -206,6 +206,13 @@ func TestFormatRecoveryResumesAnUnpausedTaskWithoutAnotherAttempt(t *testing.T) 
 	t.Parallel()
 	ctx := context.Background()
 	f, lease := requestFixture(t)
+	dep := "gh:acme/web#2"
+	if _, err := f.srv.Tickets().Recover(ctx, "system", core.NewTicket{Ref: dep, Project: "web", Title: "Publication prerequisite"}, core.TicketInProgress, "paused"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.srv.Tickets().SetNeeds(ctx, "system", ticketRef, []string{dep}, []string{dep}); err != nil {
+		t.Fatal(err)
+	}
 	f.write(t, "example.go", "package example\nfunc  foo( ){}\n")
 	if code, body := f.call(t, "checkpoint", "token", api.CheckpointRequest{Actor: "agent:implementer-1", Message: "partial; tests"}); code != 200 {
 		t.Fatal(code, body)

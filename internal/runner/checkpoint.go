@@ -272,13 +272,13 @@ func commitLeftovers(ctx context.Context, run Run, message string) error {
 // the end of its output. The agent wrote the code it runs, so it runs without
 // the daemon's secrets, and its whole process group ends at the timeout.
 func runCheck(ctx context.Context, dir, command string) (bool, string) {
-	passed, output, _ := runCheckStatus(ctx, dir, command)
+	passed, output, _ := runCheckStatus(ctx, dir, command, checkTimeout)
 	return passed, output
 }
 
 // runCheckStatus distinguishes interrupted work from a command failure.
-func runCheckStatus(ctx context.Context, dir, command string) (bool, string, bool) {
-	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+func runCheckStatus(ctx context.Context, dir, command string, limit time.Duration) (bool, string, bool) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Dir = dir
@@ -298,8 +298,10 @@ func runCheckStatus(ctx context.Context, dir, command string) (bool, string, boo
 	if len(tail) > 1500 {
 		tail = "…" + tail[len(tail)-1500:]
 	}
-	if ctx.Err() != nil {
-		tail += "\n[stopped after " + checkTimeout.String() + "]"
+	if errors.Is(ctx.Err(), context.Canceled) {
+		tail += "\n[canceled]"
+	} else if ctx.Err() != nil {
+		tail += "\n[stopped after " + limit.String() + "]"
 	}
 	return err == nil, strings.TrimSpace(tail), ctx.Err() != nil
 }

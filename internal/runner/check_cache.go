@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sbraznikov/istari/internal/pipeline"
 )
@@ -94,9 +95,9 @@ func localCheckIdentity(ctx context.Context, dir string, check pipeline.Check, c
 
 // executeOrReuse returns the local identity and original run for the event.
 // The caller alone owns the disposable cache; it never feeds CI gates.
-func (w *Workspaces) executeOrReuse(ctx context.Context, run Run, moment, name, command, key, provenance string) scheduledResult {
+func (w *Workspaces) executeOrReuse(ctx context.Context, run Run, moment, name, command, key, provenance string, limit time.Duration) scheduledResult {
 	if key == "" || provenance == "" || ctx.Err() != nil {
-		return w.executeCheck(ctx, run, moment, name, command)
+		return w.executeCheck(ctx, run, moment, name, command, limit)
 	}
 	return scheduledResult{name: name, status: "green", cached: key + " from " + provenance}
 }

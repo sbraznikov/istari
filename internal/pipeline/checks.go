@@ -6,6 +6,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 )
 
 // When a check runs (spec section 12, at).
@@ -18,12 +19,13 @@ const (
 // Check is one named check of [checks]: a command code runs through sh -c,
 // and when.
 type Check struct {
-	Name      string
-	Run       string
-	At        []string // AtCheckpoint, AtPR, AtDelivery
-	Needs     []string // successful prerequisites in the selected plan
-	Exclusive bool     // true by default: serializes commands that can mutate shared state
-	Reuse     bool     // explicit reproducibility promise; exclusive checks cannot reuse
+	RetryTimeout time.Duration // optional first deadline for a repeatable final command
+	Name         string
+	Run          string
+	At           []string // AtCheckpoint, AtPR, AtDelivery
+	Needs        []string // successful prerequisites in the selected plan
+	Exclusive    bool     // true by default: serializes commands that can mutate shared state
+	Reuse        bool     // explicit reproducibility promise; exclusive checks cannot reuse
 }
 
 // RunsAt tells whether the check runs at a moment.
@@ -231,8 +233,8 @@ func parseChecks(data []byte, raw map[string]any) (Checks, error) {
 			c.Run = val
 		case map[string]any:
 			for _, key := range slices.Sorted(maps.Keys(val)) {
-				if key != "run" && key != "at" && key != "needs" && key != "exclusive" && key != "reuse" {
-					return Checks{}, refuse(key, "unknown key %q; a check table takes run, at, needs, exclusive and reuse", key)
+				if key != "run" && key != "at" && key != "needs" && key != "exclusive" && key != "reuse" && key != "retry_timeout" {
+					return Checks{}, refuse(key, "unknown key %q; a check table takes run, at, needs, exclusive, reuse and retry_timeout", key)
 				}
 			}
 			var ok bool
@@ -251,6 +253,14 @@ func parseChecks(data []byte, raw map[string]any) (Checks, error) {
 					}
 					*target = b
 				}
+			}
+			if value, exists := val["retry_timeout"]; exists {
+				text, _ := value.(string)
+				d, err := time.ParseDuration(text)
+				if err != nil || d < time.Second || d > 10*time.Minute {
+					return Checks{}, refuse("retry_timeout", "use a duration from 1s to 10m for retry_timeout")
+				}
+				c.RetryTimeout = d
 			}
 			if c.Reuse && (c.Exclusive || name == "flaky" || name == "race") {
 				return Checks{}, refuse("reuse", "reuse requires a non-exclusive check without required repetitions")
@@ -357,4 +367,13 @@ func checkLine(data []byte, name, key string) int {
 		}
 	}
 	return start
+}
+
+// Limit bounds one command. Repeated race tests need twenty passes and
+// startup time. A missing measurement keeps the default ten minutes.
+func (c Check) Limit(raceSeconds float64) time.Duration {
+	if c.Name == "flaky" && raceSeconds > 0 {
+		return max(10*time.Minute, time.Duration(min(2400.0, 25*raceSeconds)*float64(time.Second)))
+	}
+	return 10 * time.Minute
 }

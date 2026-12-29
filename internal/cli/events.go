@@ -22,12 +22,15 @@ func eventRow(e store.Event) []string {
 func newTailCommand(opts *Options) *cobra.Command {
 	var f store.Filter
 	var after string
-	var follow bool
+	var follow, metrics bool
 	cmd := &cobra.Command{
 		Use:   "tail",
 		Short: "Print the events after a cursor; --follow keeps printing new ones",
 		Args:  Args(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if metrics && (follow || f.Ticket == "" || f.TypePrefix != "" || after != "") {
+				return errors.New("use --metrics with --ticket and the complete event history")
+			}
 			c, err := newClient(opts)
 			if err != nil {
 				return err
@@ -59,6 +62,9 @@ func newTailCommand(opts *Options) *cobra.Command {
 				}
 				cursor = page[len(page)-1].Cursor
 			}
+			if metrics {
+				return renderMetrics(out, opts, all)
+			}
 			if all == nil {
 				all = []store.Event{}
 			}
@@ -70,6 +76,7 @@ func newTailCommand(opts *Options) *cobra.Command {
 		},
 	}
 	addFilterFlags(cmd, &f)
+	cmd.Flags().BoolVar(&metrics, "metrics", false, "summarize the complete history of --ticket")
 	cmd.Flags().StringVar(&after, "after", "", "print only events after this cursor")
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing new events")
 	return cmd

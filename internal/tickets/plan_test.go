@@ -335,3 +335,34 @@ func TestABodyNamingAKeyCreatedLaterIsRefusedBeforeAnyWrite(t *testing.T) {
 		t.Fatalf("%d issues were created", gh.IssueCount())
 	}
 }
+
+func TestAPlanOrdersPublicationWithoutBlockingDevelopment(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	tracker := github.New(github.Options{BaseURL: gh.URL, Token: gh.Token})
+	plan, err := tickets.ParsePlan([]byte("tickets:\n  - key: docs\n    title: Update docs\n    soft_needs: [code]\n    body: |\n      ## Dependencies\n      - Needs: none\n  - key: code\n    title: Update implementation\n    body: Work\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := tickets.CreatePlan(ctx, tracker, plan, "acme/web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := gh.Issue(refs["docs"].Number).Body
+	if !strings.Contains(body, "- Needs: none") || !strings.Contains(body, "- Soft needs: #"+strconv.Itoa(refs["code"].Number)) {
+		t.Fatalf("dependencies = %s, want only publication blocked", body)
+	}
+}
+
+func TestAnInvalidSoftReferenceCannotDisappearDuringPlanCreation(t *testing.T) {
+	t.Parallel()
+	gh := githubtest.New(t)
+	tracker := github.New(github.Options{BaseURL: gh.URL, Token: gh.Token})
+	plan, err := tickets.ParsePlan([]byte("tickets:\n  - key: docs\n    title: Update docs\n    soft_needs: [code]\n    body: |\n      ## Dependencies\n      - Needs: none\n      - Soft needs: missing\n  - key: code\n    title: Update implementation\n    body: Work\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tickets.CreatePlan(ctx, tracker, plan, "acme/web"); err == nil || gh.IssueCount() != 0 {
+		t.Fatalf("error = %v, issues = %d, want refusal before creation", err, gh.IssueCount())
+	}
+}

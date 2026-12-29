@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
@@ -115,8 +116,9 @@ func (w *Workspaces) schedule(ctx context.Context, run Run, moment string, check
 			running[check.Name], exclusive = true, check.Exclusive
 			key := localCheckIdentity(limited, run.Dir, check, command, checks, tests, base)
 			provenance := w.scheduler.successful[key]
+			timeout := check.Limit(entry.Durations["race"])
 			wg.Go(func() {
-				result := w.executeOrReuse(limited, run, moment, check.Name, command, key, provenance)
+				result := w.runScheduled(limited, run, moment, check, command, key, provenance, timeout)
 				if result.status == "green" && key != "" {
 					if localCheckIdentity(limited, run.Dir, check, command, checks, tests, base) == key {
 						result.key = key
@@ -158,14 +160,14 @@ func (w *Workspaces) schedule(ctx context.Context, run Run, moment string, check
 }
 
 // executeCheck records a start and returns the terminal outcome to its owner.
-func (w *Workspaces) executeCheck(ctx context.Context, run Run, moment, name, command string) scheduledResult {
+func (w *Workspaces) executeCheck(ctx context.Context, run Run, moment, name, command string, limit time.Duration) scheduledResult {
 	result := scheduledResult{name: name, status: "red"}
 	started := w.opts.Clock()
-	if result.err = w.checkEvent(ctx, run, EventCheckStarted, CheckEvent{Check: name, Moment: moment}, started); result.err != nil {
+	if result.err = w.checkEvent(ctx, run, EventCheckStarted, CheckEvent{Check: name, Moment: moment, LimitSeconds: limit.Seconds()}, started); result.err != nil {
 		result.status = "canceled"
 		return result
 	}
-	passed, output, canceled := runCheckStatus(ctx, run.Dir, command)
+	passed, output, canceled := runCheckStatus(ctx, run.Dir, command, limit)
 	result.output = output
 	if passed {
 		result.status = "green"
@@ -175,4 +177,45 @@ func (w *Workspaces) executeCheck(ctx context.Context, run Run, moment, name, co
 	}
 	result.took = w.opts.Clock().Sub(started).Seconds()
 	return result
+}
+
+// runScheduled retries a local deadline once within the same verification.
+// The caller still owns the run deadline, the slot and the final source check.
+func (w *Workspaces) runScheduled(ctx context.Context, run Run, moment string, check pipeline.Check, command, key, provenance string, limit time.Duration) scheduledResult {
+	first := check.RetryTimeout
+	if first == 0 && (command == "go test ./..." || command == "go test -race ./...") {
+		first = checkTimeout
+	}
+	if first == 0 || moment == pipeline.AtCheckpoint || provenance != "" || ctx.Err() != nil {
+		return w.executeOrReuse(ctx, run, moment, check.Name, command, key, provenance, limit)
+	}
+	// Identify the exact source even for a module that cannot use the result cache.
+	before, err := captureRecoveryContent(ctx, run.Dir)
+	if err != nil {
+		return scheduledResult{name: check.Name, status: "canceled", err: err}
+	}
+	head, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
+	if err != nil {
+		return scheduledResult{name: check.Name, status: "canceled", err: err}
+	}
+	result := w.executeCheck(ctx, run, moment, check.Name, command, first)
+	if result.status != "canceled" || result.err != nil || ctx.Err() != nil {
+		return result
+	}
+	after, err := captureRecoveryContent(ctx, run.Dir)
+	if err != nil || before != after {
+		result.err = err
+		return result
+	}
+	current, err := gitOut(ctx, run.Dir, "rev-parse", "HEAD")
+	if err != nil || current != head || ctx.Err() != nil {
+		result.err = err
+		return result
+	}
+	event := CheckEvent{Check: check.Name, Moment: moment, Result: result.status, Took: &result.took, Reason: result.output, Retry: true}
+	if err := w.checkEvent(ctx, run, EventCheckEnded, event, w.opts.Clock()); err != nil {
+		result.err = err
+		return result
+	}
+	return w.executeCheck(ctx, run, moment, check.Name, command, max(limit, 2*first))
 }

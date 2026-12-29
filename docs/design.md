@@ -275,6 +275,19 @@ canceled — from any open state
 
 ### 4.3 Default pipeline
 
+**Delivery units (#582).** Keep related changes and their recovery in one ticket within the size limit.
+Use slices for steps that cannot ship separately. Split at boundaries with independent acceptance tests.
+In a plan, `needs` lists inputs that must be complete before work starts.
+Use `soft_needs` for publication order when development can proceed independently.
+Both lists accept plan keys or existing ticket references. Validate both before creating tickets.
+The tracker stores the two lists on separate dependency lines. A hard need takes precedence.
+
+The implementer brief includes the last recorded verification identity and check results.
+The agent must compare these with the current source before it continues.
+The reviewer checks both axes. For changes confined to Markdown under `docs/`, focus on claims, links and examples.
+For other changes, examine callers, recovery and integration boundaries.
+The Istari repository starts independent review while CI runs. Approval still requires verification.
+
 **Delivery configuration.** Repository-only `[delivery]` in `.istari/pipeline.toml` selects `mode = "pull_request"` by default, or `mode = "direct"`.
 Direct mode requires `target_branch`: a valid existing remote branch name. Code never infers it from the remote default. `main` and `dev` have identical semantics.
 `target_ci_timeout` is a positive duration with default `"30m"`. Existing `[merge] require_ci` applies to target CI and defaults to true.
@@ -1262,6 +1275,28 @@ local; each hit records its identity and original run. Local results never
 replace CI or required race and flaky repetitions.
 Reuse accepts local package paths and `-short` only. It requires module mode,
 `CGO_ENABLED=0`, empty `GOFLAGS` and regular source files only. Links and submodules cause misses. Other inputs run the check.
+
+**Check scheduling and recovery (#582).** The Istari repository runs format, vet, lint and tidy before the full suite.
+PR and direct checks use one scheduler per workspace manager. Direct checks expand the selected files,
+directories and base against the complete candidate. Reject changes to candidate HEAD or working files.
+The scheduler also serializes baseline diagnosis. The concurrency setting applies to independent commands within a schedule.
+
+The default command deadline is ten minutes. For `flaky`, use 25 times the elapsed seconds of the preceding
+race check, with a minimum of ten minutes and a maximum of forty minutes. This allows twenty repetitions and startup time.
+The outer run deadline still applies. A check table can set `retry_timeout = "5m"` for a repeatable final command.
+This duration (one second to ten minutes) bounds the first attempt. The exact commands `go test ./...` and
+`go test -race ./...` use ten minutes for the first attempt by default. After a local timeout, retry only that command once
+if HEAD and source content still match and the parent context remains active. Allow the larger of the normal limit
+and twice the first deadline. A test failure or parent cancellation cannot trigger this retry.
+Record each attempt. A retry in one schedule preserves its successful prerequisites.
+Separate submissions still require the local reuse conditions above.
+
+Use `istari tail --ticket <ref> --metrics --json` for one complete retained event history.
+Runs count starts. Repeated tasks count additional starts for the same task ID.
+Run time sums completed intervals. Check time sums recorded command durations, including concurrent work.
+Do not add these two totals. Questions count entries into `needs_input`, including technical holds.
+Closed hold durations exclude a current open hold. Costs include only reported run usage.
+The command does not estimate missing events or external coordination costs.
 
 **Direct final checks.** Code runs full checks and checks configured at `pr` on the immutable candidate at submission.
 `delivery` is an additional moment for direct final checks. Code runs the union of `pr` and `delivery` sets once per check.

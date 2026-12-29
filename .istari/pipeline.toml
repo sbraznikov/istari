@@ -11,12 +11,12 @@ self_review = true
 
 [checks]                              # run by istari, not by an agent
 concurrency = 2                       # independent readers only; exclusive commands run alone
-typecheck = { run = "go vet ./...", at = ["pr"], needs = ["full"], exclusive = false }
+typecheck = { run = "go vet ./...", at = ["pr"], needs = ["format"], exclusive = false }
 test      = { run = "go test -short {dirs}", at = ["checkpoint"], needs = ["format"], exclusive = false, reuse = true }
-full      = { run = "go test ./...", at = ["pr"], needs = ["format"], exclusive = false }
+full      = { run = "go test ./...", at = ["pr"], needs = ["typecheck", "lint", "tidy"], exclusive = false, reuse = true }
 format    = { run = "test -z \"$(gofmt -l .)\"", at = ["checkpoint", "pr"], exclusive = false }   # S0.1
-tidy      = { run = "go mod tidy -diff", at = ["pr"], needs = ["full"] }
-lint      = { run = "golangci-lint run ./...", at = ["pr"], needs = ["full"], exclusive = false }
+tidy      = { run = "go mod tidy -diff", at = ["pr"], needs = ["format"] }
+lint      = { run = "golangci-lint run ./...", at = ["pr"], needs = ["format"], exclusive = false }
 race      = { run = "go test -race ./...", at = ["pr"], needs = ["full"], exclusive = false }
 flaky     = { run = "sh scripts/flaky.sh --base {base} {files}", at = ["pr"], needs = ["full", "typecheck", "lint", "tidy", "race"] }   # always twenty race repetitions
 mockups   = { run = "sh scripts/mockups.sh", at = [] }   # never run by istari: it needs Chrome; the check gives the implementer the command (#443)
@@ -47,7 +47,7 @@ timeout = "45m"
 [[stage]]
 name = "review"
 role = "reviewer"
-needs = ["implement", "verify"]
+needs = ["implement"]                 # review and CI can run together. Both must pass.
 
 [[stage]]
 name = "approve"

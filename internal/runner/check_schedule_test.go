@@ -2,6 +2,7 @@ package runner_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/sbraznikov/istari/internal/pipeline"
 )
 
 func TestCanceledChecksStopTheirChildProcessesAndEmitTerminalEvents(t *testing.T) {
@@ -330,4 +333,89 @@ func TestThreeStepsMeasureTheProjectCheckSchedule(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("commands (%d), elapsed=%s:\n%s", len(strings.Split(strings.TrimSpace(string(commands)), "\n")), time.Since(started), commands)
+}
+
+func TestOnlyTheTimedOutCommandRepeatsOnUnchangedSource(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	config := "[checks]\nverify_red=false\nfast={run='echo fast >> " + dir + "/log', at=['pr']}\nfull={run='echo full >> " + dir + "/log; if ! test -f " + dir + "/once; then touch " + dir + "/once; sleep 60; fi', needs=['fast'], retry_timeout='1s'}\n"
+	f, _, prs := prFixture(t, config)
+	if _, err := prs.Open(ctx, f.run, "Retry", description); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(dir + "/log")
+	if err != nil || string(data) != "fast\nfull\nfull\n" {
+		t.Fatalf("checks = %q, %v, want fast once and full twice", data, err)
+	}
+}
+
+func TestTheProjectRejectsFastFailuresBeforeExpensiveChecks(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../.istari/pipeline.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, failure := range []string{"none", "lint", "tidy"} {
+		t.Run(failure, func(t *testing.T) {
+			log := filepath.Join(t.TempDir(), "calls")
+			for _, order := range []string{"previous", "current"} {
+				config := "[checks]\nverify_red=false\n"
+				p, err := pipeline.Parse(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, check := range p.Checks.Plan(pipeline.AtPR) {
+					needs := check.Needs
+					if order == "previous" {
+						switch check.Name {
+						case "typecheck", "lint", "tidy":
+							needs = []string{"full"}
+						case "full":
+							needs = []string{"format"}
+						}
+					}
+					command := "echo " + check.Name + " >> " + log + "; test " + check.Name + " != " + failure
+					if check.Name == "full" {
+						command = "sleep 0.1; " + command
+					}
+					deps, err := json.Marshal(append([]string{}, needs...))
+					if err != nil {
+						t.Fatal(err)
+					}
+					config += fmt.Sprintf("%s={run=%q, at=['pr'], needs=%s}\n", check.Name, command, deps)
+				}
+				f, _, prs := prFixture(t, config)
+				start := time.Now()
+				_, err = prs.Open(ctx, f.run, "Schedule", description)
+				if (err == nil) != (failure == "none") {
+					t.Fatalf("failure=%s: %v", failure, err)
+				}
+				calls, err := os.ReadFile(log)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("%s failure=%s elapsed=%v commands=%v", order, failure, time.Since(start), strings.Fields(string(calls)))
+				if strings.Contains(string(calls), "full") != (failure == "none" || order == "previous") {
+					t.Fatalf("unexpected full suite for %s: %s", order, calls)
+				}
+				if err := os.Remove(log); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestADeadlineCannotRepeatChecksAfterASourceChange(t *testing.T) {
+	t.Parallel()
+	log := filepath.Join(t.TempDir(), "calls")
+	config := "[checks]\nverify_red=false\nprobe={run='echo call >> " + log + "; echo changed >> src.txt; sleep 60', at=['pr'], retry_timeout='1s'}\n"
+	f, _, prs := prFixture(t, config)
+	if _, err := prs.Open(ctx, f.run, "Retry", description); err == nil {
+		t.Fatal("opened PR after a timed out check changed the source")
+	}
+	calls, err := os.ReadFile(log)
+	if err != nil || string(calls) != "call\n" {
+		t.Fatalf("calls = %q, %v, want one", calls, err)
+	}
 }
