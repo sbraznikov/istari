@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -8,6 +9,97 @@ import (
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/store"
 )
+
+func TestSharedTicketPrioritiesStayFreshAcrossMutations(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		mutate func(*core.Tickets) error
+		want   map[string]string
+		claim  string
+	}{
+		{"priority", func(k *core.Tickets) error {
+			_, err := k.SetPriority(ctx, "human:alex", "gh:acme/web#4", "P2")
+			return err
+		}, map[string]string{"1": "P2", "2": "P2", "3": "P2", "4": "P2", "5": "P1"}, "z"},
+		{"complete source", func(k *core.Tickets) error {
+			_, err := k.Fire(ctx, "human:alex", "gh:acme/web#4", "complete")
+			return err
+		}, map[string]string{"1": "P2", "2": "P2", "3": "P2", "4": "P0", "5": "P1"}, "z"},
+		{"cancel source", func(k *core.Tickets) error {
+			_, err := k.Fire(ctx, "human:alex", "gh:acme/web#4", "cancel")
+			return err
+		}, map[string]string{"1": "P2", "2": "P2", "3": "P2", "4": "P0", "5": "P1"}, "z"},
+		{"hold source", func(k *core.Tickets) error {
+			_, err := k.SetHold(ctx, "human:alex", "gh:acme/web#4", "paused")
+			return err
+		}, map[string]string{"1": "P0", "2": "P0", "3": "P0", "4": "P0", "5": "P1"}, "a"},
+		{"completed intermediary", func(k *core.Tickets) error {
+			if _, err := k.SetNeeds(ctx, "system", "gh:acme/web#4", []string{"gh:acme/web#2"}, nil); err != nil {
+				return err
+			}
+			_, err := k.Fire(ctx, "human:alex", "gh:acme/web#2", "complete")
+			return err
+		}, map[string]string{"1": "P2", "2": "P0", "3": "P2", "4": "P0", "5": "P1"}, "z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			k := core.NewTickets(f.store, core.TicketOptions{Clock: f.clock.Now})
+			refs := []string{"gh:acme/web#1", "gh:acme/web#2", "gh:acme/web#3", "gh:acme/web#4", "gh:acme/web#5"}
+			for i, ref := range refs {
+				if _, err := k.Create(ctx, "human:alex", ref, "web"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := k.SetPriority(ctx, "human:alex", ref, []string{"P3", "P2", "P2", "P0", "P1"}[i]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, edge := range []struct {
+				ref   string
+				needs []string
+			}{{refs[1], []string{refs[0]}}, {refs[2], []string{refs[0]}}, {refs[3], []string{refs[1], refs[2]}}} {
+				if _, err := k.SetNeeds(ctx, "system", edge.ref, edge.needs, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, task := range []core.NewTask{{ID: "z", Ticket: refs[4], Project: "web", Role: "implementer"}, {ID: "a", Ticket: refs[0], Project: "web", Role: "implementer"}} {
+				if _, err := f.tasks.Create(ctx, "system", task); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check := func(want map[string]string, claim string) {
+				t.Helper()
+				expected := map[string]string{}
+				for n, p := range want {
+					expected["gh:acme/web#"+n] = p
+				}
+				got, err := f.tasks.TicketPriorities(ctx)
+				if err != nil || !maps.Equal(got, expected) {
+					t.Fatalf("priorities = %v, %v, want %v", got, err, expected)
+				}
+				lease, err := f.tasks.ClaimReady(ctx, "agent:a", "implementer")
+				if err != nil || lease.Task != claim {
+					t.Fatalf("claim = %v, %v, want %s", lease, err, claim)
+				}
+				if err := f.tasks.Release(ctx, lease); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check(map[string]string{"1": "P0", "2": "P0", "3": "P0", "4": "P0", "5": "P1"}, "a")
+			if err := tc.mutate(k); err != nil {
+				t.Fatal(err)
+			}
+			check(tc.want, tc.claim)
+			if tc.name == "hold source" {
+				if _, err := k.ClearHold(ctx, "human:alex", refs[3], ""); err != nil {
+					t.Fatal(err)
+				}
+				check(tc.want, "a")
+			}
+		})
+	}
+}
 
 // ticketAt creates a ticket of the given priority and one implementer task
 // for it; each call is a second later than the previous one.

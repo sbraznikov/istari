@@ -240,23 +240,42 @@ func (t *Tasks) ClaimReadyIn(ctx context.Context, actor, role string, projects [
 		if err != nil {
 			return err
 		}
-		withheld, err := t.withheldTickets(ctx)
+		matches := func(task Task) bool {
+			return task.State == TaskReady && (role == "" || task.Role == role) && (projects == nil || slices.Contains(projects, task.Project))
+		}
+		if !slices.ContainsFunc(all, matches) {
+			return errorf(CodeNoReadyTask, "no ready task for role %s", role)
+		}
+		tickets, err := t.priorityTickets(ctx)
 		if err != nil {
 			return err
 		}
 		var ready []Task
 		for _, task := range all {
-			if task.State == TaskReady && (role == "" || task.Role == role) && (projects == nil || slices.Contains(projects, task.Project)) && !withheld[task.Ticket] {
+			if matches(task) && !tickets[task.Ticket].withheld {
 				ready = append(ready, task)
 			}
 		}
 		if len(ready) == 0 {
 			return errorf(CodeNoReadyTask, "no ready task for role %s", role)
 		}
-		priority, err := t.priorities(ctx, all)
+		d, err := t.dispatchState(ctx)
 		if err != nil {
 			return err
 		}
+		allPaused := true
+		for _, task := range ready {
+			// Reviewer publication checks precede pause refusals in claim.
+			// Keep that precedence, including errors from the callback.
+			if (!d.PausedAll && !slices.Contains(d.PausedProjects, task.Project)) || (task.Role == "reviewer" && t.opts.Unpublished != nil) {
+				allPaused = false
+				break
+			}
+		}
+		if allPaused {
+			return errorf(CodePaused, "the hand-out of tasks is paused")
+		}
+		priority := t.priorities(all, t.ticketPriorities(tickets))
 		slices.SortStableFunc(ready, func(a, b Task) int {
 			if c := strings.Compare(priority(a), priority(b)); c != 0 {
 				return c
@@ -290,26 +309,34 @@ func (t *Tasks) ClaimReadyIn(ctx context.Context, actor, role string, projects [
 	return lease, err
 }
 
-// withheldTickets returns the tickets whose tasks are not handed out: those
-// on hold (spec section 7.2: a run starts only when there is no hold on the
-// ticket) and the finished ones (spec 4.2), whose tasks a store from before
-// they were canceled with the ticket may still have open.
-func (t *Tasks) withheldTickets(ctx context.Context) (map[string]bool, error) {
+// priorityTickets reads one fresh graph for withholding and inheritance.
+// The graph belongs to this call only; claim still guards ticket versions.
+func (t *Tasks) priorityTickets(ctx context.Context) (map[string]priorityTicket, error) {
 	recs, err := t.store.List(ctx, ticketKind)
 	if err != nil {
 		return nil, err
 	}
-	withheld := map[string]bool{}
+	tickets := make(map[string]priorityTicket, len(recs))
 	for _, rec := range recs {
 		ticket, err := decodeTicket(rec)
 		if err != nil {
 			return nil, err
 		}
-		if ticket.Hold != "" || ticket.State.Finished() {
-			withheld[ticket.Ref] = true
+		tickets[ticket.Ref] = priorityTicket{
+			priority: ticket.Priority, needs: ticket.Needs,
+			finished: ticket.State.Finished(), withheld: ticket.Hold != "" || ticket.State.Finished(),
 		}
 	}
-	return withheld, nil
+	return tickets, nil
+}
+
+// priorityTicket retains only the fields used by one claim or priority read.
+// Keeping full ticket copies here repeats the decoder's allocation.
+type priorityTicket struct {
+	priority string
+	needs    []string
+	finished bool
+	withheld bool
 }
 
 // TicketPriorities returns the effective priority of each ticket by its
@@ -317,49 +344,50 @@ func (t *Tasks) withheldTickets(ctx context.Context) (map[string]bool, error) {
 // ticket that needs it is more urgent, through any chain of needs (spec
 // 4.9: "if a P0 is waiting for a P3 ticket, that ticket is executed as P0").
 func (t *Tasks) TicketPriorities(ctx context.Context) (map[string]string, error) {
-	recs, err := t.store.List(ctx, ticketKind)
+	tickets, err := t.priorityTickets(ctx)
 	if err != nil {
 		return nil, err
 	}
-	tickets := map[string]Ticket{}
-	for _, rec := range recs {
-		ticket, err := decodeTicket(rec)
-		if err != nil {
-			return nil, err
-		}
-		tickets[ticket.Ref] = ticket
-	}
-	var ofTicket func(ref string, seen map[string]bool) string
-	ofTicket = func(ref string, seen map[string]bool) string {
-		p := tickets[ref].Priority
+	return t.ticketPriorities(tickets), nil
+}
+
+// ticketPriorities propagates only improvements. Each ticket can improve at
+// most three times (P3 to P0), including when stored needs contain a cycle.
+// Finished tickets receive priority but do not transmit it (spec section 4.9).
+func (t *Tasks) ticketPriorities(tickets map[string]priorityTicket) map[string]string {
+	byTicket := make(map[string]string, len(tickets))
+	queue := make([]string, 0, len(tickets))
+	for ref, ticket := range tickets {
+		p := ticket.priority
 		if p == "" {
 			p = t.opts.DefaultPriority
 		}
-		seen[ref] = true
-		for _, other := range tickets {
-			if other.State.Finished() || seen[other.Ref] || !slices.Contains(other.Needs, ref) {
+		byTicket[ref] = p
+		queue = append(queue, ref)
+	}
+	slices.Sort(queue)
+	for i := 0; i < len(queue); i++ {
+		ref := queue[i]
+		ticket := tickets[ref]
+		if ticket.finished {
+			continue
+		}
+		for _, need := range ticket.needs {
+			p, ok := byTicket[need]
+			if !ok || p <= byTicket[ref] {
 				continue
 			}
-			p = min(p, ofTicket(other.Ref, seen))
+			byTicket[need] = byTicket[ref]
+			queue = append(queue, need)
 		}
-		delete(seen, ref)
-		return p
 	}
-	byTicket := map[string]string{}
-	for ref := range tickets {
-		byTicket[ref] = ofTicket(ref, map[string]bool{})
-	}
-	return byTicket, nil
+	return byTicket
 }
 
 // priorities returns the priority a task is handed out at: its ticket's, or
 // higher when an unfinished task of a more urgent ticket needs it, directly or
 // through other tasks (spec 4.9), so urgent work does not wait behind it.
-func (t *Tasks) priorities(ctx context.Context, all []Task) (func(Task) string, error) {
-	byTicket, err := t.TicketPriorities(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (t *Tasks) priorities(all []Task, byTicket map[string]string) func(Task) string {
 	neededBy := map[string][]Task{}
 	for _, task := range all {
 		if task.State == TaskCompleted || task.State == TaskFailed || task.State == TaskCanceled {
@@ -385,7 +413,7 @@ func (t *Tasks) priorities(ctx context.Context, all []Task) (func(Task) string, 
 		memo[task.ID] = p
 		return p
 	}
-	return priority, nil
+	return priority
 }
 
 // claim claims a task read at task.version. A store conflict is returned as
