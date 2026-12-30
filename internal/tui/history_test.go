@@ -394,3 +394,45 @@ func TestHistoryWrapsCyrillicAndKeepsIndentedMultilineAnswersAndChoices(t *testi
 		})
 	}
 }
+
+func TestInboxHistoryKeepsRepliesWithQuestionsAndFoldsCode(t *testing.T) {
+	t.Parallel()
+	row := tui.TicketRow{Ref: "#652", Title: "Units", State: "in_progress", Journal: []journal.Entry{
+		{Kind: journal.Question, ID: "q", Text: "**Which unit?**", Actor: "agent:planner"},
+		{Kind: journal.Note, Text: "Earlier note"},
+		{Kind: journal.Answer, ID: "q", Text: "Use `mm`.\n\n```sh\n  echo sample\n```\nLast line", Actor: "human:alex"},
+	}}
+	m := newModel(t, tui.Options{Width: 120, Height: 44, Projects: []tui.Status{{Tickets: []tui.TicketRow{row}}}}).Inbox()
+	view := plain(m.View())
+	for _, want := range []string{"Question", "Answer", "Which unit?", "Use mm.", "Show more"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %s in %s", want, view)
+		}
+	}
+	if strings.Contains(view, "Last line") || strings.Contains(view, "**") || strings.Index(view, "Question") > strings.Index(view, "Answer") {
+		t.Fatal(view)
+	}
+	m = press(m, "enter")
+	view = plain(m.View())
+	if !strings.Contains(view, "echo sample") || strings.Contains(view, "```") || !strings.Contains(view, "Last line") {
+		t.Fatal(view)
+	}
+	m = press(press(press(m, "down"), "down"), " ")
+	if strings.Contains(plain(m.View()), "Last line") {
+		t.Fatal("answer did not collapse")
+	}
+}
+
+func TestInboxHistoryWrapsLongCommandsAndSeparatesDays(t *testing.T) {
+	t.Parallel()
+	day := time.Date(2026, 12, 30, 1, 0, 0, 0, time.UTC)
+	row := tui.TicketRow{Ref: "#650", Title: "Check", State: "in_progress", Journal: []journal.Entry{
+		{Kind: journal.Note, At: day.Add(-time.Hour * 2), Text: "Earlier"},
+		{Kind: journal.Note, At: day, Text: "### Evidence\n```sh\n" + strings.Repeat("x", 130) + "\n```"},
+	}}
+	m := newModel(t, tui.Options{Width: 160, Height: 45, Projects: []tui.Status{{Tickets: []tui.TicketRow{row}}}}).Inbox()
+	view := plain(press(m, "enter").View())
+	if !strings.Contains(view, "29 Dec") || !strings.Contains(view, "30 Dec") || strings.Contains(view, "###") || strings.Count(view, "x") != 130 || strings.Contains(view, strings.Repeat("x", 85)) {
+		t.Fatalf("incorrect date or command layout:\n%s", view)
+	}
+}

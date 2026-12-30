@@ -1553,7 +1553,12 @@ The inbox shows all projects. Tab and Shift+Tab select a project. Ctrl+K searche
 Group tickets by Needs You, In Progress, Done Today (UTC), and Queue & Holds. Search includes archived tickets.
 Select a ticket with arrows or a click. Keep the selection by reference during background refresh.
 Show the recorded delivery target, stage, question and recent journal entries beside the list.
-Below 68 columns, stack the list above the detail. Enter toggles full detail. H toggles history.
+Below 68 columns, stack the list above the detail. Enter toggles full detail. H expands or collapses all journal entries.
+Start each event with its UTC time, type and actor. Group the answers with their question.
+Show the date when it changes. Wrap text and code at 84 cells or the available width.
+Show two lines of entries longer than three lines until the operator expands them.
+Space or a click toggles one event. Use arrows to select events in expanded history.
+Use j and k to select tickets. PgUp and PgDn scroll the detail. Keep the original journal data.
 A opens the answer editor or the decision screen. Section 10.4 applies. Esc returns to the list.
 Use the dark inbox palette with teal selection, amber questions and green completion. Respect NO_COLOR.
 Press 1 for the project board, 2 for tickets, 3 for decisions and 0 to return to the inbox.

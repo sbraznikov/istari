@@ -13,6 +13,7 @@ import (
 )
 
 type inboxState struct {
+	events                               eventFocus
 	active, full, history, palette, help bool
 	project, ref, query                  string
 	cursor, scroll                       int
@@ -91,6 +92,7 @@ func (m Model) inboxIndex(rows []inboxRow) int {
 
 func (m Model) pickInbox(rows []inboxRow, i int) Model {
 	m.feedback = ""
+	m.inbox.events = eventFocus{}
 	m.inbox.ref = ""
 	m.inbox.scroll = 0
 	if len(rows) > 0 {
@@ -149,6 +151,7 @@ func (m Model) paletteKey(msg tea.KeyMsg) Model {
 		}
 		switch choice.label {
 		case "Toggle history":
+			b.events = eventFocus{}
 			b.history = !b.history
 			b.scroll = 0
 		case "All projects":
@@ -230,8 +233,15 @@ func (m Model) inboxAction(key string) Model {
 		}
 		return m.switchInbox(names[(slices.Index(names, b.project)+step+len(names))%len(names)])
 	case "esc":
+		if !b.full && (b.events.selected != 0 || b.history) {
+			b.events = eventFocus{}
+			b.history = false
+			b.scroll = 0
+			return m
+		}
 		if b.full {
 			b.full = false
+			b.events = eventFocus{}
 			b.history = false
 			b.scroll = 0
 		} else {
@@ -239,9 +249,11 @@ func (m Model) inboxAction(key string) Model {
 		}
 	case "enter":
 		b.full = !b.full
+		b.events = eventFocus{}
 		b.history = b.full
 		b.scroll = 0
 	case "h", "H":
+		b.events = eventFocus{}
 		b.history = !b.history
 		b.scroll = 0
 	case "pgdown", "ctrl+d":
@@ -254,12 +266,21 @@ func (m Model) inboxAction(key string) Model {
 			if m.opts.Width < 68 && !b.full && room >= 14 {
 				room -= min(3, len(rows)) + 1
 			}
-			limit := max(0, len(m.inboxDetail(rows[i], max(1, w-3)))-max(1, room))
+			limit := max(0, len(m.inboxDetail(rows[i], max(1, w-3), nil))-max(1, room))
 			b.scroll = min(limit, b.scroll+max(1, (m.opts.Height-7)/2))
 		}
 	case "pgup", "ctrl+u":
 		b.scroll = max(0, b.scroll-max(1, (m.opts.Height-7)/2))
+	case " ":
+		return m.focusEvent(rows, 0, true)
 	case "down", "j", "up", "k":
+		if (b.full || b.history || b.events.selected != 0) && (key == "up" || key == "down") {
+			step := 1
+			if key == "up" {
+				step = -1
+			}
+			return m.focusEvent(rows, step, false)
+		}
 		if len(rows) > 0 {
 			step := 1
 			if key == "up" || key == "k" {
@@ -294,7 +315,7 @@ func (r inboxRow) status() string {
 	return strings.ReplaceAll(cmp.Or(r.ticket.Hold, r.ticket.State), "_", " ")
 }
 
-func (m Model) inboxDetail(r inboxRow, w int) []string {
+func (m Model) inboxDetail(r inboxRow, w int, positions *[]eventPosition) []string {
 	s := m.st
 	dim, accent := s.fg(RoleTextDim), s.fg(RoleAccent)
 	t := r.ticket
@@ -365,17 +386,7 @@ func (m Model) inboxDetail(r inboxRow, w int) []string {
 	if len(t.Journal) == 0 {
 		lines = append(lines, dim.Render("No journal entries"))
 	}
-	if m.inbox.history {
-		lines = append(lines, m.timeline(t.Journal, w)...)
-	} else {
-		for i, e := range slices.Backward(t.Journal) {
-			if i < len(t.Journal)-3 {
-				break
-			}
-			label, text, _ := entryText(e)
-			lines = append(lines, dim.Render(e.At.UTC().Format("15:04 "))+s.fg(RoleText).Render(ansi.Truncate(cleanInbox(label+" "+text), max(1, w-6), "…")))
-		}
-	}
+	lines = m.eventLines(t.Journal, w, lines, positions)
 	if m.inbox.full {
 		lines = append(lines, "", accent.Render("Runs"))
 		if len(t.Runs) == 0 {
@@ -452,13 +463,13 @@ func (m Model) inboxView(hits *[]inboxHit) string {
 		lines = append(lines, accent.Render(m.feedback))
 	}
 	room := max(0, h-len(lines)-1)
-	footer := "↑↓ Select   Enter Open   H History   Tab Project   Esc Back   1 Board   ? Help   Q Quit"
-	if m.inbox.full {
-		footer = "Esc Back   H History   PgUp/PgDn Scroll   ↑↓ Ticket   Q Quit"
+	footer := "↑↓ Select   Enter Open   H History   Space Toggle   Tab Project   Esc Back   1 Board   ? Help   Q Quit"
+	if m.inbox.full || m.inbox.history || m.inbox.events.selected != 0 {
+		footer = "↑↓ Event   Space Toggle   H Toggle all   PgUp/PgDn Scroll   j/k Ticket   Esc Back"
 	}
 	if m.inbox.help {
 		footer = "Esc Back"
-		for _, hint := range []string{"Inbox", "↑↓ / j k   Select a ticket", "Tab / Shift+Tab   Switch project", "Ctrl+K   Search tickets and commands", "Enter   Toggle full detail", "A   Answer or open a decision", "H   Toggle history", "PgUp / PgDn   Scroll detail", "1   Board    2   Tickets    3   Decisions", "0   Return to inbox", "T   Theme    Q   Quit"} {
+		for _, hint := range []string{"Inbox", "↑↓ / j k   Select a ticket", "Tab / Shift+Tab   Switch project", "Ctrl+K   Search tickets and commands", "Enter   Toggle full detail", "A   Answer or open a decision", "H   Expand or collapse all events", "Space   Toggle one event", "↑↓   Select an event in expanded history", "PgUp / PgDn   Scroll detail", "1   Board    2   Tickets    3   Decisions", "0   Return to inbox", "T   Theme    Q   Quit"} {
 			lines = append(lines, s.fg(RoleText).Render(hint))
 		}
 	} else if m.inbox.palette {
@@ -504,8 +515,16 @@ func (m Model) inboxView(hits *[]inboxHit) string {
 			room = h - len(lines) - 1
 		}
 		dw := max(1, w-left-3)
-		detail := m.inboxDetail(rows[sel], dw)
+		var positions []eventPosition
+		detail := m.inboxDetail(rows[sel], dw, &positions)
 		top := min(m.inbox.scroll, max(0, len(detail)-room))
+		if hits != nil {
+			for _, pos := range positions {
+				for y := max(top, pos.start); y < min(top+room, pos.end); y++ {
+					hit(left, len(lines)+y-top, w, eventHit(pos.index))
+				}
+			}
+		}
 		detail = detail[top:]
 		var list []string
 		if left > 0 {
@@ -618,6 +637,12 @@ func (m Model) inboxMouse(msg tea.MouseMsg) Model {
 			return m.switchInbox(value)
 		case "a", "h":
 			return m.inboxAction(kind)
+		case "event":
+			var index int
+			if _, err := fmt.Sscan(value, &index); err == nil {
+				m.inbox.events.selected = index + 1
+				return m.focusEvent(m.inboxRows(false), 0, true)
+			}
 		case "row":
 			rows := m.inboxRows(false)
 			for i, r := range rows {
