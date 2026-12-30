@@ -41,7 +41,7 @@ func newTopCommand(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "top",
 		Short: "monitor the daemon in the terminal (spec section 10)",
-		Long:  "istari top shows one ticket board for the selected project.\nUse Enter or click to open ticket detail; Escape returns to the board.\nUse f for filters, n for Needs You, s for sort, P for project and ? for help.\nWithout a terminal it prints one frame and exits.",
+		Long:  "istari top opens the inbox across projects. Use Ctrl+K for commands, 1 for the ticket board and 0 for the inbox.\nUse Enter or click to open ticket detail; Escape returns to the board.\nUse f for filters, n for Needs You, s for sort, P for project and ? for help.\nWithout a terminal it prints one frame and exits.",
 		Args:  Args(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
@@ -55,7 +55,7 @@ func newTopCommand(opts *Options) *cobra.Command {
 				_, err := fmt.Fprintln(out, next.View())
 				return err
 			}
-			_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(f), tea.WithContext(cmd.Context())).Run()
+			_, err = tea.NewProgram(m.Inbox(), tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(f), tea.WithContext(cmd.Context())).Run()
 			return err
 		},
 	}

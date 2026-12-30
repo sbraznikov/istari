@@ -1548,13 +1548,23 @@ The API operation `ticket.size` takes `actor`, `ref` and `size` and returns the 
 
 ## 10. TUI (`istari top`)
 
-The TUI shows one ticket board for the selected project. It uses the existing daemon API for monitoring and operator actions.
+An interactive session opens the English inbox in `docs/tui/inbox.png`. A noninteractive invocation prints the project board.
+The inbox shows all projects. Tab and Shift+Tab select a project. Ctrl+K searches all tickets and commands.
+Group tickets by Needs You, In Progress, Done Today (UTC), and Queue & Holds. Search includes archived tickets.
+Select a ticket with arrows or a click. Keep the selection by reference during background refresh.
+Show the recorded delivery target, stage, question and recent journal entries beside the list.
+Below 68 columns, stack the list above the detail. Enter toggles full detail. H toggles history.
+A opens the answer editor or the decision screen. Section 10.4 applies. Esc returns to the list.
+Use the dark inbox palette with teal selection, amber questions and green completion. Respect NO_COLOR.
+Press 1 for the project board, 2 for tickets, 3 for decisions and 0 to return to the inbox.
+
+The project board shows one project. It uses the existing daemon API for monitoring and operator actions.
 It has no chat with agents. Opening a ticket changes no daemon state.
 
 ### 10.0 Visual language
 
-The mandatory mockups are `docs/tui/agents.png` (board), `tickets.png` (wide detail), and `decisions.png` (narrow detail).
-Their source is `docs/tui/mockups.html`. Keep the three frame names and regenerate all PNGs with `sh scripts/mockups.sh`.
+The mandatory board mockups are `docs/tui/agents.png` (board), `tickets.png` (wide detail), and `decisions.png` (narrow detail).
+Their source is `docs/tui/mockups.html`. Keep the four frame names and regenerate all PNGs with `sh scripts/mockups.sh`.
 Use rounded panels, embedded titles, whitespace between panels, and no outer screen border.
 Focus uses an accent border and a visible selection mark. Selected cards have a surface fill.
 Colors use section 10.5 roles. State and hold labels remain readable without color.

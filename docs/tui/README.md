@@ -1,6 +1,6 @@
 # TUI mockups
 
-The mockups are part of the spec (`docs/design.md`, section 10.0). The source is `mockups.html`. The pictures `*.png` show its screens.
+The interactive inbox is `inbox.png`. The mockups are part of the spec (`docs/design.md`, section 10.0). The source is `mockups.html`. The pictures `*.png` show its screens.
 
 ## Rule
 

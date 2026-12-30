@@ -216,3 +216,13 @@ func parseColor(v any) (Color, error) {
 	}
 	return "", fmt.Errorf("%v is not a color: give \"#rrggbb\", a terminal color number 0-255 or \"default\"", v)
 }
+
+// inboxTheme uses the approved terminal palette for the default dark theme.
+func inboxTheme(th Theme) Theme {
+	if th.Name != "" && th.Name != "istari-dark" && th.Name != "terminal" {
+		return th
+	}
+	return Theme{Name: "inbox", Colors: map[Role]Color{
+		RoleBg: "#101010", RoleSurface: "#0e2b28", RoleBorder: "#333333", RoleText: "#eeeeee", RoleTextDim: "#aaaaaa", RoleAccent: "#2dd4bf", RoleWarn: "#ffb224", RoleOK: "#4ade80", RoleErr: "#ff8080", RoleReview: "#2dd4bf", RoleInfo: "#2dd4bf", RoleNote: "#ffb224",
+	}}
+}

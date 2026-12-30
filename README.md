@@ -67,7 +67,7 @@ Local snapshots do not provide remote backup. Machine loss or clone storage loss
 |---|---|
 | CLI (`istari`) | Control for people and the way agents talk to istari |
 | Slack | Communication: ticket threads, a decisions channel, the morning report |
-| TUI (`istari top`) | Project ticket board and ticket detail with operator actions |
+| TUI (`istari top`) | Cross-project inbox, search (Ctrl+K), ticket detail (Enter), answers (A) and project board (1) |
 
 ## Documentation
 

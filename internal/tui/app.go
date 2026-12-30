@@ -84,6 +84,12 @@ type Options struct {
 // itself every pollEvery.
 type PollMsg struct{}
 
+type refreshResult struct {
+	data     PollData
+	err      error
+	revision uint64
+}
+
 type decisionResult struct {
 	statuses []Status
 	err      error
@@ -91,10 +97,12 @@ type decisionResult struct {
 
 // Model is the Bubble Tea model of istari top.
 type Model struct {
-	opts    Options
-	st      styles
-	tab     int
-	project int
+	inbox    inboxState
+	revision uint64
+	opts     Options
+	st       styles
+	tab      int
+	project  int
 	// help reports whether the help with the keys and the legend is open.
 	help bool
 	// helpTop is the first help line on screen; j and k scroll the help
@@ -185,7 +193,13 @@ func (m Model) Init() tea.Cmd {
 // Update handles a key or a window size message.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case refreshResult:
+		if !m.pending && msg.revision == m.revision {
+			m = m.applyPoll(msg.data, msg.err)
+		}
+		return m, tick()
 	case decisionResult:
+		m.revision++
 		m.pending = false
 		if msg.err != nil {
 			m.feedback = ""
@@ -197,9 +211,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.opts.Projects = msg.statuses
 		m.project = min(m.project, max(len(msg.statuses)-1, 0))
+		if m.inbox.active {
+			m = m.switchInbox(m.inbox.project)
+		}
 		m.feedback = "action completed"
 		return m, nil
 	case tea.MouseMsg:
+		if m.inbox.active {
+			if m.prompt == nil && !m.pending {
+				m = m.inboxMouse(msg)
+			}
+			return m, nil
+		}
 		if m.help || m.prompt != nil || m.log != nil || m.fullPreview || msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionRelease {
 			return m, nil
 		}
@@ -215,8 +238,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case PollMsg:
-		m = m.poll()
 		m.frame++
+		if poll := m.opts.Poll; poll != nil {
+			if m.inbox.active {
+				revision := m.revision
+				return m, func() tea.Msg { data, err := poll(); return refreshResult{data, err, revision} }
+			}
+			m = m.applyPoll(poll())
+		}
 		return m, tick()
 	case tea.WindowSizeMsg:
 		m.opts.Width, m.opts.Height = msg.Width, msg.Height
@@ -243,6 +272,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			// While a prompt is open, every key goes to it.
 			return m.promptKey(msg), nil
+		}
+		if m.inbox.active {
+			return m.inboxKey(msg)
+		}
+		if msg.String() == "0" && !m.filtering {
+			return m.Inbox(), nil
 		}
 		if !m.help {
 			if m.filtering {
@@ -328,18 +363,17 @@ func (m Model) ticketsFilterKey(msg tea.KeyMsg) Model {
 	return next
 }
 
-// poll takes the data of all screens from Options.Poll. When it
+// applyPoll updates the screens from Options.Poll. When it
 // fails, the screen keeps the content it has and shows the failure.
-func (m Model) poll() Model {
-	if m.opts.Poll == nil {
-		return m
-	}
+func (m Model) applyPoll(data PollData, err error) Model {
 	selected := ""
-	rows := m.boardRows()
+	var rows []TicketRow
+	if !m.inbox.active {
+		rows = m.boardRows()
+	}
 	if len(rows) > 0 {
 		selected = rows[min(m.row, len(rows)-1)].Ref
 	}
-	data, err := m.opts.Poll()
 	if err != nil {
 		m.pollFailure = fmt.Sprintf("poll: %v", err)
 		return m
@@ -347,6 +381,17 @@ func (m Model) poll() Model {
 	m.opts.Agents, m.opts.Projects, m.pollFailure = data.Agents, data.Projects, ""
 	m.lastData = m.now()
 	m.project = min(m.project, max(len(m.opts.Projects)-1, 0))
+	if m.inbox.active {
+		queue := m.inboxRows(false)
+		idx := m.inboxIndex(queue)
+		if len(queue) > 0 && queue[idx].ticket.Ref != m.inbox.ref && m.prompt == nil {
+			return m.pickInbox(queue, idx)
+		}
+		if len(queue) > 0 {
+			m.project = queue[idx].project
+		}
+		return m
+	}
 	m.sel = min(m.sel, max(m.busy()-1, 0))
 	for _, row := range m.status().Tickets {
 		if row.Ref != selected || !m.boardMatches(row) {
@@ -397,6 +442,9 @@ func (m Model) nextTheme() Model {
 func (m Model) View() string {
 	if m.prompt != nil && m.prompt.multiline {
 		return m.answerView()
+	}
+	if m.inbox.active {
+		return m.inboxView(nil)
 	}
 	height := m.bodyHeight()
 	body := m.failureLines()

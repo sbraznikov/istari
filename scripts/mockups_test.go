@@ -119,7 +119,7 @@ func TestMockupsFailsBeforeChromeWhenFramesAndNamesDoNotMatch(t *testing.T) {
 		message string
 	}{
 		{"a name without a frame", 2, "decisions has no frame"},
-		{"a frame without a name", 4, "frame 4 has no name"},
+		{"a frame without a name", 5, "frame 5 has no name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -168,7 +168,7 @@ func TestMockupsMakesEachPictureWithHeadlessChromeAt1180x740Scale2(t *testing.T)
 	if r.code != 0 {
 		t.Fatalf("exit %d, want 0\n%s", r.code, r.output)
 	}
-	want := []string{"agents.png", "tickets.png", "decisions.png"}
+	want := []string{"agents.png", "tickets.png", "decisions.png", "inbox.png"}
 	if len(r.calls) != len(want) {
 		t.Fatalf("chrome calls = %q, want %d", r.calls, len(want))
 	}
