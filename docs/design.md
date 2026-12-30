@@ -1243,6 +1243,20 @@ Any finding returns the ticket for rework. For a code smell the implementer eith
 
 ### 7.7 The boundary between the model and code
 
+For independent cases the planner lists unique IDs in `variants`. The
+implementer supplies `istari ask --case ID=pass:evidence` or
+`--case ID=blocked:reason` for each case. Partial results stay in the
+journal and keep the run active. The last result groups blocked cases in
+one question. A final reply must give one `ID=decision` line for each
+blocked case. Technical blockers and hard dependencies retain their paths.
+A new plan clears case results. A reply with `--status interim` or
+`--status proposal` leaves the question open. A decision resolves it.
+A returning implementer has ten seconds of preference from the first
+competing automatic claim. The next brief includes the recorded results.
+An explicit checkpoint cannot overlap another save. Stop saves wait.
+A `red:` checkpoint with a changed test and only a test failure identifies
+a TDD step. It cannot satisfy delivery checks.
+
 Before implementation, code checks HEAD, the Git hook wrappers and known
 check tools. A failed preflight requests technical help without charging an
 implementation attempt. The brief identifies the last snapshot, failed checks

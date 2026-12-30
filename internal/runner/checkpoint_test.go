@@ -1143,3 +1143,45 @@ func TestMutationDuringChecksCannotBecomeRecoveryContent(t *testing.T) {
 		t.Fatalf("saved transient content: %v", err)
 	}
 }
+
+func TestExpectedRedIsNotDeliveryEvidence(t *testing.T) {
+	t.Parallel()
+	f := newCheckpointsWith(t, "[checks]\ntest = 'exit 1'\n")
+	write(t, filepath.Join(f.ws.Dir, "tests/test.sh"), "exit 1")
+	cp := f.checkpoint(t, "red: reproduce issue; implement")
+	if !cp.Red || !cp.ExpectedRed {
+		t.Fatalf("expected a red TDD checkpoint: %+v", cp)
+	}
+}
+
+func TestConcurrentCheckpointRefusesADuplicateBeforeRunningChecks(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	started := filepath.Join(dir, "started")
+	finish := filepath.Join(dir, "finish")
+	f := newCheckpointsWith(t, "[checks]\nlint = \"touch '"+started+"'; while [ ! -f '"+finish+"' ]; do sleep 0.1; done\"\n")
+	done := make(chan error, 1)
+	go func() { _, err := f.cp.Make(ctx, f.run, "first"); done <- err }()
+	defer func() {
+		write(t, finish, "")
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	deadline := time.After(20 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("first check did not start")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	limited, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if _, err := f.cp.Make(limited, f.run, "second"); err == nil || !strings.Contains(err.Error(), "already running") {
+		t.Fatalf("duplicate: %v", err)
+	}
+}

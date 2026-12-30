@@ -78,10 +78,20 @@ func Brief(in BriefInput) string {
 	head.WriteString("## Work state\n\n" + workState(state) + "\n")
 	if in.Role == "implementer" {
 		head.WriteString(verificationHandoff(in.Journal))
+		head.WriteString("Check all independent variants before requesting a decision. Continue independent work while a case is blocked. Group related decisions in one question. Use checkpoint messages starting with red: for failing TDD tests. Wait for the result before another checkpoint.\n")
+		ids, results := journal.Diagnostics(in.Journal)
+		if len(ids) > 0 {
+			head.WriteString("Record each variant with istari ask --case ID=pass:evidence or --case ID=blocked:reason. Repeat --case. Missing results keep the run active.\n")
+			for _, id := range ids {
+				head.WriteString(untrusted("variant", id+" "+results[id]) + "\n")
+			}
+		}
 		if cp := lastCheckpoint(in.Journal, anyCheckpoint); cp != nil && cp.Snapshot != "" {
 			details := fmt.Sprintf("Snapshot %s\nContent %s\nFailed checks: %s", cp.Snapshot, cp.Content, failedChecks(cp))
 			head.WriteString("## Checkpoint handoff\n\n" + untrusted("checkpoint", details) + "\n")
-			if cp.Red {
+			if cp.ExpectedRed {
+				head.WriteString("The last test failed in the red TDD step. Implement the change now. Do not submit or ask for approval yet.\n")
+			} else if cp.Red {
 				head.WriteString("Keep the saved work. Check the latest answer before retrying. Change the inputs or confirm an environment repair first. For infrastructure failures use istari ask --kind technical with the diagnosis. Do not edit product files to repair the runner.\n\n")
 			}
 		}
@@ -115,6 +125,7 @@ func Brief(in BriefInput) string {
 		head.WriteString("## Before istari pr open\n\nReview your own work along two axes, as the reviewer will: Standards (the repository's documented standards and the baseline of code smells) and Spec (what the ticket asked for: missing, extra, wrong). Fix what you find, make a checkpoint, then open the pull request.\n\n")
 	}
 	if in.Role == "planner" {
+		head.WriteString("For a set of independent cases, list every case ID in the plan YAML field variants. Include each language and input combination.\n")
 		head.WriteString("Keep related changes and recovery in one delivery unit within max_size. Use slices for internal steps. Split only at independently verifiable boundaries. Use hard needs only for required inputs. Use soft needs for publication order when both changes can start independently. Preserve existing dependencies.\n\n")
 		head.WriteString("## Your result\n\n" + submitText("istari plan submit", "plan") + "\n\n" +
 			"```yaml\nsummary: the approach in a few lines\nslices: [one test and the minimum code each, in order]\n" +

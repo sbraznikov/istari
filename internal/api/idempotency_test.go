@@ -625,3 +625,18 @@ func TestAKeyedGrantRoundOrUnholdBudgetRefusesItsKeyForAnotherRequest(t *testing
 		})
 	}
 }
+
+func TestProposalLeavesTheOriginalQuestionOpen(t *testing.T) {
+	t.Parallel()
+	f := newAskedFixture(t, nil)
+	for _, state := range []string{"interim", "proposal"} {
+		f.do(t, "ticket.answer", state, api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Status: state, Text: "Pending review"})
+		if f.answers(t) != 0 || f.hold(t) != "needs_input" {
+			t.Fatal("premature decision")
+		}
+	}
+	f.do(t, "ticket.answer", "final", api.TicketAnswerRequest{Actor: human, Ref: ticketRef, Status: "decision", Text: "Approved"})
+	if f.answers(t) != 1 || f.hold(t) != "" {
+		t.Fatal("decision did not resume")
+	}
+}

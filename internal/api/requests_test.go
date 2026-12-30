@@ -273,3 +273,59 @@ func TestCheckpointRoutesMissingToolsToTheTechnicalCoordinator(t *testing.T) {
 		t.Fatalf("missing technical request: %s %s", last.Kind, last.Text)
 	}
 }
+
+func TestIndependentCasesStayInTheRunUntilOneCombinedQuestion(t *testing.T) {
+	t.Parallel()
+	f, _ := requestFixture(t)
+	ctx := context.Background()
+	if err := f.journal.Append(ctx, f.ref, journal.Entry{Kind: journal.Plan, Actor: "agent:planner", Plan: &journal.PlanEntry{Summary: "Compare", Variants: []string{"de", "en"}}}); err != nil {
+		t.Fatal(err)
+	}
+	r := api.AskRequest{Actor: "agent:implementer-1", Kind: "owner", Question: "Какие варианты принять?", Options: []string{"Оба | Изменение", "Ни один | Пауза"}, Reason: "Конфликт", Recommend: 2, Context: "Checks"}
+	if code, _ := f.call(t, "ask", "token", r); code == 200 {
+		t.Fatal("skipped cases")
+	}
+	r.Cases = []string{"de=blocked:one"}
+	code, body := f.call(t, "ask", "token", r)
+	if code != 200 || !strings.Contains(body, "en") {
+		t.Fatal(code, body)
+	}
+	if tk, err := f.srv.Tickets().Get(ctx, ticketRef); err != nil || tk.Hold != "" {
+		t.Fatal(tk.Hold, err)
+	}
+	r.Cases = []string{"en=blocked:two"}
+	code, body = f.call(t, "ask", "token", r)
+	if code != 200 || !strings.Contains(body, "one") || !strings.Contains(body, "two") {
+		t.Fatal(code, body)
+	}
+	if tk, err := f.srv.Tickets().Get(ctx, ticketRef); err != nil || tk.Hold != "needs_input" {
+		t.Fatal(tk.Hold, err)
+	}
+	reply := journal.Reply{Actor: "human:alex", Text: "de=keep"}
+	if _, err := f.journal.Answer(ctx, f.srv.Tickets(), f.ref, reply); err == nil {
+		t.Fatal("incomplete answer accepted")
+	}
+	reply.Text += "\nen=defer"
+	if _, err := f.journal.Answer(ctx, f.srv.Tickets(), f.ref, reply); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCompletedCasesAllowLaterQuestions(t *testing.T) {
+	t.Parallel()
+	f, _ := requestFixture(t)
+	if err := f.journal.Append(context.Background(), f.ref, journal.Entry{Kind: journal.Plan, Actor: "agent:planner", Plan: &journal.PlanEntry{Summary: "Compare", Variants: []string{"de", "en"}}}); err != nil {
+		t.Fatal(err)
+	}
+	r := api.AskRequest{Actor: "agent:implementer-1", Kind: "owner", Question: "Какую версию взять?", Options: []string{"Первую | Правка", "Вторую | Пауза"}, Reason: "Различия", Recommend: 2, Context: "Checks", Cases: []string{"de=pass:first", "en=pass:second"}}
+	if code, _ := f.call(t, "ask", "token", r); code != 200 {
+		t.Fatal(code)
+	}
+	r.Cases = nil
+	if code, _ := f.call(t, "ask", "token", r); code != 200 {
+		t.Fatal(code)
+	}
+	if tk, err := f.srv.Tickets().Get(context.Background(), ticketRef); err != nil || tk.Hold != "needs_input" {
+		t.Fatal(tk.Hold, err)
+	}
+}

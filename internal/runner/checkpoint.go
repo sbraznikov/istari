@@ -43,7 +43,24 @@ func NewCheckpoints(ws *Workspaces, j *journal.Journal, tokens vcs.Tokens, zones
 // Make saves local recovery content without moving the branch or its index.
 // message is "<done>; <next>". Configured checks run on captured content.
 func (c *Checkpoints) Make(ctx context.Context, run Run, message string) (journal.Entry, error) {
-	unlock, err := c.ws.snapshots.lock(ctx, run.Ticket)
+	return c.makeSnapshot(ctx, run, message, false)
+}
+
+func (c *Checkpoints) makeSnapshot(ctx context.Context, run Run, message string, stopping bool) (journal.Entry, error) {
+	var unlock func()
+	var err error
+	if stopping {
+		unlock, err = c.ws.snapshots.lock(ctx, run.Ticket)
+	} else {
+		value, _ := c.ws.snapshots.tickets.LoadOrStore(run.Ticket, make(chan struct{}, 1))
+		gate := value.(chan struct{})
+		select {
+		case gate <- struct{}{}:
+			unlock = func() { <-gate }
+		default:
+			return journal.Entry{}, fmt.Errorf("checkpoint already running for %s. Wait for its result", run.Ticket)
+		}
+	}
 	if err != nil {
 		return journal.Entry{}, err
 	}
@@ -92,7 +109,7 @@ func (c *Checkpoints) MakeWithin(ctx context.Context, limit time.Duration, reach
 		case <-limited.Done():
 		}
 	})
-	e, err := c.Make(limited, run, message)
+	e, err := c.makeSnapshot(limited, run, message, true)
 	if err != nil && errors.Is(context.Cause(limited), errLimitReached) {
 		ref, parseErr := tickets.ParseRef(run.Ticket)
 		if parseErr != nil {

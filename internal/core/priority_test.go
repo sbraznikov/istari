@@ -213,3 +213,25 @@ func TestPriorityInheritanceThroughACycleDoesNotDependOnOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestReturningImplementerGetsFirstClaim(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	task, err := f.tasks.Create(ctx, "system", core.NewTask{ID: "back", Ticket: "gh:acme/api#1", Project: "api", Role: "implementer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := f.tasks.Claim(ctx, "agent:a", task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.tasks.Release(ctx, lease); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.tasks.ClaimReadyIn(ctx, "agent:b", "implementer", nil); err == nil {
+		t.Fatal("lost returning profile")
+	}
+	if _, err := f.tasks.ClaimReadyIn(ctx, "agent:a", "implementer", nil); err != nil {
+		t.Fatal(err)
+	}
+}

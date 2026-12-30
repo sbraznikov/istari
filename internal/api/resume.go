@@ -144,12 +144,15 @@ func (s *Server) answer(ctx context.Context, r TicketAnswerRequest) (core.Ticket
 	if _, err := s.tickets.Get(ctx, r.Ref); err != nil {
 		return core.Ticket{}, err
 	}
-	_, err = s.journal.Answer(ctx, s.tickets, ref, journal.Reply{Question: r.Question, Actor: r.Actor, Text: r.Text, Rejected: rejected})
+	_, err = s.journal.Answer(ctx, s.tickets, ref, journal.Reply{Status: r.Status, Question: r.Question, Actor: r.Actor, Text: r.Text, Rejected: rejected})
 	if errors.Is(err, journal.ErrNoOpenQuestion) {
 		return core.Ticket{}, &core.Error{Code: core.CodeInvalidState, Message: fmt.Sprintf("ticket %s has no open question: istari ticket unhold lifts a needs_input hold without one", r.Ref)}
 	}
 	if err != nil {
 		return core.Ticket{}, err
+	}
+	if r.Status == "interim" || r.Status == "proposal" {
+		return s.tickets.Get(ctx, r.Ref)
 	}
 	if s.plans != nil {
 		if err := s.plans.ResolveSplit(withoutKey(ctx), ref); err != nil {

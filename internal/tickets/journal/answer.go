@@ -13,6 +13,7 @@ import (
 
 // Reply is an answer to one of a ticket's open questions (spec section 4.6).
 type Reply struct {
+	Status         string
 	FormatRecovery bool
 	// Question is the id of the question it answers. Empty: the open
 	// question whose id the text names, else the oldest open one.
@@ -67,9 +68,31 @@ func (j *Journal) Answer(ctx context.Context, holds *core.Tickets, ref tickets.R
 		}
 	}
 	for _, q := range entries {
-		if q.Kind == Question && q.ID == id && q.Route != "" && r.Actor != "human:"+q.Recipient && (q.Route != "format" || r.Actor != "system" || !r.FormatRecovery) {
+		if q.Kind != Question || q.ID != id {
+			continue
+		}
+		if q.Route != "" && r.Actor != "human:"+q.Recipient && (q.Route != "format" || r.Actor != "system" || !r.FormatRecovery) {
 			return Entry{}, &core.Error{Code: core.CodeInvalidState, Message: "only the assigned recipient can answer this request"}
 		}
+		if q.Cases != nil && (r.Status == "" || r.Status == "decision") {
+			if err := checkDecisions(*q.Cases, r.Text); err != nil {
+				if r.Comment != 0 {
+					return Entry{}, ErrNoOpenQuestion
+				}
+				return Entry{}, err
+			}
+		}
+	}
+	switch r.Status {
+	case "", "decision":
+	case "interim", "proposal":
+		if r.Rejected {
+			return Entry{}, fmt.Errorf("a rejection must be final")
+		}
+		e := Entry{Kind: Note, Actor: r.Actor, Text: fmt.Sprintf("[%s] %s — %s", r.Status, id, r.Text)}
+		return e, j.append(ctx, ref, e)
+	default:
+		return Entry{}, fmt.Errorf("unknown reply status")
 	}
 	if r.Rejected && !specApproval(entries, id) {
 		return Entry{}, &core.Error{Code: core.CodeInvalidState, Message: fmt.Sprintf("%s of %s is not a spec approval: --reject rejects only a spec change; answer the question with a text instead", id, ref)}
@@ -169,4 +192,25 @@ func names(text, id string) bool {
 
 func idByte(b byte) bool {
 	return b == '_' || b == '-' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+// checkDecisions requires one explicit answer for each blocked variant.
+func checkDecisions(cases map[string]string, text string) error {
+	seen := map[string]bool{}
+	for line := range strings.SplitSeq(text, "\n") {
+		id, decision, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok || cases[id] == "" {
+			continue
+		}
+		if seen[id] || strings.TrimSpace(decision) == "" {
+			return &core.Error{Code: core.CodeInvalidState, Message: "write one ID=decision per line for " + id}
+		}
+		seen[id] = true
+	}
+	for id := range cases {
+		if !seen[id] {
+			return &core.Error{Code: core.CodeInvalidState, Message: "missing ID=decision for " + id}
+		}
+	}
+	return nil
 }

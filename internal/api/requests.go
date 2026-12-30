@@ -26,6 +26,17 @@ func (s *Server) routeRequest(ctx context.Context, run runner.Run, r AskRequest)
 		return journal.Entry{}, err
 	}
 	policy := p.Requests
+	var cases *map[string]string
+	if run.Role == "implementer" && (r.Kind == "owner" || r.Kind == "") {
+		e, stop, err := s.collectCases(ctx, ref, run, &r)
+		if stop {
+			return e, err
+		}
+		cases = e.Cases
+		if policy.Owner == "" && cases != nil {
+			return s.questions.Route(ctx, run, journal.Entry{Text: r.Question + "\n" + r.Context, Cases: cases})
+		}
+	}
 	if policy.Owner == "" {
 		if r.Kind != "" {
 			return invalid("configure [requests] before using --kind")
@@ -61,7 +72,7 @@ func (s *Server) routeRequest(ctx context.Context, run runner.Run, r AskRequest)
 	if strings.ContainsFunc(question, func(c rune) bool { return unicode.Is(unicode.Cyrillic, c) }) != ru {
 		return invalid("use question language " + policy.Language)
 	}
-	e := journal.Entry{Route: r.Kind, Text: question, Recipient: policy.Owner, Evidence: r.Context}
+	e := journal.Entry{Cases: cases, Route: r.Kind, Text: question, Recipient: policy.Owner, Evidence: r.Context}
 	switch r.Kind {
 	case "owner":
 		if len(r.Options) < 2 || r.Recommend < 1 || r.Recommend > len(r.Options) || strings.TrimSpace(r.Reason) == "" {
@@ -143,4 +154,60 @@ func (s *Server) requestCheckRepair(ctx context.Context, run runner.Run, cp *jou
 	}
 	_, err = s.routeRequest(ctx, run, AskRequest{Kind: "technical", Question: question, Context: evidence})
 	return err
+}
+
+// collectCases saves partial results without yielding the current lease.
+func (s *Server) collectCases(ctx context.Context, ref tickets.Ref, run runner.Run, r *AskRequest) (journal.Entry, bool, error) {
+	entries, err := s.journal.Stored(ctx, ref)
+	if err != nil {
+		return journal.Entry{}, true, err
+	}
+	ids, results := journal.Diagnostics(entries)
+	if len(ids) == 0 && len(r.Cases) == 0 {
+		return journal.Entry{}, false, nil
+	}
+	updates := map[string]string{}
+	for _, arg := range r.Cases {
+		id, value, _ := strings.Cut(arg, "=")
+		state, detail, _ := strings.Cut(value, ":")
+		if !slices.Contains(ids, id) || updates[id] != "" || (state != "pass" && state != "blocked") || strings.TrimSpace(detail) == "" {
+			return journal.Entry{}, true, &core.Error{Code: core.CodeInvalidTicket, Message: "use each planned ID once with pass:evidence or blocked:reason"}
+		}
+		updates[id] = value
+		results[id] = value
+	}
+	decisions := map[string]string{}
+	var missing, lines, blocked []string
+	for _, id := range ids {
+		value := results[id]
+		if value == "" {
+			missing = append(missing, id)
+			continue
+		}
+		lines = append(lines, id+" = "+value)
+		if strings.HasPrefix(value, "blocked:") {
+			decisions[id] = value
+			blocked = append(blocked, id+" — "+strings.TrimPrefix(value, "blocked:"))
+		}
+	}
+	if len(missing) > 0 && len(updates) == 0 {
+		return journal.Entry{}, true, &core.Error{Code: core.CodeInvalidTicket, Message: "check independent cases first: " + strings.Join(missing, ", ")}
+	}
+	note := journal.Entry{Kind: journal.Note, Actor: run.Agent(), Cases: &updates, Text: "Variant results\n" + strings.Join(lines, "\n")}
+	if len(missing) > 0 {
+		note.Text += "\nContinue with " + strings.Join(missing, ", ")
+	}
+	if len(updates) > 0 {
+		if err := s.journal.Append(ctx, ref, note); err != nil {
+			return journal.Entry{}, true, err
+		}
+	}
+	if len(blocked) == 0 && len(updates) == 0 {
+		return journal.Entry{}, false, nil
+	}
+	if len(missing) > 0 || len(blocked) == 0 {
+		return note, true, nil
+	}
+	r.Context += "\nDecide each case separately. Write one ID=decision per line.\n" + strings.Join(blocked, "\n")
+	return journal.Entry{Cases: &decisions}, false, nil
 }

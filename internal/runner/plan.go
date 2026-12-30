@@ -32,6 +32,7 @@ type Seam struct {
 // istari plan submit): slices, seams, change zone, and a split when the
 // ticket is too large.
 type PlanResult struct {
+	Variants   []string      `yaml:"variants" json:"variants,omitempty"`
 	Summary    string        `yaml:"summary" json:"summary"`
 	Slices     []string      `yaml:"slices" json:"slices"`
 	Seams      []Seam        `yaml:"seams" json:"seams"`
@@ -67,6 +68,13 @@ func ParsePlanResult(data []byte) (PlanResult, error) {
 		return PlanResult{}, bad("a change zone is needed: the paths the change touches")
 	case r.Size != "" && !slices.Contains(core.Sizes(), r.Size):
 		return PlanResult{}, bad("size %q is not one of %s", r.Size, strings.Join(core.Sizes(), ", "))
+	}
+	seen := map[string]bool{}
+	for _, v := range r.Variants {
+		if v == "" || strings.TrimSpace(v) != v || strings.ContainsAny(v, "=\r\n") || seen[v] {
+			return PlanResult{}, bad("use distinct nonempty variant IDs without = or line breaks")
+		}
+		seen[v] = true
 	}
 	for _, s := range r.Seams {
 		if s.Name == "" || s.Catches == "" || s.Misses == "" {
@@ -249,7 +257,7 @@ func (p *Plans) Record(ctx context.Context, run Run, res PlanResult, s PlanSetti
 	for _, sm := range res.Seams {
 		seams = append(seams, fmt.Sprintf("%s — catches %s; misses %s", sm.Name, sm.Catches, sm.Misses))
 	}
-	plan := journal.Entry{Kind: journal.Plan, Actor: run.Agent(), Plan: &journal.PlanEntry{Summary: res.Summary, Slices: res.Slices, Seams: seams, Zone: res.Zone, SpecChange: res.SpecChange}}
+	plan := journal.Entry{Kind: journal.Plan, Actor: run.Agent(), Plan: &journal.PlanEntry{Variants: res.Variants, Summary: res.Summary, Slices: res.Slices, Seams: seams, Zone: res.Zone, SpecChange: res.SpecChange}}
 	if res.SpecChange != "" && res.Split != nil && len(res.Split.Tickets) > 0 {
 		plan.Plan.Split = res.Split
 		plan.Plan.ApprovalQuestion = run.ID + "-spec"

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sbraznikov/istari/internal/store"
@@ -38,18 +39,19 @@ const taskKind = "task"
 
 // Task is the projection of one task.
 type Task struct {
-	ID          string    `json:"id"`
-	Ticket      string    `json:"ticket"`
-	Project     string    `json:"project,omitempty"`
-	Role        string    `json:"role"`
-	State       TaskState `json:"state"`
-	Needs       []string  `json:"needs,omitempty"`
-	Owner       string    `json:"owner,omitempty"`
-	LeaseUntil  time.Time `json:"lease_until,omitzero"`
-	Attempts    int       `json:"attempts"`
-	MaxAttempts int       `json:"max_attempts"`
-	BlockKind   string    `json:"block_kind,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
+	PreviousOwner string    `json:"previous_owner,omitempty"`
+	ID            string    `json:"id"`
+	Ticket        string    `json:"ticket"`
+	Project       string    `json:"project,omitempty"`
+	Role          string    `json:"role"`
+	State         TaskState `json:"state"`
+	Needs         []string  `json:"needs,omitempty"`
+	Owner         string    `json:"owner,omitempty"`
+	LeaseUntil    time.Time `json:"lease_until,omitzero"`
+	Attempts      int       `json:"attempts"`
+	MaxAttempts   int       `json:"max_attempts"`
+	BlockKind     string    `json:"block_kind,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
 
 	token   string // current claim token; private to the owner's Lease
 	version int64  // store record version
@@ -98,6 +100,7 @@ type TaskOptions struct {
 // store.Append, one event per operation, with the task change conditional on
 // the version that was read, so concurrent operations cannot both succeed.
 type Tasks struct {
+	grace sync.Map // First time a different profile saw a released task ready.
 	store store.Store
 	opts  TaskOptions
 }
@@ -270,7 +273,18 @@ func (t *Tasks) ClaimReadyIn(ctx context.Context, actor, role string, projects [
 		// faster.
 		var held error
 		for _, task := range ready {
+			if task.Role == "implementer" && task.PreviousOwner != "" && actor != task.PreviousOwner {
+				now := t.opts.Clock()
+				first, _ := t.grace.LoadOrStore(task.ID, now)
+				if now.Sub(first.(time.Time)) < 10*time.Second {
+					continue
+				}
+			}
+
 			lease, err = t.claim(ctx, actor, task)
+			if err == nil {
+				t.grace.Delete(task.ID)
+			}
 			if isCode(err, CodeTicketHeld) {
 				continue
 			}
@@ -474,6 +488,9 @@ func (t *Tasks) Renew(ctx context.Context, lease Lease) (Lease, error) {
 func (t *Tasks) Release(ctx context.Context, lease Lease) error {
 	return t.asOwner(ctx, lease, "task.released", func(task *Task) (map[string]any, []store.Change, error) {
 		task.State = TaskReady
+		if task.Role == "implementer" {
+			task.PreviousOwner = task.Owner
+		}
 		task.release()
 		return nil, nil, nil
 	})

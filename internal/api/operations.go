@@ -111,6 +111,7 @@ type (
 		Text    string `json:"text"`    // why it is not a flaw in this place
 	}
 	AskRequest struct {
+		Cases      []string `json:"cases,omitempty"`
 		Kind       string   `json:"kind,omitempty"`
 		Context    string   `json:"context,omitempty"`
 		Options    []string `json:"options,omitempty"`
@@ -176,6 +177,7 @@ type (
 		Anyway bool   `json:"anyway,omitempty"` // lift the hold with the budget still spent
 	}
 	TicketAnswerRequest struct {
+		Status   string `json:"status,omitempty"`
 		Actor    string `json:"actor"`
 		Ref      string `json:"ref"`
 		Question string `json:"question,omitempty"` // the question's id; "" = the one the text names, else the oldest open one

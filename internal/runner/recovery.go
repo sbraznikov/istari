@@ -273,6 +273,10 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 			cp.Notes = append(cp.Notes, "verify_red: red first was judged on the whole test command, not on the new tests alone")
 		}
 	}
+	if strings.HasPrefix(cp.Done, "red:") && cp.Checks["test"] == "red" && len(tests) > 0 && len(cp.Infrastructure) == 0 && failedChecks(cp) == "test" {
+		cp.ExpectedRed = true
+		cp.Notes = append(cp.Notes, "Expected TDD failure. Continue implementation. Delivery still requires green checks.")
+	}
 	if err := ctx.Err(); err != nil {
 		return journal.Entry{}, err
 	}

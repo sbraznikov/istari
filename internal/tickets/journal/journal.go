@@ -52,6 +52,7 @@ const FindingReply Kind = "reply"
 // member's comment verbatim, and Link; reply uses Text and Reply; the others
 // their own part.
 type Entry struct {
+	Cases       *map[string]string     `json:"cases,omitempty"`
 	Route       string                 `json:"route,omitempty"`
 	Recipient   string                 `json:"recipient,omitempty"`
 	Evidence    string                 `json:"evidence,omitempty"`
@@ -161,10 +162,11 @@ type Option struct {
 
 // PlanEntry is the result of the plan stage.
 type PlanEntry struct {
-	Summary string   `json:"summary"`
-	Slices  []string `json:"slices,omitempty"`
-	Seams   []string `json:"seams,omitempty"`
-	Zone    []string `json:"zone,omitempty"`
+	Variants []string `json:"variants,omitempty"`
+	Summary  string   `json:"summary"`
+	Slices   []string `json:"slices,omitempty"`
+	Seams    []string `json:"seams,omitempty"`
+	Zone     []string `json:"zone,omitempty"`
 	// SpecChange is the spec change the owner approves before the code
 	// (spec 4.3).
 	SpecChange string `json:"spec_change,omitempty"`
@@ -197,6 +199,7 @@ func PendingSplit(entries []Entry) *Entry {
 // CheckpointEntry is a meaningful step of work: what the agent says is done
 // and next, and what code adds.
 type CheckpointEntry struct {
+	ExpectedRed    bool     `json:"expected_red,omitempty"`
 	Infrastructure []string `json:"infrastructure,omitempty"` // Checks that could not run or reached their deadline.
 	CheckKey       string   `json:"check_key,omitempty"`      // Digest of HEAD, content and check configuration.
 	Snapshot       string   `json:"snapshot,omitempty"`       // full ID of the private recovery commit
@@ -1185,4 +1188,22 @@ type CompletionEvidence struct {
 type ItemEvidence struct {
 	Status   string `json:"status"`
 	Evidence string `json:"evidence"`
+}
+
+// Diagnostics returns results for the current plan in its declared order.
+func Diagnostics(entries []Entry) ([]string, map[string]string) {
+	var ids []string
+	results := map[string]string{}
+	for _, e := range entries {
+		if e.Kind == Plan && e.Plan != nil {
+			ids = e.Plan.Variants
+			clear(results)
+		}
+		if e.Kind == Note {
+			if e.Cases != nil {
+				maps.Copy(results, *e.Cases)
+			}
+		}
+	}
+	return ids, results
 }

@@ -216,6 +216,9 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 		}
 		if cp.Red {
 			state = "red"
+			if cp.ExpectedRed {
+				state = "red (expected TDD failure, not deliverable)"
+			}
 		}
 		rows := [][]string{{"commit", cp.Commit}, {"checks", state}, {"files", strings.Join(cp.Files, " ")}}
 		if cp.Snapshot != "" {
@@ -365,6 +368,7 @@ func newAgentCommands(opts *Options) []*cobra.Command {
 		}
 		return render(cmd.OutOrStdout(), opts, q, []string{"QUESTION", "TEXT"}, rows)
 	})
+	ask.Flags().StringArrayVar(&request.Cases, "case", nil, "planned variant ID=pass:evidence or ID=blocked:reason (repeat)")
 	ask.Flags().StringVar(&request.Kind, "kind", "", "technical, owner, format or dependency")
 	ask.Flags().StringVar(&request.Context, "context", "", "diagnostic evidence or decision context")
 	ask.Flags().StringArrayVar(&request.Options, "option", nil, "choice | consequence (repeat for each choice)")

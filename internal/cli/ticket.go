@@ -210,6 +210,7 @@ func newTicketCommand(opts *Options) *cobra.Command {
 		Use:   "answer <ref> (\"<text>\" | --reject \"<reason>\")",
 		Short: "Answer an open question of the ticket (a human only); the last answer lifts needs_input; --reject rejects a spec change",
 	}
+	status := answer.Flags().String("status", "", "interim or proposal keeps the question open, decision resolves it")
 	question := answer.Flags().String("question", "", "the id of the question (default: the one the text names, else the oldest open one)")
 	reject := answer.Flags().String("reject", "", "reject the spec change of the plan, with this reason; no text then (spec 4.3)")
 	// With --reject the reason is the text, so the text argument is not given.
@@ -225,7 +226,7 @@ func newTicketCommand(opts *Options) *cobra.Command {
 			return err
 		}
 		var ticket core.Ticket
-		req := api.TicketAnswerRequest{Actor: actor, Ref: args[0], Question: *question, Reject: *reject}
+		req := api.TicketAnswerRequest{Status: *status, Actor: actor, Ref: args[0], Question: *question, Reject: *reject}
 		if len(args) > 1 {
 			req.Text = args[1]
 		}
