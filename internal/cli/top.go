@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -24,7 +25,6 @@ import (
 	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/pipeline"
 	"github.com/sbraznikov/istari/internal/runner"
-	"github.com/sbraznikov/istari/internal/store"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 	"github.com/sbraznikov/istari/internal/tui"
 )
@@ -95,15 +95,17 @@ func topModel(ctx context.Context, opts *Options, theme string, out io.Writer, c
 	if err != nil {
 		return tui.Model{}, err
 	}
-	projects, err := topStatus(ctx, c, cfg, clock())
+	mu := &sync.Mutex{}
+	input := topInput{mu: mu}
+	if err := input.read(ctx, c); err != nil {
+		return tui.Model{}, err
+	}
+	projects, err := topStatus(cfg, clock(), input)
 	if err != nil {
 		return tui.Model{}, err
 	}
-	feed := newAgentsFeed(c, cfg)
-	agents, err := feed.poll(ctx)
-	if err != nil {
-		return tui.Model{}, err
-	}
+	feed := newAgentsFeed(cfg)
+	agents := feed.poll(input)
 	// The actor is looked up at the first decision: the screens open
 	// without a tracker login.
 	dc := decider{c: c, actor: func(ctx context.Context) (string, error) { return opts.actorOf(ctx, opts.Actor != "") }}
@@ -120,18 +122,28 @@ func topModel(ctx context.Context, opts *Options, theme string, out io.Writer, c
 			// 10 seconds, also when the daemon cannot answer (spec section 10).
 			pollCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			agents, err := feed.poll(pollCtx)
-			if err != nil {
+			mu.Lock()
+			defer mu.Unlock()
+			if err := input.read(pollCtx, c); err != nil {
 				return tui.PollData{}, err
 			}
-			projects, err := topStatus(pollCtx, c, cfg, clock())
+			agents := feed.poll(input)
+			projects, err := topStatus(cfg, clock(), input)
 			return tui.PollData{Agents: agents, Projects: projects}, err
 		},
 		Decide: func(d tui.Decision) ([]tui.Status, error) {
 			if err := dc.decide(ctx, d); err != nil {
 				return nil, err
 			}
-			statuses, err := topStatus(ctx, c, cfg, clock())
+			refreshCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			mu.Lock()
+			defer mu.Unlock()
+			if err := input.read(refreshCtx, c); err != nil {
+				return nil, fmt.Errorf("the decision is done, but the screen did not read the daemon again: %v", err)
+			}
+			feed.applyEvents(input)
+			statuses, err := topStatus(cfg, clock(), input)
 			if err != nil {
 				return nil, fmt.Errorf("the decision is done, but the screen did not read the daemon again: %v", err)
 			}
@@ -212,11 +224,9 @@ func loadableThemes(dir string) []tui.Theme {
 	return out
 }
 
-// agentsFeed reads the Agents screen and keeps its checkpoint event cursor.
+// agentsFeed applies monitoring events to the Agents screen.
 type agentsFeed struct {
-	c     *client
-	cfg   *config.Config
-	after store.Cursor
+	cfg *config.Config
 	// checkpoints are the checkpoints of each ticket, the last one last.
 	checkpoints map[string][]checkpointEvent
 	operations  map[string]string
@@ -228,59 +238,30 @@ type checkpointEvent struct {
 	Checkpoint *journal.CheckpointEntry `json:"checkpoint"`
 }
 
-func newAgentsFeed(c *client, cfg *config.Config) *agentsFeed {
+func newAgentsFeed(cfg *config.Config) *agentsFeed {
 	return &agentsFeed{
-		c: c, cfg: cfg, checkpoints: map[string][]checkpointEvent{}, operations: map[string]string{},
+		cfg: cfg, checkpoints: map[string][]checkpointEvent{}, operations: map[string]string{},
 	}
 }
 
-// poll reads runs, tasks, tickets and new checkpoint events.
-func (f *agentsFeed) poll(ctx context.Context) (tui.AgentsData, error) {
-	var runs []runner.Run
-	if err := f.c.call(ctx, "run.list", "", api.Empty{}, &runs); err != nil {
-		return tui.AgentsData{}, err
-	}
-	var tasks []core.Task
-	if err := f.c.call(ctx, "task.list", "", api.Empty{}, &tasks); err != nil {
-		return tui.AgentsData{}, err
-	}
-	var tickets []api.TicketView
-	if err := f.c.call(ctx, "ticket.list", "", api.Empty{}, &tickets); err != nil {
-		return tui.AgentsData{}, err
-	}
-	taskOf := map[string]core.Task{}
-	for _, tk := range tasks {
-		taskOf[tk.ID] = tk
-	}
-	ticketOf := map[string]api.TicketView{}
-	for _, tk := range tickets {
-		ticketOf[tk.Ref] = tk
-	}
-	spent := map[string]float64{}
-	var running []runner.Run
-	for _, r := range runs {
-		spent[r.Ticket] += r.Usage.CostUSD
-		if r.State == runner.RunRunning {
-			running = append(running, r)
-		}
-	}
+// poll builds slots from the shared monitoring state.
+func (f *agentsFeed) poll(input topInput) tui.AgentsData {
+	running := slices.Clone(input.runs)
 	slices.SortFunc(running, func(a, b runner.Run) int { return strings.Compare(a.Profile, b.Profile) })
-	if err := f.readCheckpoints(ctx); err != nil {
-		return tui.AgentsData{}, err
-	}
+	f.applyEvents(input)
 
 	var data tui.AgentsData
 	busy := map[string]bool{}
 	for _, r := range running {
 		busy[r.Profile] = true
-		data.Slots = append(data.Slots, tui.Slot{Profile: r.Profile, Run: f.slotRun(r, taskOf[r.Task], ticketOf, spent)})
+		data.Slots = append(data.Slots, tui.Slot{Profile: r.Profile, Run: f.slotRun(r, input.taskOf[r.Task], input.ticketOf, input.spent)})
 	}
 	for _, p := range f.profiles() {
 		if !busy[p] {
 			data.Slots = append(data.Slots, tui.Slot{Profile: p})
 		}
 	}
-	return data, nil
+	return data
 }
 
 // slotRun is the card and the ticket of a running run.
@@ -324,38 +305,32 @@ func (f *agentsFeed) slotRun(r runner.Run, task core.Task, ticketOf map[string]a
 	return sr
 }
 
-// readCheckpoints reads new checkpoint events for the ticket cards.
-func (f *agentsFeed) readCheckpoints(ctx context.Context) error {
-	for {
-		page, err := f.c.events(ctx, f.after, store.Filter{})
-		if err != nil {
-			return err
-		}
-		if len(page) == 0 {
-			return nil
-		}
-		f.after = page[len(page)-1].Cursor
-		for _, e := range page {
-			if e.Type == runner.EventCheckStarted || e.Type == runner.EventCheckEnded {
-				var check runner.CheckEvent
-				if json.Unmarshal(e.Payload, &check) == nil {
-					if e.Type == runner.EventCheckStarted {
-						f.operations[e.Run] = check.Moment + ": " + check.Check + " running"
-					} else {
-						delete(f.operations, e.Run)
-					}
+// applyEvents updates checkpoints and checks from one monitoring response.
+func (f *agentsFeed) applyEvents(input topInput) {
+	if input.reset {
+		f.checkpoints = map[string][]checkpointEvent{}
+		f.operations = map[string]string{}
+	}
+	for _, e := range input.events {
+		if e.Type == runner.EventCheckStarted || e.Type == runner.EventCheckEnded {
+			var check runner.CheckEvent
+			if json.Unmarshal(e.Payload, &check) == nil {
+				if e.Type == runner.EventCheckStarted {
+					f.operations[e.Run] = check.Moment + ": " + check.Check + " running"
+				} else {
+					delete(f.operations, e.Run)
 				}
-				continue
 			}
-			if e.Type != journal.EventPrefix+string(journal.Checkpoint) {
-				continue
-			}
-			var cp checkpointEvent
-			if json.Unmarshal(e.Payload, &cp) != nil || cp.Checkpoint == nil {
-				continue
-			}
-			f.checkpoints[e.Ticket] = append(f.checkpoints[e.Ticket], cp)
+			continue
 		}
+		if e.Type != journal.EventPrefix+string(journal.Checkpoint) {
+			continue
+		}
+		var cp checkpointEvent
+		if json.Unmarshal(e.Payload, &cp) != nil || cp.Checkpoint == nil {
+			continue
+		}
+		f.checkpoints[e.Ticket] = append(f.checkpoints[e.Ticket], cp)
 	}
 }
 
@@ -392,32 +367,12 @@ func shortRef(ref string) string {
 // the config, from the tickets, runs and tasks of the daemon at now. The
 // spend is the installation's: the daily budget caps all runs of the
 // installation (spec section 7.5).
-func topStatus(ctx context.Context, c *client, cfg *config.Config, now time.Time) ([]tui.Status, error) {
-	var tickets []api.TicketView
-	if err := c.call(ctx, "ticket.list", "", api.Empty{}, &tickets); err != nil {
-		return nil, err
-	}
-	var runs []runner.Run
-	if err := c.call(ctx, "run.list", "", api.Empty{}, &runs); err != nil {
-		return nil, err
-	}
-	var daily api.DailyBudget
-	if err := c.call(ctx, "budget.daily", "", api.Empty{}, &daily); err != nil {
-		return nil, err
-	}
-	var tasks []core.Task
-	if err := c.call(ctx, "task.list", "", api.Empty{}, &tasks); err != nil {
-		return nil, err
-	}
-	rows := topRows{ctx: ctx, c: c, cfg: cfg, now: now, byRef: map[string]api.TicketView{}, spent: map[string]float64{},
-		round: map[string]int{}, refining: map[string]bool{}, approve: map[string]string{}, journals: map[string]api.TicketJournal{}}
-	for _, tk := range tickets {
-		rows.byRef[tk.Ref] = tk
-	}
-	for _, r := range runs {
-		rows.spent[r.Ticket] += r.Usage.CostUSD
-	}
-	rows.runs = runs
+func topStatus(cfg *config.Config, now time.Time, input topInput) ([]tui.Status, error) {
+	tickets, runs, tasks, daily := input.tickets, input.runs, input.tasks, input.daily
+	rows := topRows{cfg: cfg, now: now, byRef: input.ticketOf,
+		refining: map[string]bool{}, approve: map[string]string{}}
+	rows.spent, rows.round, rows.journals = input.spent, input.round, input.journals
+	rows.recordedRuns, rows.activity, rows.cached, rows.dirty = input.recordedRuns, input.activity, input.rows, input.dirty
 	for _, task := range tasks {
 		rows.round[task.Ticket] = max(rows.round[task.Ticket], pipeline.RoundOf(task))
 		if task.Role == "refiner" && !finished(task.State) {
@@ -459,32 +414,24 @@ func topStatus(ctx context.Context, c *client, cfg *config.Config, now time.Time
 // topRows makes the rows of the Tickets screen (spec section 10.2) from
 // what the daemon gave.
 type topRows struct {
-	ctx      context.Context
-	c        *client
 	cfg      *config.Config
 	now      time.Time
 	byRef    map[string]api.TicketView
 	spent    map[string]float64 // spend of the runs, by ticket
-	runs     []runner.Run
-	round    map[string]int    // the latest round of the tasks, by ticket
-	refining map[string]bool   // the tickets with an open refiner task
-	approve  map[string]string // the ready approve task, by ticket
-	// journals are the journals read so far, by ticket: the Tickets and
-	// the Decisions screens read each journal once.
-	journals map[string]api.TicketJournal
+	round    map[string]int     // the latest round of the tasks, by ticket
+	refining map[string]bool    // the tickets with an open refiner task
+	approve  map[string]string  // the ready approve task, by ticket
+	// journals are shared by the Tickets and Decisions views.
+	journals     map[string]api.TicketJournal
+	recordedRuns func(string) []tui.TicketRun
+	activity     map[string]time.Time
+	cached       map[string]topRow
+	dirty        map[string]bool
 }
 
-// journal is the journal of the ticket ref, from ticket.journal.
+// journal is the journal of the ticket ref from the monitoring snapshot.
 func (tr topRows) journal(ref string) (api.TicketJournal, error) {
-	if j, ok := tr.journals[ref]; ok {
-		return j, nil
-	}
-	var j api.TicketJournal
-	if err := tr.c.call(tr.ctx, "ticket.journal", "", api.TicketShowRequest{Ref: ref}, &j); err != nil {
-		return api.TicketJournal{}, err
-	}
-	tr.journals[ref] = j
-	return j, nil
+	return tr.journals[ref], nil
 }
 
 // fill gives st the open tickets of its project, with the open children of
@@ -510,8 +457,13 @@ func (tr topRows) fill(st *tui.Status, tickets []api.TicketView) error {
 	return nil
 }
 
-// row is the row of one ticket, with its journal from ticket.journal.
+// row is the row of one ticket from the monitoring snapshot.
 func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
+	if cached, ok := tr.cached[tk.Ref]; ok && !tr.dirty[tk.Ref] {
+		row := cached.row
+		row.Age = tr.now.Sub(cached.since)
+		return row, nil
+	}
 	j, err := tr.journal(tk.Ref)
 	if err != nil {
 		return tui.TicketRow{}, err
@@ -526,34 +478,27 @@ func (tr topRows) row(tk core.Ticket) (tui.TicketRow, error) {
 	if tk.State == core.TicketDone {
 		completed = inStateSince(tk, j.Entries)
 	}
-	var history []tui.TicketRun
 	activity := tk.Updated
 	for _, entry := range j.Entries {
 		if entry.At.After(activity) {
 			activity = entry.At
 		}
 	}
-	for _, run := range tr.runs {
-		if run.Ticket == tk.Ref {
-			if run.Started.After(activity) {
-				activity = run.Started
-			}
-			if run.Ended.After(activity) {
-				activity = run.Ended
-			}
-			history = append(history, tui.TicketRun{ID: run.ID, Profile: run.Profile, State: run.State, Started: run.Started, Ended: run.Ended, Cost: run.Usage.CostUSD, InputTokens: run.Usage.InputTokens, OutputTokens: run.Usage.OutputTokens})
-		}
+	if tr.activity[tk.Ref].After(activity) {
+		activity = tr.activity[tk.Ref]
 	}
-	return tui.TicketRow{
-		Runs: history,
-		Ref:  tk.Ref, Title: tk.Title, URL: tk.URL, Priority: tk.Priority, Size: tk.Size, State: string(tk.State), Hold: tk.Hold,
+	row := tui.TicketRow{
+		RunHistory: func() []tui.TicketRun { return tr.recordedRuns(tk.Ref) },
+		Ref:        tk.Ref, Title: tk.Title, URL: tk.URL, Priority: tk.Priority, Size: tk.Size, State: string(tk.State), Hold: tk.Hold,
 		Round: tr.round[tk.Ref], Rounds: tr.cfg.Defaults.MaxReviewRounds + tk.GrantedRounds, Refining: tr.refining[tk.Ref],
 		Age: tr.now.Sub(inStateSince(tk, j.Entries)), Spent: tr.spent[tk.Ref], Budget: tr.cfg.Defaults.BudgetUSD[tk.Size],
 		Needs: tk.Needs, Soft: tk.Soft, Children: tk.Children, Journal: j.Entries, WorkState: j.WorkState,
 		CompletedChildren: completedChildren, Updated: activity, Completed: completed,
 		Waiting:      tr.byRef[tk.Ref].Waiting,
 		DeliveryMode: tk.Delivery.Mode, TargetBranch: tk.Delivery.TargetBranch,
-	}, nil
+	}
+	tr.cached[tk.Ref] = topRow{row: row, since: inStateSince(tk, j.Entries)}
+	return row, nil
 }
 
 // inStateSince is when tk came into its state: the last transition to the

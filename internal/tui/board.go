@@ -492,7 +492,7 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 				if msg.String() == "[" {
 					step = -1
 				}
-				m.runSelection = max(0, min(m.runSelection+step, len(rows[min(m.row, len(rows)-1)].Runs)-1))
+				m.runSelection = max(0, min(m.runSelection+step, len(rows[min(m.row, len(rows)-1)].recordedRuns())-1))
 			}
 			return m, true
 		case "J":
@@ -528,7 +528,7 @@ func (m Model) boardKey(msg tea.KeyMsg) (Model, bool) {
 		return m, true
 	}
 	if m.fullPreview && msg.String() == "l" && len(rows) > 0 {
-		runs := rows[min(m.row, len(rows)-1)].Runs
+		runs := rows[min(m.row, len(rows)-1)].recordedRuns()
 		if len(runs) > 0 && m.runsOpen {
 			return m.openLog(runs[min(m.runSelection, len(runs)-1)].ID), true
 		}

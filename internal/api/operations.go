@@ -318,6 +318,7 @@ func (s *Server) operations() map[string]operation {
 	}
 
 	return map[string]operation{
+		"top.poll":  read(s.topPoll),
 		"task.list": read(func(ctx context.Context, _ Empty) (any, error) { return t.List(ctx) }),
 		"task.show": read(func(ctx context.Context, r TaskShowRequest) (any, error) { return t.Get(ctx, r.ID) }),
 		"task.create": write(taskAgain, func(ctx context.Context, r TaskCreateRequest) (any, error) {

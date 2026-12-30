@@ -87,6 +87,9 @@ type Store interface {
 	Get(ctx context.Context, kind, id string) (Record, error)
 	// List returns all records of a kind ordered by id.
 	List(ctx context.Context, kind string) ([]Record, error)
+	// Monitor reads records and events from one transaction. An empty cursor
+	// includes all records; other cursors select changed records only.
+	Monitor(ctx context.Context, after Cursor, kinds []string) (Monitoring, error)
 	// DeleteEvents removes the events older than before, except the last
 	// event of each ticket and of each task and each event whose type starts
 	// with one of the keep prefixes (spec section 12, [retention] events).

@@ -15,8 +15,17 @@ import (
 	"github.com/sbraznikov/istari/internal/tickets/journal"
 )
 
+func (r TicketRow) recordedRuns() []TicketRun {
+	if r.RunHistory != nil {
+		return r.RunHistory()
+	}
+	return r.Runs
+}
+
 // TicketRow is an open ticket on the Tickets screen (spec section 10.2).
 type TicketRow struct {
+	// RunHistory builds retained run rows on demand. Nil: use Runs.
+	RunHistory func() []TicketRun
 	// Ref is the ticket's reference, gh:acme/service#210; the screen shows
 	// service#210.
 	Ref   string
@@ -800,9 +809,13 @@ func (m Model) previewContent(e entry, w int) ([]string, string, historyLayout) 
 	if !pendingPR && r.WorkState.PR != "" && r.DeliveryMode != "direct" {
 		body = append(body, m.wrapSegments(inner, seg{dim, "PR "}, seg{accent, r.WorkState.PR})...)
 	}
-	if m.runsOpen && len(r.Runs) > 0 {
+	var runs []TicketRun
+	if m.runsOpen {
+		runs = r.recordedRuns()
+	}
+	if len(runs) > 0 {
 		body = append(body, "", dim.Bold(true).Render("RUN HISTORY [R]"))
-		for i, run := range r.Runs {
+		for i, run := range runs {
 			elapsed := "unknown"
 			if !run.Started.IsZero() {
 				end := run.Ended
@@ -814,7 +827,7 @@ func (m Model) previewContent(e entry, w int) ([]string, string, historyLayout) 
 				}
 			}
 			mark := "  "
-			if i == min(m.runSelection, len(r.Runs)-1) {
+			if i == min(m.runSelection, len(runs)-1) {
 				mark = "> "
 			}
 			body = append(body, m.wrapSegments(inner, seg{text, fmt.Sprintf("%s%s %s %s · $%.2f · elapsed %s · tokens %d in / %d out", mark, run.ID, run.Profile, run.State, run.Cost, elapsed, run.InputTokens, run.OutputTokens)})...)

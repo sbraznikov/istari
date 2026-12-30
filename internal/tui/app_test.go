@@ -26,6 +26,31 @@ func billing() tui.Status {
 	return tui.Status{Project: "billing", Repos: []string{"service", "core"}, Running: 3, OnHold: 2, Waiting: waitingItems(), Spend: &tui.Spend{Spent: 18.40, Budget: 50}}
 }
 
+func TestRunHistoryIsBuiltOnlyWhenTheOperatorOpensIt(t *testing.T) {
+	t.Parallel()
+	reads := 0
+	m := newModel(t, tui.Options{Width: 100, Height: 30, Projects: []tui.Status{{Tickets: []tui.TicketRow{{Ref: "#1", Title: "Retained history", State: "in_progress", RunHistory: func() []tui.TicketRun {
+		reads++
+		return []tui.TicketRun{{ID: "r_old", Profile: "implementer-1", State: "ended"}}
+	}}}}}})
+	_ = m.View()
+	m = press(m, "enter")
+	_ = m.View()
+	next, _ := m.Update(tui.PollMsg{})
+	m = next.(tui.Model)
+	_ = m.View()
+	if reads != 0 {
+		t.Fatalf("history reads = %d, want zero before R", reads)
+	}
+	m = press(m, "R")
+	if view := plain(m.View()); !strings.Contains(view, "r_old") {
+		t.Fatalf("expanded history has no r_old: %s", view)
+	}
+	if reads == 0 {
+		t.Fatal("expanded history did not read retained runs")
+	}
+}
+
 func TestAnUnknownSpendShowsADash(t *testing.T) {
 	t.Parallel()
 	st := billing()
