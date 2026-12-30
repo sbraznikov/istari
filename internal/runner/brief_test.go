@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sbraznikov/istari/internal/core"
 	"github.com/sbraznikov/istari/internal/harness"
 	"github.com/sbraznikov/istari/internal/runner"
 	"github.com/sbraznikov/istari/internal/tickets/journal"
@@ -569,5 +570,21 @@ func TestReviewDepthFollowsTheChangedPaths(t *testing.T) {
 	in.Review.Files = append(in.Review.Files, "internal/api/migrate.go")
 	if !strings.Contains(runner.Brief(in), "Integration review") {
 		t.Fatal("missing integration review")
+	}
+}
+
+func TestDirectHandoffIdentifiesTheFailedSnapshot(t *testing.T) {
+	t.Parallel()
+	brief := runner.Brief(runner.BriefInput{Role: "implementer", SelfReview: true, Journal: []journal.Entry{
+		{Delivery: &core.DeliverySettings{Mode: "direct", TargetBranch: "develop"}},
+		{Kind: journal.Checkpoint, Checkpoint: &journal.CheckpointEntry{Snapshot: "abc123", Content: "def456", Red: true, Checks: map[string]string{"lint": "red"}}},
+	}})
+	for _, s := range []string{"Snapshot abc123", "Content def456", "Failed checks: lint", "istari delivery submit"} {
+		if !strings.Contains(brief, s) {
+			t.Errorf("missing %s", s)
+		}
+	}
+	if strings.Contains(brief, "istari pr open") {
+		t.Error("wrong delivery mode")
 	}
 }

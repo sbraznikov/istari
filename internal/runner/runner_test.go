@@ -220,6 +220,9 @@ func TestASlotClaimsAReadyTaskAndStartsTheHarnessInTheTicketWorktree(t *testing.
 	tk, task := f.readyTask(t, 1)
 	f.start(t)
 	s := f.session(t)
+	if !strings.Contains(s.spec.Brief, "Workspace preflight") {
+		t.Error("missing preflight")
+	}
 	if s.spec.Workdir != f.dir(1) {
 		t.Fatalf("workdir = %s, want the ticket worktree %s", s.spec.Workdir, f.dir(1))
 	}
@@ -1247,5 +1250,30 @@ func TestCodexContinuesOnceAfterSavingProgress(t *testing.T) {
 	second.finish <- harness.Result{}
 	if failed := f.waitEvent(t, "task.failed"); failed.Ticket != task.Ticket {
 		t.Fatal(failed)
+	}
+}
+
+func TestInvalidPipelineStopsBeforeChargingAnImplementerAttempt(t *testing.T) {
+	t.Parallel()
+	f := newRunner(t, runner.RunnerOptions{})
+	seed := filepath.Join(f.root, "seed")
+	write(t, filepath.Join(seed, ".istari", "pipeline.toml"), "[checks\n")
+	gitIn(t, seed, "add", ".")
+	gitIn(t, seed, "commit", "-qm", "invalid configuration")
+	gitIn(t, seed, "push", "-q", "origin", "main")
+	tk, task := f.readyTask(t, 1)
+	f.start(t)
+	f.waitEvent(t, "task.released")
+	held, err := f.tickets.Get(ctx, tk.Ref)
+	if err != nil || held.Hold != "needs_input" {
+		t.Fatalf("hold %s: %v", held.Hold, err)
+	}
+	if got := f.waitTask(t, task.ID, core.TaskReady); got.Attempts != 0 {
+		t.Fatal(got.Attempts)
+	}
+	select {
+	case <-f.h.started:
+		t.Fatal("started the implementer")
+	default:
 	}
 }

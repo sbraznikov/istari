@@ -197,10 +197,12 @@ func PendingSplit(entries []Entry) *Entry {
 // CheckpointEntry is a meaningful step of work: what the agent says is done
 // and next, and what code adds.
 type CheckpointEntry struct {
-	Snapshot string `json:"snapshot,omitempty"` // full ID of the private recovery commit
-	Content  string `json:"content,omitempty"`  // full ID of the saved Git tree
-	Reason   string `json:"reason,omitempty"`   // why the recovery point was saved
-	Sequence int    `json:"sequence,omitempty"` // local save order, independent of clock precision
+	Infrastructure []string `json:"infrastructure,omitempty"` // Checks that could not run or reached their deadline.
+	CheckKey       string   `json:"check_key,omitempty"`      // Digest of HEAD, content and check configuration.
+	Snapshot       string   `json:"snapshot,omitempty"`       // full ID of the private recovery commit
+	Content        string   `json:"content,omitempty"`        // full ID of the saved Git tree
+	Reason         string   `json:"reason,omitempty"`         // why the recovery point was saved
+	Sequence       int      `json:"sequence,omitempty"`       // local save order, independent of clock precision
 
 	Done   string            `json:"done"`
 	Next   string            `json:"next,omitempty"`
@@ -208,7 +210,7 @@ type CheckpointEntry struct {
 	Commit string            `json:"commit,omitempty"`
 	Checks map[string]string `json:"checks,omitempty"` // check name → its result, as code ran it
 	Red    bool              `json:"red,omitempty"`    // a check failed: code calls the checkpoint red, whatever the agent said
-	// Failures is the end of a red check's output, by check.
+	// Failures is the diagnostic excerpt of a red check, by check.
 	Failures  map[string]string  `json:"failures,omitempty"`
 	Notes     []string           `json:"notes,omitempty"` // what code found, e.g. a slice without a test change
 	Files     []string           `json:"files,omitempty"`

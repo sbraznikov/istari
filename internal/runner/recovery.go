@@ -2,9 +2,11 @@ package runner
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"math"
 	"os"
 	"os/exec"
@@ -32,7 +34,7 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	git := func(input string, args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsync=all"}, args...)...)
 		cmd.Dir = run.Dir
-		cmd.Env = append(checkEnv(), "GIT_INDEX_FILE="+filepath.Join(indexDir, "index"), "GIT_AUTHOR_NAME=istari", "GIT_AUTHOR_EMAIL=istari@localhost", "GIT_COMMITTER_NAME=istari", "GIT_COMMITTER_EMAIL=istari@localhost")
+		cmd.Env = append(checkEnv(), "GIT_AUTHOR_NAME=istari", "GIT_AUTHOR_EMAIL=istari@localhost", "GIT_COMMITTER_NAME=istari", "GIT_COMMITTER_EMAIL=istari@localhost")
 		cmd.Stdin = strings.NewReader(input)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -64,6 +66,10 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 		return journal.Entry{}, err
 	}
 	defer gitOut(context.WithoutCancel(ctx), run.Dir, "worktree", "remove", "--force", scratch) //nolint:errcheck // scratch cleanup cannot invalidate saved content
+	// The checkout must have its own index, including on a bare source clone.
+	if indexed, err := gitOut(ctx, scratch, "write-tree"); err != nil || indexed != tree {
+		return journal.Entry{}, fmt.Errorf("checkpoint infrastructure: index tree %s differs from saved tree %s (%v); repair the checkout before retrying", indexed, tree, err)
+	}
 	checks, err := c.ws.checks(ctx, ws.Repo)
 	if err != nil {
 		return journal.Entry{}, err
@@ -77,10 +83,39 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 		return journal.Entry{}, err
 	}
 	correction := strings.HasPrefix(cp.Done, "test-only:")
+	// Exclude the agent's message. An answer or changed inputs permit another attempt.
+	config, err := json.Marshal(checks)
+	if err != nil {
+		return journal.Entry{}, err
+	}
 	metric, _, _ := strings.Cut(cp.Done, " ")
 	metric, optimize := strings.CutPrefix(metric, "optimization:")
+	if !optimize {
+		metric = ""
+	}
+	base, err := c.mainBase(ctx, ws, run.Dir)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	key := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%s\x00%t\x00%s\x00%s", head, tree, base, correction, metric, config)))
+	cp.CheckKey = key
+	for _, e := range slices.Backward(entries) {
+		if e.Kind == journal.Answer {
+			break
+		}
+		if last := e.Checkpoint; last != nil {
+			if last.Red && last.CheckKey == key && failedChecks(last) != "" {
+				return journal.Entry{}, fmt.Errorf("checkpoint: unchanged failed checks at %s (%s); change the inputs or record a technical answer after repair", last.Snapshot, failedChecks(last))
+			}
+			break
+		}
+	}
+
 	history := entries
 	// Recheck the original delta on a retry of the same captured tree (7.7).
+	if last := lastCheckpoint(entries, anyCheckpoint); last != nil && last.Red && last.Content == tree && !correction {
+		history = nil
+	}
 	if correction {
 		for i := len(entries) - 1; i >= 0; i-- {
 			if last := entries[i].Checkpoint; last != nil {
@@ -93,7 +128,7 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	}
 	previous, prevTest, err := c.previous(ctx, run, ws, history)
 	if optimize && err == nil {
-		previous, err = c.mainBase(ctx, ws, run.Dir)
+		previous = base
 		prevTest = ""
 	}
 	if err != nil {
@@ -240,6 +275,15 @@ func (c *Checkpoints) saveSnapshot(ctx context.Context, run Run, ws Workspace, m
 	}
 	if err := ctx.Err(); err != nil {
 		return journal.Entry{}, err
+	}
+	if mutation, ok := checks.Get("mutations"); ok && mutation.RunsAt(pipeline.AtDelivery) {
+		current, err := captureRecoveryContent(ctx, run.Dir)
+		if err != nil {
+			return journal.Entry{}, err
+		}
+		if current != tree {
+			return journal.Entry{}, fmt.Errorf("checkpoint infrastructure: worktree changed during checks; stop concurrent mutations before saving")
+		}
 	}
 	refs, err := git("", "for-each-ref", "--format=%(objectname)", "refs/istari/recovery/"+ws.Branch+"/")
 	if err != nil {

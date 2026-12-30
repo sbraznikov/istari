@@ -135,18 +135,24 @@ func (r *Refines) Apply(ctx context.Context, run Run, res RefineResult) error {
 			}
 			body = journal.WithWorkState(body, journal.Summarize(entries))
 		}
-		if err := r.tracker.SetBody(ctx, ref, body); err != nil {
-			return err
-		}
 		t.Body = body
 		if r.check != nil {
-			conf, err := r.check.Check(ctx, ref.Repo, t)
+			candidate := t
+			candidate.Labels = slices.DeleteFunc(slices.Clone(t.Labels), func(label string) bool { return strings.HasPrefix(label, "size:") })
+			candidate.Labels = append(candidate.Labels, "size:"+res.Size)
+			conf, err := r.check.Check(ctx, ref.Repo, candidate)
 			if err != nil {
 				return err
 			}
 			if len(conf.Deviations) > 0 {
+				if res.Size == "S" {
+					return fmt.Errorf("refine result: correct the same rewrite before submission (%s)", strings.Join(conf.Deviations, "; "))
+				}
 				notes = append(notes, "Still not meeting the standard, so the ticket stays `new`: "+strings.Join(conf.Deviations, "; "))
 			}
+		}
+		if err := r.tracker.SetBody(ctx, ref, body); err != nil {
+			return err
 		}
 	}
 	if err := r.size(ctx, run, ref, t, res, &notes); err != nil {

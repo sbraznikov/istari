@@ -19,6 +19,11 @@ import (
 
 func requestFixture(t *testing.T) (*directReviewFixture, core.Lease) {
 	t.Helper()
+	return requestWithCheck(t, "")
+}
+
+func requestWithCheck(t *testing.T, extra string) (*directReviewFixture, core.Lease) {
+	t.Helper()
 	ctx := context.Background()
 	f := &directReviewFixture{store: withRuns(t), root: t.TempDir(), gh: githubtest.New(t)}
 	cfg := `[requests]
@@ -29,7 +34,7 @@ go_format=true
 [checks.format]
 run='test -z "$(gofmt -l .)"'
 at=["checkpoint"]
-`
+` + extra
 	remote := filepath.Join(f.root, "remote.git")
 	f.git(t, f.root, "init", "--bare", "-b", "main", remote)
 	f.git(t, f.root, "clone", remote, "seed")
@@ -250,5 +255,21 @@ func TestFormatRecoveryResumesAnUnpausedTaskWithoutAnotherAttempt(t *testing.T) 
 	}
 	if len(f.journalAPI(t).WorkState.OpenQuestions) != 0 {
 		t.Fatal("format question still open")
+	}
+}
+
+func TestCheckpointRoutesMissingToolsToTheTechnicalCoordinator(t *testing.T) {
+	t.Parallel()
+	f, _ := requestWithCheck(t, "\n[checks.lint]\nrun='istari-absent-tool-123'\nat=['checkpoint']\n")
+	if code, body := f.call(t, "checkpoint", "token", api.CheckpointRequest{Actor: "agent:implementer-1", Message: "save; test"}); code != 200 {
+		t.Fatal(code, string(body))
+	}
+	entries, err := f.journal.Stored(context.Background(), f.ref)
+	if err != nil || len(entries) == 0 {
+		t.Fatal(err)
+	}
+	last := entries[len(entries)-1]
+	if last.Kind != journal.Question || last.Route != "technical" || last.Recipient != "sam" || !strings.Contains(last.Evidence, "lint") {
+		t.Fatalf("missing technical request: %s %s", last.Kind, last.Text)
 	}
 }

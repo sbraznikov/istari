@@ -1243,6 +1243,24 @@ Any finding returns the ticket for rework. For a code smell the implementer eith
 
 ### 7.7 The boundary between the model and code
 
+Before implementation, code checks HEAD, the Git hook wrappers and known
+check tools. A failed preflight requests technical help without charging an
+implementation attempt. The brief identifies the last snapshot, failed checks
+and delivery mode. A refiner must correct a nonconforming size S rewrite
+before it replaces the ticket body.
+
+Each ticket saves one snapshot at a time. Only content capture uses a temporary
+index. The check worktree must have its own index with the saved tree.
+When the project configures delivery mutations, the daemon runs them in
+isolation. The shell guard rejects their direct invocation. Code compares
+the source again before it saves the recovery ref for these projects.
+
+Failed scheduled checks keep a private log in check-logs. Long diagnostics
+include the start, end and log name. A missing command or timeout identifies
+an infrastructure problem. A failed checkpoint requires changed inputs or
+a new answer before the same checks can run again. A retry of the same
+content checks the complete delta. Cancellation alone permits another run.
+
 The Istari project runs affected tests during each TDD step. Checkpoints run
 formatting and fast affected-package tests. Each step retains verify_red against
 the previous snapshot and its baseline preflight. Before PR opening or update,

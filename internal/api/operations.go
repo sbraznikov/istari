@@ -728,6 +728,11 @@ func (s *Server) operations() map[string]operation {
 			if err != nil {
 				return nil, err
 			}
+			if len(e.Checkpoint.Infrastructure) > 0 {
+				if err := s.requestCheckRepair(ctx, run, e.Checkpoint); err != nil {
+					return nil, err
+				}
+			}
 			return e.Checkpoint, nil
 		}),
 		// ticket.plan is istari ticket create (spec section 4.9): a set of

@@ -256,3 +256,13 @@ func TestARewriteWithNothingToJournalStillKeepsTheWorkState(t *testing.T) {
 		t.Fatalf("the rewrite dropped the work state block:\n%s", body)
 	}
 }
+
+func TestInvalidSmallRewriteStaysWithTheRefiner(t *testing.T) {
+	t.Parallel()
+	f := newRefine(t)
+	body := strings.Replace(standardBody(rawTicket), "## Acceptance criteria", "## Missing", 1)
+	err := f.refines.Apply(ctx, f.run, runner.RefineResult{Verdict: "rewrite", Size: "S", Body: body, Changes: []string{"structure"}})
+	if err == nil || f.gh.Issue(f.n).Body != rawTicket {
+		t.Fatalf("published invalid rewrite: %v", err)
+	}
+}

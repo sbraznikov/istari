@@ -67,6 +67,7 @@ type Need struct {
 // bytes. Text from people and tools is marked as untrusted.
 func Brief(in BriefInput) string {
 	state := journal.Summarize(in.Journal)
+	direct := state.Delivery != nil && state.Delivery.Mode == "direct"
 	next := state.Next
 	if next == "" {
 		next = "Start the " + in.Role + " stage of this ticket."
@@ -77,6 +78,13 @@ func Brief(in BriefInput) string {
 	head.WriteString("## Work state\n\n" + workState(state) + "\n")
 	if in.Role == "implementer" {
 		head.WriteString(verificationHandoff(in.Journal))
+		if cp := lastCheckpoint(in.Journal, anyCheckpoint); cp != nil && cp.Snapshot != "" {
+			details := fmt.Sprintf("Snapshot %s\nContent %s\nFailed checks: %s", cp.Snapshot, cp.Content, failedChecks(cp))
+			head.WriteString("## Checkpoint handoff\n\n" + untrusted("checkpoint", details) + "\n")
+			if cp.Red {
+				head.WriteString("Keep the saved work. Check the latest answer before retrying. Change the inputs or confirm an environment repair first. For infrastructure failures use istari ask --kind technical with the diagnosis. Do not edit product files to repair the runner.\n\n")
+			}
+		}
 	}
 	head.WriteString(doneNeeds(in.Needs))
 	head.WriteString(siblingsSection(in.Siblings))
@@ -86,8 +94,12 @@ func Brief(in BriefInput) string {
 	}
 	failure := -1 // the CI failure shown before the next step, not again in the journal
 	if in.Role == "implementer" {
-		failure = newestFailure(in.Journal)
-		head.WriteString("For a PR, wait for checkpoint checks. Run istari pr open --async and end the run. Do not poll. When PR verification succeeds, skip submission of the same PR and use istari complete --evidence - with JSON on stdin. Set head to the full git rev-parse HEAD. In items, use slice:N, criterion:N and finding:N for each plan slice, acceptance criterion and latest accepted finding, numbered from 1. Each item needs status done and a nonempty evidence string. An open item keeps the task in implementation. Continue in this run after a refusal. Use istari ask for a blocker.\n\n")
+		if direct {
+			head.WriteString("Direct delivery. Review the changes against the standards and acceptance criteria. After a green checkpoint use istari delivery submit, then istari complete. Do not push.\n\n")
+		} else {
+			failure = newestFailure(in.Journal)
+			head.WriteString("For a PR, wait for checkpoint checks. Run istari pr open --async and end the run. Do not poll. When PR verification succeeds, skip submission of the same PR and use istari complete --evidence - with JSON on stdin. Set head to the full git rev-parse HEAD. In items, use slice:N, criterion:N and finding:N for each plan slice, acceptance criterion and latest accepted finding, numbered from 1. Each item needs status done and a nonempty evidence string. An open item keeps the task in implementation. Continue in this run after a refusal. Use istari ask for a blocker.\n\n")
+		}
 	}
 	if failure >= 0 {
 		e := in.Journal[failure]
@@ -98,7 +110,7 @@ func Brief(in BriefInput) string {
 	head.WriteString(commandsSection(in.Commands, in.RefusalNote))
 
 	ticket := untrusted("ticket "+in.Ref, "# "+in.Title+"\n\n"+strings.TrimSpace(journal.StripWorkState(in.Body)))
-	if in.Role == "implementer" && in.SelfReview {
+	if in.Role == "implementer" && !direct && in.SelfReview {
 		head.WriteString("## Before istari pr open\n\nReview your own work along two axes, as the reviewer will: Standards (the repository's documented standards and the baseline of code smells) and Spec (what the ticket asked for: missing, extra, wrong). Fix what you find, make a checkpoint, then open the pull request.\n\n")
 	}
 	if in.Role == "planner" {

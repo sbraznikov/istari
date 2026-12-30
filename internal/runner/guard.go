@@ -2,6 +2,8 @@ package runner
 
 import (
 	"fmt"
+	"github.com/sbraznikov/istari/internal/pipeline"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -117,6 +119,9 @@ func (g guard) check(command, cwd string, depth int) error {
 			continue
 		}
 		args := words[1:]
+		if g.deliveryMutation(words) {
+			return fmt.Errorf("the daemon runs mutation checks in an isolated delivery checkout; do not run them in the ticket worktree")
+		}
 		switch name := filepath.Base(words[0]); name {
 		case "export", "declare", "typeset", "readonly", "local", "unset":
 			for _, a := range args {
@@ -400,4 +405,31 @@ func simpleCommands(line string) [][]string {
 	}
 	endCommand()
 	return append(out, subs...)
+}
+
+// deliveryMutation keeps configured mutation commands out of a live snapshot source.
+func (g guard) deliveryMutation(words []string) bool {
+	if filepath.Base(words[0]) != "node" && !slices.ContainsFunc(words, func(w string) bool { return strings.Contains(w, "mutation") || w == "all" }) {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(g.worktree, pipeline.Path))
+	if err != nil {
+		return false
+	}
+	p, err := pipeline.Parse(data)
+	check, ok := p.Checks.Get("mutations")
+	if err != nil || !ok || !check.RunsAt(pipeline.AtDelivery) {
+		return false
+	}
+	cmd := strings.Fields(check.Run)
+	if len(cmd) > 2 && len(words) >= len(cmd)-1 && filepath.Base(words[0]) == filepath.Base(cmd[0]) && slices.Equal(words[1:len(cmd)-1], cmd[1:len(cmd)-1]) {
+		if len(words) == len(cmd)-1 || words[len(cmd)-1] == cmd[len(cmd)-1] || words[len(cmd)-1] == "all" {
+			return true
+		}
+	}
+	switch filepath.Base(words[0]) {
+	case "npm", "pnpm", "yarn", "node", "bun":
+		return slices.ContainsFunc(words[1:], func(w string) bool { return strings.Contains(w, "mutation") })
+	}
+	return false
 }

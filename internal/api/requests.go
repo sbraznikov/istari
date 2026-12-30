@@ -121,3 +121,26 @@ func (s *Server) routeRequest(ctx context.Context, run runner.Run, r AskRequest)
 	e.Text = "@" + e.Recipient + " [" + r.Kind + "] " + e.Text
 	return s.questions.Route(ctx, run, e)
 }
+
+// requestCheckRepair uses process status only. Check output cannot select a route.
+func (s *Server) requestCheckRepair(ctx context.Context, run runner.Run, cp *journal.CheckpointEntry) error {
+	ref, err := tickets.ParseRef(run.Ticket)
+	if err != nil {
+		return err
+	}
+	p, err := s.engine.Load(ctx, ref.Repo)
+	if err != nil {
+		return err
+	}
+	evidence := "Checkpoint " + cp.Snapshot + " · " + strings.Join(cp.Infrastructure, ", ")
+	question := "Can you repair the check environment and confirm the retry?"
+	if p.Requests.Language == "ru" {
+		question = "Можете исправить окружение проверок и подтвердить повторный запуск?"
+	}
+	if p.Requests.Owner == "" {
+		_, err = s.questions.Route(ctx, run, journal.Entry{Route: "technical", Text: "[technical] " + question + " " + evidence, Evidence: evidence})
+		return err
+	}
+	_, err = s.routeRequest(ctx, run, AskRequest{Kind: "technical", Question: question, Context: evidence})
+	return err
+}

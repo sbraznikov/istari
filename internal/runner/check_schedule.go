@@ -28,6 +28,7 @@ func proposalTests(ctx context.Context, dir, base, head string, checks pipeline.
 }
 
 type scheduledResult struct {
+	infrastructure       bool
 	name, status, output string
 	err                  error
 	cached               string
@@ -151,6 +152,9 @@ func (w *Workspaces) schedule(ctx context.Context, run Run, moment string, check
 		exclusive = false
 		terminal(result.name, result.status, result.output)
 		entry.Durations[result.name] = result.took
+		if result.infrastructure {
+			entry.Infrastructure = append(entry.Infrastructure, result.name)
+		}
 		result.err = errors.Join(result.err, w.checkEvent(context.WithoutCancel(ctx), run, EventCheckEnded, CheckEvent{Check: result.name, Moment: moment, Result: result.status, Took: &result.took, Reason: result.output, Reuse: result.cached}, w.opts.Clock()))
 		if result.cached != "" {
 			entry.Notes = append(entry.Notes, result.name+": local reuse "+result.cached)
@@ -180,8 +184,9 @@ func (w *Workspaces) executeCheck(ctx context.Context, run Run, moment, name, co
 		result.status = "canceled"
 		return result
 	}
-	passed, output, canceled := runCheckStatus(ctx, run.Dir, command, limit)
+	passed, output, canceled, infra := runCheckStatus(ctx, run.Dir, command, limit, w.opts.DataDir)
 	result.output = output
+	result.infrastructure = infra
 	if passed {
 		result.status = "green"
 	}

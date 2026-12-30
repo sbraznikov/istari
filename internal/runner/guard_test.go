@@ -316,3 +316,17 @@ func TestASlotOnAHarnessThatCannotRunTheGitGuardStartsNoRunAndPauses(t *testing.
 		}
 	})
 }
+
+func TestDeliveryMutationsStayOutOfTheTicketWorktree(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, ".istari", "pipeline.toml"), "[checks]\nmutations = { run = \"node scripts/run.mjs mutations\", at = [\"delivery\"] }\n")
+	for _, command := range []string{"node scripts/run.mjs", "node scripts/run.mjs mutations", "sh -c 'npm run check:mutation:personas'"} {
+		if runner.GitGuard(command, dir, dir) == nil {
+			t.Errorf("allowed %s", command)
+		}
+	}
+	if err := runner.GitGuard("node scripts/run.mjs test", dir, dir); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1091,3 +1091,55 @@ func TestOptimizationRequiresPreservationAndLowerCost(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckpointUsesAnIndependentPopulatedIndex(t *testing.T) {
+	t.Parallel()
+	f := newCheckpointsWith(t, "[checks]\nlint = \"git ls-files --error-unmatch src.txt && git diff --quiet HEAD -- && git diff --cached --quiet HEAD --\"\n")
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "updated")
+	if cp := f.checkpoint(t, "save"); cp.Checks["lint"] != "green" {
+		t.Fatalf("snapshot index: %v", cp.Failures)
+	}
+}
+func TestFailedCheckpointPreservesDiagnosticsAndRejectsAnIdenticalRetry(t *testing.T) {
+	t.Parallel()
+	f := newCheckpointsWith(t, "[checks]\nlint = \"echo FIRST; printf '%03000d' 1; echo LAST; exit 1\"\n")
+	cp := f.checkpoint(t, "save")
+	reason := cp.Failures["lint"]
+	if !strings.Contains(reason, "FIRST") || !strings.Contains(reason, "LAST") {
+		t.Fatalf("lost diagnosis: %.40s", reason)
+	}
+	files, err := filepath.Glob(filepath.Join(f.data, "check-logs", "*.log"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("logs %v: %v", files, err)
+	}
+	raw, err := os.ReadFile(files[0])
+	if err != nil || len(raw) < 3000 {
+		t.Fatalf("log size %d: %v", len(raw), err)
+	}
+	if _, err := f.cp.Make(ctx, f.run, "retry"); err == nil {
+		t.Fatal("repeated identical red check")
+	}
+	write(t, filepath.Join(f.ws.Dir, "src.txt"), "changed")
+	f.checkpoint(t, "new tree")
+}
+
+func TestMissingCheckToolIsAnInfrastructureFailure(t *testing.T) {
+	t.Parallel()
+	f := newCheckpointsWith(t, "[checks]\nlint = \"istari-absent-tool-123\"\n")
+	cp := f.checkpoint(t, "save")
+	if !cp.Red || !strings.Contains(cp.Failures["lint"], "infrastructure") {
+		t.Fatalf("wrong diagnosis: %v", cp.Failures)
+	}
+}
+
+func TestMutationDuringChecksCannotBecomeRecoveryContent(t *testing.T) {
+	t.Parallel()
+	link := filepath.Join(t.TempDir(), "source")
+	f := newCheckpointsWith(t, "[checks]\nlint = \"echo restored > '"+link+"/src.txt'\"\nmutations = { run = \"true\", at = [\"delivery\"] }\n")
+	if err := os.Symlink(f.ws.Dir, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.cp.Make(ctx, f.run, "temporary fixture"); err == nil || !strings.Contains(err.Error(), "changed during") {
+		t.Fatalf("saved transient content: %v", err)
+	}
+}

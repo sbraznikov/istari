@@ -94,6 +94,7 @@ type Workspaces struct {
 	fetches fetches
 
 	scheduler checkScheduler
+	snapshots checkCapacity
 }
 
 // fetches are the git fetches running, one per clone at most.

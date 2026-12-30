@@ -43,6 +43,11 @@ func NewCheckpoints(ws *Workspaces, j *journal.Journal, tokens vcs.Tokens, zones
 // Make saves local recovery content without moving the branch or its index.
 // message is "<done>; <next>". Configured checks run on captured content.
 func (c *Checkpoints) Make(ctx context.Context, run Run, message string) (journal.Entry, error) {
+	unlock, err := c.ws.snapshots.lock(ctx, run.Ticket)
+	if err != nil {
+		return journal.Entry{}, err
+	}
+	defer unlock()
 	ref, ws, err := c.resolve(ctx, run)
 	if err != nil {
 		return journal.Entry{}, err
@@ -268,15 +273,15 @@ func commitLeftovers(ctx context.Context, run Run, message string) error {
 }
 
 // runCheck runs a check command in dir and tells whether it passed, with
-// the end of its output. The agent wrote the code it runs, so it runs without
+// the start and end of its output. The agent wrote the code it runs, so it runs without
 // the daemon's secrets, and its whole process group ends at the timeout.
 func runCheck(ctx context.Context, dir, command string) (bool, string) {
-	passed, output, _ := runCheckStatus(ctx, dir, command, checkTimeout)
+	passed, output, _, _ := runCheckStatus(ctx, dir, command, checkTimeout, "")
 	return passed, output
 }
 
 // runCheckStatus distinguishes interrupted work from a command failure.
-func runCheckStatus(ctx context.Context, dir, command string, limit time.Duration) (bool, string, bool) {
+func runCheckStatus(ctx context.Context, dir, command string, limit time.Duration, dataDir string) (bool, string, bool, bool) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
@@ -295,14 +300,26 @@ func runCheckStatus(ctx context.Context, dir, command string, limit time.Duratio
 	}
 	tail := string(out)
 	if len(tail) > 1500 {
-		tail = "…" + tail[len(tail)-1500:]
+		tail = strings.ToValidUTF8(tail[:750], "") + "\n…\n" + strings.ToValidUTF8(tail[len(tail)-750:], "")
+	}
+	infra := err != nil && (cmd.ProcessState == nil || cmd.ProcessState.ExitCode() == 126 || cmd.ProcessState.ExitCode() == 127 || errors.Is(ctx.Err(), context.DeadlineExceeded))
+	if infra {
+		tail = "Check infrastructure: " + err.Error() + "\n" + tail
+	}
+	if err != nil && dataDir != "" {
+		path, logErr := saveCheckLog(dataDir, out)
+		if logErr != nil {
+			tail += "\nCould not save check log: " + logErr.Error()
+		} else if len(out) > 1500 {
+			tail += "\nLocal check log: " + filepath.Base(path)
+		}
 	}
 	if errors.Is(ctx.Err(), context.Canceled) {
 		tail += "\n[canceled]"
 	} else if ctx.Err() != nil {
 		tail += "\n[stopped after " + limit.String() + "]"
 	}
-	return err == nil, strings.TrimSpace(tail), ctx.Err() != nil
+	return err == nil, strings.TrimSpace(tail), ctx.Err() != nil, infra
 }
 
 // timedCheck runs check between a check.started and a check.ended of the
@@ -352,4 +369,17 @@ func checkEnv() []string {
 		}
 	}
 	return env
+}
+
+func saveCheckLog(dataDir string, output []byte) (string, error) {
+	dir := filepath.Join(dataDir, "check-logs")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(dir, "check-*.log")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(output)
+	return f.Name(), errors.Join(err, f.Close())
 }

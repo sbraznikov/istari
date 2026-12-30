@@ -756,6 +756,7 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 	}
 	run.BudgetUSD = budget
 	var conflicts []string
+	var preflight string
 	var siblings []Sibling // read-only checkouts of the project's other repositories
 	if slot.Role == "refiner" {
 		// The refiner works before the ticket has a worktree and reads the
@@ -799,6 +800,16 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 				r.mainNotMerged(bg, task, err)
 			} else if len(conflicts) > 0 {
 				r.mergeConflicted(bg, task, conflicts)
+			}
+		}
+		if slot.Role == "implementer" && len(conflicts) == 0 && ws.Reason == "" {
+			if preflight, err = r.ws.preflight(bg, ws); err != nil {
+				q := journal.Entry{Kind: journal.Question, Actor: "system", ID: run.ID + "-infra", Text: "Workspace infrastructure. Repair the environment before resuming the implementer. " + err.Error()}
+				err = r.opts.Journal.Append(bg, ref, q)
+				if err == nil {
+					_, err = r.tickets.SetHold(bg, "system", task.Ticket, "needs_input")
+				}
+				return errors.Join(err, r.tasks.Release(bg, lease))
 			}
 		}
 	}
@@ -891,7 +902,7 @@ func (r *Runner) execute(ctx context.Context, slot Slot, lease core.Lease) error
 	if n, ok := h.(harness.RefusalNoter); ok {
 		note = n.RefusalNote()
 	}
-	spec.Brief = r.brief(bg, task, tk, run.Dir, conflicts, siblings, spec.Permissions.Commands, note, run.ReviewInput)
+	spec.Brief = r.brief(bg, task, tk, run.Dir, conflicts, siblings, spec.Permissions.Commands, note, run.ReviewInput) + preflight
 	if mainFile != nil {
 		if data, readErr := mainFile(pipeline.Path); readErr == nil {
 			if config, parseErr := pipeline.Parse(data); parseErr == nil && config.Requests.Owner != "" {
