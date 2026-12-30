@@ -579,7 +579,7 @@ func TestDirectHandoffIdentifiesTheFailedSnapshot(t *testing.T) {
 		{Delivery: &core.DeliverySettings{Mode: "direct", TargetBranch: "develop"}},
 		{Kind: journal.Checkpoint, Checkpoint: &journal.CheckpointEntry{Snapshot: "abc123", Content: "def456", Red: true, Checks: map[string]string{"lint": "red"}}},
 	}})
-	for _, s := range []string{"Snapshot abc123", "Content def456", "Failed checks: lint", "istari delivery submit"} {
+	for _, s := range []string{"Snapshot abc123", "Content def456", "Failed checks: lint", "istari delivery submit", "istari complete --evidence -", "criterion:N", "git rev-parse HEAD"} {
 		if !strings.Contains(brief, s) {
 			t.Errorf("missing %s", s)
 		}

@@ -95,11 +95,12 @@ func Brief(in BriefInput) string {
 	failure := -1 // the CI failure shown before the next step, not again in the journal
 	if in.Role == "implementer" {
 		if direct {
-			head.WriteString("Direct delivery. Review the changes against the standards and acceptance criteria. After a green checkpoint use istari delivery submit, then istari complete. Do not push.\n\n")
+			head.WriteString("Direct delivery. Review the changes against the standards and acceptance criteria. Do not push. After a green checkpoint run istari delivery submit. After submission, ")
 		} else {
 			failure = newestFailure(in.Journal)
-			head.WriteString("For a PR, wait for checkpoint checks. Run istari pr open --async and end the run. Do not poll. When PR verification succeeds, skip submission of the same PR and use istari complete --evidence - with JSON on stdin. Set head to the full git rev-parse HEAD. In items, use slice:N, criterion:N and finding:N for each plan slice, acceptance criterion and latest accepted finding, numbered from 1. Each item needs status done and a nonempty evidence string. An open item keeps the task in implementation. Continue in this run after a refusal. Use istari ask for a blocker.\n\n")
+			head.WriteString("For a PR, wait for checkpoint checks. Run istari pr open --async and end the run. Do not poll. When PR verification succeeds, skip submission of the same PR and ")
 		}
+		head.WriteString("use istari complete --evidence - with JSON on stdin. Set head to the full git rev-parse HEAD. In items, use slice:N, criterion:N and finding:N for each plan slice, acceptance criterion and latest accepted finding, numbered from 1. Each item needs status done and a nonempty evidence string. An open item keeps the task in implementation. Continue in this run after a refusal. Use istari ask for a blocker.\n\n")
 	}
 	if failure >= 0 {
 		e := in.Journal[failure]
